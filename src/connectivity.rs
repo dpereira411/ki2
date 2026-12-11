@@ -235,6 +235,9 @@ pub(crate) struct ReducedProjectSubgraphEntry {
     pub(crate) chosen_driver_index: Option<usize>,
     pub(crate) drivers: Vec<ReducedProjectStrongDriver>,
     pub(crate) class: String,
+    // Every netclass found on this subgraph's items (CONNECTION_SUBGRAPH::GetNetclassesForDriver
+    // over m_items), consumed by the checkNetclassDrivers label-assignment pass.
+    pub(crate) netclasses: BTreeSet<String>,
     pub(crate) has_no_connect: bool,
     pub(crate) sheet_instance_path: String,
     pub(crate) anchor: PointKey,
@@ -935,6 +938,7 @@ fn reduced_project_absorb_primary_same_name_subgraphs(
             append_unique(&mut parent.bus_items, candidate.bus_items);
             append_unique(&mut parent.wire_items, candidate.wire_items);
             append_unique(&mut parent.drivers, candidate.drivers);
+            parent.netclasses.extend(candidate.netclasses);
             parent.has_no_connect |= candidate.has_no_connect;
             if parent.class.is_empty() {
                 parent.class = candidate.class;
@@ -6667,6 +6671,34 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
             continue;
         };
 
+        let mut netclasses = BTreeSet::new();
+        for point in subgraph.points.iter().copied().collect::<BTreeSet<_>>() {
+            netclasses.extend(collect_reduced_netclasses_at(
+                schematic,
+                [f64::from_bits(point.0), f64::from_bits(point.1)],
+                |directive: &crate::model::Label| {
+                    reduced_directive_netclass_value(inputs, sheet_path, directive)
+                },
+                |label: &crate::model::Label| {
+                    if label.kind == crate::model::LabelKind::Directive {
+                        return None;
+                    }
+
+                    resolved_label_text_property_value_without_connectivity(
+                        inputs.schematics,
+                        inputs.sheet_paths,
+                        sheet_path,
+                        inputs.project,
+                        inputs.current_variant,
+                        label,
+                        "Netclass",
+                    )
+                    .filter(|value| !value.is_empty())
+                },
+            ));
+        }
+        subgraph.netclasses = netclasses;
+
         let mut seen_points = BTreeSet::new();
         subgraph.class = subgraph
             .points
@@ -8762,6 +8794,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             } else {
                 pending.class.clone()
             },
+            netclasses: Default::default(),
             has_no_connect: pending.has_no_connect,
             sheet_instance_path: pending.sheet_instance_path.clone(),
             anchor: pending.anchor,
@@ -9110,23 +9143,6 @@ pub(crate) fn collect_reduced_project_net_graph(
     )
 }
 
-// upstream: NET_SETTINGS::GetEffectiveNetClass default branch (NETCLASS::Default)
-// parity_status: partial
-// local_kind: local-only-transitional
-// divergence: upstream resolves pattern assignments, implicit label netclasses and composite
-//   classes inside GetEffectiveNetClass; the reduced graph resolves only label/directive
-//   netclasses, and this helper supplies the default class name when none was found
-// local_only_reason: the reduced graph stores a class name string instead of a NETCLASS pointer
-// replaced_by: a graph-owned port of NET_SETTINGS::GetEffectiveNetClass
-// remove_when: net-map entries carry the effective netclass resolved by that port
-fn effective_net_class_name(class: String) -> String {
-    if class.is_empty() {
-        "Default".to_string()
-    } else {
-        class
-    }
-}
-
 // Upstream parity: reduced local analogue for the project-wide `CONNECTION_GRAPH::GetNetMap()`
 // consumer path used by KiCad's net exporters. This is not a 1:1 graph owner because the Rust
 // tree still lacks real `CONNECTION_SUBGRAPH` objects, graph-owned item identity, and the exact
@@ -9146,10 +9162,100 @@ pub(crate) fn collect_reduced_project_net_map(
     for_board: bool,
 ) -> Vec<ReducedProjectNetEntry> {
     let graph = project.reduced_project_net_graph(for_board);
+    let net_settings = project
+        .project
+        .as_ref()
+        .map(|settings| crate::net_settings::NetSettings::from_project_json(&settings.json))
+        .unwrap_or_default();
+    let label_assignments = reduced_project_netclass_label_assignments(&graph.subgraphs);
+    let mut entries = if graph.live_subgraphs.is_empty() {
+        collect_reduced_project_net_map_from_subgraphs(graph)
+    } else {
+        live_reduced_project_net_map_entries(&graph)
+    };
 
-    if !graph.live_subgraphs.is_empty() {
-        return live_reduced_project_net_map_entries(&graph);
+    // makeListOfNets(): the net record class is the driver's effective netclass name.
+    for entry in &mut entries {
+        entry.class = net_settings
+            .get_effective_net_class(&entry.name, &label_assignments)
+            .name();
     }
+
+    entries
+}
+
+// upstream: CONNECTION_GRAPH::Recalculate checkNetclassDrivers pass
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: reads each subgraph's point-collected netclass set instead of calling
+//   GetNetclassesForDriver() on live items; no change tracking for incremental recalculation
+// local_only_reason: reduced subgraphs do not own live items
+// replaced_by: per-item netclass collection on the fuller live subgraph owner
+// remove_when: subgraphs iterate their live items directly
+fn reduced_project_netclass_label_assignments(
+    subgraphs: &[ReducedProjectSubgraphEntry],
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut by_net_name = BTreeMap::<String, Vec<&ReducedProjectSubgraphEntry>>::new();
+
+    for subgraph in subgraphs {
+        by_net_name
+            .entry(reduced_project_effective_driver_connection(subgraph).name.clone())
+            .or_default()
+            .push(subgraph);
+    }
+
+    let mut assignments = BTreeMap::<String, BTreeSet<String>>::new();
+
+    for (net_name, subgraphs) in by_net_name {
+        let netclasses = subgraphs
+            .iter()
+            .flat_map(|subgraph| subgraph.netclasses.iter().cloned())
+            .collect::<BTreeSet<_>>();
+
+        if netclasses.is_empty() {
+            continue;
+        }
+
+        for subgraph in &subgraphs {
+            let driver_connection = reduced_project_effective_driver_connection(subgraph);
+
+            if !reduced_connection_is_bus(driver_connection.connection_type) {
+                continue;
+            }
+
+            for member in &driver_connection.members {
+                // Vector buses nested in a group contribute their own members (issue 16545).
+                let names = if member.kind == ReducedBusMemberKind::Bus {
+                    member
+                        .members
+                        .iter()
+                        .map(|nested| nested.full_local_name.clone())
+                        .collect::<Vec<_>>()
+                } else {
+                    vec![member.full_local_name.clone()]
+                };
+
+                for name in names {
+                    assignments
+                        .entry(name)
+                        .or_default()
+                        .extend(netclasses.iter().cloned());
+                }
+            }
+        }
+
+        assignments
+            .entry(net_name)
+            .or_default()
+            .extend(netclasses);
+    }
+
+    assignments
+}
+
+fn collect_reduced_project_net_map_from_subgraphs(
+    graph: ReducedProjectNetGraph,
+) -> Vec<ReducedProjectNetEntry> {
 
     let mut grouped = BTreeMap::<
         (usize, String),
@@ -9283,7 +9389,7 @@ pub(crate) fn collect_reduced_project_net_map(
             |(code, name, class, has_no_connect, nodes, base_pins)| ReducedProjectNetEntry {
                 code,
                 name,
-                class: effective_net_class_name(class),
+                class,
                 has_no_connect,
                 nodes,
                 base_pins,
@@ -9501,7 +9607,7 @@ fn live_reduced_project_net_map_entries(
             |(code, name, class, has_no_connect, nodes, base_pins)| ReducedProjectNetEntry {
                 code,
                 name,
-                class: effective_net_class_name(class),
+                class,
                 has_no_connect,
                 nodes,
                 base_pins,
@@ -16454,6 +16560,146 @@ where
         shown_sheet_pin_text,
     )
 }
+// Shown "Netclass" field of a directive label, as GetNetclassesForDriver reads it.
+fn reduced_directive_netclass_value(
+    inputs: &ReducedProjectGraphInputs<'_>,
+    sheet_path: &LoadedSheetPath,
+    directive: &crate::model::Label,
+) -> Option<String> {
+    if directive.kind != crate::model::LabelKind::Directive {
+        return None;
+    }
+
+    directive.properties.iter().find_map(|property| {
+        let key = property.key.to_ascii_uppercase();
+        matches!(key.as_str(), "NETCLASS" | "NET CLASS" | "NET_CLASS")
+            .then(|| {
+                crate::loader::resolve_text_variables(
+                    &property.value,
+                    &|nested| {
+                        crate::loader::resolve_label_text_token_without_connectivity(
+                            inputs.schematics,
+                            inputs.sheet_paths,
+                            sheet_path,
+                            inputs.project,
+                            inputs.current_variant,
+                            directive,
+                            nested,
+                        )
+                    },
+                    0,
+                )
+            })
+            .filter(|value| !value.is_empty())
+    })
+}
+
+// upstream: CONNECTION_SUBGRAPH::GetNetclassesForDriver unioned over the items at one point
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: finds items by point geometry (directive labels on connected wire segments, rule
+//   areas containing the connected wires, labels in the connected component) instead of
+//   iterating live subgraph items and their rule-area caches
+// local_only_reason: reduced subgraphs do not own live item pointers or rule-area caches
+// replaced_by: per-item netclass collection on the fuller live subgraph owner
+// remove_when: subgraphs iterate their live items directly
+pub(crate) fn collect_reduced_netclasses_at<F, H>(
+    schematic: &Schematic,
+    at: [f64; 2],
+    mut directive_netclass: F,
+    mut label_netclass: H,
+) -> BTreeSet<String>
+where
+    F: FnMut(&Label) -> Option<String>,
+    H: FnMut(&Label) -> Option<String>,
+{
+    let mut netclasses = BTreeSet::new();
+
+    if !schematic_has_netclass_fields(schematic) {
+        return netclasses;
+    }
+
+    let connected_component = connection_component_at(schematic, at);
+    let wire_segments = collect_wire_segments(schematic);
+    let junctions = schematic
+        .screen
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            SchItem::Junction(junction) => Some(junction.at),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let connected_segments = connected_wire_segment_indices(&wire_segments, &junctions, at);
+
+    for item in &schematic.screen.items {
+        let SchItem::Label(label) = item else {
+            continue;
+        };
+
+        if label.kind != LabelKind::Directive {
+            continue;
+        }
+
+        let attached = if connected_segments.is_empty() {
+            points_equal(label.at, at)
+        } else {
+            connected_segments.iter().copied().any(|segment_index| {
+                let segment = wire_segments[segment_index];
+                point_on_wire_segment(label.at, segment[0], segment[1])
+            })
+        };
+
+        if attached {
+            netclasses.extend(directive_netclass(label));
+        }
+    }
+
+    for item in &schematic.screen.items {
+        let SchItem::Shape(rule_area) = item else {
+            continue;
+        };
+
+        if rule_area.kind != ShapeKind::RuleArea
+            || !rule_area_contains_connected_component(
+                rule_area,
+                at,
+                &wire_segments,
+                &connected_segments,
+            )
+        {
+            continue;
+        }
+
+        for item in &schematic.screen.items {
+            if let SchItem::Label(label) = item {
+                if label.kind == LabelKind::Directive
+                    && point_in_polygon(label.at, &rule_area.points)
+                {
+                    netclasses.extend(directive_netclass(label));
+                }
+            }
+        }
+    }
+
+    if let Some(connected_component) = connected_component.as_ref() {
+        for item in &schematic.screen.items {
+            if let SchItem::Label(label) = item {
+                if label.kind != LabelKind::Directive
+                    && connected_component.members.iter().any(|member| {
+                        member.kind == ConnectionMemberKind::Label
+                            && points_equal(member.at, label.at)
+                    })
+                {
+                    netclasses.extend(label_netclass(label));
+                }
+            }
+        }
+    }
+
+    netclasses
+}
+
 
 // Upstream parity: reduced local analogue for the driver-netclass lookup side of
 // `CONNECTION_SUBGRAPH::GetNetclassesForDriver()`. This is not a 1:1 KiCad graph query because the
@@ -16856,6 +17102,7 @@ mod tests {
             chosen_driver_index: None,
             drivers,
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: sheet_instance_path.to_string(),
             anchor: PointKey(0, 0),
@@ -18091,6 +18338,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: point,
@@ -18174,6 +18422,7 @@ mod tests {
             chosen_driver_index: None,
             drivers: Vec::new(),
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: point,
@@ -18267,6 +18516,7 @@ mod tests {
             chosen_driver_index: None,
             drivers: Vec::new(),
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: point,
@@ -18353,6 +18603,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: point,
@@ -18433,6 +18684,7 @@ mod tests {
             chosen_driver_index: None,
             drivers: Vec::new(),
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: point,
@@ -18989,6 +19241,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -19066,6 +19319,7 @@ mod tests {
             chosen_driver_index: None,
             drivers: Vec::new(),
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -19770,6 +20024,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0.0f64.to_bits(), 0.0f64.to_bits()),
@@ -19821,6 +20076,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(5, 5),
@@ -19917,6 +20173,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -19968,6 +20225,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(1, 1),
@@ -20022,6 +20280,7 @@ mod tests {
                     identity: None,
                 }],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -20057,6 +20316,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(5, 0),
@@ -20117,6 +20377,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0.0f64.to_bits(), 0.0f64.to_bits()),
@@ -20158,6 +20419,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(5.0f64.to_bits(), 5.0f64.to_bits()),
@@ -20193,6 +20455,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0.0f64.to_bits(), 0.0f64.to_bits()),
@@ -20257,6 +20520,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey((-10.0f64).to_bits(), 5.0f64.to_bits()),
@@ -20304,6 +20568,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(5.0f64.to_bits(), 5.0f64.to_bits()),
@@ -20339,6 +20604,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0.0f64.to_bits(), 0.0f64.to_bits()),
@@ -20403,6 +20669,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0.0f64.to_bits(), 0.0f64.to_bits()),
@@ -20450,6 +20717,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(20.0f64.to_bits(), 0.0f64.to_bits()),
@@ -20485,6 +20753,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(5, 5),
@@ -20572,6 +20841,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0.0f64.to_bits(), 0.0f64.to_bits()),
@@ -20619,6 +20889,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(20.0f64.to_bits(), 0.0f64.to_bits()),
@@ -20654,6 +20925,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(5, 5),
@@ -20746,6 +21018,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -20803,6 +21076,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/child".to_string(),
                 anchor: PointKey(1, 1),
@@ -20934,6 +21208,7 @@ mod tests {
             chosen_driver_index: None,
             drivers: Vec::new(),
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -21082,6 +21357,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -21133,6 +21409,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(5, 0),
@@ -21268,6 +21545,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -21309,6 +21587,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(5.0f64.to_bits(), 5.0f64.to_bits()),
@@ -21344,6 +21623,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0.0f64.to_bits(), 0.0f64.to_bits()),
@@ -21415,6 +21695,7 @@ mod tests {
                     identity: None,
                 }],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -21450,6 +21731,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(5, 0),
@@ -21674,6 +21956,7 @@ mod tests {
                     chosen_driver_index: None,
                     drivers: Vec::new(),
                     class: "LabelClass".to_string(),
+                    netclasses: Default::default(),
                     has_no_connect: false,
                     sheet_instance_path: String::new(),
                     anchor: PointKey(0, 0),
@@ -21724,6 +22007,7 @@ mod tests {
                     chosen_driver_index: None,
                     drivers: Vec::new(),
                     class: "PointClass".to_string(),
+                    netclasses: Default::default(),
                     has_no_connect: false,
                     sheet_instance_path: String::new(),
                     anchor: PointKey(0, 0),
@@ -21814,6 +22098,7 @@ mod tests {
                     chosen_driver_index: None,
                     drivers: Vec::new(),
                     class: String::new(),
+                    netclasses: Default::default(),
                     has_no_connect: false,
                     sheet_instance_path: String::new(),
                     anchor: PointKey(0, 0),
@@ -21847,6 +22132,7 @@ mod tests {
                     chosen_driver_index: None,
                     drivers: Vec::new(),
                     class: String::new(),
+                    netclasses: Default::default(),
                     has_no_connect: false,
                     sheet_instance_path: String::new(),
                     anchor: PointKey(0, 0),
@@ -22088,6 +22374,7 @@ mod tests {
                     chosen_driver_index: None,
                     drivers: Vec::new(),
                     class: "SheetClass".to_string(),
+                    netclasses: Default::default(),
                     has_no_connect: false,
                     sheet_instance_path: String::new(),
                     anchor: PointKey(0, 0),
@@ -22136,6 +22423,7 @@ mod tests {
                     chosen_driver_index: None,
                     drivers: Vec::new(),
                     class: "PointClass".to_string(),
+                    netclasses: Default::default(),
                     has_no_connect: false,
                     sheet_instance_path: String::new(),
                     anchor: PointKey(0, 0),
@@ -23940,6 +24228,7 @@ mod tests {
                     identity: Some(driver_identity.clone()),
                 }],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/a".to_string(),
                 anchor: PointKey(0, 0),
@@ -23973,6 +24262,7 @@ mod tests {
                     identity: Some(driver_identity),
                 }],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/b".to_string(),
                 anchor: PointKey(10, 0),
@@ -24208,6 +24498,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -24243,6 +24534,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(10, 0),
@@ -24307,6 +24599,7 @@ mod tests {
                     chosen_driver_index: None,
                     drivers: Vec::new(),
                     class: String::new(),
+                    netclasses: Default::default(),
                     has_no_connect: false,
                     sheet_instance_path: String::new(),
                     anchor: PointKey(0, 0),
@@ -24342,6 +24635,7 @@ mod tests {
                     chosen_driver_index: None,
                     drivers: Vec::new(),
                     class: String::new(),
+                    netclasses: Default::default(),
                     has_no_connect: false,
                     sheet_instance_path: String::new(),
                     anchor: PointKey(10, 0),
@@ -24405,6 +24699,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -24440,6 +24735,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(10, 0),
@@ -24488,6 +24784,7 @@ mod tests {
                     chosen_driver_index: None,
                     drivers: Vec::new(),
                     class: String::new(),
+                    netclasses: Default::default(),
                     has_no_connect: false,
                     sheet_instance_path: "/a".to_string(),
                     anchor: PointKey(0, 0),
@@ -24519,6 +24816,7 @@ mod tests {
                     chosen_driver_index: None,
                     drivers: Vec::new(),
                     class: String::new(),
+                    netclasses: Default::default(),
                     has_no_connect: false,
                     sheet_instance_path: "/b".to_string(),
                     anchor: PointKey(10, 0),
@@ -24595,6 +24893,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/a".to_string(),
                 anchor: PointKey(0, 0),
@@ -24626,6 +24925,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/b".to_string(),
                 anchor: PointKey(10, 0),
@@ -24704,6 +25004,7 @@ mod tests {
                     chosen_driver_index: None,
                     drivers: Vec::new(),
                     class: String::new(),
+                    netclasses: Default::default(),
                     has_no_connect: false,
                     sheet_instance_path: "/a".to_string(),
                     anchor: PointKey(0, 0),
@@ -24735,6 +25036,7 @@ mod tests {
                     chosen_driver_index: None,
                     drivers: Vec::new(),
                     class: String::new(),
+                    netclasses: Default::default(),
                     has_no_connect: false,
                     sheet_instance_path: "/b".to_string(),
                     anchor: PointKey(10, 0),
@@ -24793,6 +25095,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/a".to_string(),
                 anchor: PointKey(0, 0),
@@ -24824,6 +25127,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/b".to_string(),
                 anchor: PointKey(10, 0),
@@ -24883,6 +25187,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -24975,6 +25280,7 @@ mod tests {
             chosen_driver_index: None,
             drivers: Vec::new(),
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -25065,6 +25371,7 @@ mod tests {
                     chosen_driver_index: Some(0),
                     drivers: vec![driver.clone()],
                     class: String::new(),
+                    netclasses: Default::default(),
                     has_no_connect: false,
                     sheet_instance_path: "/a".to_string(),
                     anchor: PointKey(0, 0),
@@ -25113,6 +25420,7 @@ mod tests {
                     chosen_driver_index: Some(0),
                     drivers: vec![driver],
                     class: String::new(),
+                    netclasses: Default::default(),
                     has_no_connect: false,
                     sheet_instance_path: "/b".to_string(),
                     anchor: PointKey(100, 0),
@@ -25198,6 +25506,7 @@ mod tests {
                 chosen_driver_index: Some(0),
                 drivers: vec![driver.clone()],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/a".to_string(),
                 anchor: PointKey(0, 0),
@@ -25246,6 +25555,7 @@ mod tests {
                 chosen_driver_index: Some(0),
                 drivers: vec![driver],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/b".to_string(),
                 anchor: PointKey(100, 0),
@@ -25304,6 +25614,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -25369,6 +25680,7 @@ mod tests {
             chosen_driver_index: None,
             drivers: Vec::new(),
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -27840,6 +28152,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: sheet_path.instance_path.clone(),
                 anchor: PointKey(0, 0),
@@ -28030,6 +28343,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -30294,6 +30608,7 @@ mod tests {
             chosen_driver_index: None,
             drivers: Vec::new(),
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -30349,6 +30664,7 @@ mod tests {
             chosen_driver_index: None,
             drivers: Vec::new(),
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -30435,6 +30751,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -30517,6 +30834,7 @@ mod tests {
                     identity: None,
                 }],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(1, 1),
@@ -30572,6 +30890,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(2, 2),
@@ -30987,6 +31306,7 @@ mod tests {
             chosen_driver_index: None,
             drivers: Vec::new(),
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -31111,6 +31431,7 @@ mod tests {
                 }),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(10, 20),
@@ -31236,6 +31557,7 @@ mod tests {
                 }),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(10, 20),
@@ -31327,6 +31649,7 @@ mod tests {
             chosen_driver_index: None,
             drivers: Vec::new(),
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(10, 20),
@@ -31462,6 +31785,7 @@ mod tests {
                 }),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(5, 6),
@@ -31580,6 +31904,7 @@ mod tests {
                 }),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(10, 20),
@@ -31745,6 +32070,7 @@ mod tests {
                 }),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(10, 20),
@@ -31863,6 +32189,7 @@ mod tests {
                 }),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(10, 20),
@@ -31972,6 +32299,7 @@ mod tests {
                 }),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: "/a".to_string(),
             anchor: PointKey(10, 20),
@@ -33252,6 +33580,7 @@ mod tests {
             chosen_driver_index: None,
             drivers: Vec::new(),
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -33349,6 +33678,7 @@ mod tests {
                 }),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(5, 6),
@@ -33446,6 +33776,7 @@ mod tests {
                 },
             ],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(5, 6),
@@ -33571,6 +33902,7 @@ mod tests {
                 },
             ],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(10, 20),
@@ -33725,6 +34057,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -33787,6 +34120,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 10),
@@ -33894,6 +34228,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -33976,6 +34311,7 @@ mod tests {
                     identity: None,
                 }],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/child".to_string(),
                 anchor: PointKey(0, 0),
@@ -34073,6 +34409,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -34124,6 +34461,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(1, 1),
@@ -34175,6 +34513,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: true,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -34203,6 +34542,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(1, 0),
@@ -34294,6 +34634,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -34349,6 +34690,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -34635,6 +34977,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -34692,6 +35035,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -34798,6 +35142,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -34855,6 +35200,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -34953,6 +35299,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -35008,6 +35355,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(1, 1),
@@ -35986,6 +36334,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -36054,6 +36403,7 @@ mod tests {
                     identity: None,
                 }],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(1, 1),
@@ -36155,6 +36505,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -36223,6 +36574,7 @@ mod tests {
                     identity: None,
                 }],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(1, 1),
@@ -36314,6 +36666,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -36369,6 +36722,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(1, 1),
@@ -36730,6 +37084,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -36774,6 +37129,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(1, 1),
@@ -36867,6 +37223,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -36924,6 +37281,7 @@ mod tests {
                     identity: None,
                 }],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(1, 1),
@@ -37012,6 +37370,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -37067,6 +37426,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(1, 1),
@@ -37169,6 +37529,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -37213,6 +37574,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(1, 1),
@@ -37313,6 +37675,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -37373,6 +37736,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -37401,6 +37765,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -37470,6 +37835,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -37852,6 +38218,7 @@ mod tests {
                     identity: None,
                 }],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -37922,6 +38289,7 @@ mod tests {
                     identity: None,
                 }],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/child".to_string(),
                 anchor: PointKey(0, 0),
@@ -38567,6 +38935,7 @@ mod tests {
                 },
             ],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -38644,6 +39013,7 @@ mod tests {
                 },
             ],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -38727,6 +39097,7 @@ mod tests {
                     },
                 ],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -38784,6 +39155,7 @@ mod tests {
                     identity: None,
                 }],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/other".to_string(),
                 anchor: PointKey(0, 0),
@@ -38874,6 +39246,7 @@ mod tests {
                     identity: None,
                 }],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/local".to_string(),
                 anchor: PointKey(0, 0),
@@ -38931,6 +39304,7 @@ mod tests {
                     identity: None,
                 }],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/same-sheet".to_string(),
                 anchor: PointKey(0, 0),
@@ -40128,6 +40502,7 @@ mod tests {
             chosen_driver_index: None,
             drivers: Vec::new(),
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -40219,6 +40594,7 @@ mod tests {
             chosen_driver_index: None,
             drivers: Vec::new(),
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -40326,6 +40702,7 @@ mod tests {
                 }),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -40417,6 +40794,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -40497,6 +40875,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/child".to_string(),
                 anchor: PointKey(0, 0),
@@ -40592,6 +40971,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -40665,6 +41045,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/child".to_string(),
                 anchor: PointKey(0, 0),
@@ -40758,6 +41139,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -40836,6 +41218,7 @@ mod tests {
                     identity: None,
                 }],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/child".to_string(),
                 anchor: PointKey(0, 0),
@@ -40913,6 +41296,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -40991,6 +41375,7 @@ mod tests {
                     identity: None,
                 }],
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/child".to_string(),
                 anchor: PointKey(0, 0),
@@ -41106,6 +41491,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -41150,6 +41536,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/child".to_string(),
                 anchor: PointKey(0, 0),
@@ -41240,6 +41627,7 @@ mod tests {
                 }),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -41394,6 +41782,7 @@ mod tests {
                 },
             ],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -41538,6 +41927,7 @@ mod tests {
                 },
             ],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -41647,6 +42037,7 @@ mod tests {
             chosen_driver_index: None,
             drivers: Vec::new(),
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -41754,6 +42145,7 @@ mod tests {
                 }),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(10, 20),
@@ -41876,6 +42268,7 @@ mod tests {
                 identity: Some(chosen_identity.clone()),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(10, 20),
@@ -41985,6 +42378,7 @@ mod tests {
                 identity: Some(chosen_identity.clone()),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(10, 20),
@@ -42107,6 +42501,7 @@ mod tests {
             chosen_driver_index: None,
             drivers: Vec::new(),
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -42218,6 +42613,7 @@ mod tests {
             chosen_driver_index: None,
             drivers: Vec::new(),
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -42312,6 +42708,7 @@ mod tests {
                 }),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -42407,6 +42804,7 @@ mod tests {
                 }),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -42504,6 +42902,7 @@ mod tests {
                 }),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -42598,6 +42997,7 @@ mod tests {
                 }),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(20, 0),
@@ -42687,6 +43087,7 @@ mod tests {
                 }),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(20, 0),
@@ -42772,6 +43173,7 @@ mod tests {
                 }),
             }],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(20, 0),
@@ -42905,6 +43307,7 @@ mod tests {
                 },
             ],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -43038,6 +43441,7 @@ mod tests {
                 },
             ],
             class: String::new(),
+            netclasses: Default::default(),
             has_no_connect: false,
             sheet_instance_path: String::new(),
             anchor: PointKey(0, 0),
@@ -43127,6 +43531,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -43200,6 +43605,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/child".to_string(),
                 anchor: PointKey(0, 0),
@@ -43275,6 +43681,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: String::new(),
                 anchor: PointKey(0, 0),
@@ -43364,6 +43771,7 @@ mod tests {
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: false,
                 sheet_instance_path: "/child".to_string(),
                 anchor: PointKey(0, 0),

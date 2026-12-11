@@ -29,6 +29,27 @@ fn parse_alpha_numeric_pin(pin_num: &str) -> (&str, Option<i64>) {
     }
 }
 
+// upstream: EscapeString( aSource, CTX_NETNAME )
+// parity_status: same
+// local_kind: upstream-native
+// divergence: only the CTX_NETNAME context is ported
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub fn escape_string_netname(source: &str) -> String {
+    let mut converted = String::with_capacity(source.len());
+
+    for ch in source.chars() {
+        match ch {
+            '/' => converted.push_str("{slash}"),
+            '\n' | '\r' => {}
+            _ => converted.push(ch),
+        }
+    }
+
+    converted
+}
+
 // upstream: ExpandStackedPinNotation
 // parity_status: same
 // local_kind: upstream-native

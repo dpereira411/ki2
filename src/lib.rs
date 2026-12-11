@@ -6,6 +6,7 @@ pub mod error;
 pub mod kicad_format;
 pub mod loader;
 pub mod model;
+pub mod net_settings;
 pub mod netlist;
 pub mod parser;
 pub mod sexpr;
