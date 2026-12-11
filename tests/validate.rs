@@ -383,7 +383,7 @@ fn cli_netlist_defaults_to_kicad_output() {
     assert!(stdout.contains(report_path.to_str().expect("report path")));
 
     let report = fs::read_to_string(&report_path).expect("read netlist");
-    assert!(report.contains("(export (version \"E\")"), "{report}");
+    assert!(report.starts_with("(export\n\t(version \"E\")\n"), "{report}");
     assert!(report.contains("(groups"), "{report}");
     assert!(report.contains("(variants"), "{report}");
     assert!(report.contains("(libraries"), "{report}");
@@ -2257,16 +2257,20 @@ fn cli_netlist_supports_reduced_kicad_format() {
     );
     assert!(
         report.contains(
-            "(group (name \"DesignBlock\") (uuid \"74000000-0000-0000-0000-000000000020\") (lib_id \"\")"
+            "\t\t(group\n\t\t\t(name \"DesignBlock\")\n\t\t\t(uuid \"74000000-0000-0000-0000-000000000020\")\n\t\t\t(lib_id \"\")\n"
         ),
         "{report}"
     );
     assert!(
-        report.contains("(member (uuid \"73000000-0000-0000-0000-000000000010\"))"),
+        report.contains(
+            "\t\t\t\t(member\n\t\t\t\t\t(uuid \"73000000-0000-0000-0000-000000000010\")\n\t\t\t\t)\n"
+        ),
         "{report}"
     );
     assert!(
-        report.contains("(variant (name \"ALT\") (description \"Alt build\"))"),
+        report.contains(
+            "\t\t(variant\n\t\t\t(name \"ALT\")\n\t\t\t(description \"Alt build\")\n\t\t)\n"
+        ),
         "{report}"
     );
 

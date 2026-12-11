@@ -2,6 +2,7 @@ pub mod connectivity;
 pub mod core;
 pub mod diagnostic;
 pub mod erc;
+pub mod kicad_format;
 pub mod error;
 pub mod loader;
 pub mod model;

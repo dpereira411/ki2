@@ -27,7 +27,12 @@ This file is the authoritative execution backlog for parity work in this reposit
 - [x] Compare nested bus-vector members for prefixed alias ERC.
 - [x] Match the library graphics comparison for legacy resistor copies.
 - [ ] Resolve remaining ERC differences on the QA corpus.
-- [ ] Implement native S-expression export for the `kicadsexpr` and `kicad` format aliases.
+- [x] Format the `kicadsexpr`/`kicad` netlist through ported `XNODE::Format` and
+  `KICAD_FORMAT::Prettify` (`src/kicad_format.rs`).
+- [ ] Fill the export-tree content KiCad emits on `bus_entries` (shared by XML and
+  S-expression): `Sheetname`/`Sheetfile` component properties, `libsource` description,
+  unit names (`A` not `R_1_1`), the `libraries` section, net class `Default`, and net
+  `code` numbering (ki2 is one lower from the third net on).
 
 Baseline: `6cba01b` plus the current working tree. Run the historical hierarchy
 check explicitly with the upstream QA directory:
@@ -88,10 +93,13 @@ nets, and pin-driven nets containing only unannotated pins are omitted from
 export. Bus-entry geometry keeps `D0` and `D1` separate through overlapping
 bus segments. The comparison covers names and reference/pin membership.
 Export metadata and unrelated project files have their own parity work.
-On `bus_entries`, the `kicadsexpr` smoke check still produced
-`<export version="E">` in ki2 where KiCad produced an S-expression.
-Both ki2 native-format aliases currently route to the XML-based renderer
-with board-oriented sections.
+On 2026-12-11 the `kicadsexpr` output on `bus_entries` matched KiCad 10
+line for line in layout after porting `XNODE::Format` and `Prettify`.
+Ignoring date, tool and absolute source, 67 differing lines remain. They
+all come from the content gaps in the open item above, which the XML
+export shares. Reproduce with `kicad-cli sch export netlist --format
+kicadsexpr` against `ki2 netlist --format kicadsexpr` on a copy of the
+fixture.
 
 ERC finding counts by rule matched on 17 of the 31 projects after
 normalizing rule ID punctuation. On `video`, KiCad reported 150

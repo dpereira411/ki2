@@ -1469,54 +1469,96 @@ pub fn render_reduced_xml_netlist(project: &SchematicProject) -> String {
     render_reduced_netlist(project, false)
 }
 
-// NETLIST_EXPORTER_KICAD formats the board-oriented export tree through XNODE.
-// Share the existing projection while the exporters still build XML directly.
+// upstream: NETLIST_EXPORTER_KICAD::Format / WriteNetlist
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: the export tree is still built as XML text and re-parsed instead of being an
+//   in-memory XNODE tree, so every attribute is formatted as a quoted string (upstream leaves
+//   int/double XATTR values unquoted; the netlist exporter only uses string attributes)
+// local_only_reason: none
+// replaced_by: an XNODE-shaped tree shared by the XML and S-expression exporters
+// remove_when: makeRoot builds that tree directly
 pub fn render_reduced_kicad_netlist(
     project: &SchematicProject,
 ) -> Result<String, roxmltree::Error> {
     let xml = render_reduced_netlist(project, true);
     let document = roxmltree::Document::parse(&xml)?;
     let mut output = String::new();
-    format_kicad_node(document.root_element(), 0, &mut output);
-    output.push('\n');
-    Ok(output)
+    format_xnode(document.root_element(), &mut output);
+    // PRETTIFIED_FILE_OUTPUTFORMATTER::Finish
+    Ok(crate::kicad_format::prettify(
+        &output,
+        crate::kicad_format::FormatMode::Normal,
+    ))
 }
 
-fn format_kicad_node(node: roxmltree::Node<'_, '_>, depth: usize, output: &mut String) {
-    fn quoted(text: &str, output: &mut String) {
-        output.push('"');
-        for ch in text.chars() {
-            match ch {
-                '\n' => output.push_str("\\n"),
-                '\r' => output.push_str("\\r"),
-                '\\' => output.push_str("\\\\"),
-                '"' => output.push_str("\\\""),
-                _ => output.push(ch),
-            }
+// upstream: OUTPUTFORMATTER::Quotes
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn output_formatter_quotes(text: &str, output: &mut String) {
+    output.push('"');
+    for ch in text.chars() {
+        match ch {
+            '\n' => output.push_str("\\n"),
+            '\r' => output.push_str("\\r"),
+            '\\' => output.push_str("\\\\"),
+            '"' => output.push_str("\\\""),
+            _ => output.push(ch),
         }
-        output.push('"');
     }
+    output.push('"');
+}
 
+// upstream: XNODE::Format and XNODE::FormatContents
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: walks a parsed XML document; formatting whitespace text nodes from the XML
+//   writer are skipped because upstream's XNODE tree never contains them
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn is_xml_writer_indentation(text: &str) -> bool {
+    text.contains('\n') && text.chars().all(char::is_whitespace)
+}
+
+fn format_xnode(node: roxmltree::Node<'_, '_>, output: &mut String) {
     output.push('(');
     output.push_str(node.tag_name().name());
+
     for attribute in node.attributes() {
         output.push_str(" (");
         output.push_str(attribute.name());
         output.push(' ');
-        quoted(attribute.value(), output);
+        output_formatter_quotes(attribute.value(), output);
         output.push(')');
     }
-    if node.children().any(|child| child.is_element()) {
-        for child in node.children().filter(|child| child.is_element()) {
-            output.push('\n');
-            output.push_str(&"  ".repeat(depth + 1));
-            format_kicad_node(child, depth + 1, output);
+
+    let has_element_children = node.children().any(|child| child.is_element());
+    let mut first = true;
+    for child in node.children() {
+        if child.is_element() {
+            if first {
+                output.push('\n');
+            }
+            format_xnode(child, output);
+        } else if child.is_text()
+            && !has_element_children
+            && !child.text().is_some_and(is_xml_writer_indentation)
+        {
+            output.push(' ');
+            output_formatter_quotes(child.text().unwrap_or_default(), output);
+        } else {
+            continue;
         }
-    } else if let Some(text) = node.text() {
-        output.push(' ');
-        quoted(text, output);
+        first = false;
     }
-    output.push(')');
+
+    let has_next = node.next_siblings().skip(1).any(|sibling| sibling.is_element());
+    output.push_str(if has_next { ")\n" } else { ")" });
 }
 
 fn render_reduced_netlist(project: &SchematicProject, include_kicad_sections: bool) -> String {
