@@ -4,84 +4,347 @@ use std::path::{Path, PathBuf};
 use crate::loader::resolve_text_variables;
 use crate::token::{TokKind, Token, lex};
 
+// Version used for `PATHS::CalculateUserSettingsPath()` and `ENV_VAR::GetVersionedEnvVarName()`.
+const KICAD_MAJOR_VERSION: &str = "10";
+const KICAD_MAJOR_MINOR_VERSION: &str = "10.0";
+
 pub(crate) enum SymbolLibraryLocation {
     Unconfigured,
     Missing(PathBuf),
     Available(PathBuf),
 }
 
-struct TableRow {
-    uri: String,
-    disabled: bool,
+// upstream: LIBRARY_TABLE_ROW_IR / LIBRARY_TABLE_ROW
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: keeps only the fields exercised by lookup (nickname, type, URI, disabled,
+//   hidden); options and description are parsed but not stored
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LibraryTableRow {
+    pub(crate) nickname: String,
+    pub(crate) row_type: String,
+    pub(crate) uri: String,
+    pub(crate) disabled: bool,
+    pub(crate) hidden: bool,
 }
 
-pub(crate) struct ProjectSymbolLibraries<'a> {
-    directory: &'a Path,
-    rows: BTreeMap<String, TableRow>,
+// upstream: LIBRARY_TABLE_ROW::TABLE_TYPE_NAME
+const TABLE_TYPE_NAME: &str = "Table";
+
+// upstream: LIBRARY_TABLE (symbol table type only)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: only `sym_lib_table` files are accepted; footprint and design-block tables are
+//   not ported
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LibraryTable {
+    pub(crate) rows: Vec<LibraryTableRow>,
 }
 
-impl<'a> ProjectSymbolLibraries<'a> {
-    // upstream: PROJECT_SCH::SymbolLibAdapter and LIBRARY_MANAGER::GetRow
+impl LibraryTable {
+    // upstream: LIBRARY_TABLE_PARSER::Parse
     // parity_status: partial
-    // local_kind: local-only-transitional
-    // divergence: handles project rows and local file lookup; global tables, plugins
-    // and KiCad's library cache are still unported.
-    // local_only_reason: ERC needs to distinguish an absent row from a missing file.
-    // replaced_by: the full symbol library table and adapter stack.
-    // remove_when: the project can resolve library rows and URIs through that stack.
-    pub(crate) fn load(schematic_path: &'a Path) -> Self {
-        let directory = schematic_path.parent().unwrap_or_else(|| Path::new("."));
-        let rows = std::fs::read_to_string(directory.join("sym-lib-table"))
-            .ok()
-            .and_then(|text| parse_table(&text))
-            .unwrap_or_default();
-        Self { directory, rows }
-    }
-
-    pub(crate) fn resolve(&self, nickname: &str) -> SymbolLibraryLocation {
-        if let Some(row) = self.rows.get(nickname) {
-            if row.disabled {
-                return SymbolLibraryLocation::Unconfigured;
-            }
-            let uri = resolve_text_variables(
-                &row.uri,
-                &|variable| match variable {
-                    "KIPRJMOD" => Some(self.directory.to_string_lossy().into_owned()),
-                    _ => std::env::var(variable).ok(),
-                },
-                0,
-            );
-            let candidate = PathBuf::from(uri);
-            let candidate = if candidate.is_absolute() {
-                candidate
-            } else {
-                self.directory.join(candidate)
-            };
-            return if candidate.is_file() {
-                SymbolLibraryLocation::Available(candidate)
-            } else {
-                SymbolLibraryLocation::Missing(candidate)
-            };
+    // local_kind: upstream-native
+    // divergence: uses the shared S-expression lexer instead of the PEGTL grammar, so malformed
+    //   rows are skipped rather than failing the whole table with a positioned parse error
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let tokens = lex(text).ok()?;
+        let mut remaining = tokens.as_slice();
+        let (head, mut rows) = take_list(&mut remaining)?.split_first()?;
+        if atom(Some(head))? != "sym_lib_table" {
+            return None;
         }
 
-        let file_name = format!("{nickname}.kicad_sym");
-        let candidates = [
-            Some(self.directory.join(&file_name)),
-            Some(self.directory.join("symbols").join(&file_name)),
-            std::env::var_os("KICAD_SYMBOL_DIR").map(|dir| PathBuf::from(dir).join(&file_name)),
-            Some(
-                Path::new("/Applications/KiCad/KiCad.app/Contents/SharedSupport/symbols")
-                    .join(&file_name),
-            ),
-        ];
-        candidates
-            .into_iter()
-            .flatten()
-            .find(|candidate| candidate.is_file())
-            .map_or(
-                SymbolLibraryLocation::Unconfigured,
-                SymbolLibraryLocation::Available,
-            )
+        let mut table = LibraryTable::default();
+        while let Some(row) = take_list(&mut rows) {
+            let Some((head, mut fields)) = row.split_first() else {
+                continue;
+            };
+            if atom(Some(head)) != Some("lib") {
+                continue;
+            }
+
+            let mut parsed = LibraryTableRow {
+                nickname: String::new(),
+                row_type: String::new(),
+                uri: String::new(),
+                disabled: false,
+                hidden: false,
+            };
+            while let Some(field) = take_list(&mut fields) {
+                match atom(field.first()) {
+                    Some("name") => parsed.nickname = atom(field.get(1)).unwrap_or("").to_owned(),
+                    Some("type") => parsed.row_type = atom(field.get(1)).unwrap_or("").to_owned(),
+                    Some("uri") => parsed.uri = atom(field.get(1)).unwrap_or("").to_owned(),
+                    Some("disabled") => parsed.disabled = true,
+                    Some("hidden") => parsed.hidden = true,
+                    _ => {}
+                }
+            }
+            table.rows.push(parsed);
+        }
+        Some(table)
+    }
+
+    fn load(path: &Path) -> Option<Self> {
+        Self::parse(&std::fs::read_to_string(path).ok()?)
+    }
+}
+
+// upstream: PATHS::CalculateUserSettingsPath( aIncludeVer = true, aUseEnv = true )
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: the platform config directory is approximated from `HOME` / `XDG_CONFIG_HOME` /
+//   `APPDATA` instead of wxStandardPaths
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn user_settings_path() -> Option<PathBuf> {
+    if let Some(home) = std::env::var_os("KICAD_CONFIG_HOME").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(home).join(KICAD_MAJOR_MINOR_VERSION));
+    }
+
+    let config_dir = if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Preferences"))
+    } else if cfg!(target_os = "windows") {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+    }?;
+
+    Some(config_dir.join("kicad").join(KICAD_MAJOR_MINOR_VERSION))
+}
+
+// upstream: PATHS::GetStockSymbolsPath
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: upstream derives the stock data directory from the running KiCad install; ki2 is
+//   not part of an install, so it uses the default macOS bundle location or `/usr/share/kicad`
+// local_only_reason: there is no KiCad install root to derive from
+// replaced_by: a configurable stock-data path
+// remove_when: ki2 can be pointed at a KiCad install explicitly
+fn stock_symbols_path() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        PathBuf::from("/Applications/KiCad/KiCad.app/Contents/SharedSupport/symbols")
+    } else {
+        PathBuf::from("/usr/share/kicad/symbols")
+    }
+}
+
+// upstream: ExpandEnvVarSubstitutions with ENV_VAR defaults and KIPRJMOD
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: only `KIPRJMOD` and the versioned / deprecated symbol directory variables have
+//   defaults; other variables come from the process environment
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn expand_env_var_substitutions(text: &str, project_dir: &Path) -> String {
+    let versioned_symbol_dir = format!("KICAD{KICAD_MAJOR_VERSION}_SYMBOL_DIR");
+    resolve_text_variables(
+        text,
+        &|variable| {
+            if variable == "KIPRJMOD" {
+                return Some(project_dir.to_string_lossy().into_owned());
+            }
+            if let Ok(value) = std::env::var(variable) {
+                return Some(value);
+            }
+            (variable == versioned_symbol_dir || variable == "KICAD_SYMBOL_DIR")
+                .then(|| stock_symbols_path().to_string_lossy().into_owned())
+        },
+        0,
+    )
+}
+
+// upstream: LIBRARY_MANAGER (symbol table type) with PROJECT_SCH::SymbolLibAdapter file lookup
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: loads the global and project symbol tables and their nested tables, but has no
+//   plugin layer, library cache or background loading; a library counts as loaded when its URI
+//   names an existing file
+// local_only_reason: the adapter stack and plugin system are unported
+// replaced_by: the full LIBRARY_MANAGER / SYMBOL_LIBRARY_ADAPTER stack
+// remove_when: library rows resolve to loaded libraries through that stack
+pub(crate) struct SymbolLibraryManager {
+    project_dir: PathBuf,
+    global: Option<LibraryTable>,
+    project: Option<LibraryTable>,
+    child_tables: BTreeMap<String, LibraryTable>,
+}
+
+impl SymbolLibraryManager {
+    pub(crate) fn load(schematic_path: &Path) -> Self {
+        let global_path = user_settings_path().map(|path| path.join("sym-lib-table"));
+        Self::load_with_global_table(schematic_path, global_path.as_deref())
+    }
+
+    // upstream: LIBRARY_MANAGER::LoadGlobalTables / LoadProjectTables / loadNestedTables
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: a missing global table is treated as empty instead of being created from the
+    //   default template
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub(crate) fn load_with_global_table(
+        schematic_path: &Path,
+        global_table_path: Option<&Path>,
+    ) -> Self {
+        let project_dir = schematic_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+        let mut manager = Self {
+            global: global_table_path.and_then(LibraryTable::load),
+            project: LibraryTable::load(&project_dir.join("sym-lib-table")),
+            child_tables: BTreeMap::new(),
+            project_dir,
+        };
+
+        let mut pending = manager
+            .global
+            .iter()
+            .chain(manager.project.iter())
+            .flat_map(|table| table.rows.iter())
+            .filter(|row| row.row_type == TABLE_TYPE_NAME)
+            .map(|row| row.uri.clone())
+            .collect::<Vec<_>>();
+
+        while let Some(uri) = pending.pop() {
+            if manager.child_tables.contains_key(&uri) {
+                continue;
+            }
+            let path = PathBuf::from(expand_env_var_substitutions(&uri, &manager.project_dir));
+            let Some(child) = LibraryTable::load(&path) else {
+                continue;
+            };
+            pending.extend(
+                child
+                    .rows
+                    .iter()
+                    .filter(|row| row.row_type == TABLE_TYPE_NAME)
+                    .map(|row| row.uri.clone()),
+            );
+            manager.child_tables.insert(uri, child);
+        }
+
+        manager
+    }
+
+    // upstream: LIBRARY_MANAGER::Rows( SYMBOL, BOTH, aIncludeInvalid = true )
+    // parity_status: same
+    // local_kind: upstream-native
+    // divergence: none; global rows come first, a project row replaces a global row with the
+    //   same nickname while keeping its first-seen position, and rows of disabled or hidden
+    //   nested tables are skipped
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub(crate) fn rows(&self) -> Vec<&LibraryTableRow> {
+        fn process_table<'a>(
+            manager: &'a SymbolLibraryManager,
+            table: &'a LibraryTable,
+            rows: &mut BTreeMap<&'a str, &'a LibraryTableRow>,
+            row_order: &mut Vec<&'a str>,
+            depth: usize,
+        ) {
+            for row in &table.rows {
+                if row.row_type == TABLE_TYPE_NAME {
+                    let Some(child) = manager.child_tables.get(&row.uri) else {
+                        continue;
+                    };
+
+                    if row.disabled || row.hidden || depth > 16 {
+                        continue;
+                    }
+
+                    process_table(manager, child, rows, row_order, depth + 1);
+                } else {
+                    if !rows.contains_key(row.nickname.as_str()) {
+                        row_order.push(&row.nickname);
+                    }
+
+                    rows.insert(&row.nickname, row);
+                }
+            }
+        }
+
+        let mut rows = BTreeMap::new();
+        let mut row_order = Vec::new();
+
+        for table in self.global.iter().chain(self.project.iter()) {
+            process_table(self, table, &mut rows, &mut row_order, 0);
+        }
+
+        row_order.into_iter().map(|nickname| rows[nickname]).collect()
+    }
+
+    // upstream: LIBRARY_MANAGER::GetRow
+    // parity_status: same
+    // local_kind: upstream-native
+    // divergence: none (no row cache)
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub(crate) fn get_row(&self, nickname: &str) -> Option<&LibraryTableRow> {
+        self.rows().into_iter().find(|row| row.nickname == nickname)
+    }
+
+    // upstream: LIBRARY_MANAGER::GetFullURI
+    // parity_status: same
+    // local_kind: upstream-native
+    // divergence: none beyond `expand_env_var_substitutions`
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub(crate) fn get_full_uri(&self, nickname: &str, substituted: bool) -> Option<String> {
+        let row = self.get_row(nickname)?;
+
+        Some(if substituted {
+            expand_env_var_substitutions(&row.uri, &self.project_dir)
+        } else {
+            row.uri.clone()
+        })
+    }
+
+    // upstream: the GetRow / Disabled / IsLibraryLoaded branches of
+    //   ERC_TESTER::TestLibSymbolIssues
+    // parity_status: partial
+    // local_kind: local-only-transitional
+    // divergence: "loaded" means the substituted URI names an existing file
+    // local_only_reason: ERC needs the three-way split before the adapter stack exists
+    // replaced_by: SYMBOL_LIBRARY_ADAPTER::IsLibraryLoaded
+    // remove_when: the adapter stack is ported
+    pub(crate) fn resolve(&self, nickname: &str) -> SymbolLibraryLocation {
+        let Some(row) = self.get_row(nickname).filter(|row| !row.disabled) else {
+            return SymbolLibraryLocation::Unconfigured;
+        };
+
+        let candidate = PathBuf::from(expand_env_var_substitutions(&row.uri, &self.project_dir));
+        let candidate = if candidate.is_absolute() {
+            candidate
+        } else {
+            self.project_dir.join(candidate)
+        };
+
+        if candidate.is_file() {
+            SymbolLibraryLocation::Available(candidate)
+        } else {
+            SymbolLibraryLocation::Missing(candidate)
+        }
     }
 }
 
@@ -114,37 +377,99 @@ fn take_list<'a>(tokens: &mut &'a [Token]) -> Option<&'a [Token]> {
     None
 }
 
-fn parse_table(text: &str) -> Option<BTreeMap<String, TableRow>> {
-    let tokens = lex(text).ok()?;
-    let mut remaining = tokens.as_slice();
-    let (head, mut rows) = take_list(&mut remaining)?.split_first()?;
-    if atom(Some(head))? != "sym_lib_table" {
-        return None;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ki2_symlib_{name}_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        dir
     }
 
-    let mut result = BTreeMap::new();
-    while let Some(row) = take_list(&mut rows) {
-        let (head, mut fields) = row.split_first()?;
-        if atom(Some(head))? != "lib" {
-            continue;
-        }
-        let (mut nickname, mut uri, mut disabled) = (None, None, false);
-        while let Some(field) = take_list(&mut fields) {
-            match atom(field.first()) {
-                Some("name") => nickname = atom(field.get(1)),
-                Some("uri") => uri = atom(field.get(1)),
-                Some("disabled") => disabled = true,
-                _ => {}
-            }
-        }
-        if let (Some(nickname), Some(uri)) = (nickname, uri) {
-            result
-                .entry(nickname.to_owned())
-                .or_insert_with(|| TableRow {
-                    uri: uri.to_owned(),
-                    disabled,
-                });
-        }
+    fn write(path: &Path, text: &str) {
+        std::fs::write(path, text).expect("write");
     }
-    Some(result)
+
+    #[test]
+    fn parse_reads_row_fields_and_flags() {
+        let table = LibraryTable::parse(
+            r#"(sym_lib_table (version 7)
+                (lib (name "A")(type "KiCad")(uri "${KIPRJMOD}/a.kicad_sym")(options "")(descr "x"))
+                (lib (name "B")(type "Legacy")(uri "b.lib")(options "")(descr "")(disabled)(hidden)))"#,
+        )
+        .expect("table");
+        assert_eq!(table.rows.len(), 2);
+        assert_eq!(table.rows[0].nickname, "A");
+        assert_eq!(table.rows[0].uri, "${KIPRJMOD}/a.kicad_sym");
+        assert!(!table.rows[0].disabled);
+        assert_eq!(table.rows[1].row_type, "Legacy");
+        assert!(table.rows[1].disabled && table.rows[1].hidden);
+        assert!(LibraryTable::parse("(fp_lib_table)").is_none());
+    }
+
+    #[test]
+    fn rows_merge_global_nested_and_project_tables_like_library_manager() {
+        let dir = temp_dir("rows");
+        let nested = dir.join("nested-table");
+        let hidden = dir.join("hidden-table");
+        write(
+            &nested,
+            r#"(sym_lib_table (lib (name "Device")(type "KiCad")(uri "${KICAD10_SYMBOL_DIR}/Device.kicad_sym")))"#,
+        );
+        write(
+            &hidden,
+            r#"(sym_lib_table (lib (name "Secret")(type "KiCad")(uri "secret.kicad_sym")))"#,
+        );
+        let global = dir.join("global-table");
+        write(
+            &global,
+            &format!(
+                r#"(sym_lib_table
+                    (lib (name "KiCad")(type "Table")(uri "{}"))
+                    (lib (name "Hidden")(type "Table")(uri "{}")(hidden))
+                    (lib (name "Shared")(type "KiCad")(uri "global.kicad_sym")))"#,
+                nested.display(),
+                hidden.display()
+            ),
+        );
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        write(
+            &project.join("sym-lib-table"),
+            r#"(sym_lib_table
+                (lib (name "Shared")(type "KiCad")(uri "${KIPRJMOD}/local.kicad_sym"))
+                (lib (name "Off")(type "KiCad")(uri "off.kicad_sym")(disabled)))"#,
+        );
+
+        let manager = SymbolLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            Some(&global),
+        );
+        let names: Vec<&str> = manager.rows().iter().map(|row| row.nickname.as_str()).collect();
+        assert_eq!(names, ["Device", "Shared", "Off"]);
+        assert_eq!(
+            manager.get_full_uri("Device", false).as_deref(),
+            Some("${KICAD10_SYMBOL_DIR}/Device.kicad_sym")
+        );
+        assert_eq!(
+            manager.get_full_uri("Shared", true),
+            Some(format!("{}/local.kicad_sym", project.display()))
+        );
+        assert!(manager.get_row("Secret").is_none());
+        assert!(matches!(manager.resolve("Off"), SymbolLibraryLocation::Unconfigured));
+        assert!(matches!(manager.resolve("Nope"), SymbolLibraryLocation::Unconfigured));
+        assert!(matches!(manager.resolve("Shared"), SymbolLibraryLocation::Missing(_)));
+
+        write(&project.join("local.kicad_sym"), "(kicad_symbol_lib)");
+        assert!(matches!(manager.resolve("Shared"), SymbolLibraryLocation::Available(_)));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

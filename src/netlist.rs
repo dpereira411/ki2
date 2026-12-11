@@ -1377,14 +1377,35 @@ pub fn collect_kicad_variants(project: &SchematicProject) -> Vec<NetlistVariant>
         .unwrap_or_default()
 }
 
-// Upstream parity: reduced local analogue for `NETLIST_EXPORTER_XML::makeLibraries()`. This is
-// not a 1:1 KiCad library-manager walk because the Rust tree still lacks the symbol-library
-// adapter stack and URI resolver behind `GetFullURI()`, but it restores the owning `<libraries>`
-// section boundary after `makeLibParts()` instead of omitting that root section entirely.
-// Remaining divergence is child population: without the symbol-library subsystem, the reduced
-// exporter can only keep the section live while URI-backed `<library>` items remain blocked.
-pub fn collect_xml_libraries(_project: &SchematicProject) -> Vec<NetlistLibrary> {
-    Vec::new()
+// upstream: NETLIST_EXPORTER_XML::makeLibraries
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: `m_libraries` is rebuilt from the exported libparts instead of being filled as a
+//   side effect of makeLibParts(); URIs come from the reduced `SymbolLibraryManager`
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub fn collect_xml_libraries(project: &SchematicProject) -> Vec<NetlistLibrary> {
+    // makeLibParts(): the nickname is empty when the cache library is used.
+    let libraries = collect_xml_libparts(project)
+        .into_iter()
+        .map(|libpart| libpart.lib)
+        .filter(|nickname| !nickname.is_empty())
+        .collect::<std::collections::BTreeSet<_>>();
+
+    if libraries.is_empty() {
+        return Vec::new();
+    }
+
+    let manager = crate::symbol_library::SymbolLibraryManager::load(&project.root_path);
+
+    libraries
+        .into_iter()
+        .map(|logical| NetlistLibrary {
+            uri: manager.get_full_uri(&logical, false),
+            logical,
+        })
+        .collect()
 }
 
 // Upstream parity: reduced local analogue for `NETLIST_EXPORTER_XML::makeRoot()`. This is not a

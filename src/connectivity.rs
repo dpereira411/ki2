@@ -9122,6 +9122,23 @@ pub(crate) fn collect_reduced_project_net_graph(
     )
 }
 
+// upstream: NET_SETTINGS::GetEffectiveNetClass default branch (NETCLASS::Default)
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: upstream resolves pattern assignments, implicit label netclasses and composite
+//   classes inside GetEffectiveNetClass; the reduced graph resolves only label/directive
+//   netclasses, and this helper supplies the default class name when none was found
+// local_only_reason: the reduced graph stores a class name string instead of a NETCLASS pointer
+// replaced_by: a graph-owned port of NET_SETTINGS::GetEffectiveNetClass
+// remove_when: net-map entries carry the effective netclass resolved by that port
+fn effective_net_class_name(class: String) -> String {
+    if class.is_empty() {
+        "Default".to_string()
+    } else {
+        class
+    }
+}
+
 // Upstream parity: reduced local analogue for the project-wide `CONNECTION_GRAPH::GetNetMap()`
 // consumer path used by KiCad's net exporters. This is not a 1:1 graph owner because the Rust
 // tree still lacks real `CONNECTION_SUBGRAPH` objects, graph-owned item identity, and the exact
@@ -9278,7 +9295,7 @@ pub(crate) fn collect_reduced_project_net_map(
             |(code, name, class, has_no_connect, nodes, base_pins)| ReducedProjectNetEntry {
                 code,
                 name,
-                class,
+                class: effective_net_class_name(class),
                 has_no_connect,
                 nodes,
                 base_pins,
@@ -9496,7 +9513,7 @@ fn live_reduced_project_net_map_entries(
             |(code, name, class, has_no_connect, nodes, base_pins)| ReducedProjectNetEntry {
                 code,
                 name,
-                class,
+                class: effective_net_class_name(class),
                 has_no_connect,
                 nodes,
                 base_pins,

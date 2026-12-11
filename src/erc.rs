@@ -19,7 +19,7 @@ use crate::loader::{
 };
 use crate::model::{LabelKind, LibSymbol, Property, PropertyKind, SchItem};
 use crate::parser::load_flattened_symbol_library_symbol;
-use crate::symbol_library::{ProjectSymbolLibraries, SymbolLibraryLocation};
+use crate::symbol_library::{SymbolLibraryLocation, SymbolLibraryManager};
 use std::collections::{BTreeMap, BTreeSet};
 
 // Upstream parity: local entrypoint for the implemented `ERC_TESTER` slice. This is not a 1:1
@@ -855,7 +855,7 @@ fn erc_lib_symbols_match(lhs: &LibSymbol, rhs: &LibSymbol) -> bool {
 // on the same screen-owned branch shape instead of leaving the exercised mismatch unimplemented.
 // Library lookup and symbol comparison still cover a subset of KiCad's library stack.
 pub fn check_lib_symbol_mismatches(project: &SchematicProject) -> Vec<Diagnostic> {
-    let libraries = ProjectSymbolLibraries::load(&project.root_path);
+    let libraries = SymbolLibraryManager::load(&project.root_path);
     let mut diagnostics = Vec::new();
     let mut library_cache =
         BTreeMap::<std::path::PathBuf, BTreeMap<String, Option<LibSymbol>>>::new();
@@ -931,7 +931,7 @@ pub fn check_lib_symbol_mismatches(project: &SchematicProject) -> Vec<Diagnostic
 // replaced_by: upstream-shaped symbol-library-table ownership feeding ERC library checks
 // remove_when: library resolution and URI-backed symbol loading move onto the upstream-shaped owner
 pub fn check_lib_symbol_issues(project: &SchematicProject) -> Vec<Diagnostic> {
-    let libraries = ProjectSymbolLibraries::load(&project.root_path);
+    let libraries = SymbolLibraryManager::load(&project.root_path);
     let mut diagnostics = Vec::new();
     let mut library_cache =
         BTreeMap::<std::path::PathBuf, BTreeMap<String, Option<LibSymbol>>>::new();
