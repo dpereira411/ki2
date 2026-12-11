@@ -31,6 +31,7 @@ pub struct NetlistComponent {
     pub component_classes: Vec<String>,
     pub variants: Vec<NetlistComponentVariant>,
     pub metadata_properties: Vec<(String, Option<String>)>,
+    pub library_properties: Vec<(String, String)>,
     pub fields: Vec<(String, String)>,
 }
 
@@ -290,38 +291,6 @@ fn collect_component_class_names_for_all_symbol_units(
     class_names
 }
 
-fn human_component_sheet_path(
-    project: &SchematicProject,
-    sheet_path: &crate::loader::LoadedSheetPath,
-) -> String {
-    if sheet_path.instance_path.is_empty() {
-        return "/".to_string();
-    }
-
-    let mut names = project
-        .ancestor_sheet_paths(&sheet_path.instance_path)
-        .into_iter()
-        .rev()
-        .filter_map(|path| path.sheet_name.as_deref())
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .collect::<Vec<_>>();
-
-    if let Some(name) = sheet_path
-        .sheet_name
-        .as_deref()
-        .filter(|name| !name.is_empty())
-    {
-        names.push(name.to_string());
-    }
-
-    if names.is_empty() {
-        "/".to_string()
-    } else {
-        format!("/{}", names.join("/"))
-    }
-}
-
 fn resolved_sheet_property_name(property: &Property) -> String {
     if property.kind.is_mandatory() {
         property.kind.canonical_key().to_string()
@@ -559,10 +528,11 @@ fn collect_ordered_netlist_symbols<'a>(
         primaries.sort_by(|(lhs_ref, ..), (rhs_ref, ..)| str_num_cmp(lhs_ref, rhs_ref, true));
 
         for (reference, _uuid, symbol, extra_symbols) in primaries {
+            // findNextSymbol(): libSymbol->GetUnitCount() > 1.
             let unit_count = symbol
                 .lib_symbol
                 .as_ref()
-                .map(|lib_symbol| lib_symbol.units.len())
+                .map(|lib_symbol| lib_symbol.unit_count())
                 .unwrap_or(0);
 
             if unit_count > 1 && seen_multi_unit_refs.contains_key(&reference.to_ascii_uppercase())
@@ -1000,12 +970,15 @@ fn symbol_to_xml_component(
         metadata_properties.push(("dnp".to_string(), None));
     }
 
+    // makeSymbols() emits the library keyword / footprint-filter properties after `<variants>`.
+    let mut library_properties = Vec::new();
+
     if let Some(keywords) = symbol
         .lib_symbol
         .as_ref()
         .and_then(|lib_symbol| lib_symbol.keywords.clone())
     {
-        metadata_properties.push(("ki_keywords".to_string(), Some(keywords)));
+        library_properties.push(("ki_keywords".to_string(), keywords));
     }
 
     let fp_filters = symbol
@@ -1017,7 +990,7 @@ fn symbol_to_xml_component(
         .filter(|filter| !filter.is_empty())
         .collect::<Vec<_>>();
     if !fp_filters.is_empty() {
-        metadata_properties.push(("ki_fp_filters".to_string(), Some(fp_filters.join(" "))));
+        library_properties.push(("ki_fp_filters".to_string(), fp_filters.join(" ")));
     }
 
     Some(NetlistComponent {
@@ -1040,8 +1013,14 @@ fn symbol_to_xml_component(
             .as_ref()
             .map(crate::model::LibSymbol::shown_description)
             .unwrap_or_default(),
-        path_names: human_component_sheet_path(project, sheet_path),
-        path: sheet_path.instance_path.clone(),
+        // makeSymbols(): sheet.PathHumanReadable() and sheet.PathAsString().
+        path_names: crate::loader::sheet_path_human_readable(
+            &project.sheet_paths,
+            sheet_path,
+            false,
+            false,
+        ),
+        path: crate::loader::sheet_path_as_string(sheet_path),
         tstamps: {
             let mut tstamps = extra_symbols
                 .iter()
@@ -1090,6 +1069,7 @@ fn symbol_to_xml_component(
         component_classes,
         variants,
         metadata_properties,
+        library_properties,
         fields: fields
             .into_iter()
             .map(|(key, (_unit, value))| (key, value))
@@ -1210,17 +1190,6 @@ fn path_filename(path: &Path) -> String {
         .to_string()
 }
 
-fn human_sheet_name(sheet_path: &crate::loader::LoadedSheetPath) -> String {
-    if sheet_path.instance_path.is_empty() {
-        "/".to_string()
-    } else {
-        sheet_path
-            .sheet_name
-            .clone()
-            .unwrap_or_else(|| sheet_path.instance_path.clone())
-    }
-}
-
 // Upstream parity: reduced local analogue for `NETLIST_EXPORTER_XML::makeDesignHeader()`. This is
 // not a 1:1 KiCad design header because the Rust tree still lacks the full hierarchy-path display
 // strings, project/build-version ownership, and broader worksheet/project metadata stack, but it
@@ -1283,12 +1252,14 @@ pub fn collect_xml_design(project: &SchematicProject) -> NetlistDesign {
 
         sheets.push(NetlistSheetDesign {
             number: index + 1,
-            name: human_sheet_name(sheet_path),
-            tstamps: if sheet_path.instance_path.is_empty() {
-                "/".to_string()
-            } else {
-                sheet_path.instance_path.clone()
-            },
+            // makeDesignHeader(): sheet.PathHumanReadable() and sheet.PathAsString().
+            name: crate::loader::sheet_path_human_readable(
+                &project.sheet_paths,
+                sheet_path,
+                false,
+                false,
+            ),
+            tstamps: crate::loader::sheet_path_as_string(sheet_path),
             title: field(title_block.and_then(|title_block| title_block.title.as_deref())),
             company: field(title_block.and_then(|title_block| title_block.company.as_deref())),
             revision: field(title_block.and_then(|title_block| title_block.revision.as_deref())),
@@ -1497,8 +1468,21 @@ fn format_xnode(node: roxmltree::Node<'_, '_>, output: &mut String) {
             && !has_element_children
             && !child.text().is_some_and(is_xml_writer_indentation)
         {
-            output.push(' ');
-            output_formatter_quotes(child.text().unwrap_or_default(), output);
+            let text = child.text().unwrap_or_default();
+
+            // makeSymbols() adds one text node per unit UUID to `<comp><tstamps>` in
+            // GNL_OPT_KICAD mode; the XML carrier joins them with spaces, so split them back.
+            if node.tag_name().name() == "tstamps"
+                && node.parent_element().is_some_and(|parent| parent.tag_name().name() == "comp")
+            {
+                for uuid in text.split(' ').filter(|uuid| !uuid.is_empty()) {
+                    output.push(' ');
+                    output_formatter_quotes(uuid, output);
+                }
+            } else {
+                output.push(' ');
+                output_formatter_quotes(text, output);
+            }
         } else {
             continue;
         }
@@ -1643,28 +1627,6 @@ fn render_reduced_netlist(project: &SchematicProject, include_kicad_sections: bo
             }
         }
 
-        if component.duplicate_pin_numbers_are_jumpers {
-            xml.push_str(
-                "      <duplicate_pin_numbers_are_jumpers>1</duplicate_pin_numbers_are_jumpers>\n",
-            );
-        }
-
-        if !component.jumper_pin_groups.is_empty() {
-            xml.push_str("      <jumper_pin_groups>\n");
-
-            for group in component.jumper_pin_groups {
-                xml.push_str("        <group>\n");
-
-                for pin_name in group {
-                    xml.push_str(&format!("          <pin>{}</pin>\n", escape_xml(&pin_name)));
-                }
-
-                xml.push_str("        </group>\n");
-            }
-
-            xml.push_str("      </jumper_pin_groups>\n");
-        }
-
         if !component.variants.is_empty() {
             xml.push_str("      <variants>\n");
 
@@ -1702,6 +1664,42 @@ fn render_reduced_netlist(project: &SchematicProject, include_kicad_sections: bo
             xml.push_str("      </variants>\n");
         }
 
+        for (name, value) in component.library_properties {
+            xml.push_str(&format!(
+                "      <property name=\"{}\" value=\"{}\" />\n",
+                escape_xml(&name),
+                escape_xml(&value)
+            ));
+        }
+
+        if component.duplicate_pin_numbers_are_jumpers {
+            xml.push_str(
+                "      <duplicate_pin_numbers_are_jumpers>1</duplicate_pin_numbers_are_jumpers>\n",
+            );
+        }
+
+        if !component.jumper_pin_groups.is_empty() {
+            xml.push_str("      <jumper_pin_groups>\n");
+
+            for group in component.jumper_pin_groups {
+                xml.push_str("        <group>\n");
+
+                for pin_name in group {
+                    xml.push_str(&format!("          <pin>{}</pin>\n", escape_xml(&pin_name)));
+                }
+
+                xml.push_str("        </group>\n");
+            }
+
+            xml.push_str("      </jumper_pin_groups>\n");
+        }
+
+        xml.push_str(&format!(
+            "      <sheetpath names=\"{}\" tstamps=\"{}\" />\n",
+            escape_xml(&component.path_names),
+            escape_xml(&component.path)
+        ));
+
         if !component.component_classes.is_empty() {
             xml.push_str("      <component_classes>\n");
 
@@ -1714,16 +1712,6 @@ fn render_reduced_netlist(project: &SchematicProject, include_kicad_sections: bo
 
             xml.push_str("      </component_classes>\n");
         }
-
-        xml.push_str(&format!(
-            "      <sheetpath names=\"{}\" tstamps=\"{}\" />\n",
-            escape_xml(&component.path_names),
-            escape_xml(if component.path.is_empty() {
-                "/"
-            } else {
-                &component.path
-            })
-        ));
 
         if !component.tstamps.is_empty() {
             xml.push_str("      <tstamps>");

@@ -55,52 +55,97 @@ pub struct LoadedSheetPath {
     pub sheet_count: usize,
 }
 
-// Upstream parity: reduced local analogue for `SCH_SHEET_PATH::PathHumanReadable(true, false,
-// true)` on the net-name path. This is not a 1:1 KiCad sheet-path object because the Rust tree
-// still stores reduced loaded sheet paths instead of live `SCH_SHEET_PATH` nodes, but it keeps the
-// shared reduced connectivity/text/export stack on the same path-prefix format KiCad uses for
-// path-qualified net names: short root `/`, escaped sheet names, and a trailing `/`.
-pub(crate) fn reduced_net_name_sheet_path_prefix(
+// upstream: SCH_SHEET_PATH::PathHumanReadable( aUseShortRootName = true, ... )
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: reads reduced loaded sheet paths instead of live `SCH_SHEET_PATH` nodes; the
+//   long root-name form is not ported, sheet names are not passed through GetShownText(), and
+//   CTX_NETNAME escaping only covers `/`
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn sheet_path_human_readable(
     sheet_paths: &[LoadedSheetPath],
     loaded_path: &LoadedSheetPath,
+    strip_trailing_separator: bool,
+    escape_sheet_names: bool,
 ) -> String {
-    if loaded_path.instance_path.is_empty() {
-        return "/".to_string();
-    }
-
-    let mut prefix = String::from("/");
+    let mut s = String::from("/");
     let mut cumulative = String::new();
-    let segments = loaded_path
+
+    // The loaded instance path keeps the root sheet's UUID as its first segment, which
+    // PathHumanReadable() never names.
+    for (index, segment) in loaded_path
         .instance_path
         .trim_start_matches('/')
         .split('/')
         .filter(|segment| !segment.is_empty())
-        .collect::<Vec<_>>();
-
-    for (index, segment) in segments.into_iter().enumerate() {
+        .enumerate()
+    {
         cumulative.push('/');
         cumulative.push_str(segment);
 
-        // Upstream `SCH_SHEET_PATH::PathHumanReadable()` skips the virtual root entry before it
-        // starts appending sheet names. The loaded instance path keeps that synthetic root UUID as
-        // its first segment, so the reduced local helper must skip it instead of leaking it into
-        // full net names like `/root-uuid/Child/NET`.
         if index == 0 {
             continue;
         }
 
-        let name = sheet_paths
+        let sheet_name = sheet_paths
             .iter()
             .find(|sheet_path| sheet_path.instance_path == cumulative)
             .and_then(|sheet_path| sheet_path.sheet_name.as_deref())
-            .unwrap_or(segment)
-            .replace('/', "{slash}");
+            .unwrap_or(segment);
 
-        prefix.push_str(&name);
-        prefix.push('/');
+        if escape_sheet_names {
+            s.push_str(&sheet_name.replace('/', "{slash}"));
+        } else {
+            s.push_str(sheet_name);
+        }
+        s.push('/');
     }
 
-    prefix
+    if strip_trailing_separator && s.ends_with('/') {
+        s.pop();
+    }
+
+    s
+}
+
+// upstream: SCH_SHEET_PATH::PathAsString
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none; the root sheet's UUID is skipped and every other sheet UUID is followed by `/`
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn sheet_path_as_string(loaded_path: &LoadedSheetPath) -> String {
+    let mut s = String::from("/");
+
+    for segment in loaded_path
+        .instance_path
+        .trim_start_matches('/')
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .skip(1)
+    {
+        s.push_str(segment);
+        s.push('/');
+    }
+
+    s
+}
+
+// upstream: SCH_SHEET_PATH::PathHumanReadable( true, false, true ) on the net-name path
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none beyond `sheet_path_human_readable`
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn reduced_net_name_sheet_path_prefix(
+    sheet_paths: &[LoadedSheetPath],
+    loaded_path: &LoadedSheetPath,
+) -> String {
+    sheet_path_human_readable(sheet_paths, loaded_path, false, true)
 }
 
 #[derive(Debug, Clone, PartialEq)]

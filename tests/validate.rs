@@ -2351,8 +2351,9 @@ fn cli_netlist_exports_component_classes() {
         classes.find("RuleAreaClass") < classes.find("SymbolClass"),
         "{report}"
     );
-    assert!(start < sheetpath, "{report}");
-    assert!(sheetpath < tstamps, "{report}");
+    // makeSymbols() order: sheetpath, component_classes, tstamps, units.
+    assert!(sheetpath < start, "{report}");
+    assert!(end < tstamps, "{report}");
     assert!(tstamps < units, "{report}");
 
     let _ = fs::remove_file(path);
@@ -2530,10 +2531,10 @@ fn cli_netlist_uses_human_readable_component_sheet_paths() {
 
     let report = fs::read_to_string(&report_path).expect("read netlist");
     assert!(
-        report.contains("sheetpath names=\"/Child\"")
-            && report.contains(
-                "tstamps=\"/73000000-0000-0000-0000-000000000001/73000000-0000-0000-0000-000000000010\""
-            ),
+        // PathHumanReadable() keeps the trailing separator; PathAsString() skips the root UUID.
+        report.contains(
+            "<sheetpath names=\"/Child/\" tstamps=\"/73000000-0000-0000-0000-000000000010/\" />"
+        ),
         "{report}"
     );
 
