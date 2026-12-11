@@ -21,6 +21,7 @@ pub struct NetlistComponent {
     pub description: String,
     pub lib: String,
     pub part: String,
+    pub libsource_description: String,
     pub path_names: String,
     pub path: String,
     pub tstamps: Vec<String>,
@@ -329,26 +330,32 @@ fn resolved_sheet_property_name(property: &Property) -> String {
     }
 }
 
-// Upstream parity: reduced local analogue for the parent-sheet property loop inside
-// `NETLIST_EXPORTER_XML::makeSymbols()`. This is not a 1:1 KiCad field resolver because the Rust
-// tree still resolves from loaded sheet snapshots instead of live `SCH_SHEET_PATH` owners, but it
-// is needed so component export can carry parent-sheet fields through the same occurrence/variant
-// and sheet shown-text path instead of dropping them entirely.
+// upstream: NETLIST_EXPORTER_XML::makeSymbols() `sheet.Last()->GetFields()` loop
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: reads loaded sheet snapshots instead of a live `SCH_SHEET_PATH`; the root sheet's
+//   fields come from `root_sheet_fields` because the loader keeps no root sheet object
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 fn collect_parent_sheet_properties(
     project: &SchematicProject,
     sheet_path: &crate::loader::LoadedSheetPath,
 ) -> Vec<(String, String)> {
-    let Some(state) = resolved_sheet_text_state(
-        &project.schematics,
-        &project.sheet_paths,
-        sheet_path,
-        project.current_variant(),
-    ) else {
-        return Vec::new();
+    let fields = match crate::loader::root_sheet_fields(sheet_path) {
+        Some(fields) => fields,
+        None => match resolved_sheet_text_state(
+            &project.schematics,
+            &project.sheet_paths,
+            sheet_path,
+            project.current_variant(),
+        ) {
+            Some(state) => state.properties,
+            None => return Vec::new(),
+        },
     };
 
-    let mut properties = state
-        .properties
+    fields
         .iter()
         .map(|property| {
             (
@@ -379,91 +386,7 @@ fn collect_parent_sheet_properties(
                 ),
             )
         })
-        .collect::<Vec<_>>();
-    properties.sort_by(|(lhs, _): &(String, String), (rhs, _): &(String, String)| lhs.cmp(rhs));
-    properties
-}
-
-fn parse_alphanumeric_pin(pin: &str) -> (String, Option<i64>) {
-    let Some(num_start) = pin
-        .rfind(|ch: char| !ch.is_ascii_digit())
-        .map(|index| index + 1)
-    else {
-        return (
-            String::new(),
-            (!pin.is_empty()).then(|| pin.parse::<i64>().ok()).flatten(),
-        );
-    };
-
-    if num_start >= pin.len() {
-        return (String::new(), None);
-    }
-
-    let prefix = pin[..num_start].to_string();
-    let numeric = pin[num_start..].parse::<i64>().ok();
-    (prefix, numeric)
-}
-
-fn expand_stacked_pin_notation(pin: &str) -> (Vec<String>, bool) {
-    let has_open_bracket = pin.contains('[');
-    let has_close_bracket = pin.contains(']');
-
-    if has_open_bracket || has_close_bracket {
-        if !pin.starts_with('[') || !pin.ends_with(']') {
-            return (vec![pin.to_string()], false);
-        }
-    }
-
-    if !pin.starts_with('[') || !pin.ends_with(']') {
-        return (vec![pin.to_string()], true);
-    }
-
-    let inner = &pin[1..pin.len() - 1];
-    let mut expanded = Vec::new();
-    let mut valid = true;
-
-    for part in inner.split(',') {
-        let part = part.trim();
-
-        if part.is_empty() {
-            continue;
-        }
-
-        if let Some(dash_pos) = part.find('-') {
-            let start_txt = part[..dash_pos].trim();
-            let end_txt = part[dash_pos + 1..].trim();
-            let (start_prefix, start_val) = parse_alphanumeric_pin(start_txt);
-            let (end_prefix, end_val) = parse_alphanumeric_pin(end_txt);
-
-            match (start_val, end_val) {
-                (Some(start_val), Some(end_val))
-                    if start_prefix == end_prefix && start_val <= end_val =>
-                {
-                    for value in start_val..=end_val {
-                        if start_prefix.is_empty() {
-                            expanded.push(value.to_string());
-                        } else {
-                            expanded.push(format!("{start_prefix}{value}"));
-                        }
-                    }
-                }
-                _ => {
-                    valid = false;
-                    expanded.clear();
-                    expanded.push(pin.to_string());
-                    return (expanded, valid);
-                }
-            }
-        } else {
-            expanded.push(part.to_string());
-        }
-    }
-
-    if expanded.is_empty() {
-        return (vec![pin.to_string()], false);
-    }
-
-    (expanded, valid)
+        .collect::<Vec<_>>()
 }
 
 fn natural_compare_segment(a: &str, b: &str) -> std::cmp::Ordering {
@@ -715,16 +638,16 @@ pub fn collect_xml_libparts(project: &SchematicProject) -> Vec<NetlistLibPart> {
     libparts.into_values().collect()
 }
 
-// Upstream parity: reduced local analogue for `NETLIST_EXPORTER_XML::makeListOfNets()`. This is
-// not a 1:1 KiCad net exporter because the Rust tree still carries reduced whole-net snapshots
-// instead of live `CONNECTION_SUBGRAPH*` objects behind `ConnectionGraph()->GetNetMap()`, but it
-// now starts from the shared reduced `GetNetMap()` owner instead of regrouping subgraphs inside
-// the exporter. It also mirrors KiCad's write-time net ordering and emitted-code assignment more
-// closely by sorting XML nets by net name and assigning `i + 1` in the writer instead of
-// serializing the shared graph codes directly. It still mirrors the exercised write-time filtering
-// branch where power/virtual `#...` refs are skipped after net grouping, which can drop whole nets
-// without renumbering the remaining emitted codes. The remaining divergence is the fuller KiCad
-// subgraph object model and graph-owned resolved-name caches below this XML writer boundary.
+// upstream: NETLIST_EXPORTER_XML::makeListOfNets
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: reads the shared reduced `GetNetMap()` snapshot instead of live
+//   `CONNECTION_SUBGRAPH*` objects, and its nodes are already expanded per stacked pin number, so
+//   node sorting and the single-node no-connect test see expanded numbers rather than one
+//   `SCH_PIN` per stacked pin
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 pub fn collect_xml_nets(project: &SchematicProject, for_board: bool) -> Vec<NetlistNet> {
     let mut nets = collect_reduced_project_net_map(project, for_board)
         .into_iter()
@@ -732,16 +655,15 @@ pub fn collect_xml_nets(project: &SchematicProject, for_board: bool) -> Vec<Netl
             let mut nodes = net
                 .nodes
                 .into_iter()
-                .filter_map(|node| {
-                    (!node.reference.starts_with('#')).then_some(NetlistNode {
-                        reference: node.reference,
-                        pin: node.pin,
-                        pinfunction: node.pinfunction,
-                        pintype: node.pintype,
-                    })
+                .map(|node| NetlistNode {
+                    reference: node.reference,
+                    pin: node.pin,
+                    pinfunction: node.pinfunction,
+                    pintype: node.pintype,
                 })
                 .collect::<Vec<_>>();
 
+            // Netlist ordering: ref des, then pin; then alg::remove_duplicates.
             nodes.sort_by(|lhs, rhs| {
                 let ordering = lhs.reference.cmp(&rhs.reference);
 
@@ -764,7 +686,14 @@ pub fn collect_xml_nets(project: &SchematicProject, for_board: bool) -> Vec<Netl
                 })
             });
 
-            if net.has_no_connect && (nodes.len() == 1 || all_net_pins_stacked) {
+            // `m_Nodes.size()` still includes power/virtual pins at this point.
+            let mark_no_connect =
+                net.has_no_connect && (nodes.len() == 1 || all_net_pins_stacked);
+
+            // Skip power symbols and virtual symbols.
+            nodes.retain(|node| !node.reference.starts_with('#'));
+
+            if mark_no_connect {
                 for node in &mut nodes {
                     node.pintype.push_str("+no_connect");
                 }
@@ -775,9 +704,10 @@ pub fn collect_xml_nets(project: &SchematicProject, for_board: bool) -> Vec<Netl
         .collect::<Vec<_>>();
     nets.sort_by(|(lhs_name, _, _), (rhs_name, _, _)| str_num_cmp(lhs_name, rhs_name, false));
 
+    // Codes are `i + 1` over every sorted net, so a net with no emitted node leaves a gap.
     nets.into_iter()
-        .filter(|(_name, _class, nodes)| !nodes.is_empty())
         .enumerate()
+        .filter(|(_index, (_name, _class, nodes))| !nodes.is_empty())
         .map(|(index, (name, class, nodes))| NetlistNet {
             code: index + 1,
             name,
@@ -1103,6 +1033,13 @@ fn symbol_to_xml_component(
         description,
         lib,
         part,
+        // makeSymbols(): `<libsource description>` is SCH_SYMBOL::GetShownDescription(), which
+        // reads the linked library symbol rather than the placed symbol's Description field.
+        libsource_description: symbol
+            .lib_symbol
+            .as_ref()
+            .map(crate::model::LibSymbol::shown_description)
+            .unwrap_or_default(),
         path_names: human_component_sheet_path(project, sheet_path),
         path: sheet_path.instance_path.clone(),
         tstamps: {
@@ -1115,27 +1052,17 @@ fn symbol_to_xml_component(
             }
             tstamps
         },
+        // makeSymbols(): every unit the library symbol defines, from GetUnitPinInfo().
         units: symbol
             .lib_symbol
             .as_ref()
             .map(|lib_symbol| {
                 lib_symbol
-                    .units
-                    .iter()
-                    .map(|unit| {
-                        let mut pins = unit
-                            .draw_items
-                            .iter()
-                            .filter(|item| item.kind == "pin")
-                            .filter_map(|pin| pin.number.clone())
-                            .collect::<Vec<_>>();
-                        pins.sort_by(|lhs, rhs| str_num_cmp(lhs, rhs, true));
-                        pins.dedup();
-
-                        NetlistComponentUnit {
-                            name: unit.unit_name.clone().unwrap_or_else(|| unit.name.clone()),
-                            pins,
-                        }
+                    .unit_pin_info()
+                    .into_iter()
+                    .map(|info| NetlistComponentUnit {
+                        name: info.unit_name,
+                        pins: info.pin_numbers,
                     })
                     .collect::<Vec<_>>()
             })
@@ -1218,7 +1145,7 @@ fn lib_symbol_to_xml_libpart(lib_id: &str, lib_symbol: &crate::model::LibSymbol)
                 continue;
             };
             let name = pin.name.clone().unwrap_or_else(|| number.clone());
-            let (expanded_numbers, stacked_valid) = expand_stacked_pin_notation(&number);
+            let (expanded_numbers, stacked_valid) = crate::string_utils::expand_stacked_pin_notation(&number);
 
             if stacked_valid {
                 for expanded_number in expanded_numbers {
@@ -1677,7 +1604,7 @@ fn render_reduced_netlist(project: &SchematicProject, include_kicad_sections: bo
 
         xml.push_str(&format!(
             " description=\"{}\"",
-            escape_xml(&component.description)
+            escape_xml(&component.libsource_description)
         ));
 
         xml.push_str(" />\n");

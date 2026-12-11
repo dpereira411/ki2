@@ -1967,8 +1967,9 @@ fn cli_netlist_collapses_multi_unit_components() {
         ),
         "{report}"
     );
-    assert!(report.contains("<unit name=\"DUAL_1_1\">"), "{report}");
-    assert!(report.contains("<unit name=\"DUAL_2_1\">"), "{report}");
+    // LIB_SYMBOL::GetUnitPinInfo names units with GetUnitDisplayName(), not sub-symbol names.
+    assert!(report.contains("<unit name=\"A\">"), "{report}");
+    assert!(report.contains("<unit name=\"B\">"), "{report}");
     assert!(report.contains("<pin num=\"1\" />"), "{report}");
     assert!(report.contains("<pin num=\"2\" />"), "{report}");
 

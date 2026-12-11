@@ -579,70 +579,6 @@ fn dedup_reused_screen_erc_pins(pins: &mut Vec<ReducedErcPinContext>) {
     *pins = deduped;
 }
 
-fn parse_alphanumeric_pin_token(token: &str) -> (String, Option<i64>) {
-    let split_at = token
-        .char_indices()
-        .find(|(_, ch)| ch.is_ascii_digit())
-        .map(|(index, _)| index)
-        .unwrap_or(token.len());
-    let (prefix, digits) = token.split_at(split_at);
-
-    if digits.is_empty() {
-        return (prefix.to_string(), None);
-    }
-
-    (prefix.to_string(), digits.parse::<i64>().ok())
-}
-
-// Upstream parity: reduced local analogue for `ExpandStackedPinNotation()`. This is not a 1:1
-// KiCad utility port because it only returns validity for the exercised ERC path instead of the
-// fully expanded sorted list KiCad uses elsewhere, but it preserves the same bracket/comma/range
-// syntax rules needed by `TestStackedPinNotation()`.
-fn stacked_pin_notation_is_valid(pin_name: &str) -> bool {
-    let has_open = pin_name.contains('[');
-    let has_close = pin_name.contains(']');
-
-    if has_open || has_close {
-        if !pin_name.starts_with('[') || !pin_name.ends_with(']') {
-            return false;
-        }
-    }
-
-    if !pin_name.starts_with('[') || !pin_name.ends_with(']') {
-        return true;
-    }
-
-    let inner = &pin_name[1..pin_name.len() - 1];
-    let mut expanded_any = false;
-
-    for part in inner.split(',') {
-        let part = part.trim();
-
-        if part.is_empty() {
-            continue;
-        }
-
-        if let Some((start_text, end_text)) = part.split_once('-') {
-            let (start_prefix, start_value) = parse_alphanumeric_pin_token(start_text.trim());
-            let (end_prefix, end_value) = parse_alphanumeric_pin_token(end_text.trim());
-
-            let (Some(start_value), Some(end_value)) = (start_value, end_value) else {
-                return false;
-            };
-
-            if start_prefix != end_prefix || start_value > end_value {
-                return false;
-            }
-
-            expanded_any = true;
-        } else {
-            expanded_any = true;
-        }
-    }
-
-    expanded_any
-}
-
 #[derive(Clone)]
 struct SymbolOccurrence {
     schematic_path: std::path::PathBuf,
@@ -2993,7 +2929,7 @@ pub fn check_stacked_pin_notation(project: &SchematicProject) -> Vec<Diagnostic>
                 continue;
             };
 
-            if stacked_pin_notation_is_valid(number) {
+            if crate::string_utils::expand_stacked_pin_notation(number).1 {
                 continue;
             }
 

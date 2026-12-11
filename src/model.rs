@@ -223,6 +223,163 @@ impl LibSymbol {
     }
 }
 
+// upstream: LIB_SYMBOL::UNIT_PIN_INFO
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnitPinInfo {
+    pub unit_name: String,
+    pub pin_numbers: Vec<String>,
+}
+
+// upstream: LIB_SYMBOL::LetterSubReference
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub fn letter_sub_reference(mut unit: i32, initial_letter: char) -> String {
+    let mut suffix = String::new();
+
+    loop {
+        let u = (unit - 1).rem_euclid(26);
+        suffix.insert(0, char::from_u32(initial_letter as u32 + u as u32).unwrap_or('?'));
+        unit = (unit - u) / 26;
+
+        if unit <= 0 {
+            break;
+        }
+    }
+
+    suffix
+}
+
+impl LibSymbol {
+    // upstream: LIB_SYMBOL::GetShownDescription / cacheShownDescription
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: returns the Description field text without resolving library-symbol text
+    //   variables, and does not fall back to a derived symbol's root (schematic-embedded library
+    //   symbols are already flattened)
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub fn shown_description(&self) -> String {
+        self.description.clone().unwrap_or_default()
+    }
+
+    // upstream: LIB_SYMBOL::GetUnitCount
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: upstream stores `m_unitCount` while parsing sub-symbols; the local parser
+    //   materializes one `LibSymbolUnit` per unit up to the highest parsed unit, so the count is
+    //   read back from that list. Derived (`extends`) symbols are not redirected to their root.
+    // local_only_reason: none
+    // replaced_by: a parser-owned unit count field
+    // remove_when: the parser records the unit count directly
+    pub fn unit_count(&self) -> i32 {
+        self.units
+            .iter()
+            .map(|unit| unit.unit_number)
+            .max()
+            .unwrap_or(0)
+    }
+
+    // upstream: LIB_SYMBOL::GetUnitDisplayName
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: the translated `aLabel` "Unit %s" form is not supported; only the
+    //   `aLabel == false` branch used by exporters is ported
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub fn unit_display_name(&self, unit: i32) -> String {
+        self.units
+            .iter()
+            .find(|candidate| candidate.unit_number == unit)
+            .and_then(|candidate| candidate.unit_name.clone())
+            .unwrap_or_else(|| letter_sub_reference(unit, 'A'))
+    }
+
+    // upstream: LIB_SYMBOL::GetGraphicalPins
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: walks pins unit-by-unit in the parser's (unit, body style) order rather than
+    //   upstream's single `m_drawings[SCH_PIN_T]` insertion order; derived symbols are not
+    //   redirected to their root
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub fn graphical_pins(&self, unit: i32, body_style: i32) -> Vec<&LibDrawItem> {
+        self.units
+            .iter()
+            .flat_map(|candidate| candidate.draw_items.iter())
+            .filter(|item| item.kind == "pin")
+            .filter(|item| !(unit != 0 && item.unit_number != 0 && item.unit_number != unit))
+            .filter(|item| {
+                !(body_style != 0 && item.body_style != 0 && item.body_style != body_style)
+            })
+            .collect()
+    }
+
+    // upstream: LIB_SYMBOL::GetUnitPinInfo
+    // parity_status: same
+    // local_kind: upstream-native
+    // divergence: none beyond those of `graphical_pins`; pins at identical positions keep
+    //   their walk order (upstream's `std::sort` leaves ties unspecified)
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub fn unit_pin_info(&self) -> Vec<UnitPinInfo> {
+        let unit_count = self.unit_count().max(1);
+        let mut units = Vec::new();
+
+        for unit_idx in 1..=unit_count {
+            let mut pin_list = self.graphical_pins(unit_idx, 0);
+            pin_list.sort_by(|a, b| {
+                let a = a.at.unwrap_or([0.0, 0.0]);
+                let b = b.at.unwrap_or([0.0, 0.0]);
+                a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1]))
+            });
+
+            let mut seen_numbers = std::collections::HashSet::new();
+            let mut pin_numbers = Vec::new();
+
+            for base_pin in pin_list {
+                let number = base_pin.number.clone().unwrap_or_default();
+                let (expanded_numbers, stacked_valid) =
+                    crate::string_utils::expand_stacked_pin_notation(&number);
+
+                if stacked_valid && !expanded_numbers.is_empty() {
+                    for number in expanded_numbers {
+                        if seen_numbers.insert(number.clone()) {
+                            pin_numbers.push(number);
+                        }
+                    }
+
+                    continue;
+                }
+
+                if !number.is_empty() && seen_numbers.insert(number.clone()) {
+                    pin_numbers.push(number);
+                }
+            }
+
+            units.push(UnitPinInfo {
+                unit_name: self.unit_display_name(unit_idx),
+                pin_numbers,
+            });
+        }
+
+        units
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibSymbolUnit {
     pub name: String,
@@ -2435,6 +2592,72 @@ mod tests {
         SimModelOrigin, SimValueBinding, StrokeStyle, Symbol, SymbolLocalInstance, SymbolPin,
         Table, TableCell, Text, TextBox, TextKind,
     };
+
+    fn lib_pin(unit: i32, body_style: i32, number: &str, at: [f64; 2]) -> LibDrawItem {
+        let mut pin = LibDrawItem::new("pin", unit, body_style);
+        pin.number = Some(number.to_string());
+        pin.at = Some(at);
+        pin
+    }
+
+    fn lib_unit(unit_number: i32, body_style: i32, items: Vec<LibDrawItem>) -> LibSymbolUnit {
+        LibSymbolUnit {
+            name: format!("U_{unit_number}_{body_style}"),
+            unit_number,
+            body_style,
+            unit_name: None,
+            draw_item_kinds: items.iter().map(|item| item.kind.clone()).collect(),
+            draw_items: items,
+        }
+    }
+
+    #[test]
+    fn letter_sub_reference_matches_kicad_suffixes() {
+        let suffixes: Vec<String> = [1, 2, 26, 27, 52, 53, 702, 703]
+            .into_iter()
+            .map(|unit| super::letter_sub_reference(unit, 'A'))
+            .collect();
+        assert_eq!(suffixes, ["A", "B", "Z", "AA", "AZ", "BA", "ZZ", "AAA"]);
+        assert_eq!(super::letter_sub_reference(3, 'a'), "c");
+    }
+
+    #[test]
+    fn unit_pin_info_names_units_and_orders_pins_like_get_unit_pin_info() {
+        let mut symbol = LibSymbol::new("Lib:QUAD".to_string());
+        symbol.units = vec![
+            lib_unit(
+                1,
+                1,
+                vec![
+                    lib_pin(1, 1, "3", [5.0, 0.0]),
+                    lib_pin(1, 1, "1", [0.0, 2.0]),
+                    lib_pin(1, 1, "2", [0.0, -2.0]),
+                    // Common to every unit (unit 0).
+                    lib_pin(0, 1, "[7-8]", [-5.0, 0.0]),
+                    lib_pin(0, 1, "8", [9.0, 9.0]),
+                ],
+            ),
+            lib_unit(1, 2, vec![lib_pin(1, 2, "1", [0.0, 2.0])]),
+            lib_unit(2, 1, vec![lib_pin(2, 1, "4", [0.0, 0.0])]),
+        ];
+        symbol.units[2].unit_name = Some("Power".to_string());
+
+        let info = symbol.unit_pin_info();
+        assert_eq!(info.len(), 2);
+        assert_eq!(info[0].unit_name, "A");
+        assert_eq!(info[0].pin_numbers, ["7", "8", "2", "1", "3"]);
+        assert_eq!(info[1].unit_name, "Power");
+        assert_eq!(info[1].pin_numbers, ["7", "8", "4"]);
+    }
+
+    #[test]
+    fn unit_pin_info_emits_one_unit_for_symbols_without_units() {
+        let symbol = LibSymbol::new("Lib:EMPTY".to_string());
+        let info = symbol.unit_pin_info();
+        assert_eq!(info.len(), 1);
+        assert_eq!(info[0].unit_name, "A");
+        assert!(info[0].pin_numbers.is_empty());
+    }
 
     fn push_lib_draw_item(symbol: &mut LibSymbol, item: LibDrawItem) {
         for unit_number in 1..=item.unit_number.max(1) {

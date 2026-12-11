@@ -4240,6 +4240,32 @@ fn find_sheet_for_loaded_path<'a>(
     })
 }
 
+// upstream: SCH_IO_KICAD_SEXPR::LoadSchematicFile root `SCH_SHEET` construction
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: upstream owns a real root `SCH_SHEET` whose constructor creates empty Sheetname /
+//   Sheetfile fields and whose file name is made relative to the project path; the local loader
+//   keeps no root sheet object, so its fields are synthesized from the root file name only
+// local_only_reason: the loaded hierarchy has no root `Sheet` item to read fields from
+// replaced_by: a loader-owned root sheet object
+// remove_when: `LoadedSheetPath` resolves the root to a real sheet with fields
+pub(crate) fn root_sheet_fields(loaded_path: &LoadedSheetPath) -> Option<Vec<Property>> {
+    if !loaded_path.instance_path.is_empty() {
+        return None;
+    }
+
+    let file_name = loaded_path
+        .schematic_path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
+    Some(vec![
+        Property::new(PropertyKind::SheetName, String::new()),
+        Property::new(PropertyKind::SheetFile, file_name),
+    ])
+}
+
 pub(crate) fn resolved_sheet_text_state(
     schematics: &[Schematic],
     sheet_paths: &[LoadedSheetPath],

@@ -1585,91 +1585,6 @@ pub(crate) fn project_symbol_pin_at(symbol: &Symbol, local_at: [f64; 2]) -> [f64
     [symbol.at[0] + at[0], symbol.at[1] + at[1]]
 }
 
-fn parse_alphanumeric_pin(pin: &str) -> (String, Option<i64>) {
-    let mut number_start = pin.len();
-
-    for (index, ch) in pin.char_indices().rev() {
-        if !ch.is_ascii_digit() {
-            number_start = index + ch.len_utf8();
-            break;
-        }
-
-        if index == 0 {
-            number_start = 0;
-        }
-    }
-
-    if number_start >= pin.len() {
-        return (String::new(), None);
-    }
-
-    let prefix = pin[..number_start].to_string();
-    let number = pin[number_start..].parse::<i64>().ok();
-    (prefix, number)
-}
-
-// Upstream parity: reduced local analogue for `ExpandStackedPinNotation()`. This now mirrors the
-// exercised bracket/range branches KiCad uses for stacked pins, including `[1-3]` and `[A1-A3]`,
-// instead of only splitting comma lists. Remaining divergence is broader upstream validation and
-// any stacked-pin syntax not yet exercised in the local graph/export paths.
-fn expand_stacked_pin_notation(pin: &str) -> (Vec<String>, bool) {
-    let trimmed = pin.trim();
-    let has_open_bracket = trimmed.contains('[');
-    let has_close_bracket = trimmed.contains(']');
-
-    if has_open_bracket || has_close_bracket {
-        if !trimmed.starts_with('[') || !trimmed.ends_with(']') {
-            return (vec![pin.to_string()], false);
-        }
-    }
-
-    if !trimmed.starts_with('[') || !trimmed.ends_with(']') {
-        return (vec![pin.to_string()], true);
-    }
-
-    let inner = &trimmed[1..trimmed.len() - 1];
-    let mut numbers = Vec::new();
-
-    for part in inner
-        .split(',')
-        .map(str::trim)
-        .filter(|segment| !segment.is_empty())
-    {
-        if let Some(dash_index) = part.find('-') {
-            let start = part[..dash_index].trim();
-            let end = part[dash_index + 1..].trim();
-            let (start_prefix, start_value) = parse_alphanumeric_pin(start);
-            let (end_prefix, end_value) = parse_alphanumeric_pin(end);
-
-            let Some(start_value) = start_value else {
-                return (vec![pin.to_string()], false);
-            };
-            let Some(end_value) = end_value else {
-                return (vec![pin.to_string()], false);
-            };
-            if start_prefix != end_prefix || start_value > end_value {
-                return (vec![pin.to_string()], false);
-            }
-
-            for value in start_value..=end_value {
-                if start_prefix.is_empty() {
-                    numbers.push(value.to_string());
-                } else {
-                    numbers.push(format!("{start_prefix}{value}"));
-                }
-            }
-        } else {
-            numbers.push(part.to_string());
-        }
-    }
-
-    if numbers.is_empty() {
-        (vec![pin.to_string()], false)
-    } else {
-        (numbers, true)
-    }
-}
-
 fn is_auto_generated_net_name(net_name: &str) -> bool {
     net_name.starts_with("unconnected-(") || net_name.starts_with("Net-(")
 }
@@ -1757,7 +1672,7 @@ fn reduced_connection_kind_mismatch(
 // raw shown pin number. Remaining divergence is fuller stacked-pin parsing beyond the reduced
 // bracketed notation helper.
 fn reduced_effective_pad_number(pin_number: &str) -> String {
-    let (expanded_numbers, valid) = expand_stacked_pin_notation(pin_number);
+    let (expanded_numbers, valid) = crate::string_utils::expand_stacked_pin_notation(pin_number);
 
     if valid {
         expanded_numbers
@@ -8024,7 +7939,7 @@ where
                     let trimmed = name.trim();
                     (!trimmed.is_empty() && trimmed != "~").then_some(name)
                 });
-                let (expanded_numbers, _) = expand_stacked_pin_notation(&base_pin_number);
+                let (expanded_numbers, _) = crate::string_utils::expand_stacked_pin_notation(&base_pin_number);
                 let base_pin = ReducedProjectBasePin {
                     schematic_path: schematic.path.clone(),
                     key: ReducedNetBasePinKey {
@@ -9252,10 +9167,17 @@ pub(crate) fn collect_reduced_project_net_map(
         ),
     >::new();
 
+    // GetNetMap() is rebuilt from every driver subgraph, so a net with a strong driver but no
+    // pins (a bus or a label-only net) still owns an entry.
+    let mut driven = std::collections::BTreeSet::<(usize, String)>::new();
+
     for subgraph in graph.subgraphs {
         let owner_name = reduced_project_effective_driver_connection(&subgraph)
             .name
             .clone();
+        if reduced_project_chosen_driver_index(&subgraph).is_some() {
+            driven.insert((subgraph.code, owner_name.clone()));
+        }
         let entry = grouped
             .entry((subgraph.code, owner_name.clone()))
             .or_insert_with(|| {
@@ -9341,7 +9263,8 @@ pub(crate) fn collect_reduced_project_net_map(
         .filter_map(
             |((code, name), (class, has_no_connect, nodes, base_pins))| {
                 let nodes = nodes.into_values().collect::<Vec<_>>();
-                ((!nodes.is_empty()) || !base_pins.is_empty()).then_some((
+                ((!nodes.is_empty()) || !base_pins.is_empty() || driven.contains(&(code, name.clone())))
+                    .then_some((
                     code,
                     name,
                     class,
@@ -9375,7 +9298,7 @@ fn reduced_export_node_owner<'a>(
             && pin.number.as_deref().is_some_and(|number| {
                 number == node.pin
                     || (number.starts_with('[')
-                        && expand_stacked_pin_notation(number).0.contains(&node.pin))
+                        && crate::string_utils::expand_stacked_pin_notation(number).0.contains(&node.pin))
             })
     })
 }
@@ -9437,6 +9360,10 @@ fn live_reduced_project_net_map_entries(
         ),
     >::new();
 
+    // GetNetMap() is rebuilt from every driver subgraph, so a net with a strong driver but no
+    // pins (a bus or a label-only net) still owns an entry.
+    let mut driven = std::collections::BTreeSet::<(usize, String)>::new();
+
     for (index, subgraph) in graph.subgraphs.iter().enumerate() {
         let Some(net_identity) =
             live_subgraph_handle_by_projection_index(&graph.live_subgraphs, index)
@@ -9466,6 +9393,9 @@ fn live_reduced_project_net_map_entries(
         let base_pins = live_subgraph_handle_by_projection_index(&graph.live_subgraphs, index)
             .map(|handle| live_base_pin_handles_to_snapshots(&handle.borrow().base_pins))
             .unwrap_or_else(|| subgraph.base_pins.clone());
+        if reduced_project_chosen_driver_index(subgraph).is_some() {
+            driven.insert((net_identity.code, net_identity.name.clone()));
+        }
         let entry = grouped
             .entry((net_identity.code, net_identity.name.clone()))
             .or_insert_with(|| {
@@ -9551,7 +9481,8 @@ fn live_reduced_project_net_map_entries(
         .filter_map(
             |((code, name), (class, has_no_connect, nodes, base_pins))| {
                 let nodes = nodes.into_values().collect::<Vec<_>>();
-                ((!nodes.is_empty()) || !base_pins.is_empty()).then_some((
+                ((!nodes.is_empty()) || !base_pins.is_empty() || driven.contains(&(code, name.clone())))
+                    .then_some((
                     code,
                     name,
                     class,
@@ -15818,18 +15749,15 @@ fn reduced_symbol_pin_default_net_name(
 
     if let Some(pin_name) = pin_name {
         let mut name = format!("{prefix}{reference}");
-        if symbol.lib_symbol.as_ref().is_some_and(|library| {
-            library.units.iter().any(|unit| unit.unit_number > 1)
-        }) {
-            // LIB_SYMBOL::LetterSubReference using the default initial letter.
-            let mut unit = symbol.unit.unwrap_or(1);
-            let mut suffix = Vec::new();
-            while unit > 0 {
-                unit -= 1;
-                suffix.push(char::from(b'A' + (unit % 26) as u8));
-                unit /= 26;
-            }
-            name.extend(suffix.into_iter().rev());
+        if symbol
+            .lib_symbol
+            .as_ref()
+            .is_some_and(|library| library.unit_count() > 1)
+        {
+            name.push_str(&crate::model::letter_sub_reference(
+                symbol.unit.unwrap_or(1),
+                'A',
+            ));
         }
         name.push('-');
         name.push_str(pin_name);
