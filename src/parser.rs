@@ -4893,7 +4893,8 @@ impl KiCadSchematicParser {
             let _ = self.need_unquoted_symbol_atom("path")?;
             let raw_path = self.need_symbol_atom("symbol")?;
             let mut instance = SheetInstance {
-                path: raw_path,
+                // KIID_PATH( FromUTF8() ) drops empty segments, so "/" is the empty root path.
+                path: kiid_path_as_string(&raw_path),
                 page: None,
             };
 
@@ -6954,4 +6955,19 @@ mod parser_tests {
         );
         assert_eq!(parser.idx, parser.tokens.len() - 1);
     }
+}
+
+// upstream: KIID_PATH::KIID_PATH( const wxString& ) followed by KIID_PATH::AsString
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: segments are kept as text instead of being parsed into KIIDs, so malformed UUIDs
+//   are not normalized
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn kiid_path_as_string(path: &str) -> String {
+    path.split('/')
+        .filter(|segment| !segment.is_empty())
+        .map(|segment| format!("/{segment}"))
+        .collect()
 }

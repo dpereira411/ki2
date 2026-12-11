@@ -7287,7 +7287,10 @@ fn validates_hierarchical_tree_fixture() {
         root.screen.uuid.as_deref(),
         Some("73000000-0000-0000-0000-000000000001")
     );
-    assert_eq!(root.screen.sheet_instances.len(), 1);
+    // parseSchSheetInstances(): from 20221110 the empty root path sets the root page number
+    // instead of adding a sheet instance.
+    assert!(root.screen.sheet_instances.is_empty());
+    assert_eq!(root.screen.root_sheet_page.as_deref(), Some("1"));
     assert_eq!(root.screen.symbol_instances.len(), 2);
     assert!(
         root.screen

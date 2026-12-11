@@ -840,7 +840,8 @@ fn reduced_project_absorb_push_secondary_test_names(
 // it now moves items from exact matching net/bus candidate subgraphs onto one reduced owner before
 // hierarchy, bus-link, ERC, or export lookups observe them. Bus-entry carriers are deliberately
 // skipped until the fuller live subgraph can preserve their connected-bus item topology while
-// absorbing; same-sheet bus-member net names are also skipped for the same reason.
+// absorbing. Same-sheet net subgraphs whose name is also a bus member are absorbed like any other
+// same-name net, as upstream does.
 fn reduced_project_absorb_primary_same_name_subgraphs(
     subgraphs: &mut Vec<ReducedProjectSubgraphEntry>,
 ) {
@@ -888,19 +889,6 @@ fn reduced_project_absorb_primary_same_name_subgraphs(
             &subgraphs[parent_index],
             &mut parent_test_names,
         );
-        if parent_type == ReducedProjectConnectionType::Net
-            && subgraphs.iter().any(|candidate| {
-                candidate.sheet_instance_path == parent_sheet
-                    && candidate.bus_members.iter().any(|member| {
-                        reduced_bus_member_leaf_objects(std::slice::from_ref(member))
-                            .iter()
-                            .any(|leaf| leaf.full_local_name == parent_name)
-                    })
-            })
-        {
-            continue;
-        }
-
         let mut candidate_index = parent_index + 1;
         while candidate_index < subgraphs.len() {
             if absorbed[candidate_index]
@@ -15870,7 +15858,9 @@ struct ReducedDriverNameCandidate {
 // the owning graph object while building one connection subgraph. The Rust tree still assembles a
 // reduced driver connection before the fuller live object graph exists, but pending reduced graph
 // build now materializes that owner directly instead of carrying an optional driver connection and
-// reconstructing fallback local/full-local names later.
+// reconstructing fallback local/full-local names later. A chosen driver always names the
+// subgraph from its own connection, as CONNECTION_SUBGRAPH::ResolveDrivers does; the pre-pass
+// net-map name is only used when no driver exists.
 fn build_pending_reduced_subgraph_driver_connection(
     schematic: &Schematic,
     sheet_instance_path: &str,
@@ -15890,16 +15880,7 @@ fn build_pending_reduced_subgraph_driver_connection(
         return build_reduced_project_connection(
             schematic,
             sheet_instance_path.to_string(),
-            if is_bus
-                || matches!(
-                    driver.kind,
-                    ReducedProjectDriverKind::Pin | ReducedProjectDriverKind::PowerPin
-                )
-            {
-                driver.connection.name.clone()
-            } else {
-                resolved_name.to_string()
-            },
+            driver.connection.name.clone(),
             local_name.clone(),
             full_local_name,
             if is_bus {
