@@ -588,14 +588,13 @@ Netclass ownership in the live connection graph:
   - exporter netclass projection still reads reduced `subgraph.netclasses` snapshots, which are
     gathered by point scans; KiCad `CONNECTION_SUBGRAPH::GetNetclassesForDriver()` reads the
     subgraph's owned items, each item's rule-area cache, and direct child fields
-  - live driver identity currently drops sheet occurrence for label and hierarchical-port items,
-    so a downstream lookup cannot safely reconstruct occurrence-specific shown `Netclass` values
+  - live label and hierarchical-port driver identities now retain sheet occurrence, but the graph
+    still lacks owned subgraph items and item-attached rule-area/child-field state
 - unblock path:
-  1. retain sheet occurrence and live item identity on graph-owned label/port links
-  2. introduce live subgraph item ownership and per-item rule-area/child-field access matching
+  1. introduce live subgraph item ownership and per-item rule-area/child-field access matching
      `GetNetclassesForDriver()`
-  3. run `CONNECTION_GRAPH::Recalculate()` netclass-driver aggregation against those owned items
-  4. make net-map/export consumers read the graph-assigned effective netclass directly and remove
+  2. run `CONNECTION_GRAPH::Recalculate()` netclass-driver aggregation against those owned items
+  3. make net-map/export consumers read the graph-assigned effective netclass directly and remove
      reduced snapshot class aggregation
 
 Drawing-sheet text-vars:

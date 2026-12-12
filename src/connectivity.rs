@@ -976,6 +976,12 @@ pub(crate) enum ReducedProjectDriverIdentity {
         at: PointKey,
         kind: u8,
     },
+    LabelOccurrence {
+        schematic_path: std::path::PathBuf,
+        sheet_instance_path: String,
+        at: PointKey,
+        kind: u8,
+    },
     SheetPin {
         schematic_path: std::path::PathBuf,
         at: PointKey,
@@ -1020,6 +1026,7 @@ enum LiveProjectStrongDriverOwner {
     },
     Label {
         owner: Weak<RefCell<LiveReducedLabelLink>>,
+        sheet_instance_path: String,
         kind: ReducedProjectDriverKind,
         priority: i32,
     },
@@ -1031,6 +1038,7 @@ enum LiveProjectStrongDriverOwner {
     },
     HierPort {
         owner: Weak<RefCell<LiveReducedHierPortLink>>,
+        sheet_instance_path: String,
         kind: ReducedProjectDriverKind,
         priority: i32,
     },
@@ -1118,10 +1126,15 @@ impl LiveProjectStrongDriverOwner {
     fn identity(&self) -> Option<ReducedProjectDriverIdentity> {
         match self {
             LiveProjectStrongDriverOwner::Floating { identity, .. } => identity.clone(),
-            LiveProjectStrongDriverOwner::Label { owner, .. } => owner.upgrade().map(|owner| {
+            LiveProjectStrongDriverOwner::Label {
+                owner,
+                sheet_instance_path,
+                ..
+            } => owner.upgrade().map(|owner| {
                 let owner = owner.borrow();
-                ReducedProjectDriverIdentity::Label {
+                ReducedProjectDriverIdentity::LabelOccurrence {
                     schematic_path: owner.schematic_path.clone(),
+                    sheet_instance_path: sheet_instance_path.clone(),
                     at: owner.at,
                     kind: reduced_label_kind_sort_key(owner.kind),
                 }
@@ -1139,10 +1152,15 @@ impl LiveProjectStrongDriverOwner {
                     sheet_pin_rank: *sheet_pin_rank,
                 }
             }),
-            LiveProjectStrongDriverOwner::HierPort { owner, .. } => owner.upgrade().map(|owner| {
+            LiveProjectStrongDriverOwner::HierPort {
+                owner,
+                sheet_instance_path,
+                ..
+            } => owner.upgrade().map(|owner| {
                 let owner = owner.borrow();
-                ReducedProjectDriverIdentity::Label {
+                ReducedProjectDriverIdentity::LabelOccurrence {
                     schematic_path: owner.schematic_path.clone(),
+                    sheet_instance_path: sheet_instance_path.clone(),
                     at: owner.at,
                     kind: reduced_label_kind_sort_key(LabelKind::Hierarchical),
                 }
@@ -3285,6 +3303,7 @@ impl LiveReducedLabelLink {
     fn attach_strong_driver(
         &mut self,
         owner: &LiveReducedLabelLinkHandle,
+        sheet_instance_path: &str,
         source_driver_connection: &LiveProjectConnectionHandle,
         driver: &LiveProjectStrongDriverHandle,
         kind: ReducedProjectDriverKind,
@@ -3297,6 +3316,7 @@ impl LiveReducedLabelLink {
         );
         LiveProjectStrongDriverOwner::Label {
             owner: Rc::downgrade(owner),
+            sheet_instance_path: sheet_instance_path.to_string(),
             kind,
             priority,
         }
@@ -3441,6 +3461,7 @@ impl LiveReducedHierPortLink {
     fn attach_strong_driver(
         &mut self,
         owner: &LiveReducedHierPortLinkHandle,
+        sheet_instance_path: &str,
         source_driver_connection: &LiveProjectConnectionHandle,
         driver: &LiveProjectStrongDriverHandle,
         kind: ReducedProjectDriverKind,
@@ -3453,6 +3474,7 @@ impl LiveReducedHierPortLink {
         );
         LiveProjectStrongDriverOwner::HierPort {
             owner: Rc::downgrade(owner),
+            sheet_instance_path: sheet_instance_path.to_string(),
             kind,
             priority,
         }
@@ -4152,7 +4174,8 @@ impl LiveReducedSubgraph {
     ) -> LiveProjectStrongDriverOwner {
         let fallback_identity = identity.clone();
         match identity {
-            Some(ReducedProjectDriverIdentity::Label { at, kind, .. }) => {
+            Some(ReducedProjectDriverIdentity::Label { at, kind, .. })
+            | Some(ReducedProjectDriverIdentity::LabelOccurrence { at, kind, .. }) => {
                 if kind == reduced_label_kind_sort_key(LabelKind::Hierarchical) {
                     self.hier_ports
                         .iter()
@@ -4160,6 +4183,7 @@ impl LiveReducedSubgraph {
                         .map(|port| {
                             port.borrow_mut().attach_strong_driver(
                                 port,
+                                &self.sheet_instance_path,
                                 floating_connection,
                                 driver,
                                 driver_kind,
@@ -4184,6 +4208,7 @@ impl LiveReducedSubgraph {
                         .map(|link| {
                             link.borrow_mut().attach_strong_driver(
                                 link,
+                                &self.sheet_instance_path,
                                 floating_connection,
                                 driver,
                                 driver_kind,
@@ -9775,8 +9800,25 @@ fn live_reduced_project_run_erc_subgraph_handles(
         .rev()
         .filter(|handle| {
             let subgraph = handle.borrow();
-            live_reduced_subgraph_driver_identity(&subgraph)
-                .is_none_or(|identity| seen_driver_identities.insert(identity))
+            let identity = live_reduced_subgraph_driver_identity(&subgraph).map(|identity| {
+                match identity {
+                    // RunERC's reused-screen pass deduplicates the same screen item across its
+                    // sheet occurrences. Keep that traversal key distinct from the fuller live
+                    // driver identity, which retains occurrence for graph-owned lookups.
+                    ReducedProjectDriverIdentity::LabelOccurrence {
+                        schematic_path,
+                        at,
+                        kind,
+                        ..
+                    } => ReducedProjectDriverIdentity::Label {
+                        schematic_path,
+                        at,
+                        kind,
+                    },
+                    other => other,
+                }
+            });
+            identity.is_none_or(|identity| seen_driver_identities.insert(identity))
         })
         .cloned()
         .collect::<Vec<_>>();
@@ -13457,6 +13499,7 @@ pub(crate) fn reduced_project_subgraph_driver_conflict(
     let driver_identity_schematic_path =
         |driver: &ReducedProjectStrongDriver| match driver.identity.as_ref() {
             Some(ReducedProjectDriverIdentity::Label { schematic_path, .. })
+            | Some(ReducedProjectDriverIdentity::LabelOccurrence { schematic_path, .. })
             | Some(ReducedProjectDriverIdentity::SheetPin { schematic_path, .. })
             | Some(ReducedProjectDriverIdentity::SymbolPin { schematic_path, .. }) => {
                 Some(schematic_path.clone())
@@ -13555,6 +13598,7 @@ fn live_reduced_subgraph_driver_conflict(
     let driver_identity_schematic_path =
         |driver: &LiveProjectStrongDriverHandle| match driver.borrow().identity().as_ref() {
             Some(ReducedProjectDriverIdentity::Label { schematic_path, .. })
+            | Some(ReducedProjectDriverIdentity::LabelOccurrence { schematic_path, .. })
             | Some(ReducedProjectDriverIdentity::SheetPin { schematic_path, .. })
             | Some(ReducedProjectDriverIdentity::SymbolPin { schematic_path, .. }) => {
                 Some(schematic_path.clone())
@@ -32195,7 +32239,7 @@ mod tests {
             class: String::new(),
             netclasses: Default::default(),
             has_no_connect: false,
-            sheet_instance_path: String::new(),
+            sheet_instance_path: "/child/".to_string(),
             anchor: PointKey(5, 6),
             points: Vec::new(),
             nodes: Vec::new(),
@@ -32253,12 +32297,14 @@ mod tests {
                 assert_eq!(driver.priority, 6);
                 assert!(matches!(
                     driver.identity,
-                    Some(super::ReducedProjectDriverIdentity::Label {
+                    Some(super::ReducedProjectDriverIdentity::LabelOccurrence {
                         schematic_path,
+                        sheet_instance_path,
                         at: PointKey(5, 6),
                         kind,
                         ..
                     }) if schematic_path == std::path::PathBuf::from("root.kicad_sch")
+                        && sheet_instance_path == "/child/"
                         && kind == super::reduced_label_kind_sort_key(LabelKind::Global)
                 ));
             }
