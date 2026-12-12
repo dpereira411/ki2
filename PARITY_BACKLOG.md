@@ -568,14 +568,21 @@ for data that KiCad obtains from the subgraph's items. A single cutover across c
 propagation, ERC, and export would make changes in driver selection and mutation order hard to
 isolate. Move one owning routine or closely related group at a time.
 
-1. Port the per-sheet item attachment path and `CONNECTION_SUBGRAPH::AddItem()`. Make the live
-   subgraph authoritative for membership for the migrated path. Verify that a reused sheet can
-   share schematic items while each occurrence retains its own connections and subgraph membership.
-2. Port `Absorb()` and its caller's driver resolution sequence. Check which live items move,
+1. Port the item-to-item connection owner used by `SCH_ITEM::ConnectedItems(sheet)` and
+   `CONNECTION_GRAPH::updateItemConnectivity()`. Preserve the owning item identity and sheet path
+   on each connection. Match upstream's endpoint, intersection, junction, bus-entry, and
+   symbol-pin branches before using this cache to create subgraphs. Point snapshots and geometric
+   component scans cannot stand in for this cache because an item's connected-item set is not the
+   same thing as all points in its geometric component.
+2. Port `CONNECTION_GRAPH::buildItemSubGraphs()` and `CONNECTION_SUBGRAPH::AddItem()` over that
+   per-item cache. Make live subgraph membership authoritative. Verify that a reused screen can
+   share schematic items while each sheet occurrence retains its own item connections and
+   membership.
+3. Port `Absorb()` and its caller's driver resolution sequence. Check which live items move,
    when their connection codes change, and which driver survives or is selected again. Compare
    same-name merges, secondary drivers, and bus links with KiCad. Exercise the existing reused
    sheet and hierarchy regressions, and compare affected ERC findings and exported net membership.
-3. Use live membership for `GetNetclassesForDriver()` and the `Recalculate()` netclass sweep.
+4. Use live membership for `GetNetclassesForDriver()` and the `Recalculate()` netclass sweep.
    Follow the netclass blocker below for the rule area and field prerequisites. Compare netclass
    assignments and exported classes for direct fields, rule area directives, and bus members
    before deleting the point-scan path.
@@ -600,13 +607,16 @@ Netclass ownership in the live connection graph:
     gathered by point scans; KiCad `CONNECTION_SUBGRAPH::GetNetclassesForDriver()` reads the
     subgraph's owned items, each item's rule-area cache, and direct child fields
   - live label and hierarchical-port driver identities now retain sheet occurrence, but the graph
-    still lacks authoritative item membership during construction and absorption, and
-    item-attached rule area and child-field access
+    still lacks the per-item/per-sheet `ConnectedItems` cache from `updateItemConnectivity()`,
+    authoritative item membership during construction and absorption, and item-attached rule
+    area and child-field access
 - unblock path:
-  1. use live item membership from the migration above and port rule area cache attachment and
-     direct child field access in the relevant sheet occurrence for `GetNetclassesForDriver()`
-  2. run `CONNECTION_GRAPH::Recalculate()` netclass-driver aggregation against those owned items
-  3. make net-map/export consumers read the graph-assigned effective netclass directly and remove
+  1. port `updateItemConnectivity()` and its per-item/per-sheet connected-item cache
+  2. use that cache for `buildItemSubGraphs()`, `AddItem()`, and `Absorb()`
+  3. port rule area cache attachment and direct child field access in the relevant sheet occurrence
+     for `GetNetclassesForDriver()`
+  4. run `CONNECTION_GRAPH::Recalculate()` netclass-driver aggregation against those owned items
+  5. make net-map/export consumers read the graph-assigned effective netclass directly and remove
      reduced snapshot class aggregation
 
 Drawing-sheet text-vars:
