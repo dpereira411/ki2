@@ -6,12 +6,11 @@ use std::rc::{Rc, Weak};
 use crate::core::SchematicProject;
 use crate::loader::{
     LoadedProjectSettings, LoadedSheetPath, SymbolPinTextVarKind, collect_wire_segments,
-    point_on_wire_segment, points_equal, reduced_net_name_sheet_path_prefix,
-    reduced_shown_sheet_pin_text, resolve_point_connectivity_text_var, resolve_schematic_text_var,
-    resolve_sheet_text_var, resolve_text_variables,
-    resolved_label_text_property_value_without_connectivity, resolved_sheet_text_state,
-    resolved_symbol_text_property_value, shown_label_text_without_connectivity,
-    shown_sheet_pin_text,
+    points_equal, reduced_net_name_sheet_path_prefix, reduced_shown_sheet_pin_text,
+    resolve_point_connectivity_text_var, resolve_schematic_text_var, resolve_sheet_text_var,
+    resolve_text_variables, resolved_label_text_property_value_without_connectivity,
+    resolved_sheet_text_state, resolved_symbol_text_property_value,
+    shown_label_text_without_connectivity, shown_sheet_pin_text,
 };
 use crate::model::{
     Label, LabelKind, MirrorAxis, SchItem, Schematic, Shape, ShapeKind, SheetPinShape, Symbol,
@@ -1564,7 +1563,7 @@ fn bus_entry_preferred_wire_endpoint(
             SchItem::Wire(line) => line
                 .points
                 .windows(2)
-                .any(|pair| point_on_wire_segment(at, pair[0], pair[1])),
+                .any(|pair| point_on_kicad_segment(at, pair[0], pair[1])),
             _ => false,
         })
     };
@@ -1573,7 +1572,7 @@ fn bus_entry_preferred_wire_endpoint(
             SchItem::Bus(line) => line
                 .points
                 .windows(2)
-                .any(|pair| point_on_wire_segment(at, pair[0], pair[1])),
+                .any(|pair| point_on_kicad_segment(at, pair[0], pair[1])),
             _ => false,
         })
     };
@@ -3950,7 +3949,7 @@ impl LiveReducedSubgraphWireItem {
             |(bus_sheet_path, bus_connection, _bus_subgraph, bus_segments)| {
                 (*bus_sheet_path == sheet_instance_path
                     && bus_segments.iter().any(|(start, end)| {
-                        point_on_wire_segment(
+                        point_on_kicad_segment(
                             [f64::from_bits(bus_side.0), f64::from_bits(bus_side.1)],
                             [f64::from_bits(start.0), f64::from_bits(start.1)],
                             [f64::from_bits(end.0), f64::from_bits(end.1)],
@@ -8834,8 +8833,8 @@ fn segment_components(
                     || points_equal(current_segment[1], other[0])
                     || points_equal(current_segment[1], other[1]);
                 let joined_by_junction = junctions.iter().copied().any(|junction| {
-                    point_on_wire_segment(junction, current_segment[0], current_segment[1])
-                        && point_on_wire_segment(junction, other[0], other[1])
+                    point_on_kicad_segment(junction, current_segment[0], current_segment[1])
+                        && point_on_kicad_segment(junction, other[0], other[1])
                 });
 
                 if !shares_endpoint && !joined_by_junction {
@@ -8965,10 +8964,10 @@ fn collect_connection_components_with_options(
         && segments[..wire_count].iter().any(|wire| {
             segments[wire_count..].iter().any(|bus| {
                 bus.iter()
-                    .any(|point| point_on_wire_segment(*point, wire[0], wire[1]))
+                    .any(|point| point_on_kicad_segment(*point, wire[0], wire[1]))
                     || wire
                         .iter()
-                        .any(|point| point_on_wire_segment(*point, bus[0], bus[1]))
+                        .any(|point| point_on_kicad_segment(*point, bus[0], bus[1]))
             })
         });
     if include_bus_entry_segments {
@@ -9000,10 +8999,10 @@ fn collect_connection_components_with_options(
 
         let hits_wire = segments[..wire_count]
             .iter()
-            .any(|wire| point_on_wire_segment(point.at, wire[0], wire[1]));
+            .any(|wire| point_on_kicad_segment(point.at, wire[0], wire[1]));
         let hits_bus = segments[wire_count..]
             .iter()
-            .any(|bus| point_on_wire_segment(point.at, bus[0], bus[1]));
+            .any(|bus| point_on_kicad_segment(point.at, bus[0], bus[1]));
         if !hits_wire || !hits_bus {
             layered_points.push((point, Some(hits_bus)));
             continue;
@@ -9076,7 +9075,7 @@ fn collect_connection_components_with_options(
                         member.kind,
                         ConnectionMemberKind::SymbolPin | ConnectionMemberKind::NoConnectMarker
                     )
-                }) && point_on_wire_segment(point.at, segment[0], segment[1])
+                }) && point_on_kicad_segment(point.at, segment[0], segment[1])
             }) {
                 component_points
                     .entry(segment_component_index)
@@ -13387,7 +13386,7 @@ fn reduced_connected_bus_subgraph_index_for_wire_item_in(
             (candidate.sheet_instance_path == owner_subgraph.sheet_instance_path
                 && !candidate.bus_items.is_empty()
                 && candidate.bus_items.iter().any(|bus_item| {
-                    point_on_wire_segment(
+                    point_on_kicad_segment(
                         [f64::from_bits(bus_side.0), f64::from_bits(bus_side.1)],
                         [
                             f64::from_bits(bus_item.start.0),
@@ -13518,7 +13517,7 @@ pub(crate) fn reduced_project_wire_item_endpoint_has_connected_bus_owner(
         .and_then(|index| graph.subgraphs.get(index))
         .is_some_and(|bus_subgraph| {
             bus_subgraph.bus_items.iter().any(|item| {
-                point_on_wire_segment(
+                point_on_kicad_segment(
                     endpoint_at,
                     [f64::from_bits(item.start.0), f64::from_bits(item.start.1)],
                     [f64::from_bits(item.end.0), f64::from_bits(item.end.1)],
@@ -13867,7 +13866,7 @@ fn live_reduced_wire_item_endpoint_has_connected_bus_owner(
         .is_some_and(|bus_subgraph| {
             bus_subgraph.borrow().bus_items.iter().any(|item| {
                 let item = item.borrow();
-                point_on_wire_segment(
+                point_on_kicad_segment(
                     endpoint_at,
                     [f64::from_bits(item.start.0), f64::from_bits(item.start.1)],
                     [f64::from_bits(item.end.0), f64::from_bits(item.end.1)],
@@ -13987,7 +13986,7 @@ fn live_bus_wire_entry_dangling_states(
                 let at = [f64::from_bits(endpoint.0), f64::from_bits(endpoint.1)];
                 let start = [f64::from_bits(item.start.0), f64::from_bits(item.start.1)];
                 let end = [f64::from_bits(item.end.0), f64::from_bits(item.end.1)];
-                has_bus[endpoint_index] |= point_on_wire_segment(at, start, end);
+                has_bus[endpoint_index] |= point_on_kicad_segment(at, start, end);
             }
         }
     }
@@ -17040,7 +17039,7 @@ fn assign_reduced_connected_bus_subgraph_indexes(
                 |(candidate_index, candidate_sheet_path, bus_segments)| {
                     (*candidate_sheet_path == sheet_instance_path
                         && bus_segments.iter().any(|(start, end)| {
-                            point_on_wire_segment(
+                            point_on_kicad_segment(
                                 [f64::from_bits(bus_side.0), f64::from_bits(bus_side.1)],
                                 [f64::from_bits(start.0), f64::from_bits(start.1)],
                                 [f64::from_bits(end.0), f64::from_bits(end.1)],
@@ -17079,7 +17078,7 @@ fn label_is_dangling_on_component(
 
     !collect_wire_segments(schematic)
         .iter()
-        .any(|segment| point_on_wire_segment(at, segment[0], segment[1]))
+        .any(|segment| point_on_kicad_segment(at, segment[0], segment[1]))
 }
 
 // Upstream parity: ERC_TESTER::TestLabelMultipleWires exercised wire-touch count branch.
@@ -17096,7 +17095,7 @@ fn label_non_endpoint_wire_segment_count(wire_segments: &[[[f64; 2]; 2]], at: [f
     wire_segments
         .iter()
         .filter(|segment| {
-            point_on_wire_segment(at, segment[0], segment[1])
+            point_on_kicad_segment(at, segment[0], segment[1])
                 && !points_equal(at, segment[0])
                 && !points_equal(at, segment[1])
         })
@@ -17196,7 +17195,7 @@ pub(crate) fn connected_wire_segment_indices(
     let mut frontier = Vec::new();
 
     for (index, segment) in segments.iter().enumerate() {
-        if point_on_wire_segment(anchor, segment[0], segment[1]) {
+        if point_on_kicad_segment(anchor, segment[0], segment[1]) {
             connected.push(index);
             frontier.push(index);
         }
@@ -17215,8 +17214,8 @@ pub(crate) fn connected_wire_segment_indices(
                 || points_equal(segment[1], other[0])
                 || points_equal(segment[1], other[1]);
             let joined_by_junction = junctions.iter().copied().any(|junction| {
-                point_on_wire_segment(junction, segment[0], segment[1])
-                    && point_on_wire_segment(junction, other[0], other[1])
+                point_on_kicad_segment(junction, segment[0], segment[1])
+                    && point_on_kicad_segment(junction, other[0], other[1])
             });
 
             if !shares_endpoint && !joined_by_junction {
@@ -17277,7 +17276,7 @@ pub(crate) fn reduced_connected_wire_label_full_names_at(
                 .copied()
                 .any(|segment_index| {
                     let segment = wire_segments[segment_index];
-                    point_on_wire_segment(label.at, segment[0], segment[1])
+                    point_on_kicad_segment(label.at, segment[0], segment[1])
                 })
                 .then(|| {
                     let shown = shown_label_text_without_connectivity(
@@ -17327,16 +17326,16 @@ fn segment_intersects_segment(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]
     let o3 = segment_orientation(c, d, a);
     let o4 = segment_orientation(c, d, b);
 
-    if o1.abs() < 1e-9 && point_on_wire_segment(c, a, b) {
+    if o1.abs() < 1e-9 && point_on_kicad_segment(c, a, b) {
         return true;
     }
-    if o2.abs() < 1e-9 && point_on_wire_segment(d, a, b) {
+    if o2.abs() < 1e-9 && point_on_kicad_segment(d, a, b) {
         return true;
     }
-    if o3.abs() < 1e-9 && point_on_wire_segment(a, c, d) {
+    if o3.abs() < 1e-9 && point_on_kicad_segment(a, c, d) {
         return true;
     }
-    if o4.abs() < 1e-9 && point_on_wire_segment(b, c, d) {
+    if o4.abs() < 1e-9 && point_on_kicad_segment(b, c, d) {
         return true;
     }
 
@@ -17355,7 +17354,7 @@ fn point_in_polygon(point: [f64; 2], polygon: &[[f64; 2]]) -> bool {
         let start = polygon[index];
         let end = polygon[(index + 1) % polygon.len()];
 
-        if point_on_wire_segment(point, start, end) {
+        if point_on_kicad_segment(point, start, end) {
             return true;
         }
 
@@ -18573,7 +18572,7 @@ where
         } else {
             connected_segments.iter().copied().any(|segment_index| {
                 let segment = wire_segments[segment_index];
-                point_on_wire_segment(label.at, segment[0], segment[1])
+                point_on_kicad_segment(label.at, segment[0], segment[1])
             })
         };
 
@@ -18687,7 +18686,7 @@ where
                         .copied()
                         .any(|segment_index| {
                             let segment = wire_segments[segment_index];
-                            point_on_wire_segment(label.at, segment[0], segment[1])
+                            point_on_kicad_segment(label.at, segment[0], segment[1])
                         })
                         .then_some(label)
                 }
@@ -32826,6 +32825,26 @@ mod tests {
             [11.0, 0.0],
             [-10.0, 0.0],
             [10.0, 0.0]
+        ));
+        assert!(super::point_on_kicad_segment(
+            [-0.00004, 0.0],
+            [0.0, 0.0],
+            [1.0, 0.0]
+        ));
+        assert!(!super::point_on_kicad_segment(
+            [-0.00006, 0.0],
+            [0.0, 0.0],
+            [1.0, 0.0]
+        ));
+        assert!(super::point_on_kicad_segment(
+            [0.5, 0.00004],
+            [0.0, 0.0],
+            [1.0, 0.0]
+        ));
+        assert!(!super::point_on_kicad_segment(
+            [0.5, 0.00006],
+            [0.0, 0.0],
+            [1.0, 0.0]
         ));
 
         let path = env::temp_dir().join(format!(

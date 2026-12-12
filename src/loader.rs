@@ -5398,26 +5398,6 @@ pub(crate) fn points_equal(a: [f64; 2], b: [f64; 2]) -> bool {
     (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9
 }
 
-pub(crate) fn point_on_wire_segment(point: [f64; 2], start: [f64; 2], end: [f64; 2]) -> bool {
-    let dx = end[0] - start[0];
-    let dy = end[1] - start[1];
-    let px = point[0] - start[0];
-    let py = point[1] - start[1];
-    let cross = (px * dy) - (py * dx);
-
-    if cross.abs() > 1e-9 {
-        return false;
-    }
-
-    let dot = (px * dx) + (py * dy);
-    if dot < -1e-9 {
-        return false;
-    }
-
-    let length_sq = (dx * dx) + (dy * dy);
-    dot <= length_sq + 1e-9
-}
-
 fn short_net_name(net_name: &str) -> String {
     net_name
         .rsplit(['.', '/'])

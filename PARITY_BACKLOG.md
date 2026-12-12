@@ -14,6 +14,13 @@ This file is the authoritative execution backlog for parity work in this reposit
   harness/build search is complete; do not repeat it or start a broad QA build without a concrete
   smaller target or ready artifact. Continue independent work only when it adds no graph consumer or
   duplicate graph owner. Matching ERC totals or exported net membership is not a Gate 1 pass.
+- [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
+  integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
+  round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC
+  differential remains unchanged at 1,662 total / 1,005 unconnected endpoints / 371 library issues,
+  so this closes a geometry helper gap without resolving the remaining corpus findings. The
+  separate `SCH_LINE::HitTest()` `SEG::SquaredDistance()` projection, native pointer identity, and
+  adjacency ordering remain open.
 - [x] Sort parsed library pins by source-mapped `SCH_PIN::compare()` fields and model existing
   serialized child-pin order before appending missing library pins. Regressions cover comparator
   ordering, symbol-wide ordinals, a placed pin order that differs from library order, and reuse of
