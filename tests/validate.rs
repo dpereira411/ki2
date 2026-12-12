@@ -383,7 +383,10 @@ fn cli_netlist_defaults_to_kicad_output() {
     assert!(stdout.contains(report_path.to_str().expect("report path")));
 
     let report = fs::read_to_string(&report_path).expect("read netlist");
-    assert!(report.starts_with("(export\n\t(version \"E\")\n"), "{report}");
+    assert!(
+        report.starts_with("(export\n\t(version \"E\")\n"),
+        "{report}"
+    );
     assert!(report.contains("(groups"), "{report}");
     assert!(report.contains("(variants"), "{report}");
     assert!(report.contains("(libraries"), "{report}");
@@ -1345,10 +1348,7 @@ fn cli_netlist_omits_unannotated_pin_nets_without_consuming_codes() {
     assert!(output.status.success(), "netlist must succeed");
     let report = fs::read_to_string(&report_path).expect("read netlist");
     assert!(!report.contains("unconnected-("), "{report}");
-    assert!(
-        report.contains("<net code=\"1\" name=\"zzz\""),
-        "{report}"
-    );
+    assert!(report.contains("<net code=\"1\" name=\"zzz\""), "{report}");
     assert!(report.contains("<node ref=\"TP1\" pin=\"1\""), "{report}");
 
     let _ = fs::remove_file(path);
@@ -1460,10 +1460,7 @@ fn cli_netlist_counts_implicit_bus_member_nets_without_emitting_them() {
     // CONNECTION_SUBGRAPH::GetNetName() returns "" for the implicit `generateBusAliasMembers()`
     // subgraphs created for the two group-bus members, so they consume codes 1 and 2 without
     // emitting a net.  The user label after them therefore keeps code 3.
-    assert!(
-        report.contains("<net code=\"3\" name=\"/zzz\""),
-        "{report}"
-    );
+    assert!(report.contains("<net code=\"3\" name=\"/zzz\""), "{report}");
 
     let _ = fs::remove_file(path);
     let _ = fs::remove_file(report_path);
@@ -4441,10 +4438,10 @@ fn erc_reports_footprint_filter_mismatches() {
 
     let loaded = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(loaded);
-    let diagnostics = erc::run(&project);
+    let diagnostics = erc::check_footprint_filters(&project);
 
     assert!(diagnostics.iter().any(|diagnostic| {
-        diagnostic.code == "erc-footprint-link-issues"
+        diagnostic.code == "erc-footprint-filter"
             && diagnostic
                 .message
                 .contains("Assigned footprint (soic-8) doesn't match footprint filters (R_* 0603)")
@@ -4477,12 +4474,12 @@ fn erc_allows_matching_footprint_filters() {
 
     let loaded = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(loaded);
-    let diagnostics = erc::run(&project);
+    let diagnostics = erc::check_footprint_filters(&project);
 
     assert!(
         !diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "erc-footprint-link-issues"),
+            .any(|diagnostic| diagnostic.code == "erc-footprint-filter"),
         "{diagnostics:#?}"
     );
 

@@ -57,10 +57,14 @@ impl LibraryTable {
     // replaced_by: none
     // remove_when: none
     pub(crate) fn parse(text: &str) -> Option<Self> {
+        Self::parse_with_root(text, "sym_lib_table")
+    }
+
+    fn parse_with_root(text: &str, expected_root: &str) -> Option<Self> {
         let tokens = lex(text).ok()?;
         let mut remaining = tokens.as_slice();
         let (head, mut rows) = take_list(&mut remaining)?.split_first()?;
-        if atom(Some(head))? != "sym_lib_table" {
+        if atom(Some(head))? != expected_root {
             return None;
         }
 
@@ -97,6 +101,10 @@ impl LibraryTable {
 
     fn load(path: &Path) -> Option<Self> {
         Self::parse(&std::fs::read_to_string(path).ok()?)
+    }
+
+    fn load_with_root(path: &Path, root: &str) -> Option<Self> {
+        Self::parse_with_root(&std::fs::read_to_string(path).ok()?, root)
     }
 }
 
@@ -289,7 +297,10 @@ impl SymbolLibraryManager {
             process_table(self, table, &mut rows, &mut row_order, 0);
         }
 
-        row_order.into_iter().map(|nickname| rows[nickname]).collect()
+        row_order
+            .into_iter()
+            .map(|nickname| rows[nickname])
+            .collect()
     }
 
     // upstream: LIBRARY_MANAGER::GetRow
@@ -346,6 +357,162 @@ impl SymbolLibraryManager {
             SymbolLibraryLocation::Missing(candidate)
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum FootprintLinkError {
+    InvalidIdentifier(String),
+    MissingLibrary(String),
+    DisabledLibrary(String),
+    MissingFootprint { library: String, footprint: String },
+}
+
+// upstream: PROJECT_PCB::FootprintLibAdapter / FOOTPRINT_LIBRARY_ADAPTER
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: resolves KiCad-format .pretty libraries from project/global tables and the stock
+//   footprint directory; other PCB_IO plugins and URI schemes are not implemented
+// local_only_reason: no PCB plugin/footprint-library adapter subsystem exists yet
+// replaced_by: full FOOTPRINT_LIBRARY_ADAPTER with PCB_IO plugin dispatch and cache ownership
+// remove_when: footprint table rows resolve through the shared library adapter
+pub(crate) struct FootprintLibraryManager {
+    project_dir: PathBuf,
+    rows: BTreeMap<String, LibraryTableRow>,
+}
+
+impl FootprintLibraryManager {
+    pub(crate) fn load(schematic_path: &Path) -> Self {
+        let project_dir = schematic_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+        let global_table_path = user_settings_path().map(|path| path.join("fp-lib-table"));
+        let global = global_table_path
+            .as_deref()
+            .and_then(|path| LibraryTable::load_with_root(path, "fp_lib_table"));
+        let project =
+            LibraryTable::load_with_root(&project_dir.join("fp-lib-table"), "fp_lib_table");
+        let mut child_tables = BTreeMap::<String, LibraryTable>::new();
+        let mut pending = global
+            .iter()
+            .chain(project.iter())
+            .flat_map(|table| table.rows.iter())
+            .filter(|row| row.row_type == TABLE_TYPE_NAME)
+            .map(|row| row.uri.clone())
+            .collect::<Vec<_>>();
+
+        while let Some(uri) = pending.pop() {
+            if child_tables.contains_key(&uri) {
+                continue;
+            }
+            let path = PathBuf::from(expand_footprint_uri(&uri, &project_dir));
+            let Some(child) = LibraryTable::load_with_root(&path, "fp_lib_table") else {
+                continue;
+            };
+            pending.extend(
+                child
+                    .rows
+                    .iter()
+                    .filter(|row| row.row_type == TABLE_TYPE_NAME)
+                    .map(|row| row.uri.clone()),
+            );
+            child_tables.insert(uri, child);
+        }
+
+        fn visit_table(
+            table: &LibraryTable,
+            children: &BTreeMap<String, LibraryTable>,
+            rows: &mut BTreeMap<String, LibraryTableRow>,
+            depth: usize,
+        ) {
+            if depth > 16 {
+                return;
+            }
+            for row in &table.rows {
+                if row.row_type == TABLE_TYPE_NAME {
+                    if row.disabled || row.hidden {
+                        continue;
+                    }
+                    if let Some(child) = children.get(&row.uri) {
+                        visit_table(child, children, rows, depth + 1);
+                    }
+                } else if !row.nickname.is_empty() {
+                    rows.insert(row.nickname.clone(), row.clone());
+                }
+            }
+        }
+
+        let mut rows = BTreeMap::new();
+        if let Some(table) = &global {
+            visit_table(table, &child_tables, &mut rows, 0);
+        }
+        if let Some(table) = &project {
+            visit_table(table, &child_tables, &mut rows, 0);
+        }
+
+        Self { project_dir, rows }
+    }
+
+    pub(crate) fn check(&self, identifier: &str) -> Result<(), FootprintLinkError> {
+        let Some((library, footprint)) = identifier.split_once(':') else {
+            return Err(FootprintLinkError::InvalidIdentifier(
+                identifier.to_string(),
+            ));
+        };
+        if library.is_empty() || footprint.is_empty() || footprint.contains(':') {
+            return Err(FootprintLinkError::InvalidIdentifier(
+                identifier.to_string(),
+            ));
+        }
+
+        let Some(row) = self.rows.get(library) else {
+            return Err(FootprintLinkError::MissingLibrary(library.to_string()));
+        };
+        if row.disabled {
+            return Err(FootprintLinkError::DisabledLibrary(library.to_string()));
+        }
+
+        let uri = expand_footprint_uri(&row.uri, &self.project_dir);
+        let mut library_path = PathBuf::from(uri);
+        if library_path.is_relative() {
+            library_path = self.project_dir.join(library_path);
+        }
+        let footprint_path = library_path.join(format!("{footprint}.kicad_mod"));
+        if footprint_path.is_file() {
+            Ok(())
+        } else {
+            Err(FootprintLinkError::MissingFootprint {
+                library: library.to_string(),
+                footprint: footprint.to_string(),
+            })
+        }
+    }
+}
+
+fn stock_footprints_path() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        PathBuf::from("/Applications/KiCad/KiCad.app/Contents/SharedSupport/footprints")
+    } else {
+        PathBuf::from("/usr/share/kicad/footprints")
+    }
+}
+
+fn expand_footprint_uri(text: &str, project_dir: &Path) -> String {
+    let versioned = format!("KICAD{KICAD_MAJOR_VERSION}_FOOTPRINT_DIR");
+    resolve_text_variables(
+        text,
+        &|variable| {
+            if variable == "KIPRJMOD" {
+                return Some(project_dir.to_string_lossy().into_owned());
+            }
+            if let Ok(value) = std::env::var(variable) {
+                return Some(value);
+            }
+            (variable == versioned || variable == "KICAD_FOOTPRINT_DIR")
+                .then(|| stock_footprints_path().to_string_lossy().into_owned())
+        },
+        0,
+    )
 }
 
 fn atom(token: Option<&Token>) -> Option<&str> {
@@ -452,7 +619,11 @@ mod tests {
             &project.join("root.kicad_sch"),
             Some(&global),
         );
-        let names: Vec<&str> = manager.rows().iter().map(|row| row.nickname.as_str()).collect();
+        let names: Vec<&str> = manager
+            .rows()
+            .iter()
+            .map(|row| row.nickname.as_str())
+            .collect();
         assert_eq!(names, ["Device", "Shared", "Off"]);
         assert_eq!(
             manager.get_full_uri("Device", false).as_deref(),
@@ -463,12 +634,24 @@ mod tests {
             Some(format!("{}/local.kicad_sym", project.display()))
         );
         assert!(manager.get_row("Secret").is_none());
-        assert!(matches!(manager.resolve("Off"), SymbolLibraryLocation::Unconfigured));
-        assert!(matches!(manager.resolve("Nope"), SymbolLibraryLocation::Unconfigured));
-        assert!(matches!(manager.resolve("Shared"), SymbolLibraryLocation::Missing(_)));
+        assert!(matches!(
+            manager.resolve("Off"),
+            SymbolLibraryLocation::Unconfigured
+        ));
+        assert!(matches!(
+            manager.resolve("Nope"),
+            SymbolLibraryLocation::Unconfigured
+        ));
+        assert!(matches!(
+            manager.resolve("Shared"),
+            SymbolLibraryLocation::Missing(_)
+        ));
 
         write(&project.join("local.kicad_sym"), "(kicad_symbol_lib)");
-        assert!(matches!(manager.resolve("Shared"), SymbolLibraryLocation::Available(_)));
+        assert!(matches!(
+            manager.resolve("Shared"),
+            SymbolLibraryLocation::Available(_)
+        ));
 
         let _ = std::fs::remove_dir_all(dir);
     }

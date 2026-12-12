@@ -19,7 +19,9 @@ use crate::loader::{
 };
 use crate::model::{LabelKind, LibSymbol, Property, PropertyKind, SchItem};
 use crate::parser::load_flattened_symbol_library_symbol;
-use crate::symbol_library::{SymbolLibraryLocation, SymbolLibraryManager};
+use crate::symbol_library::{
+    FootprintLibraryManager, FootprintLinkError, SymbolLibraryLocation, SymbolLibraryManager,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 // Upstream parity: local entrypoint for the implemented `ERC_TESTER` slice. This is not a 1:1
@@ -58,6 +60,7 @@ pub fn run(project: &SchematicProject) -> Vec<Diagnostic> {
     diagnostics.extend(check_same_local_global_label(project));
     diagnostics.extend(check_lib_symbol_issues(project));
     diagnostics.extend(check_lib_symbol_mismatches(project));
+    diagnostics.extend(check_footprint_link_issues(project));
     diagnostics.extend(check_footprint_filters(project));
     diagnostics.extend(check_stacked_pin_notation(project));
     diagnostics.extend(check_ground_pins(project));
@@ -414,6 +417,10 @@ fn apply_configured_rule_severity(
         }
         "erc-lib-symbol-issues" => {
             configured_rule_severity(project, "lib_symbol_issues", Some(Severity::Warning))
+        }
+        "erc-footprint-filter" => configured_rule_severity(project, "footprint_filter", None),
+        "erc-footprint-link-issues" => {
+            configured_rule_severity(project, "footprint_link_issues", Some(Severity::Warning))
         }
         "erc-ground-pin-not-ground" => {
             configured_rule_severity(project, "ground_pin_not_ground", Some(Severity::Warning))
@@ -846,7 +853,6 @@ fn erc_lib_symbols_match(lhs: &LibSymbol, rhs: &LibSymbol) -> bool {
                         .eq(rhs_unit.draw_items.iter().map(draw_item_signature))
             })
 }
-
 
 // Upstream parity: reduced local analogue for the `ERCE_LIB_SYMBOL_MISMATCH` branch inside
 // `ERC_TESTER::TestLibSymbolIssues()`. This is not a 1:1 KiCad library-marker pass because the
@@ -2025,7 +2031,6 @@ pub fn check_dangling_wire_endpoints(project: &SchematicProject) -> Vec<Diagnost
     let mut diagnostics = Vec::new();
 
     let graph = project.reduced_project_net_graph(false);
-
     for endpoint in reduced_project_dangling_wire_endpoint_events(&graph) {
         diagnostics.push(Diagnostic {
             severity: Severity::Warning,
@@ -2460,10 +2465,17 @@ pub fn check_pin_to_pin(project: &SchematicProject) -> Vec<Diagnostic> {
 // final driver-item identity, and exact marker attachment.
 pub fn check_driver_conflicts(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
+    let mut reported_global_power_conflicts = BTreeSet::new();
 
     let graph = project.reduced_project_net_graph(false);
 
     for conflict in reduced_project_driver_conflicts(&graph) {
+        if let Some(key) = global_power_conflict_key(&conflict) {
+            if !reported_global_power_conflicts.insert(key) {
+                continue;
+            }
+        }
+
         let path = conflict
             .diagnostic_path
             .unwrap_or_else(|| project.root_path.clone());
@@ -2485,6 +2497,29 @@ pub fn check_driver_conflicts(project: &SchematicProject) -> Vec<Diagnostic> {
     }
 
     diagnostics
+}
+
+// KiCad's project graph joins global power names before `RunERC` visits subgraphs. Until the
+// reduced graph has that same project-wide owner, collapse repeated conflicts for the same pair
+// of global power-pin names; retain sheet-scoped power and label conflicts independently.
+fn global_power_conflict_key(
+    conflict: &crate::connectivity::ReducedProjectDriverConflict,
+) -> Option<(String, String)> {
+    if !conflict.primary_global_power_pin || !conflict.secondary_global_power_pin {
+        return None;
+    }
+
+    Some(if conflict.primary_name <= conflict.secondary_name {
+        (
+            conflict.primary_name.clone(),
+            conflict.secondary_name.clone(),
+        )
+    } else {
+        (
+            conflict.secondary_name.clone(),
+            conflict.primary_name.clone(),
+        )
+    })
 }
 
 // Upstream parity: reduced local analogue for `ERC_TESTER::TestMultUnitPinConflicts()`. This is
@@ -2893,14 +2928,77 @@ pub fn check_footprint_filters(project: &SchematicProject) -> Vec<Diagnostic> {
             }
 
             diagnostics.push(Diagnostic {
-                severity: Severity::Error,
-                code: "erc-footprint-link-issues",
+                severity: Severity::Warning,
+                code: "erc-footprint-filter",
                 kind: crate::diagnostic::DiagnosticKind::Validation,
                 message: format!(
                     "Assigned footprint ({}) doesn't match footprint filters ({})",
                     item_name,
                     lib_symbol.fp_filters.join(" ")
                 ),
+                path: Some(sheet_path.schematic_path.clone()),
+                span: None,
+                line: None,
+                column: None,
+            });
+        }
+    }
+
+    diagnostics
+}
+
+// upstream: ERC_TESTER::TestFootprintLinkIssues / CV::testFootprintLink
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: checks filesystem-backed KiCad .pretty libraries only; non-KiCad PCB_IO plugins
+//   and their URI/options semantics are not implemented
+// local_only_reason: no PCB_IO plugin registry or footprint-library cache exists in ki2
+// replaced_by: full FOOTPRINT_LIBRARY_ADAPTER plugin lookup
+// remove_when: footprint IDs resolve through the shared PCB library adapter
+pub fn check_footprint_link_issues(project: &SchematicProject) -> Vec<Diagnostic> {
+    let libraries = FootprintLibraryManager::load(&project.root_path);
+    let mut diagnostics = Vec::new();
+
+    for sheet_path in &project.sheet_paths {
+        let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
+            continue;
+        };
+        for item in &schematic.screen.items {
+            let SchItem::Symbol(symbol) = item else {
+                continue;
+            };
+            let Some(property) = symbol
+                .properties
+                .iter()
+                .find(|property| property.kind == PropertyKind::SymbolFootprint)
+            else {
+                continue;
+            };
+            let footprint = shown_symbol_property_text(project, sheet_path, symbol, property);
+            if footprint.is_empty() {
+                continue;
+            }
+
+            let message = match libraries.check(&footprint) {
+                Ok(()) => continue,
+                Err(FootprintLinkError::InvalidIdentifier(identifier)) => {
+                    format!("'{identifier}' is not a valid footprint identifier")
+                }
+                Err(FootprintLinkError::MissingLibrary(library)) => format!(
+                    "The current configuration does not include the footprint library '{library}'"
+                ),
+                Err(FootprintLinkError::DisabledLibrary(library)) => format!(
+                    "The footprint library '{library}' is not enabled in the current configuration"
+                ),
+                Err(FootprintLinkError::MissingFootprint { library, footprint }) => {
+                    format!("Footprint '{footprint}' not found in library '{library}'")
+                }
+            };
+            diagnostics.push(Diagnostic {
+                severity: Severity::Warning,
+                code: "erc-footprint-link-issues",
+                kind: crate::diagnostic::DiagnosticKind::Validation,
+                message,
                 path: Some(sheet_path.schematic_path.clone()),
                 span: None,
                 line: None,
@@ -3400,7 +3498,9 @@ mod tests {
     #[test]
     #[ignore = "requires upstream KiCad QA fixtures"]
     fn label_connectivity_skips_single_pin_warning_when_driver_conflict_exists() {
-        let path = crate::test_support::upstream_fixture("erc_test_dynamic_power_symbol_subsheet.kicad_sch");
+        let path = crate::test_support::upstream_fixture(
+            "erc_test_dynamic_power_symbol_subsheet.kicad_sch",
+        );
 
         let loaded = load_schematic_tree(&path).expect("load tree");
         let project = SchematicProject::from_load_result(loaded);
