@@ -12,6 +12,41 @@ fn qa_project(relative_path: &str) -> SchematicProject {
     SchematicProject::from_load_result(loaded)
 }
 
+fn qa_project_with_numeric_subpart_suffix(
+    relative_path: &str,
+) -> (SchematicProject, std::path::PathBuf) {
+    let source = support::upstream_fixture(relative_path);
+    let temporary_dir =
+        std::env::temp_dir().join(format!("ki2-subpart-settings-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&temporary_dir).expect("create temporary project directory");
+    let schematic_path =
+        temporary_dir.join(source.file_name().expect("fixture schematic filename"));
+    let project_path = source.with_extension("kicad_pro");
+    let project_copy =
+        temporary_dir.join(project_path.file_name().expect("fixture project filename"));
+    std::fs::copy(&source, &schematic_path).expect("copy upstream schematic fixture");
+    std::fs::copy(&project_path, &project_copy).expect("copy upstream project fixture");
+
+    let mut settings: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(&project_copy).expect("read copied project settings"),
+    )
+    .expect("parse copied project settings");
+    let schematic_settings = settings
+        .get_mut("schematic")
+        .and_then(serde_json::Value::as_object_mut)
+        .expect("project schematic settings");
+    schematic_settings.insert("subpart_first_id".to_string(), serde_json::json!(49));
+    schematic_settings.insert("subpart_id_separator".to_string(), serde_json::json!(45));
+    std::fs::write(
+        &project_copy,
+        serde_json::to_vec_pretty(&settings).expect("serialize modified project settings"),
+    )
+    .expect("write modified project settings");
+
+    let loaded = load_schematic_tree(&schematic_path).expect("load modified upstream QA project");
+    (SchematicProject::from_load_result(loaded), temporary_dir)
+}
+
 fn net_pins(project: &SchematicProject) -> Vec<(String, Vec<(String, String)>)> {
     collect_xml_nets(project, false)
         .into_iter()
@@ -327,6 +362,42 @@ fn multiunit_tstamps_match_kicad_order() {
             "cf058f25-2bad-4c49-a0c4-f059825c427f",
         ]
     );
+}
+
+#[test]
+#[ignore = "requires upstream KiCad QA fixtures"]
+fn project_subpart_settings_match_kicad_multiunit_pin_net_names() {
+    let (project, temporary_dir) = qa_project_with_numeric_subpart_suffix(
+        "netlists/test_multiunit_reannotate_5/test_multiunit_reannotate_5.kicad_sch",
+    );
+    let nets = net_pins(&project)
+        .into_iter()
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let expected = [
+        ("unconnected-(U1-1-+-Pad3)", "U1", "3"),
+        ("unconnected-(U1-1---Pad2)", "U1", "2"),
+        ("unconnected-(U1-2-+-Pad5)", "U1", "5"),
+        ("unconnected-(U1-2-_-Pad6)", "U1", "6"),
+        ("unconnected-(U1-3-V+-Pad8)", "U1", "8"),
+        ("unconnected-(U1-3-V--Pad4)", "U1", "4"),
+        ("unconnected-(U2-1-+-Pad3)", "U2", "3"),
+        ("unconnected-(U2-1---Pad2)", "U2", "2"),
+        ("unconnected-(U2-2-+-Pad5)", "U2", "5"),
+        ("unconnected-(U2-2-_-Pad6)", "U2", "6"),
+        ("unconnected-(U2-3-V+-Pad8)", "U2", "8"),
+        ("unconnected-(U2-3-V--Pad4)", "U2", "4"),
+    ];
+    for (name, reference, pin) in expected {
+        assert_eq!(
+            nets.get(name),
+            Some(&vec![(reference.to_string(), pin.to_string())]),
+            "native KiCad CLI uses the configured numeric suffix in {name}"
+        );
+    }
+    assert!(nets.keys().all(|name| {
+        !name.contains("U1A-") && !name.contains("U1B-") && !name.contains("U1C-")
+    }));
+    std::fs::remove_dir_all(temporary_dir).expect("remove temporary project directory");
 }
 
 #[test]

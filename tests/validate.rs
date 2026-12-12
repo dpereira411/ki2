@@ -3907,6 +3907,34 @@ fn erc_allows_bus_entry_endpoint_connected_to_wire() {
 }
 
 #[test]
+fn erc_keeps_fractionally_rounded_driverless_bus_entry_connected() {
+    let loaded = load_schematic_tree(&fixture("bus_entry_fractional_rounding.kicad_sch"))
+        .expect("load fractional bus-entry fixture");
+    let project = SchematicProject::from_load_result(loaded);
+    let diagnostics = erc::run(&project);
+
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|diagnostic| {
+                diagnostic.code == "erc-unconnected-wire-endpoint"
+                    && diagnostic.message == "Unconnected wire to bus entry"
+            })
+            .count(),
+        0,
+        "the rounded bus-entry endpoint must attach to the driverless bus: {diagnostics:#?}"
+    );
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "erc-wire-dangling")
+            .count(),
+        1,
+        "fixture must retain the dangling wire component: {diagnostics:#?}"
+    );
+}
+
+#[test]
 fn erc_bus_touching_wire_side_of_entry_does_not_satisfy_bus_entry_wire_endpoint() {
     let path = temp_schematic(
         "erc_bus_touching_bus_entry_wire_side",

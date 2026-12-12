@@ -17,6 +17,8 @@ use crate::model::{
     Label, LabelKind, MirrorAxis, SchItem, Schematic, Shape, ShapeKind, SheetPinShape, Symbol,
 };
 
+const IU_PER_MM: f64 = 10_000.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct PointKey(pub(crate) u64, pub(crate) u64);
 
@@ -26,6 +28,7 @@ pub(crate) enum ConnectionMemberKind {
     SheetPin,
     Wire,
     Bus,
+    GraphicLine,
     BusEntry,
     Label,
     Junction,
@@ -69,6 +72,8 @@ pub(crate) struct ConnectionMember {
     pub(crate) at: [f64; 2],
     pub(crate) symbol_uuid: Option<String>,
     pub(crate) pin_number: Option<String>,
+    electrical_type: Option<String>,
+    is_bus_label: bool,
     pub(crate) visible: bool,
 }
 
@@ -102,6 +107,7 @@ pub(crate) struct ReducedLabelComponentSnapshot {
 pub(crate) struct ProjectedSymbolPin {
     pub(crate) pin_index: usize,
     pub(crate) at: [f64; 2],
+    pub(crate) base_name: Option<String>,
     pub(crate) name: Option<String>,
     pub(crate) number: Option<String>,
     pub(crate) electrical_type: Option<String>,
@@ -1478,6 +1484,44 @@ pub(crate) struct ReducedProjectNetGraph {
     label_subgraph_identities: BTreeMap<ReducedProjectLabelIdentityKey, usize>,
     no_connect_subgraph_identities: BTreeMap<ReducedProjectNoConnectIdentityKey, usize>,
     sheet_pin_subgraph_identities: BTreeMap<ReducedProjectSheetPinIdentityKey, usize>,
+    connected_items: ConnectedItemsCache,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ConnectedItemsCache {
+    // `SCH_ITEM::ConnectedItems(sheet)` stores a distinct vector for each sheet path even when
+    // the same screen and item pointers are reused in multiple hierarchy occurrences.
+    by_occurrence: BTreeMap<String, ConnectedItemsForOccurrence>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ConnectedItemsForOccurrence {
+    // Follows `CONNECTION_GRAPH::m_items` insertion order.
+    item_order: Vec<ConnectionItemIdentity>,
+    // Native pointer order is unavailable in this projection; entries are source-identity ordered.
+    by_item: BTreeMap<ConnectionItemIdentity, Vec<ConnectionItemIdentity>>,
+    connection_types: BTreeMap<ConnectionItemIdentity, ReducedProjectConnectionType>,
+    default_net_names: BTreeMap<ConnectionItemIdentity, Option<String>>,
+    connection_names: BTreeMap<ConnectionItemIdentity, String>,
+    global_power_pins: Vec<ConnectionItemIdentity>,
+    connected_bus_items: BTreeMap<ConnectionItemIdentity, ConnectionItemIdentity>,
+    bus_junctions: BTreeSet<ConnectionItemIdentity>,
+}
+
+// KiCad stores SCH_ITEM pointers in ConnectedItems vectors. Their native ordering depends on
+// pointer order; this projection uses stable source identities as a deterministic placeholder.
+// This preserves distinct native object identities but is not native adjacency-order proof.
+fn add_connected_item(
+    cache: &mut ConnectedItemsForOccurrence,
+    owner: ConnectionItemIdentity,
+    candidate: ConnectionItemIdentity,
+) {
+    let neighbors = cache.by_item.entry(owner).or_default();
+    let insertion_index = neighbors.partition_point(|neighbor| *neighbor < candidate);
+    if neighbors.get(insertion_index) == Some(&candidate) {
+        return;
+    }
+    neighbors.insert(insertion_index, candidate);
 }
 
 pub(crate) struct ReducedProjectGraphInputs<'a> {
@@ -1495,12 +1539,19 @@ fn point_key_set_contains(points: &BTreeSet<PointKey>, at: [f64; 2]) -> bool {
     points.iter().copied().any(|key| point_key_matches(key, at))
 }
 
+// upstream: CONNECTION_GRAPH::updateItemConnectivity() bus-entry endpoint attachment branch
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: selects from projected point and segment ownership, not native connected-item links
+// local_only_reason: bridges the parsed model to current reduced graph construction
+// replaced_by: direct SCH_BUS_WIRE_ENTRY connection ownership
+// remove_when: graph construction consumes live connected-item links
 fn bus_entry_preferred_wire_endpoint(
     schematic: &Schematic,
     point_snapshot: &BTreeMap<PointKey, ConnectionPointSnapshot>,
     entry: &crate::model::BusEntry,
 ) -> [f64; 2] {
-    let end = [entry.at[0] + entry.size[0], entry.at[1] + entry.size[1]];
+    let end = bus_entry_end_point(entry);
     let endpoint_members = |at| {
         point_snapshot
             .values()
@@ -1552,6 +1603,30 @@ fn bus_entry_preferred_wire_endpoint(
             },
         },
     }
+}
+
+// upstream: SCH_BUS_ENTRY_BASE::GetEnd()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: input coordinates are millimeter projections, converted back to IU before addition
+// local_only_reason: preserves KiCad integer endpoint arithmetic with the current reduced model
+// replaced_by: integer-IU position and size fields on the native bus-entry owner
+// remove_when: BusEntry stores KiCad IU coordinates directly
+pub(crate) fn bus_entry_end_point(entry: &crate::model::BusEntry) -> [f64; 2] {
+    // KiCad parses position and size into integer IU, then adds the vectors.
+    // Preserve that order instead of adding their millimeter projections.
+    let start = [
+        (entry.at[0] * IU_PER_MM).round() as i32,
+        (entry.at[1] * IU_PER_MM).round() as i32,
+    ];
+    let size = [
+        (entry.size[0] * IU_PER_MM).round() as i32,
+        (entry.size[1] * IU_PER_MM).round() as i32,
+    ];
+    [
+        f64::from(start[0] + size[0]) / IU_PER_MM,
+        f64::from(start[1] + size[1]) / IU_PER_MM,
+    ]
 }
 
 fn connection_component_at(schematic: &Schematic, at: [f64; 2]) -> Option<ConnectionComponent> {
@@ -1626,6 +1701,14 @@ fn rotate_point(point: [f64; 2], angle_degrees: f64) -> [f64; 2] {
     ]
 }
 
+// upstream: SCH_PIN::GetPosition() plus TRANSFORM::TransformCoordinate()
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: applies a floating-point rotation to projected library coordinates before snapping
+// the result to schematic IU; the owning model still lacks KiCad's integer TRANSFORM and SCH_PIN
+// local_only_reason: projects parsed library pins into the current reduced schematic model
+// replaced_by: live SCH_PIN children using the placed symbol's integer TRANSFORM
+// remove_when: connectivity consumes occurrence-owned SCH_PIN objects
 pub(crate) fn project_symbol_pin_at(symbol: &Symbol, local_at: [f64; 2]) -> [f64; 2] {
     // KiCad composes the placed rotation with the mirror in schematic coordinates.
     // Library pin coordinates already have Y inverted by the parser.
@@ -1636,7 +1719,10 @@ pub(crate) fn project_symbol_pin_at(symbol: &Symbol, local_at: [f64; 2]) -> [f64
         None => {}
     }
 
-    [symbol.at[0] + at[0], symbol.at[1] + at[1]]
+    [
+        ((symbol.at[0] + at[0]) * IU_PER_MM).round() / IU_PER_MM,
+        ((symbol.at[1] + at[1]) * IU_PER_MM).round() / IU_PER_MM,
+    ]
 }
 
 fn is_auto_generated_net_name(net_name: &str) -> bool {
@@ -7525,47 +7611,200 @@ fn reduced_bus_subset_cmp(schematic: &Schematic, lhs: &str, rhs: &str) -> std::c
     }
 }
 
-// Upstream parity: reduced local analogue for the placed-symbol `SCH_PIN` projection KiCad uses
-// across ERC and export code. This is not a 1:1 live-pin object path because the Rust tree still
-// stores pins only on linked lib draw items, but it preserves the exercised unit/body-style pin
-// projection and pin text payload needed by ERC checks, shown-text resolution, and net export.
+// upstream: SCH_SYMBOL::GetPins( &sheet ) projection used by connectivity consumers
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: returns reduced pin payloads from parsed library draw items instead of live SCH_PIN
+// objects with initialized occurrence connections
+// local_only_reason: keeps existing ERC/export projections working before live pin ownership lands
+// replaced_by: live SCH_PIN inventory owned by the placed symbol and sheet occurrence
+// remove_when: CONNECTION_GRAPH owns its occurrence-specific child pin identities
 pub(crate) fn projected_symbol_pin_info(symbol: &Symbol) -> Vec<ProjectedSymbolPin> {
+    projected_symbol_pin_info_for_unit(symbol, symbol.unit.unwrap_or(1))
+}
+
+// upstream: SCH_SYMBOL::GetPins( &sheet ) unit selection
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: resolves the occurrence unit from parsed instance records, then projects library
+// draw items rather than asking the placed symbol for its live pin children
+// local_only_reason: supplies occurrence-specific pin candidates to the cache builder
+// replaced_by: live SCH_SYMBOL pin enumeration for the sheet path
+// remove_when: placed symbols own materialized SCH_PIN children per occurrence
+fn projected_symbol_pin_info_for_sheet(
+    symbol: &Symbol,
+    sheet_path: &LoadedSheetPath,
+) -> Vec<ProjectedSymbolPin> {
+    let unit = symbol
+        .instances
+        .iter()
+        .find(|instance| instance.path == sheet_path.instance_path)
+        .and_then(|instance| instance.unit)
+        .or(symbol.unit)
+        .unwrap_or(1);
+    projected_symbol_pin_info_for_unit(symbol, unit)
+}
+
+// upstream: SCH_SYMBOL::GetPins( &sheet ) shared-unit/body-style selection
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: uses a flattened projection ordinal for child identity; it is not KiCad's SCH_PIN
+// identity, and project pin alternates are resolved from parsed instance data
+// local_only_reason: provides stable child slots for current parsed library pin payloads
+// replaced_by: concrete SCH_PIN child identity
+// remove_when: cache keys use live child pin handles
+fn projected_symbol_pin_info_for_unit(
+    symbol: &Symbol,
+    unit_number: i32,
+) -> Vec<ProjectedSymbolPin> {
+    projected_symbol_pin_info_with_unit(symbol, Some(unit_number))
+}
+
+// upstream: SCH_SYMBOL::GetPin( number ) used by CONNECTION_GRAPH::updateSymbolConnectivity()
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: projects all body-style-compatible library pins in comparator order; placed child
+// pins and their pointer-ordered duplicate-number binding remain unmodeled
+// local_only_reason: explicit jumper groups call GetPin(number) without filtering the selected unit
+// replaced_by: full SCH_SYMBOL pin vector with pointer identity
+// remove_when: jumper-group connectivity uses the live SCH_SYMBOL::GetPin(number) owner
+fn projected_symbol_pin_info_all_units(symbol: &Symbol) -> Vec<ProjectedSymbolPin> {
+    projected_symbol_pin_info_with_unit(symbol, None)
+}
+
+// upstream: SCH_SYMBOL::GetPins( &sheet ) and full SCH_SYMBOL pin-vector ordering
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: reconstructs a projected m_pins sequence from serialized records and library pins;
+// the std::set<SCH_PIN*> binding order and resulting native child identities are not differential
+// verified
+// local_only_reason: supplies both selected-unit pins and all-unit jumper lookup to the cache
+// replaced_by: live SCH_PIN children owned by SCH_SYMBOL
+// remove_when: cache pin identity and jumper resolution use live symbol pin pointers
+fn projected_symbol_pin_info_with_unit(
+    symbol: &Symbol,
+    selected_unit: Option<i32>,
+) -> Vec<ProjectedSymbolPin> {
     let Some(lib_symbol) = symbol.lib_symbol.as_ref() else {
         return Vec::new();
     };
 
-    let unit_number = symbol.unit.unwrap_or(1);
     let body_style = symbol.body_style.unwrap_or(1);
-    lib_symbol
+    let mut library_pins = lib_symbol
         .units
         .iter()
-        .filter(|unit| unit.unit_number == unit_number && unit.body_style == body_style)
-        .flat_map(|unit| {
-            unit.draw_items
+        .filter(|unit| unit.body_style == 0 || unit.body_style == body_style)
+        .flat_map(|unit| unit.draw_items.iter().filter(|item| item.kind == "pin"))
+        .collect::<Vec<_>>();
+    // LIB_SYMBOL::GetGraphicalPins() walks the library symbol's SCH_PIN_T list after
+    // LIB_SYMBOL::AddDrawItem() sorts it using SCH_PIN::compare().
+    library_pins.sort_by(|left, right| left.cmp_kicad_draw_order(right));
+
+    // SCH_SYMBOL::UpdatePins() keeps the placed symbol's existing m_pins order. It binds the
+    // library pins to serialized child records by number, then reuses leftover records for
+    // unmatched library pins before appending any remaining children.
+    let mut available_symbol_pins = BTreeMap::<String, VecDeque<usize>>::new();
+    for (symbol_pin_index, symbol_pin) in symbol.pins.iter().enumerate() {
+        available_symbol_pins
+            .entry(symbol_pin.number.clone())
+            .or_default()
+            .push_back(symbol_pin_index);
+    }
+    let mut assigned_symbol_pins = vec![None; library_pins.len()];
+    let mut unassigned_symbol_pins = BTreeSet::new();
+    for pin_index in 0..symbol.pins.len() {
+        unassigned_symbol_pins.insert(pin_index);
+    }
+    let mut unassigned_library_pins = Vec::new();
+    for (library_pin_index, library_pin) in library_pins.iter().enumerate() {
+        let assigned = library_pin
+            .number
+            .as_ref()
+            .and_then(|number| available_symbol_pins.get_mut(number))
+            .and_then(VecDeque::pop_front);
+        if let Some(symbol_pin_index) = assigned {
+            assigned_symbol_pins[library_pin_index] = Some(symbol_pin_index);
+            unassigned_symbol_pins.remove(&symbol_pin_index);
+        } else {
+            unassigned_library_pins.push(library_pin_index);
+        }
+    }
+    for library_pin_index in unassigned_library_pins {
+        if let Some(symbol_pin_index) = unassigned_symbol_pins.pop_first() {
+            assigned_symbol_pins[library_pin_index] = Some(symbol_pin_index);
+        }
+    }
+
+    let mut placed_library_pin_indexes = vec![None; symbol.pins.len()];
+    let mut appended_library_pin_indexes = Vec::new();
+    for (library_pin_index, symbol_pin_index) in assigned_symbol_pins.into_iter().enumerate() {
+        if let Some(symbol_pin_index) = symbol_pin_index {
+            placed_library_pin_indexes[symbol_pin_index] = Some(library_pin_index);
+        } else {
+            appended_library_pin_indexes.push(library_pin_index);
+        }
+    }
+    let mut placed_library_pin_indexes = placed_library_pin_indexes
+        .into_iter()
+        .flatten()
+        .chain(appended_library_pin_indexes)
+        .collect::<Vec<_>>();
+
+    placed_library_pin_indexes
+        .drain(..)
+        .enumerate()
+        .filter_map(|(pin_index, library_pin_index)| {
+            let pin = library_pins[library_pin_index];
+            if selected_unit
+                .is_some_and(|unit_number| pin.unit_number != 0 && pin.unit_number != unit_number)
+            {
+                return None;
+            }
+
+            let selected_alternate = symbol
+                .pins
                 .iter()
-                .filter(|item| item.kind == "pin")
-                .enumerate()
-        })
-        .map(|(pin_index, pin)| ProjectedSymbolPin {
-            pin_index,
-            at: project_symbol_pin_at(symbol, pin.at.unwrap_or([0.0, 0.0])),
-            name: pin.name.clone(),
-            number: pin.number.clone(),
-            electrical_type: pin.electrical_type.clone(),
-            visible: pin.visible,
+                .rev()
+                .find(|instance_pin| {
+                    instance_pin.number == pin.number.as_deref().unwrap_or_default()
+                })
+                .and_then(|instance_pin| instance_pin.alternate.as_deref())
+                .and_then(|alternate| pin.alternates.get(alternate));
+
+            Some(ProjectedSymbolPin {
+                pin_index,
+                at: project_symbol_pin_at(symbol, pin.at.unwrap_or([0.0, 0.0])),
+                base_name: pin.name.clone(),
+                name: selected_alternate
+                    .map(|alternate| alternate.name.clone())
+                    .or_else(|| pin.name.clone()),
+                number: pin.number.clone(),
+                electrical_type: selected_alternate
+                    .map(|alternate| alternate.electrical_type.clone())
+                    .or_else(|| pin.electrical_type.clone()),
+                visible: pin.visible,
+            })
         })
         .collect()
 }
 
-// Upstream parity: reduced local helper for `SCH_SYMBOL::GetPins( &sheet )` point projection. This
-// is not a 1:1 KiCad pin object path because the Rust tree still lacks live `SCH_PIN` instances on
-// placed symbols. It exists so the shared reduced connectivity owner can include placed symbol pins
-// from linked lib-pin draw items instead of falling back to wire-only geometry, and now also keeps
-// pin-number and per-unit pin-slot identity so stacked pins on the same symbol/point are not
-// collapsed before the shared graph sees them. The slot is still scoped only to the screen item;
-// the future connected-item cache must add the sheet occurrence key.
-fn projected_symbol_pins(symbol: &Symbol, screen_item_index: usize) -> Vec<ConnectionMember> {
-    projected_symbol_pin_info(symbol)
+// upstream: SCH_SYMBOL::GetPins( &sheet ) pin projection
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: emits screen-scoped projected child slots instead of live SCH_PIN objects; the
+// enclosing cache adds occurrence scope, but no pointer-order equivalence is claimed
+// local_only_reason: adapts library pin records to the current connection-point/cache carrier
+// replaced_by: live SCH_PIN children in the occurrence-owned graph
+// remove_when: graph item identity no longer depends on parsed-library projections
+fn projected_symbol_pins(
+    symbol: &Symbol,
+    screen_item_index: usize,
+    sheet_path: Option<&LoadedSheetPath>,
+) -> Vec<ConnectionMember> {
+    let projected_pins = sheet_path
+        .map(|sheet_path| projected_symbol_pin_info_for_sheet(symbol, sheet_path))
+        .unwrap_or_else(|| projected_symbol_pin_info(symbol));
+    projected_pins
         .into_iter()
         .map(|pin| ConnectionMember {
             kind: ConnectionMemberKind::SymbolPin,
@@ -7576,17 +7815,27 @@ fn projected_symbol_pins(symbol: &Symbol, screen_item_index: usize) -> Vec<Conne
             at: pin.at,
             symbol_uuid: symbol.uuid.clone(),
             pin_number: pin.number,
-            visible: true,
+            electrical_type: pin.electrical_type,
+            is_bus_label: false,
+            visible: pin.visible,
         })
         .collect()
 }
 
+// upstream: generic SCH_ITEM insertion into CONNECTION_GRAPH's connection map
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: packages an item index and reduced kind instead of retaining the concrete SCH_ITEM
+// local_only_reason: adapts current model items to the connection-point snapshot carrier
+// replaced_by: concrete screen item handles in the graph connection map
+// remove_when: cache construction consumes native modeled item identities
 fn screen_item_connection_member(
     kind: ConnectionMemberKind,
     at: [f64; 2],
     screen_item_index: usize,
     symbol_uuid: Option<String>,
     visible: bool,
+    is_bus_label: bool,
 ) -> ConnectionMember {
     ConnectionMember {
         kind,
@@ -7594,6 +7843,8 @@ fn screen_item_connection_member(
         at,
         symbol_uuid,
         pin_number: None,
+        electrical_type: None,
+        is_bus_label,
         visible,
     }
 }
@@ -7628,11 +7879,11 @@ fn push_connection_member(
         .insert(member.kind);
 
     if member.kind == ConnectionMemberKind::SymbolPin {
-        if let Some(existing) = entry.members.iter_mut().find(|existing| {
-            existing.kind == ConnectionMemberKind::SymbolPin
-                && existing.symbol_uuid == member.symbol_uuid
-                && existing.pin_number == member.pin_number
-        }) {
+        if let Some(existing) = entry
+            .members
+            .iter_mut()
+            .find(|existing| existing.source_item == member.source_item)
+        {
             if member.visible && !existing.visible {
                 *existing = member;
             }
@@ -7697,22 +7948,37 @@ fn connection_member_matches_projected_symbol_pin(
         && points_equal(member.at, pin.at)
 }
 
-// Upstream parity: reduced local analogue for the connection-point map built inside
-// `ERC_TESTER::TestFourWayJunction()` / `TestNoConnectPins()`. This is not a 1:1
-// `CONNECTION_GRAPH` port because the Rust tree still lacks KiCad's full subgraph ownership, but
-// it is needed so ERC, shown-text, and net export can run on one shared connection owner instead of
-// repeating isolated geometry scans in each caller. Bus segments now stay distinct from wire
-// segments in this shared carrier instead of collapsing into one local `Wire` kind, which keeps
-// wire-only ERC branches closer to KiCad's bus-vs-wire item ownership.
+// upstream: CONNECTION_GRAPH::updateItemConnectivity() point-member snapshot surface
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: callers outside the graph still consume reduced point/member snapshots
+// local_only_reason: preserves existing shared snapshot consumers during graph migration
+// replaced_by: live graph item lookup and connected-item ownership
+// remove_when: all snapshot consumers have moved to graph-owned items
 pub(crate) fn collect_connection_points(
     schematic: &Schematic,
+) -> BTreeMap<PointKey, ConnectionPointSnapshot> {
+    collect_connection_points_for_sheet(schematic, None)
+}
+
+// upstream: CONNECTION_GRAPH::updateItemConnectivity() connection-map point gathering
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: projects point members from the reduced S-expression model and omits the native
+// screen R-tree, integer internal-unit keys, and item-specific GetConnectionPoints implementations
+// local_only_reason: feeds existing snapshot consumers and the in-progress connected-item builder
+// replaced_by: graph-owned native item point map
+// remove_when: all snapshot consumers and the transitional cache builder are retired
+fn collect_connection_points_for_sheet(
+    schematic: &Schematic,
+    sheet_path: Option<&LoadedSheetPath>,
 ) -> BTreeMap<PointKey, ConnectionPointSnapshot> {
     let mut snapshot = BTreeMap::new();
 
     for (source_item_index, item) in schematic.screen.items.iter().enumerate() {
         match item {
             SchItem::Symbol(symbol) => {
-                for pin in projected_symbol_pins(symbol, source_item_index) {
+                for pin in projected_symbol_pins(symbol, source_item_index, sheet_path) {
                     push_connection_member(&mut snapshot, pin);
                 }
             }
@@ -7729,6 +7995,8 @@ pub(crate) fn collect_connection_points(
                             at: pin.at,
                             symbol_uuid: None,
                             pin_number: None,
+                            electrical_type: None,
+                            is_bus_label: false,
                             visible: pin.visible,
                         },
                     );
@@ -7744,6 +8012,7 @@ pub(crate) fn collect_connection_points(
                             source_item_index,
                             None,
                             true,
+                            false,
                         ),
                     );
                 }
@@ -7758,15 +8027,13 @@ pub(crate) fn collect_connection_points(
                             source_item_index,
                             None,
                             true,
+                            false,
                         ),
                     );
                 }
             }
             SchItem::BusEntry(entry) => {
-                for point in [
-                    entry.at,
-                    [entry.at[0] + entry.size[0], entry.at[1] + entry.size[1]],
-                ] {
+                for point in [entry.at, bus_entry_end_point(entry)] {
                     push_connection_member(
                         &mut snapshot,
                         screen_item_connection_member(
@@ -7775,6 +8042,7 @@ pub(crate) fn collect_connection_points(
                             source_item_index,
                             None,
                             true,
+                            false,
                         ),
                     );
                 }
@@ -7788,6 +8056,7 @@ pub(crate) fn collect_connection_points(
                         source_item_index,
                         None,
                         true,
+                        reduced_text_has_bus_syntax(&label.text),
                     ),
                 );
             }
@@ -7800,6 +8069,7 @@ pub(crate) fn collect_connection_points(
                         source_item_index,
                         None,
                         true,
+                        false,
                     ),
                 );
             }
@@ -7812,6 +8082,7 @@ pub(crate) fn collect_connection_points(
                         source_item_index,
                         None,
                         true,
+                        false,
                     ),
                 );
             }
@@ -7820,6 +8091,686 @@ pub(crate) fn collect_connection_points(
     }
 
     snapshot
+}
+
+// upstream: SCH_ITEM::ConnectionPropagatesTo() overrides for SCH_PIN, SCH_LINE,
+// SCH_BUS_WIRE_ENTRY, and label bus types
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: bus-entry type and junction layer are inferred from reduced item kind and point
+// occupancy; KiCad uses concrete item subclasses and their initialized layers
+// local_only_reason: none
+// replaced_by: concrete local schematic-item ConnectionPropagatesTo implementations
+// remove_when: connected-item construction dispatches through the concrete item owners
+fn connection_member_propagates_to(
+    source: &ConnectionMember,
+    target: &ConnectionMember,
+    bus_at_point: bool,
+) -> bool {
+    if source.kind == ConnectionMemberKind::SymbolPin
+        && source.electrical_type.as_deref() == Some("no_connect")
+    {
+        return false;
+    }
+
+    match source.kind {
+        ConnectionMemberKind::Wire
+        | ConnectionMemberKind::Bus
+        | ConnectionMemberKind::GraphicLine
+            if matches!(
+                target.kind,
+                ConnectionMemberKind::Wire
+                    | ConnectionMemberKind::Bus
+                    | ConnectionMemberKind::GraphicLine
+            ) =>
+        {
+            (source.kind == ConnectionMemberKind::Bus) == (target.kind == ConnectionMemberKind::Bus)
+        }
+        ConnectionMemberKind::BusEntry => {
+            !matches!(
+                target.kind,
+                ConnectionMemberKind::Bus | ConnectionMemberKind::BusEntry
+            ) && !(target.kind == ConnectionMemberKind::Junction && bus_at_point)
+                && !(target.kind == ConnectionMemberKind::Label && target.is_bus_label)
+        }
+        _ => true,
+    }
+}
+
+// upstream: SCH_PIN::IsGlobalPower()
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: uses reduced library-symbol power flags, base pin type, and pin visibility without
+// live alternates or the actual placed SCH_PIN parent link
+// local_only_reason: identifies global-power pin owners during the connection-cache prototype
+// replaced_by: SCH_PIN::IsGlobalPower() on live per-occurrence pin children
+// remove_when: graph item state is initialized from native pin objects
+fn connection_member_is_global_power_pin(symbol: &Symbol, pin: &ConnectionMember) -> bool {
+    pin.kind == ConnectionMemberKind::SymbolPin
+        && pin.electrical_type.as_deref() == Some("power_in")
+        && symbol
+            .lib_symbol
+            .as_ref()
+            .is_some_and(|lib_symbol| lib_symbol.power || (!lib_symbol.local_power && !pin.visible))
+}
+
+// upstream: SCH_PIN::GetDefaultNetName( aSheet )
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: uses reduced projected pin payloads and local default-name rules; effective alternate
+// names/types are projected, but KiCad pin cache state, exact UUID/reference fallback, and
+// instance-unit suffix behavior still need direct parity coverage
+// local_only_reason: records the name initialized before connected-item processing
+// replaced_by: live SCH_PIN::GetDefaultNetName() on the occurrence-owned pin object
+// remove_when: graph initialization invokes the native-shaped pin owner
+fn projected_pin_default_net_name(
+    inputs: &ReducedProjectGraphInputs<'_>,
+    sheet_path: &LoadedSheetPath,
+    symbol: &Symbol,
+    pin: &ProjectedSymbolPin,
+    unit_pins: &[ProjectedSymbolPin],
+) -> Option<String> {
+    let is_power_pin = pin.electrical_type.as_deref() == Some("power_in");
+    let lib_symbol = symbol.lib_symbol.as_ref();
+    if is_power_pin && lib_symbol.is_some_and(|library| library.power || library.local_power) {
+        return resolved_symbol_text_property_value(
+            inputs.schematics,
+            sheet_path,
+            inputs.project,
+            inputs.current_variant,
+            symbol,
+            "Value",
+        )
+        .map(|name| crate::string_utils::escape_string_netname(&name));
+    }
+
+    if is_power_pin
+        && !pin.visible
+        && lib_symbol.is_some_and(|library| !library.power && !library.local_power)
+    {
+        return Some(crate::string_utils::escape_string_netname(
+            pin.base_name.as_deref().unwrap_or("??"),
+        ));
+    }
+
+    let reference = resolved_symbol_text_property_value(
+        inputs.schematics,
+        sheet_path,
+        inputs.project,
+        inputs.current_variant,
+        symbol,
+        "Reference",
+    );
+    let unit_number = symbol
+        .instances
+        .iter()
+        .find(|instance| instance.path == sheet_path.instance_path)
+        .and_then(|instance| instance.unit)
+        .or(symbol.unit)
+        .unwrap_or(1);
+    reduced_symbol_pin_default_net_name_for_unit(
+        symbol,
+        pin,
+        unit_pins,
+        false,
+        reference.as_deref(),
+        Some(schematic_subreference(inputs.project, unit_number)),
+    )
+}
+
+// upstream: SCHEMATIC_SETTINGS::SubReference()
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: reads the typed project settings slice rather than the live SCHEMATIC_SETTINGS
+// local_only_reason: supplies the configured per-unit token while the loader remains a parsed tree
+// replaced_by: live schematic settings owner when pin connections become native objects
+// remove_when: graph pin naming reads GetRef(aPath, true) from the occurrence-owned symbol
+fn schematic_subreference(
+    project: Option<&crate::loader::LoadedProjectSettings>,
+    unit_number: i32,
+) -> String {
+    if unit_number < 1 {
+        return String::new();
+    }
+
+    let settings = project.map(|project| &project.schematic);
+    let separator = settings.map_or(0, |settings| settings.subpart_id_separator);
+    let first_id = settings.map_or(i32::from(b'A'), |settings| settings.subpart_first_id);
+    let mut suffix = String::new();
+    if separator != 0 {
+        if let Some(separator) = char::from_u32(separator as u32) {
+            suffix.push(separator);
+        }
+    }
+
+    if (i32::from(b'0')..=i32::from(b'9')).contains(&first_id) {
+        suffix.push_str(&unit_number.to_string());
+    } else if let Some(first_id) = char::from_u32(first_id as u32) {
+        suffix.push_str(&crate::model::letter_sub_reference(unit_number, first_id));
+    }
+    suffix
+}
+
+// upstream: SCH_SCREEN::GetBusesAndWires() candidate membership used by CONNECTION_GRAPH
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: applies IsPointOnSegment's integer-IU math to projected endpoints instead of native
+// line handles and screen query results
+// local_only_reason: provides exact midpoint membership for the current modeled line items
+// replaced_by: SCH_SCREEN::GetBusesAndWires() returning live SCH_LINE objects
+// remove_when: CONNECTION_GRAPH cache uses occurrence screen item handles
+fn line_item_identity_at(
+    item: &SchItem,
+    screen_item_index: usize,
+    at: [f64; 2],
+) -> Option<ConnectionItemIdentity> {
+    match item {
+        SchItem::Wire(line) | SchItem::Bus(line)
+            if line
+                .points
+                .windows(2)
+                .any(|pair| point_on_kicad_segment(at, pair[0], pair[1])) =>
+        {
+            Some(ConnectionItemIdentity::ScreenItem { screen_item_index })
+        }
+        _ => None,
+    }
+}
+
+// upstream: kimath::IsPointOnSegment used by SCH_SCREEN::GetBusesAndWires()
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: applies exact cross-product and dot-product checks to projected integer-IU points
+// local_only_reason: keeps midpoint membership separate from tolerance-based SCH_LINE::HitTest
+// replaced_by: direct IsPointOnSegment call on live SCH_LINE endpoints
+// remove_when: connected-item construction uses native screen line objects
+fn point_on_kicad_segment(at: [f64; 2], start: [f64; 2], end: [f64; 2]) -> bool {
+    let to_iu = |point: [f64; 2]| {
+        [
+            (point[0] * IU_PER_MM).round() as i64,
+            (point[1] * IU_PER_MM).round() as i64,
+        ]
+    };
+    let start = to_iu(start);
+    let end = to_iu(end);
+    let point = to_iu(at);
+    let segment = [end[0] - start[0], end[1] - start[1]];
+    let offset = [point[0] - start[0], point[1] - start[1]];
+    let cross = i128::from(segment[0]) * i128::from(offset[1])
+        - i128::from(segment[1]) * i128::from(offset[0]);
+    if cross != 0 {
+        return false;
+    }
+
+    let segment_dot_offset = i128::from(segment[0]) * i128::from(offset[0])
+        + i128::from(segment[1]) * i128::from(offset[1]);
+    let offset_norm = i128::from(offset[0]) * i128::from(offset[0])
+        + i128::from(offset[1]) * i128::from(offset[1]);
+    segment_dot_offset >= offset_norm
+}
+
+// upstream: SCH_LINE::HitTest( position, -1 ) used for overlapping-label connectivity
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: reproduces the integer segment-distance tolerance on projected coordinates, without
+// native SCH_LINE pen-width or live coordinate state
+// local_only_reason: keeps the label-overlap branch distinct from exact junction midpoint tests
+// replaced_by: native SCH_LINE::HitTest on screen-owned candidates
+// remove_when: updateItemConnectivity consumes live schematic line objects
+fn line_item_hit_test_at(item: &SchItem, at: [f64; 2]) -> bool {
+    line_item_hit_test_with_accuracy(item, at, -1)
+}
+
+// upstream: SCH_LINE::HitTest( position, aAccuracy )
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: uses reduced line widths and projected integer-IU segment distances instead of the
+// native line's effective pen width and integer endpoints
+// local_only_reason: models GetBus()'s default zero-accuracy pen-aware hit test while preserving
+// the label's separate -1 mode
+// replaced_by: native SCH_LINE::HitTest on screen-owned candidates
+// remove_when: connected-item construction consumes native screen queries
+fn line_item_hit_test_with_accuracy(item: &SchItem, at: [f64; 2], accuracy: i32) -> bool {
+    let segments = match item {
+        SchItem::Wire(line) | SchItem::Bus(line) | SchItem::Polyline(line) => {
+            line.points.windows(2)
+        }
+        _ => return false,
+    };
+
+    let to_iu = |point: [f64; 2]| {
+        [
+            (point[0] * IU_PER_MM).round() as i64,
+            (point[1] * IU_PER_MM).round() as i64,
+        ]
+    };
+    let point = to_iu(at);
+    let accuracy = if accuracy >= 0 {
+        let default_width = match item {
+            SchItem::Bus(_) => 0.3048,
+            _ => 0.1524,
+        };
+        let width = match item {
+            SchItem::Wire(line) | SchItem::Bus(line) | SchItem::Polyline(line) => line
+                .stroke
+                .as_ref()
+                .and_then(|stroke| stroke.width)
+                .filter(|width| *width > 0.0)
+                .unwrap_or(default_width),
+            _ => default_width,
+        };
+        i64::from(accuracy) + ((width * IU_PER_MM).round() as i64) / 2
+    } else {
+        i64::from(accuracy.abs())
+    };
+
+    segments.into_iter().any(|segment| {
+        let start = to_iu(segment[0]);
+        let end = to_iu(segment[1]);
+        if point == start || point == end {
+            return true;
+        }
+
+        let min_x = start[0].min(end[0]);
+        let max_x = start[0].max(end[0]);
+        let min_y = start[1].min(end[1]);
+        let max_y = start[1].max(end[1]);
+        if point[0] < min_x - accuracy
+            || point[0] > max_x + accuracy
+            || point[1] < min_y - accuracy
+            || point[1] > max_y + accuracy
+        {
+            return false;
+        }
+
+        if start[0] == end[0] && point[1] > min_y && point[1] < max_y {
+            return (point[0] - start[0]).abs() <= accuracy;
+        }
+        if start[1] == end[1] && point[0] > min_x && point[0] < max_x {
+            return (point[1] - start[1]).abs() <= accuracy;
+        }
+
+        let ab = [end[0] - start[0], end[1] - start[1]];
+        let ap = [point[0] - start[0], point[1] - start[1]];
+        let dot = |left: [i64; 2], right: [i64; 2]| {
+            i128::from(left[0]) * i128::from(right[0]) + i128::from(left[1]) * i128::from(right[1])
+        };
+        let projection = dot(ap, ab);
+        let point_norm = dot(ap, ap);
+        if projection <= 0 {
+            return point_norm < i128::from(accuracy + 1).pow(2);
+        }
+
+        let segment_norm = dot(ab, ab);
+        if projection >= segment_norm {
+            let bp = [point[0] - end[0], point[1] - end[1]];
+            return dot(bp, bp) < i128::from(accuracy + 1).pow(2);
+        }
+
+        let distance_squared =
+            point_norm as f64 - (projection as f64 * projection as f64) / segment_norm as f64;
+        distance_squared.round() < ((accuracy + 1) * (accuracy + 1)) as f64
+    })
+}
+
+// upstream: std::map<VECTOR2I, std::vector<SCH_ITEM*>> keyed by integer internal-unit position
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: maps approximate floating positions to exact float-bit keys rather than integer IUs
+// local_only_reason: reuses current point snapshot keys for the in-progress cache builder
+// replaced_by: integer internal-unit point map
+// remove_when: cache construction no longer uses reduced point snapshots
+fn connection_point_key_for_at(
+    point_members: &BTreeMap<PointKey, Vec<ConnectionMember>>,
+    at: [f64; 2],
+) -> PointKey {
+    point_members
+        .keys()
+        .copied()
+        .find(|key| point_key_matches(*key, at))
+        .unwrap_or_else(|| point_key(at))
+}
+
+// upstream: SCH_LINE item insertion into CONNECTION_GRAPH's connection map
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: reconstructs a member projection from an item index rather than retaining SCH_LINE
+// local_only_reason: bridges reduced point snapshots and the per-item cache prototype
+// replaced_by: direct screen-owned SCH_ITEM handles
+// remove_when: cache construction owns concrete line identities
+fn connection_item_member_at(
+    schematic: &Schematic,
+    item_index: usize,
+    at: [f64; 2],
+) -> Option<ConnectionMember> {
+    let item = schematic.screen.items.get(item_index)?;
+    let kind = match item {
+        SchItem::Wire(_) => ConnectionMemberKind::Wire,
+        SchItem::Bus(_) => ConnectionMemberKind::Bus,
+        SchItem::Polyline(_) => ConnectionMemberKind::GraphicLine,
+        _ => return None,
+    };
+    Some(screen_item_connection_member(
+        kind, at, item_index, None, true, false,
+    ))
+}
+
+// upstream: CONNECTION_GRAPH::updateItemConnectivity() and SCH_ITEM::ConnectedItems(sheet)
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: models per-occurrence identities, projected pin names/global-power state, and
+// adjacency membership; native pointer ordering, pointer-level sort/unique behavior, exact integer
+// `SEG::SquaredDistance()` rounding, connection-object reset/dirty state, and live SCH_ITEM/SCH_PIN
+// objects remain approximate or unported
+// local_only_reason: source identities stand in for native addresses until a native item-level
+// diagnostic can observe ConnectedItems() order
+// replaced_by: live SCH_ITEM::ConnectedItems(sheet) cache on the connection graph
+// remove_when: graph construction consumes these item edges and this reduced snapshot is retired
+fn update_item_connectivity(
+    inputs: &ReducedProjectGraphInputs<'_>,
+    schematic: &Schematic,
+    sheet_path: &LoadedSheetPath,
+    screen_index: &crate::screen_rtree::ScreenItemIndex,
+) -> ConnectedItemsForOccurrence {
+    let point_snapshot = collect_connection_points_for_sheet(schematic, Some(sheet_path));
+    let mut point_members = point_snapshot
+        .values()
+        .map(|point| (point_key(point.at), point.members.clone()))
+        .collect::<BTreeMap<_, _>>();
+    let mut cache = ConnectedItemsForOccurrence::default();
+    // Recalculate() supplies connectable items in SCH_SCREEN::Items() order. The screen index
+    // traversal carries that order; symbols contribute their child pins in GetPins() order.
+    for screen_item_index in screen_index.item_order() {
+        let Some(item) = schematic.screen.items.get(screen_item_index) else {
+            continue;
+        };
+        match item {
+            SchItem::Symbol(symbol) => {
+                let unit_pins = projected_symbol_pin_info_for_sheet(symbol, sheet_path);
+                for projected_pin in &unit_pins {
+                    let pin = ConnectionMember {
+                        kind: ConnectionMemberKind::SymbolPin,
+                        source_item: ConnectionItemIdentity::SymbolPin {
+                            screen_item_index,
+                            pin_index: projected_pin.pin_index,
+                        },
+                        at: projected_pin.at,
+                        symbol_uuid: symbol.uuid.clone(),
+                        pin_number: projected_pin.number.clone(),
+                        electrical_type: projected_pin.electrical_type.clone(),
+                        is_bus_label: false,
+                        visible: projected_pin.visible,
+                    };
+                    let identity = pin.source_item;
+                    cache.item_order.push(identity);
+                    cache.by_item.entry(identity).or_default();
+                    cache
+                        .connection_types
+                        .insert(identity, ReducedProjectConnectionType::Net);
+                    let default_name = projected_pin_default_net_name(
+                        inputs,
+                        sheet_path,
+                        symbol,
+                        projected_pin,
+                        &unit_pins,
+                    );
+                    cache
+                        .default_net_names
+                        .insert(identity, default_name.clone());
+                    if connection_member_is_global_power_pin(symbol, &pin) {
+                        cache.global_power_pins.push(identity);
+                        if let Some(name) = default_name {
+                            cache.connection_names.insert(identity, name);
+                        }
+                    }
+                }
+            }
+            SchItem::Sheet(sheet) => {
+                for pin_index in 0..sheet.pins.len() {
+                    let identity = ConnectionItemIdentity::SheetPin {
+                        screen_item_index,
+                        pin_index,
+                    };
+                    cache.item_order.push(identity);
+                    cache.by_item.entry(identity).or_default();
+                    cache
+                        .connection_types
+                        .insert(identity, ReducedProjectConnectionType::None);
+                }
+            }
+            _ => {
+                if !matches!(
+                    item,
+                    SchItem::Wire(_)
+                        | SchItem::Bus(_)
+                        | SchItem::BusEntry(_)
+                        | SchItem::Label(_)
+                        | SchItem::Junction(_)
+                        | SchItem::NoConnect(_)
+                ) {
+                    continue;
+                }
+                let identity = ConnectionItemIdentity::ScreenItem { screen_item_index };
+                cache.item_order.push(identity);
+                cache.by_item.entry(identity).or_default();
+                let connection_type = match item {
+                    SchItem::Wire(_) => ReducedProjectConnectionType::Net,
+                    SchItem::Bus(_) => ReducedProjectConnectionType::Bus,
+                    SchItem::BusEntry(_) => ReducedProjectConnectionType::Net,
+                    _ => ReducedProjectConnectionType::None,
+                };
+                cache.connection_types.insert(identity, connection_type);
+            }
+        }
+    }
+
+    // updateItemConnectivity() adds line items to a label's connection-map point only when at
+    // least two lines overlap the label. This intentionally keeps the no-junction ERC condition
+    // while making the overlapping lines connected through the label position.
+    for item in &schematic.screen.items {
+        let SchItem::Label(label) = item else {
+            continue;
+        };
+        let line_candidates = screen_index.overlapping_at(60, label.at);
+        let overlapping_lines = line_candidates
+            .iter()
+            .filter_map(|line_index| {
+                let item = schematic.screen.items.get(*line_index)?;
+                line_item_hit_test_at(item, label.at).then_some(
+                    ConnectionItemIdentity::ScreenItem {
+                        screen_item_index: *line_index,
+                    },
+                )
+            })
+            .collect::<BTreeSet<_>>();
+        if overlapping_lines.len() < 2 {
+            continue;
+        }
+
+        let key = connection_point_key_for_at(&point_members, label.at);
+        let members = point_members.entry(key).or_default();
+        for line_index in line_candidates {
+            let Some(item) = schematic.screen.items.get(line_index) else {
+                continue;
+            };
+            if !line_item_hit_test_at(item, label.at) {
+                continue;
+            }
+            if let Some(member) = connection_item_member_at(schematic, line_index, label.at) {
+                members.push(member);
+            }
+        }
+    }
+
+    // Junctions are virtual connection points for bus/wire items which pass through their
+    // position without an endpoint, matching the explicit midpoint branch in the upstream pass.
+    for item in &schematic.screen.items {
+        let SchItem::Junction(junction) = item else {
+            continue;
+        };
+        let key = connection_point_key_for_at(&point_members, junction.at);
+        let members = point_members.entry(key).or_default();
+        for line_index in screen_index.overlapping_at(60, junction.at) {
+            let Some(item) = schematic.screen.items.get(line_index) else {
+                continue;
+            };
+            if let Some(member) = line_item_identity_at(item, line_index, junction.at) {
+                let member = ConnectionMember {
+                    kind: member_kind_for_line(item),
+                    source_item: member,
+                    at: junction.at,
+                    symbol_uuid: None,
+                    pin_number: None,
+                    electrical_type: None,
+                    is_bus_label: false,
+                    visible: true,
+                };
+                members.push(member);
+            }
+        }
+    }
+
+    let mut ordered_points = point_members.into_iter().collect::<Vec<_>>();
+    ordered_points.sort_by(|(left_key, _), (right_key, _)| {
+        let left = [f64::from_bits(left_key.0), f64::from_bits(left_key.1)];
+        let right = [f64::from_bits(right_key.0), f64::from_bits(right_key.1)];
+        left[0]
+            .total_cmp(&right[0])
+            .then_with(|| left[1].total_cmp(&right[1]))
+    });
+
+    for (key, mut members) in ordered_points {
+        members.sort_by_key(|member| member.source_item);
+        members.dedup_by_key(|member| member.source_item);
+        let at = [f64::from_bits(key.0), f64::from_bits(key.1)];
+        let point_line_candidates = screen_index.overlapping_at(60, at);
+        let bus_at_point = point_line_candidates.iter().any(|index| {
+            let Some(item) = schematic.screen.items.get(*index) else {
+                return false;
+            };
+            matches!(item, SchItem::Bus(_)) && line_item_hit_test_with_accuracy(item, at, 0)
+        });
+
+        for member in &members {
+            if member.kind == ConnectionMemberKind::Junction && bus_at_point {
+                cache.bus_junctions.insert(member.source_item);
+            }
+            if member.kind == ConnectionMemberKind::BusEntry && bus_at_point {
+                if let Some(bus_item) = point_line_candidates.iter().find_map(|item_index| {
+                    let item = schematic.screen.items.get(*item_index)?;
+                    match item {
+                        SchItem::Bus(_) if line_item_hit_test_with_accuracy(item, at, 0) => {
+                            Some(ConnectionItemIdentity::ScreenItem {
+                                screen_item_index: *item_index,
+                            })
+                        }
+                        _ => None,
+                    }
+                }) {
+                    cache
+                        .connected_bus_items
+                        .insert(member.source_item, bus_item);
+                }
+            }
+        }
+
+        for connected_item in &members {
+            for test_item in &members {
+                if connected_item.source_item == test_item.source_item {
+                    continue;
+                }
+                let bus_connection_ok = !(connected_item.kind == ConnectionMemberKind::BusEntry
+                    && bus_at_point
+                    && test_item.kind != ConnectionMemberKind::Bus)
+                    && !(test_item.kind == ConnectionMemberKind::BusEntry
+                        && bus_at_point
+                        && connected_item.kind != ConnectionMemberKind::Bus);
+                if !bus_connection_ok
+                    || !connection_member_propagates_to(connected_item, test_item, bus_at_point)
+                    || !connection_member_propagates_to(test_item, connected_item, bus_at_point)
+                {
+                    continue;
+                }
+
+                add_connected_item(
+                    &mut cache,
+                    connected_item.source_item,
+                    test_item.source_item,
+                );
+            }
+        }
+    }
+
+    for (screen_item_index, item) in schematic.screen.items.iter().enumerate() {
+        let SchItem::Symbol(symbol) = item else {
+            continue;
+        };
+        let pins = projected_symbol_pins(symbol, screen_item_index, Some(sheet_path));
+        let mut pin_groups = BTreeMap::<String, Vec<ConnectionItemIdentity>>::new();
+        for pin in &pins {
+            if let Some(number) = pin.pin_number.as_ref() {
+                pin_groups
+                    .entry(number.clone())
+                    .or_default()
+                    .push(pin.source_item);
+            }
+        }
+        let Some(lib_symbol) = symbol.lib_symbol.as_ref() else {
+            continue;
+        };
+        let mut jumper_groups = Vec::<Vec<ConnectionItemIdentity>>::new();
+        if lib_symbol.duplicate_pin_numbers_are_jumpers {
+            jumper_groups.extend(pin_groups.values().cloned());
+        }
+        let all_unit_pins = projected_symbol_pin_info_all_units(symbol);
+        let mut first_pin_by_number = BTreeMap::<String, ConnectionItemIdentity>::new();
+        for pin in &all_unit_pins {
+            if let Some(number) = pin.number.as_ref() {
+                first_pin_by_number.entry(number.clone()).or_insert(
+                    ConnectionItemIdentity::SymbolPin {
+                        screen_item_index,
+                        pin_index: pin.pin_index,
+                    },
+                );
+            }
+        }
+        for group in &lib_symbol.jumper_pin_groups {
+            jumper_groups.push(
+                group
+                    .iter()
+                    .filter_map(|number| first_pin_by_number.get(number))
+                    .copied()
+                    .collect(),
+            );
+        }
+        for group in jumper_groups {
+            for (index, left) in group.iter().enumerate() {
+                for right in &group[index + 1..] {
+                    cache.by_item.entry(*left).or_default();
+                    cache.by_item.entry(*right).or_default();
+                    add_connected_item(&mut cache, *left, *right);
+                    add_connected_item(&mut cache, *right, *left);
+                }
+            }
+        }
+    }
+
+    cache
+}
+
+// upstream: SCH_LINE::GetLayer() mapping to the connection item layer
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: infers layer from the reduced Wire/Bus enum variants
+// local_only_reason: reconstructs a member projection when adding midpoint lines
+// replaced_by: SCH_LINE layer on native screen items
+// remove_when: midpoint gathering returns typed native line identities
+fn member_kind_for_line(item: &SchItem) -> ConnectionMemberKind {
+    match item {
+        SchItem::Wire(_) => ConnectionMemberKind::Wire,
+        SchItem::Bus(_) => ConnectionMemberKind::Bus,
+        _ => unreachable!("line member identity requires a wire or bus item"),
+    }
 }
 
 // Upstream parity: reduced local analogue for the connectable-item counting branch in
@@ -8022,10 +8973,7 @@ fn collect_connection_components_with_options(
         });
     if include_bus_entry_segments {
         segments.extend(schematic.screen.items.iter().filter_map(|item| match item {
-            SchItem::BusEntry(entry) => Some([
-                entry.at,
-                [entry.at[0] + entry.size[0], entry.at[1] + entry.size[1]],
-            ]),
+            SchItem::BusEntry(entry) => Some([entry.at, bus_entry_end_point(entry)]),
             _ => None,
         }));
         segment_source_items.extend(schematic.screen.items.iter().enumerate().filter_map(
@@ -8073,6 +9021,18 @@ fn collect_connection_components_with_options(
                     &mut point.source_items,
                     &mut bus_point.source_items,
                     ConnectionMemberKind::Bus,
+                );
+                false
+            }
+            // updateItemConnectivity() restricts a bus entry at a point with a
+            // bus to bus-layer peers. Keep it on that layer so the component
+            // projection cannot reconnect it to a coincident wire.
+            ConnectionMemberKind::BusEntry => {
+                bus_point.members.push(member.clone());
+                move_source_item_kind(
+                    &mut point.source_items,
+                    &mut bus_point.source_items,
+                    ConnectionMemberKind::BusEntry,
                 );
                 false
             }
@@ -8239,33 +9199,33 @@ fn collect_connection_components_with_options(
     (groups.into_values().collect(), split_bus_wires)
 }
 
-// Upstream parity: reduced local analogue for the `ConnectionGraph()->GetNetMap()` ownership that
-// KiCad's XML/KiCad exporters consume. This is not a 1:1 `CONNECTION_GRAPH` port because the Rust
-// tree still lacks real `CONNECTION_SUBGRAPH` objects, graph-owned netcodes, and cached driver
-// item identity, but it preserves one shared reduced net-map owner instead of rebuilding net
-// grouping inside each exporter. It now also keeps node-less driver subgraphs instead of dropping
-// them before the shared graph owner sees them, matching KiCad's graph-owned subgraph coverage
-// more closely, and it keeps shared base-pin identity even for symbols excluded from node emission
-// so graph item lookup stays available for ERC power-pin paths. Reduced base-pin payload now also
-// preserves schematic-path identity so later live symbol-pin owners can derive their own driver
-// identity without a copied side cache. It now also preserves first-seen net-name encounter order
-// instead of reordering reduced subgraphs by net name before the shared graph owner assigns
-// whole-net codes. Remaining divergence is the missing full subgraph object model and graph-owned
-// netcode allocation beyond these grouped reduced subgraphs.
-pub(crate) fn collect_reduced_net_map<FName, FClass, FAllow, FReference>(
+// upstream: CONNECTION_GRAPH::GetNetMap() shared consumer boundary
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: groups reduced components and pin snapshots instead of CONNECTION_SUBGRAPH objects;
+// it has no live item connection state, graph-owned netcodes, driver item identities, or full
+// Recalculate() lifecycle
+// local_only_reason: keeps one shared net-map owner while ERC/export callers migrate off independent
+// scans
+// replaced_by: full CONNECTION_GRAPH::buildItemSubGraphs(), ResolveDrivers(), GetNetMap()
+// remove_when: graph consumers read the authoritative live subgraph/net-map owner
+pub(crate) fn collect_reduced_net_map<FName, FClass, FAllow, FReference, FValue>(
     schematic: &Schematic,
     components: &[ConnectionComponent],
     sheet_instance_path: &str,
+    project: Option<&crate::loader::LoadedProjectSettings>,
     mut resolve_net_name: FName,
     mut resolve_net_class: FClass,
     mut allow_symbol: FAllow,
     mut symbol_reference: FReference,
+    mut symbol_value: FValue,
 ) -> Vec<ReducedNetMapEntry>
 where
     FName: FnMut(&ConnectionComponent) -> Option<String>,
     FClass: FnMut([f64; 2]) -> Option<String>,
     FAllow: FnMut(&Symbol) -> bool,
     FReference: FnMut(&Symbol) -> Option<String>,
+    FValue: FnMut(&Symbol) -> Option<String>,
 {
     let mut net_map = BTreeMap::<String, Vec<ReducedNetSubgraph>>::new();
     let mut net_name_order = Vec::<String>::new();
@@ -8291,6 +9251,7 @@ where
             }
 
             let shown_reference = symbol_reference(symbol);
+            let shown_value = symbol_value(symbol);
             let reference = symbol.in_netlist.then(|| shown_reference.clone()).flatten();
 
             let unit_pins = projected_symbol_pin_info(symbol);
@@ -8329,12 +9290,11 @@ where
                         .lib_symbol
                         .as_ref()
                         .is_some_and(|lib_symbol| lib_symbol.power),
-                    connection: reduced_seeded_symbol_pin_connection(
+                    connection: reduced_initialized_symbol_pin_connection(
                         symbol,
                         pin,
-                        &unit_pins,
                         sheet_instance_path,
-                        shown_reference.as_deref(),
+                        shown_value.as_deref(),
                     ),
                     driver_connection: reduced_seeded_symbol_pin_connection(
                         symbol,
@@ -8342,6 +9302,7 @@ where
                         &unit_pins,
                         sheet_instance_path,
                         shown_reference.as_deref(),
+                        project,
                     ),
                     preserve_local_name_on_refresh: reduced_power_pin_driver_priority(symbol, pin)
                         .is_some()
@@ -8482,6 +9443,8 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     let mut dangling_directive_label_links = Vec::new();
     let mut four_way_junction_points = Vec::new();
     let mut junction_endpoints = Vec::new();
+    let mut connected_items = ConnectedItemsCache::default();
+    let mut screen_indexes = BTreeMap::new();
     let mut nets = BTreeMap::<
         String,
         (
@@ -8513,6 +9476,13 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         else {
             continue;
         };
+        let screen_index = screen_indexes
+            .entry(schematic.path.clone())
+            .or_insert_with(|| crate::screen_rtree::ScreenItemIndex::new(&schematic.screen));
+        connected_items.by_occurrence.insert(
+            sheet_path.instance_path.clone(),
+            update_item_connectivity(&inputs, schematic, sheet_path, screen_index),
+        );
         let sheet_path_prefix = reduced_net_name_sheet_path_prefix(inputs.sheet_paths, sheet_path);
         four_way_junction_points.extend(
             collect_reduced_four_way_junction_points(schematic)
@@ -8565,6 +9535,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             schematic,
             &components,
             &sheet_path.instance_path,
+            inputs.project,
             |source_component| {
                 let component = name_components
                     .iter()
@@ -8579,6 +9550,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     schematic,
                     component,
                     Some(&sheet_path_prefix),
+                    inputs.project,
                     |label| {
                         crate::string_utils::escape_string_netname(
                             &shown_label_text_without_connectivity(
@@ -8629,6 +9601,16 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     inputs.current_variant,
                     symbol,
                     "Reference",
+                )
+            },
+            |symbol| {
+                resolved_symbol_text_property_value(
+                    inputs.schematics,
+                    sheet_path,
+                    inputs.project,
+                    inputs.current_variant,
+                    symbol,
+                    "Value",
                 )
             },
         ) {
@@ -8718,6 +9700,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                             "Reference",
                         )
                     },
+                    inputs.project,
                 );
                 // Seed the pin owner with the occurrence-specific connection before
                 // the live graph binds the corresponding strong driver to it.
@@ -8903,6 +9886,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 schematic,
                 &connected_component,
                 Some(&sheet_path_prefix),
+                inputs.project,
                 |label| {
                     shown_label_text_without_connectivity(
                         inputs.schematics,
@@ -8938,19 +9922,19 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 continue;
             }
 
+            // KiCad builds subgraphs from every connected item component, including
+            // driverless bus-only components. Retaining those here is required for
+            // bus-entry attachment and dangling-endpoint ownership even when the bus
+            // has no label, alias, or symbol pin.
             let keeps_local_subgraph = connected_component.members.iter().any(|member| {
                 matches!(
                     member.kind,
-                    ConnectionMemberKind::Wire | ConnectionMemberKind::NoConnectMarker
+                    ConnectionMemberKind::Wire
+                        | ConnectionMemberKind::Bus
+                        | ConnectionMemberKind::BusEntry
+                        | ConnectionMemberKind::NoConnectMarker
                 )
-            }) || (connected_component
-                .members
-                .iter()
-                .any(|member| member.kind == ConnectionMemberKind::BusEntry)
-                && !connected_component
-                    .members
-                    .iter()
-                    .any(|member| member.kind == ConnectionMemberKind::Bus));
+            });
 
             if !keeps_local_subgraph {
                 continue;
@@ -9509,6 +10493,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         label_subgraph_identities,
         no_connect_subgraph_identities,
         sheet_pin_subgraph_identities,
+        connected_items,
     }
 }
 
@@ -11432,7 +12417,7 @@ fn collect_reduced_subgraph_local_membership(
             }
             SchItem::BusEntry(entry) => {
                 let wire_side = bus_entry_wire_sides[&index];
-                let end = [entry.at[0] + entry.size[0], entry.at[1] + entry.size[1]];
+                let end = bus_entry_end_point(entry);
                 let bus_side = if points_equal(wire_side, entry.at) {
                     end
                 } else {
@@ -16615,20 +17600,71 @@ fn reduced_symbol_lib_reference_starts_with_hash(symbol: &Symbol) -> bool {
         .is_some_and(|property| property.value.starts_with('#'))
 }
 
-// Upstream parity: reduced local analogue for the per-pin `SCH_CONNECTION` seeding KiCad performs
-// in `updateSymbolConnectivity()` / `updatePinConnectivity()` before `ResolveDrivers()`. This is
-// still reduced projected pin state rather than a live `SCH_PIN`, but it now gives every base-pin
-// owner a net-typed connection plus the exercised power-pin or default-net seeded name from setup
-// time. Power-pin seeding now prefers the projected pin shown name before the symbol value so
-// multi-pin power symbols keep per-pin names on their live base-pin owners, which matches the
-// upstream per-pin seed path more closely than starting most base pins as `CONNECTION_TYPE::NONE`
-// or leaving ordinary pins unnamed until later graph ownership attaches.
+// upstream: CONNECTION_GRAPH::updateSymbolConnectivity() / updatePinConnectivity()
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: uses reduced projected pin state; live connection objects and their cached
+// GetDefaultNetName behavior remain absent
+// local_only_reason: stores the reset and initialization state needed by reduced base-pin owners
+// replaced_by: live per-occurrence SCH_PIN::InitializeConnection() and updatePinConnectivity()
+// remove_when: CONNECTION_SUBGRAPH owns live item connection objects
+fn reduced_initialized_symbol_pin_connection(
+    symbol: &Symbol,
+    pin: &ProjectedSymbolPin,
+    sheet_instance_path: &str,
+    resolved_value: Option<&str>,
+) -> ReducedProjectConnection {
+    let mut connection = ReducedProjectConnection {
+        net_code: 0,
+        connection_type: ReducedProjectConnectionType::Net,
+        name: String::new(),
+        local_name: String::new(),
+        full_local_name: String::new(),
+        sheet_instance_path: sheet_instance_path.to_string(),
+        members: Vec::new(),
+    };
+
+    let is_global_power_pin = pin.electrical_type.as_deref() == Some("power_in")
+        && symbol
+            .lib_symbol
+            .as_ref()
+            .is_some_and(|library| library.power || (!library.local_power && !pin.visible));
+    if is_global_power_pin {
+        let is_power_symbol = symbol
+            .lib_symbol
+            .as_ref()
+            .is_some_and(|library| library.power || library.local_power);
+        let default_name = if is_power_symbol {
+            resolved_value.unwrap_or_default()
+        } else {
+            pin.name.as_deref().unwrap_or("??")
+        };
+        let name = crate::string_utils::escape_string_netname(default_name);
+        connection.name = name.clone();
+        connection.local_name = name.clone();
+        connection.full_local_name = name;
+    }
+
+    connection
+}
+
+// upstream: CONNECTION_SUBGRAPH::ResolveDrivers() reduced fallback preparation, none for this
+// combined local helper
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: pre-seeds a reduced driver fallback name before graph driver resolution rather than
+// preserving updateItemConnectivity()'s initial connection state
+// local_only_reason: keeps existing reduced net-name and export behavior while graph ownership is
+// migrated
+// replaced_by: live CONNECTION_SUBGRAPH::ResolveDrivers() over initialized item connections
+// remove_when: reduced base-pin driver fallback is replaced by graph-owned resolution
 fn reduced_seeded_symbol_pin_connection(
     symbol: &Symbol,
     pin: &ProjectedSymbolPin,
     unit_pins: &[ProjectedSymbolPin],
     sheet_instance_path: &str,
     resolved_reference: Option<&str>,
+    project: Option<&crate::loader::LoadedProjectSettings>,
 ) -> ReducedProjectConnection {
     let mut connection = ReducedProjectConnection {
         net_code: 0,
@@ -16646,9 +17682,14 @@ fn reduced_seeded_symbol_pin_connection(
             connection.local_name = name.clone();
             connection.full_local_name = name;
         }
-    } else if let Some(name) =
-        reduced_symbol_pin_default_net_name(symbol, pin, unit_pins, false, resolved_reference)
-    {
+    } else if let Some(name) = reduced_symbol_pin_default_net_name(
+        symbol,
+        pin,
+        unit_pins,
+        false,
+        resolved_reference,
+        project,
+    ) {
         connection.name = name.clone();
         connection.local_name = name.clone();
         connection.full_local_name = name;
@@ -16657,18 +17698,47 @@ fn reduced_seeded_symbol_pin_connection(
     connection
 }
 
-// Upstream parity: reduced local analogue for `SCH_PIN::GetDefaultNetName()`. This still runs on
-// reduced projected pin data instead of live `SCH_PIN` items, but it now applies the exercised
-// stacked-pin effective-pad-number branch instead of always naming from the raw shown pin number.
-// Named pins on multi-unit symbols include the default schematic unit suffix, and generated
-// names encode net-name slash tokens before they enter the shared export graph.
-// Remaining divergence includes custom subpart settings and live pin caching.
+// upstream: SCH_PIN::GetDefaultNetName() default single-unit projection
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: uses reduced library pin data and the placed symbol unit fallback
+// local_only_reason: preserves existing reduced net-name consumers while adding occurrence-aware
+// name resolution to cache initialization
+// replaced_by: live SCH_PIN::GetDefaultNetName( aPath )
+// remove_when: graph pin connections are initialized from native per-occurrence pin owners
 fn reduced_symbol_pin_default_net_name(
     symbol: &Symbol,
     pin: &ProjectedSymbolPin,
     unit_pins: &[ProjectedSymbolPin],
     force_no_connect: bool,
     resolved_reference: Option<&str>,
+    project: Option<&crate::loader::LoadedProjectSettings>,
+) -> Option<String> {
+    reduced_symbol_pin_default_net_name_for_unit(
+        symbol,
+        pin,
+        unit_pins,
+        force_no_connect,
+        resolved_reference,
+        Some(schematic_subreference(project, symbol.unit.unwrap_or(1))),
+    )
+}
+
+// upstream: SCH_PIN::GetDefaultNetName() multi-unit `GetRef( aPath, true )` branch
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: applies configured subpart settings and stacked-pad rules but does not model live
+// pin-cache state or instance reference resolution
+// local_only_reason: keeps projected default pin names distinct across reused unit occurrences
+// replaced_by: live SCH_PIN::GetDefaultNetName( aPath )
+// remove_when: graph pin connections are initialized from native per-occurrence pin owners
+fn reduced_symbol_pin_default_net_name_for_unit(
+    symbol: &Symbol,
+    pin: &ProjectedSymbolPin,
+    unit_pins: &[ProjectedSymbolPin],
+    force_no_connect: bool,
+    resolved_reference: Option<&str>,
+    subreference: Option<String>,
 ) -> Option<String> {
     let escape_netname = |name: String| crate::string_utils::escape_string_netname(&name);
     let reference = resolved_reference
@@ -16710,10 +17780,7 @@ fn reduced_symbol_pin_default_net_name(
             .as_ref()
             .is_some_and(|library| library.unit_count() > 1)
         {
-            name.push_str(&crate::model::letter_sub_reference(
-                symbol.unit.unwrap_or(1),
-                'A',
-            ));
+            name.push_str(subreference.as_deref().unwrap_or_else(|| ""));
         }
         name.push('-');
         name.push_str(pin_name);
@@ -16897,7 +17964,7 @@ fn build_pending_reduced_subgraph_driver_connection(
 // per-item `m_drivers` collection, and symbol-pin driver identity now also carries pin number so
 // upstream: CONNECTION_SUBGRAPH::ResolveDrivers(bool)
 // parity_status: partial
-// local_kind: upstream-native
+// local_kind: local-only-transitional
 // divergence: reduced collection still lacks KiCad's live SCH_CONNECTION objects and fuller
 // power/bus-parent owner coverage; the board-filtered netlist path now passes an explicit symbol
 // gate so off-board in-netlist pins still participate on general graphs without creating live
@@ -16917,6 +17984,7 @@ fn collect_reduced_strong_drivers<FLabel, FSheet, FSymbol>(
     mut allow_symbol: FSymbol,
     mut shown_power_name: impl FnMut(&str) -> String,
     mut shown_symbol_reference: impl FnMut(&Symbol) -> Option<String>,
+    project: Option<&crate::loader::LoadedProjectSettings>,
 ) -> Vec<ReducedProjectStrongDriver>
 where
     FLabel: FnMut(&Label) -> String,
@@ -17075,6 +18143,7 @@ where
                             &unit_pins,
                             force_no_connect,
                             shown_reference.as_deref(),
+                            project,
                         ) {
                             drivers.push((
                                 ReducedProjectStrongDriver {
@@ -17140,7 +18209,7 @@ where
 
 // upstream: CONNECTION_SUBGRAPH::ResolveDrivers(bool) driverName()/GetNameForDriver()
 // parity_status: partial
-// local_kind: upstream-native
+// local_kind: local-only-transitional
 // divergence: reduced ranking still approximates live KiCad driver ownership because the Rust tree
 // lacks full subgraphs, cached SCH_CONNECTION objects, and fuller power/bus-parent owner state
 // local_only_reason: none
@@ -17152,6 +18221,7 @@ fn resolve_reduced_driver_name_candidate_on_component<FLabel, FSheet>(
     mut shown_label_text: FLabel,
     mut shown_sheet_pin_text: FSheet,
     mut shown_symbol_reference: impl FnMut(&Symbol) -> Option<String>,
+    project: Option<&crate::loader::LoadedProjectSettings>,
 ) -> Option<ReducedDriverNameCandidate>
 where
     FLabel: FnMut(&Label) -> String,
@@ -17257,6 +18327,7 @@ where
                                 &unit_pins,
                                 force_no_connect,
                                 shown_reference.as_deref(),
+                                project,
                             )
                             .map(|text| ReducedDriverNameCandidate {
                                 priority: reduced_pin_driver_priority(),
@@ -17332,6 +18403,7 @@ fn resolve_reduced_net_name_on_component<FLabel, FSheet>(
     schematic: &Schematic,
     connected_component: &ConnectionComponent,
     sheet_path_prefix: Option<&str>,
+    project: Option<&crate::loader::LoadedProjectSettings>,
     shown_label_text: FLabel,
     shown_sheet_pin_text: FSheet,
 ) -> Option<String>
@@ -17345,6 +18417,7 @@ where
         shown_label_text,
         shown_sheet_pin_text,
         |symbol| symbol_reference_text(symbol),
+        project,
     )
     .map(|candidate| {
         if let Some(prefix) = sheet_path_prefix {
@@ -17378,6 +18451,7 @@ where
         schematic,
         &connected_component,
         sheet_path_prefix,
+        None,
         shown_label_text,
         shown_sheet_pin_text,
     )
@@ -17408,6 +18482,7 @@ where
         schematic,
         &connected_component,
         sheet_path_prefix,
+        None,
         shown_label_text,
         shown_sheet_pin_text,
     )
@@ -17580,6 +18655,7 @@ where
         resolve_reduced_net_name_on_component(
             schematic,
             component,
+            None,
             None,
             |label| shown_label_text(label),
             |_sheet, pin| pin.name.clone(),
@@ -17858,7 +18934,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        LiveProjectBusMember, LiveProjectConnection, LiveReducedSubgraph,
+        ConnectedItemsCache, LiveProjectBusMember, LiveProjectConnection, LiveReducedSubgraph,
         LiveReducedSubgraphHandle, PointKey, ReducedBusMember, ReducedBusMemberKind,
         ReducedHierPortLink, ReducedHierSheetPinLink, ReducedLabelLink, ReducedNetBasePinKey,
         ReducedNoConnectPoint, ReducedProjectBasePin, ReducedProjectBusNeighborLink,
@@ -17890,18 +18966,33 @@ mod tests {
     use std::env;
     use std::fs;
     use std::rc::{Rc, Weak};
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn reduced_bus_label_classification_requires_valid_kicad_bus_syntax() {
-        for text in ["D[0..3]", "CTRL{D[0..3] CLK}"] {
-            assert!(super::reduced_text_has_bus_syntax(text), "{text}");
-        }
+    fn connected_item_vectors_keep_distinct_source_objects_and_deduplicate_repeated_identity() {
+        use super::{ConnectedItemsForOccurrence, ConnectionItemIdentity, add_connected_item};
 
-        for text in ["D[0..x]", "D[3]", "ordinary{note", "trailing]"] {
-            assert!(!super::reduced_text_has_bus_syntax(text), "{text}");
-        }
+        let owner = ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 0,
+        };
+        let first = ConnectionItemIdentity::SymbolPin {
+            screen_item_index: 0,
+            pin_index: 0,
+        };
+        let second = ConnectionItemIdentity::SymbolPin {
+            screen_item_index: 0,
+            pin_index: 1,
+        };
+        let mut cache = ConnectedItemsForOccurrence::default();
+
+        // KiCad stores SCH_ITEM pointers in these vectors; sort/unique and AddConnectionTo compare
+        // pointer identity. Separate source objects stay distinct even with equal object fields.
+        add_connected_item(&mut cache, owner, second);
+        add_connected_item(&mut cache, owner, first);
+        add_connected_item(&mut cache, owner, first);
+        assert_eq!(cache.by_item[&owner], vec![first, second]);
     }
+
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn test_net_connection(
         name: &str,
@@ -18047,6 +19138,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         }
     }
 
@@ -18390,6 +19482,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
         let label_name_caches = ReducedProjectLabelNameCaches {
             global_names: BTreeSet::new(),
@@ -18445,6 +19538,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
         let label_name_caches = ReducedProjectLabelNameCaches {
             global_names: BTreeSet::new(),
@@ -18546,6 +19640,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
         let label_name_caches = ReducedProjectLabelNameCaches {
             global_names: BTreeSet::new(),
@@ -18827,6 +19922,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
         let label_subgraphs = reduced_project_label_connectivity_subgraphs(&graph);
 
@@ -18992,6 +20088,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         assert!(super::reduced_project_subgraph_has_no_connect_via_parent_chain(&graph, 0));
@@ -19054,6 +20151,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let label_subgraphs = reduced_project_label_connectivity_subgraphs(&graph);
@@ -19115,6 +20213,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let label_subgraphs = reduced_project_label_connectivity_subgraphs(&graph);
@@ -19158,6 +20257,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let label_subgraphs = reduced_project_label_connectivity_subgraphs(&graph);
@@ -19352,6 +20452,7 @@ mod tests {
                 },
                 0,
             )]),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         assert!(!super::reduced_project_sheet_pin_is_dangling(
@@ -19623,6 +20724,7 @@ mod tests {
                 },
                 0,
             )]),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         assert!(!super::reduced_project_sheet_pin_is_dangling(
@@ -19754,6 +20856,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let label_subgraphs = reduced_project_label_connectivity_subgraphs(&graph);
@@ -19839,6 +20942,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let label_subgraphs = reduced_project_label_connectivity_subgraphs(&graph);
@@ -19982,6 +21086,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let label_subgraphs = reduced_project_label_connectivity_subgraphs(&graph);
@@ -20115,6 +21220,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let label_subgraphs = reduced_project_label_connectivity_subgraphs(&graph);
@@ -20298,6 +21404,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let outcomes = super::reduced_project_no_connect_marker_outcomes(&graph);
@@ -21883,6 +22990,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let connected_bus_index =
@@ -22061,6 +23169,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let connected_bus_index =
@@ -23156,6 +24265,7 @@ mod tests {
             )]),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
         let sheet_path = crate::loader::LoadedSheetPath {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
@@ -23299,6 +24409,7 @@ mod tests {
                     1,
                 ),
             ]),
+            connected_items: ConnectedItemsCache::default(),
         };
         let sheet_path = crate::loader::LoadedSheetPath {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
@@ -23397,6 +24508,7 @@ mod tests {
                 },
                 0,
             )]),
+            connected_items: ConnectedItemsCache::default(),
         };
         let sheet_path = crate::loader::LoadedSheetPath {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
@@ -23581,6 +24693,7 @@ mod tests {
                 },
                 0,
             )]),
+            connected_items: ConnectedItemsCache::default(),
         };
         let parent_sheet_path = crate::loader::LoadedSheetPath {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
@@ -23722,6 +24835,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
         let sheet_path = crate::loader::LoadedSheetPath {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
@@ -25846,6 +26960,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         assert!(super::reduced_same_sheet_named_neighbor_endpoint_has_owner(
@@ -26049,6 +27164,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let outcomes = super::reduced_project_no_connect_marker_outcomes(&graph);
@@ -26162,6 +27278,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let outcomes = super::reduced_project_no_connect_marker_outcomes(&graph);
@@ -26257,6 +27374,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let outcomes = super::reduced_project_no_connect_marker_outcomes(&graph);
@@ -26352,6 +27470,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let outcomes = super::reduced_project_no_connect_marker_outcomes(&graph);
@@ -26448,6 +27567,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let outcomes = super::reduced_project_no_connect_marker_outcomes(&graph);
@@ -26666,6 +27786,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let outcomes = super::reduced_project_no_connect_marker_outcomes(&graph);
@@ -26852,6 +27973,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let outcomes = super::reduced_project_no_connect_marker_outcomes(&graph);
@@ -29263,6 +30385,10 @@ mod tests {
     (symbol "device:Stacked"
       (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
       (property "Value" "Stacked" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "Stacked_0_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "SHARED" (effects (font (size 1 1))))
+          (number "0" (effects (font (size 1 1))))))
       (symbol "Stacked_1_1"
         (pin input line (at 0 0 180) (length 2.54)
           (name "PWR" (effects (font (size 1 1))))
@@ -29449,6 +30575,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         assert_eq!(
@@ -29562,6 +30689,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         assert_eq!(
@@ -29981,6 +31109,7 @@ mod tests {
         let pin = super::ProjectedSymbolPin {
             pin_index: 0,
             at: [0.0, 0.0],
+            base_name: Some("A".to_string()),
             name: Some("A".to_string()),
             number: Some("[2-3]".to_string()),
             electrical_type: Some("input".to_string()),
@@ -29991,6 +31120,7 @@ mod tests {
             super::ProjectedSymbolPin {
                 pin_index: 1,
                 at: [10.0, 0.0],
+                base_name: Some("A".to_string()),
                 name: Some("A".to_string()),
                 number: Some("[4-5]".to_string()),
                 electrical_type: Some("input".to_string()),
@@ -29998,9 +31128,10 @@ mod tests {
             },
         ];
 
-        let name =
-            super::reduced_symbol_pin_default_net_name(&symbol, &pin, &unit_pins, false, None)
-                .expect("default net name");
+        let name = super::reduced_symbol_pin_default_net_name(
+            &symbol, &pin, &unit_pins, false, None, None,
+        )
+        .expect("default net name");
 
         assert_eq!(name, "Net-(U1-A-Pad2)");
     }
@@ -30017,6 +31148,7 @@ mod tests {
         let pin = super::ProjectedSymbolPin {
             pin_index: 0,
             at: [0.0, 0.0],
+            base_name: Some("A".to_string()),
             name: Some("A".to_string()),
             number: Some("1".to_string()),
             electrical_type: Some("input".to_string()),
@@ -30025,7 +31157,7 @@ mod tests {
         let unit_pins = vec![pin.clone()];
 
         let connection =
-            super::reduced_seeded_symbol_pin_connection(&symbol, &pin, &unit_pins, "", None);
+            super::reduced_seeded_symbol_pin_connection(&symbol, &pin, &unit_pins, "", None, None);
 
         assert_eq!(
             connection.connection_type,
@@ -30034,6 +31166,105 @@ mod tests {
         assert_eq!(connection.name, "Net-(U1-A)");
         assert_eq!(connection.local_name, "Net-(U1-A)");
         assert_eq!(connection.full_local_name, "Net-(U1-A)");
+    }
+
+    #[test]
+    fn hidden_legacy_power_pin_default_uses_base_name_not_selected_alternate() {
+        let mut symbol = crate::model::Symbol::new();
+        symbol.lib_symbol = Some(crate::model::LibSymbol::new("Device:R".to_string()));
+        let pin = super::ProjectedSymbolPin {
+            pin_index: 0,
+            at: [0.0, 0.0],
+            base_name: Some("BASE_PWR".to_string()),
+            name: Some("ALT_PWR".to_string()),
+            number: Some("1".to_string()),
+            electrical_type: Some("power_in".to_string()),
+            visible: false,
+        };
+        let unit_pins = [pin.clone()];
+        let schematics = [];
+        let sheet_paths = [];
+        let inputs = super::ReducedProjectGraphInputs {
+            schematics: &schematics,
+            sheet_paths: &sheet_paths,
+            project: None,
+            current_variant: None,
+        };
+        let sheet_path = crate::loader::LoadedSheetPath {
+            schematic_path: std::path::PathBuf::from("legacy_power.kicad_sch"),
+            instance_path: "/root".to_string(),
+            symbol_path: "/root".to_string(),
+            sheet_uuid: None,
+            sheet_name: None,
+            page: Some("1".to_string()),
+            sheet_number: 1,
+            sheet_count: 1,
+        };
+
+        assert_eq!(
+            super::projected_pin_default_net_name(&inputs, &sheet_path, &symbol, &pin, &unit_pins,)
+                .as_deref(),
+            Some("BASE_PWR")
+        );
+    }
+
+    #[test]
+    fn reduced_initialized_symbol_pin_connection_only_seeds_global_power_names() {
+        let make_pin = |electrical_type: &str, visible: bool| super::ProjectedSymbolPin {
+            pin_index: 0,
+            at: [0.0, 0.0],
+            base_name: Some("VCC".to_string()),
+            name: Some("VCC".to_string()),
+            number: Some("1".to_string()),
+            electrical_type: Some(electrical_type.to_string()),
+            visible,
+        };
+        let mut symbol = crate::model::Symbol::new();
+        let mut library = crate::model::LibSymbol::new("Device:R".to_string());
+        symbol.lib_symbol = Some(library.clone());
+
+        let ordinary = super::reduced_initialized_symbol_pin_connection(
+            &symbol,
+            &make_pin("input", true),
+            "/root",
+            Some("Value"),
+        );
+        assert_eq!(
+            ordinary.connection_type,
+            super::ReducedProjectConnectionType::Net
+        );
+        assert_eq!(ordinary.name, "");
+
+        library.power = true;
+        symbol.lib_symbol = Some(library.clone());
+        let global_power = super::reduced_initialized_symbol_pin_connection(
+            &symbol,
+            &make_pin("power_in", true),
+            "/root",
+            Some("VCC_MAIN"),
+        );
+        assert_eq!(global_power.name, "VCC_MAIN");
+
+        library.power = false;
+        library.local_power = true;
+        symbol.lib_symbol = Some(library.clone());
+        let local_power = super::reduced_initialized_symbol_pin_connection(
+            &symbol,
+            &make_pin("power_in", true),
+            "/root",
+            Some("LOCAL_POWER"),
+        );
+        assert_eq!(local_power.name, "");
+
+        library.local_power = false;
+        symbol.lib_symbol = Some(library);
+        let legacy_global_power = super::reduced_initialized_symbol_pin_connection(
+            &symbol,
+            &make_pin("power_in", false),
+            "/root",
+            Some("ignored-symbol-value"),
+        );
+        assert_eq!(legacy_global_power.name, "VCC");
     }
 
     #[test]
@@ -30051,6 +31282,7 @@ mod tests {
         let pin = super::ProjectedSymbolPin {
             pin_index: 0,
             at: [0.0, 0.0],
+            base_name: Some("LOCAL_PWR".to_string()),
             name: Some("LOCAL_PWR".to_string()),
             number: Some("1".to_string()),
             electrical_type: Some("power_in".to_string()),
@@ -30058,8 +31290,9 @@ mod tests {
         };
         let unit_pins = vec![pin.clone()];
 
-        let connection =
-            super::reduced_seeded_symbol_pin_connection(&symbol, &pin, &unit_pins, "/sheet/", None);
+        let connection = super::reduced_seeded_symbol_pin_connection(
+            &symbol, &pin, &unit_pins, "/sheet/", None, None,
+        );
 
         assert_eq!(
             connection.connection_type,
@@ -30139,6 +31372,7 @@ mod tests {
             |label| label.text.clone(),
             |_sheet, pin| pin.name.clone(),
             |symbol| super::symbol_reference_text(symbol),
+            None,
         )
         .expect("driver candidate");
 
@@ -30210,6 +31444,7 @@ mod tests {
             |label| label.text.clone(),
             |_sheet, pin| pin.name.clone(),
             |symbol| super::symbol_reference_text(symbol),
+            None,
         );
         let drivers = super::collect_reduced_strong_drivers(
             &schematic,
@@ -30223,6 +31458,7 @@ mod tests {
             |_symbol| true,
             str::to_owned,
             |symbol| super::symbol_reference_text(symbol),
+            None,
         );
 
         assert!(candidate.is_none());
@@ -30286,6 +31522,7 @@ mod tests {
             |label| label.text.clone(),
             |_sheet, pin| pin.name.clone(),
             |symbol| super::symbol_reference_text(symbol),
+            None,
         );
 
         assert!(candidate.is_none());
@@ -30418,6 +31655,7 @@ mod tests {
             |label| label.text.clone(),
             |_sheet, pin| pin.name.clone(),
             |symbol| super::symbol_reference_text(symbol),
+            None,
         )
         .expect("driver candidate");
 
@@ -30502,6 +31740,7 @@ mod tests {
             |_symbol| true,
             str::to_owned,
             |symbol| super::symbol_reference_text(symbol),
+            None,
         );
 
         assert_eq!(drivers.len(), 2);
@@ -30638,6 +31877,7 @@ mod tests {
             |_symbol| true,
             str::to_owned,
             |symbol| super::symbol_reference_text(symbol),
+            None,
         );
 
         assert_eq!(drivers.len(), 2);
@@ -30721,6 +31961,7 @@ mod tests {
             |_symbol| true,
             str::to_owned,
             |symbol| super::symbol_reference_text(symbol),
+            None,
         );
 
         assert_eq!(drivers.len(), 2);
@@ -30800,6 +32041,7 @@ mod tests {
             |_symbol| true,
             str::to_owned,
             |symbol| super::symbol_reference_text(symbol),
+            None,
         );
 
         assert_eq!(drivers.len(), 1);
@@ -30983,13 +32225,28 @@ mod tests {
     (symbol "Device:Stacked"
       (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
       (property "Value" "Stacked" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (jumper_pin_groups (1 2))
+      (symbol "Stacked_0_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "SHARED" (effects (font (size 1 1))))
+          (number "0" (effects (font (size 1 1))))))
       (symbol "Stacked_1_1"
         (pin passive line (at 0 0 180) (length 2.54)
           (name "A" (effects (font (size 1 1))))
           (number "1" (effects (font (size 1 1)))))
-        (pin passive line (at 0 0 180) (length 2.54)
+        (pin passive line (at 10 0 180) (length 2.54)
           (name "B" (effects (font (size 1 1))))
-          (number "2" (effects (font (size 1 1))))))))
+          (number "2" (effects (font (size 1 1)))))
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "C" (effects (font (size 1 1))))
+          (number "3" (effects (font (size 1 1)))))
+        (pin no_connect line (at 20 0 180) (length 2.54)
+          (name "NC" (effects (font (size 1 1))))
+          (number "4" (effects (font (size 1 1))))))
+      (symbol "Stacked_2_1"
+        (pin passive line (at 30 0 180) (length 2.54)
+          (name "UNIT2" (effects (font (size 1 1))))
+          (number "5" (effects (font (size 1 1))))))))
   (symbol
     (lib_id "Device:Stacked")
     (uuid "73050000-0000-0000-0000-000000000603")
@@ -30998,6 +32255,7 @@ mod tests {
     (property "Reference" "U1" (at 0 0 0) (effects (font (size 1 1))))
     (property "Value" "Stacked" (at 0 0 0) (effects (font (size 1 1)))))
   (wire (pts (xy 0 0) (xy -10 0)))
+  (wire (pts (xy 20 0) (xy 30 0)))
   (global_label "NET" (shape input) (at -10 0 0) (effects (font (size 1 1)))))"#,
         )
         .expect("write schematic");
@@ -31014,15 +32272,19 @@ mod tests {
                 .iter()
                 .filter(|member| member.kind == super::ConnectionMemberKind::SymbolPin)
                 .count(),
-            2
+            3
         );
+        assert!(point.members.iter().any(|member| {
+            member.kind == super::ConnectionMemberKind::SymbolPin
+                && member.pin_number.as_deref() == Some("0")
+        }));
         assert!(point.members.iter().any(|member| {
             member.kind == super::ConnectionMemberKind::SymbolPin
                 && member.pin_number.as_deref() == Some("1")
         }));
         assert!(point.members.iter().any(|member| {
             member.kind == super::ConnectionMemberKind::SymbolPin
-                && member.pin_number.as_deref() == Some("2")
+                && member.pin_number.as_deref() == Some("3")
         }));
         assert_eq!(
             point
@@ -31036,10 +32298,818 @@ mod tests {
                     _ => None,
                 })
                 .collect::<Vec<_>>(),
-            vec![(0, 0), (0, 1)]
+            // The symbol-wide library pin sequence includes pin 2 at another point.
+            vec![(0, 0), (0, 1), (0, 3)]
+        );
+
+        let sheet_path = crate::loader::LoadedSheetPath {
+            schematic_path: path.clone(),
+            instance_path: "/root".to_string(),
+            symbol_path: "/root".to_string(),
+            sheet_uuid: None,
+            sheet_name: None,
+            page: Some("1".to_string()),
+            sheet_number: 1,
+            sheet_count: 1,
+        };
+        let schematics = std::slice::from_ref(&schematic);
+        let sheet_paths = std::slice::from_ref(&sheet_path);
+        let graph_inputs = super::ReducedProjectGraphInputs {
+            schematics,
+            sheet_paths,
+            project: None,
+            current_variant: None,
+        };
+        let projected = match &schematic.screen.items[0] {
+            SchItem::Symbol(symbol) => {
+                super::projected_symbol_pin_info_for_sheet(symbol, &sheet_path)
+            }
+            _ => panic!("expected placed symbol"),
+        };
+        assert_eq!(
+            projected
+                .iter()
+                .map(|pin| pin.number.as_deref())
+                .collect::<Vec<_>>(),
+            vec![Some("0"), Some("1"), Some("2"), Some("3"), Some("4")]
+        );
+        let mut occurrence_symbol = match &schematic.screen.items[0] {
+            SchItem::Symbol(symbol) => symbol.clone(),
+            _ => panic!("expected placed symbol"),
+        };
+        let mut pin_order_symbol = occurrence_symbol.clone();
+        pin_order_symbol.pins = vec![
+            crate::model::SymbolPin::new("3".to_string()),
+            crate::model::SymbolPin::new("1".to_string()),
+        ];
+        assert_eq!(
+            super::projected_symbol_pin_info_for_unit(&pin_order_symbol, 1)
+                .iter()
+                .map(|pin| pin.number.as_deref())
+                .collect::<Vec<_>>(),
+            vec![Some("3"), Some("1"), Some("0"), Some("2"), Some("4")]
+        );
+        let mut reused_child_symbol = occurrence_symbol.clone();
+        reused_child_symbol
+            .pins
+            .push(crate::model::SymbolPin::new("missing".to_string()));
+        assert_eq!(
+            super::projected_symbol_pin_info_for_unit(&reused_child_symbol, 1)
+                .iter()
+                .map(|pin| pin.number.as_deref())
+                .collect::<Vec<_>>(),
+            vec![Some("0"), Some("1"), Some("2"), Some("3"), Some("4")]
+        );
+        occurrence_symbol.instances = vec![
+            crate::model::SymbolLocalInstance {
+                project: "test".to_string(),
+                path: "/root/left".to_string(),
+                reference: Some("U1".to_string()),
+                unit: Some(1),
+                value: Some("Stacked".to_string()),
+                footprint: None,
+                variants: BTreeMap::new(),
+            },
+            crate::model::SymbolLocalInstance {
+                project: "test".to_string(),
+                path: "/root/right".to_string(),
+                reference: Some("U1".to_string()),
+                unit: Some(2),
+                value: Some("Stacked".to_string()),
+                footprint: None,
+                variants: BTreeMap::new(),
+            },
+        ];
+        let mut left_occurrence = sheet_path.clone();
+        left_occurrence.instance_path = "/root/left".to_string();
+        let mut right_occurrence = sheet_path.clone();
+        right_occurrence.instance_path = "/root/right".to_string();
+        let left_numbers =
+            super::projected_symbol_pin_info_for_sheet(&occurrence_symbol, &left_occurrence)
+                .into_iter()
+                .filter_map(|pin| pin.number)
+                .collect::<Vec<_>>();
+        let right_numbers =
+            super::projected_symbol_pin_info_for_sheet(&occurrence_symbol, &right_occurrence)
+                .into_iter()
+                .filter_map(|pin| pin.number)
+                .collect::<Vec<_>>();
+        assert!(left_numbers.contains(&"1".to_string()));
+        assert!(!left_numbers.contains(&"5".to_string()));
+        assert!(right_numbers.contains(&"5".to_string()));
+        assert!(!right_numbers.contains(&"1".to_string()));
+
+        // `updateSymbolConnectivity()` builds duplicate-number groups from GetPins(sheet),
+        // but explicit JumperPinGroups() resolve each number through GetPin(number), which scans
+        // the full placed-symbol pin vector without selected-unit filtering.
+        let mut cross_unit_symbol = occurrence_symbol.clone();
+        let cross_unit_lib_symbol = cross_unit_symbol
+            .lib_symbol
+            .as_mut()
+            .expect("library symbol");
+        cross_unit_lib_symbol.jumper_pin_groups = vec![
+            ["1".to_string(), "5".to_string()].into_iter().collect(),
+            ["1".to_string(), "404".to_string()].into_iter().collect(),
+            ["998".to_string(), "999".to_string()].into_iter().collect(),
+        ];
+        let mut cross_unit_schematic = schematic.clone();
+        cross_unit_schematic.screen.items[0] = SchItem::Symbol(cross_unit_symbol);
+        let cross_unit_index =
+            crate::screen_rtree::ScreenItemIndex::new(&cross_unit_schematic.screen);
+        let cross_unit_cache = super::update_item_connectivity(
+            &graph_inputs,
+            &cross_unit_schematic,
+            &right_occurrence,
+            &cross_unit_index,
+        );
+        let inactive_unit_pin = super::ConnectionItemIdentity::SymbolPin {
+            screen_item_index: 0,
+            pin_index: 1,
+        };
+        let active_unit_pin = super::ConnectionItemIdentity::SymbolPin {
+            screen_item_index: 0,
+            pin_index: 5,
+        };
+        assert!(!cross_unit_cache.item_order.contains(&inactive_unit_pin));
+        assert!(cross_unit_cache.by_item[&inactive_unit_pin].contains(&active_unit_pin));
+        assert!(cross_unit_cache.by_item[&active_unit_pin].contains(&inactive_unit_pin));
+
+        // Duplicate-number jumpers use only GetPins(sheet), so an equal-number pin from an
+        // inactive unit must not be pulled into the active unit's duplicate group.
+        let mut active_unit_duplicate_symbol = occurrence_symbol.clone();
+        let duplicate_lib_symbol = active_unit_duplicate_symbol
+            .lib_symbol
+            .as_mut()
+            .expect("library symbol");
+        duplicate_lib_symbol.duplicate_pin_numbers_are_jumpers = true;
+        duplicate_lib_symbol.jumper_pin_groups.clear();
+        let unit_two_pin_definition = duplicate_lib_symbol
+            .units
+            .iter_mut()
+            .flat_map(|unit| &mut unit.draw_items)
+            .find(|pin| pin.kind == "pin" && pin.number.as_deref() == Some("5"))
+            .expect("unit two pin definition");
+        unit_two_pin_definition.number = Some("1".to_string());
+        let mut active_unit_duplicate_schematic = schematic.clone();
+        active_unit_duplicate_schematic.screen.items[0] =
+            SchItem::Symbol(active_unit_duplicate_symbol);
+        let active_unit_duplicate_index =
+            crate::screen_rtree::ScreenItemIndex::new(&active_unit_duplicate_schematic.screen);
+        let active_unit_duplicate_cache = super::update_item_connectivity(
+            &graph_inputs,
+            &active_unit_duplicate_schematic,
+            &right_occurrence,
+            &active_unit_duplicate_index,
+        );
+        assert!(
+            !active_unit_duplicate_cache
+                .by_item
+                .get(&inactive_unit_pin)
+                .is_some_and(|connected| connected.contains(&active_unit_pin))
+        );
+        assert!(
+            !active_unit_duplicate_cache
+                .by_item
+                .get(&active_unit_pin)
+                .is_some_and(|connected| connected.contains(&inactive_unit_pin))
+        );
+
+        let right_pins =
+            super::projected_symbol_pin_info_for_sheet(&occurrence_symbol, &right_occurrence);
+        let unit_two_pin = right_pins
+            .iter()
+            .find(|pin| pin.number.as_deref() == Some("5"))
+            .expect("unit two pin");
+        assert_eq!(
+            super::projected_pin_default_net_name(
+                &graph_inputs,
+                &right_occurrence,
+                &occurrence_symbol,
+                unit_two_pin,
+                &right_pins,
+            )
+            .as_deref(),
+            Some("Net-(U1B-UNIT2)")
+        );
+
+        let configured_suffix_project = crate::loader::LoadedProjectSettings::from_json(
+            std::path::PathBuf::from("configured_suffix.kicad_pro"),
+            serde_json::json!({
+                "schematic": {
+                    "subpart_id_separator": 45,
+                    "subpart_first_id": 49
+                }
+            }),
+        );
+        let configured_suffix_inputs = super::ReducedProjectGraphInputs {
+            schematics,
+            sheet_paths,
+            project: Some(&configured_suffix_project),
+            current_variant: None,
+        };
+        assert_eq!(
+            super::projected_pin_default_net_name(
+                &configured_suffix_inputs,
+                &right_occurrence,
+                &occurrence_symbol,
+                unit_two_pin,
+                &right_pins,
+            )
+            .as_deref(),
+            Some("Net-(U1-2-UNIT2)")
+        );
+
+        let mut alternate_symbol = occurrence_symbol.clone();
+        alternate_symbol
+            .pins
+            .push(crate::model::SymbolPin::new("1".to_string()));
+        alternate_symbol.pins[0].alternate = Some("NC_ALT".to_string());
+        alternate_symbol
+            .pins
+            .push(crate::model::SymbolPin::new("1".to_string()));
+        alternate_symbol.pins[1].alternate = Some("NC_ALT2".to_string());
+        let alternate_pin = alternate_symbol
+            .lib_symbol
+            .as_mut()
+            .expect("library symbol")
+            .units
+            .iter_mut()
+            .flat_map(|unit| &mut unit.draw_items)
+            .find(|item| item.kind == "pin" && item.number.as_deref() == Some("1"))
+            .expect("alternate pin definition");
+        alternate_pin.alternates.insert(
+            "NC_ALT".to_string(),
+            crate::model::LibPinAlternate {
+                name: "NC_ALT".to_string(),
+                electrical_type: "no_connect".to_string(),
+                graphic_shape: "line".to_string(),
+            },
+        );
+        alternate_pin.alternates.insert(
+            "NC_ALT2".to_string(),
+            crate::model::LibPinAlternate {
+                name: "NC_ALT2".to_string(),
+                electrical_type: "no_connect".to_string(),
+                graphic_shape: "line".to_string(),
+            },
+        );
+        let alternate_pins =
+            super::projected_symbol_pin_info_for_sheet(&alternate_symbol, &left_occurrence);
+        let alternate_pin = alternate_pins
+            .iter()
+            .find(|pin| pin.number.as_deref() == Some("1"))
+            .expect("selected alternate pin");
+        assert_eq!(alternate_pin.electrical_type.as_deref(), Some("no_connect"));
+        assert_eq!(alternate_pin.name.as_deref(), Some("NC_ALT2"));
+        assert_eq!(
+            super::projected_pin_default_net_name(
+                &graph_inputs,
+                &left_occurrence,
+                &alternate_symbol,
+                alternate_pin,
+                &alternate_pins,
+            )
+            .as_deref(),
+            Some("unconnected-(U1A-NC_ALT2-Pad1)")
+        );
+
+        let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
+        let indexed_items = screen_index.item_order();
+        assert_ne!(
+            indexed_items,
+            (0..schematic.screen.items.len()).collect::<Vec<_>>()
+        );
+        let cache =
+            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index);
+        let screen_item_ranks = indexed_items
+            .into_iter()
+            .enumerate()
+            .map(|(rank, screen_item_index)| (screen_item_index, rank))
+            .collect::<BTreeMap<_, _>>();
+        for pair in cache.item_order.windows(2) {
+            let left_item = pair[0].screen_item_index();
+            let right_item = pair[1].screen_item_index();
+            assert!(screen_item_ranks[&left_item] <= screen_item_ranks[&right_item]);
+            if left_item == right_item {
+                assert!(pair[0] <= pair[1], "child pins must follow GetPins() order");
+            }
+        }
+        let jumper_pin_1 = super::ConnectionItemIdentity::SymbolPin {
+            screen_item_index: 0,
+            pin_index: 1,
+        };
+        let jumper_pin_2 = super::ConnectionItemIdentity::SymbolPin {
+            screen_item_index: 0,
+            pin_index: 2,
+        };
+        assert!(cache.by_item[&jumper_pin_1].contains(&jumper_pin_2));
+        assert!(cache.by_item[&jumper_pin_2].contains(&jumper_pin_1));
+        let no_connect_pin = super::ConnectionItemIdentity::SymbolPin {
+            screen_item_index: 0,
+            pin_index: 4,
+        };
+        let wire_at_no_connect = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 2,
+        };
+        assert!(cache.by_item.contains_key(&no_connect_pin));
+        assert!(!cache.by_item[&no_connect_pin].contains(&wire_at_no_connect));
+        assert!(!cache.by_item[&wire_at_no_connect].contains(&no_connect_pin));
+        assert_eq!(
+            cache.default_net_names[&no_connect_pin].as_deref(),
+            Some("unconnected-(U1A-NC-Pad4)")
+        );
+
+        occurrence_symbol.instances[0].path = "/root".to_string();
+        occurrence_symbol.instances[1].path = "/root/reused".to_string();
+        let mut reused_schematic = schematic.clone();
+        reused_schematic.screen.items[0] = SchItem::Symbol(occurrence_symbol);
+        let mut reused_unit_one = sheet_path.clone();
+        reused_unit_one.instance_path = "/root".to_string();
+        let mut reused_unit_two = sheet_path.clone();
+        reused_unit_two.instance_path = "/root/reused".to_string();
+        let reused_paths = [reused_unit_one, reused_unit_two];
+        let reused_graph = super::collect_reduced_project_net_graph(
+            std::slice::from_ref(&reused_schematic),
+            &reused_paths,
+            None,
+            None,
+            false,
+        );
+        let root_pin_count = reused_graph.connected_items.by_occurrence["/root"]
+            .item_order
+            .iter()
+            .filter(|identity| matches!(identity, super::ConnectionItemIdentity::SymbolPin { .. }))
+            .count();
+        let reused_pin_count = reused_graph.connected_items.by_occurrence["/root/reused"]
+            .item_order
+            .iter()
+            .filter(|identity| matches!(identity, super::ConnectionItemIdentity::SymbolPin { .. }))
+            .count();
+        assert_eq!(root_pin_count, 5);
+        // Unit 0 pins are shared and remain in GetPins(sheet) for unit 2.
+        assert_eq!(reused_pin_count, 2);
+
+        let mut power_schematic = schematic.clone();
+        let SchItem::Symbol(symbol) = &mut power_schematic.screen.items[0] else {
+            panic!("expected placed symbol");
+        };
+        let library = symbol.lib_symbol.as_mut().expect("linked library symbol");
+        library.power = true;
+        let power_pin = library
+            .units
+            .iter_mut()
+            .flat_map(|unit| &mut unit.draw_items)
+            .find(|item| item.kind == "pin" && item.number.as_deref() == Some("1"))
+            .expect("power pin draw item");
+        power_pin.electrical_type = Some("power_in".to_string());
+        let power_schematics = std::slice::from_ref(&power_schematic);
+        let power_inputs = super::ReducedProjectGraphInputs {
+            schematics: power_schematics,
+            sheet_paths,
+            project: None,
+            current_variant: None,
+        };
+        let power_screen_index = crate::screen_rtree::ScreenItemIndex::new(&power_schematic.screen);
+        let power_cache = super::update_item_connectivity(
+            &power_inputs,
+            &power_schematic,
+            &sheet_path,
+            &power_screen_index,
+        );
+        let power_pin_identity = super::ConnectionItemIdentity::SymbolPin {
+            screen_item_index: 0,
+            pin_index: 1,
+        };
+        assert_eq!(power_cache.global_power_pins, vec![power_pin_identity]);
+        assert_eq!(
+            power_cache.default_net_names[&power_pin_identity].as_deref(),
+            Some("Stacked")
+        );
+        assert_eq!(power_cache.connection_names[&power_pin_identity], "Stacked");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn projected_symbol_pin_position_uses_integer_iu_after_rotation_and_mirror() {
+        let mut symbol = crate::model::Symbol::new();
+        symbol.at = [123_456.789, -123_456.789];
+        symbol.angle = 90.0;
+        symbol.mirror = Some(super::MirrorAxis::X);
+
+        assert_eq!(
+            super::project_symbol_pin_at(&symbol, [12.3456, 7.8901]),
+            [123_464.6791, -123_444.4434]
+        );
+    }
+
+    #[test]
+    fn connection_propagation_matches_kicad_item_type_branches() {
+        let member = |kind, electrical_type: Option<&str>, is_bus_label| super::ConnectionMember {
+            kind,
+            source_item: super::ConnectionItemIdentity::ScreenItem {
+                screen_item_index: 0,
+            },
+            at: [0.0, 0.0],
+            symbol_uuid: None,
+            pin_number: None,
+            electrical_type: electrical_type.map(str::to_string),
+            is_bus_label,
+            visible: true,
+        };
+        let propagates =
+            |source: &super::ConnectionMember, target: &super::ConnectionMember, bus_at_point| {
+                super::connection_member_propagates_to(source, target, bus_at_point)
+            };
+        let wire = member(super::ConnectionMemberKind::Wire, None, false);
+        let bus = member(super::ConnectionMemberKind::Bus, None, false);
+        let graphic = member(super::ConnectionMemberKind::GraphicLine, None, false);
+        let wire_entry = member(super::ConnectionMemberKind::BusEntry, None, false);
+        let bus_label = member(super::ConnectionMemberKind::Label, None, true);
+        let label = member(super::ConnectionMemberKind::Label, None, false);
+        let junction = member(super::ConnectionMemberKind::Junction, None, false);
+        let pin = member(super::ConnectionMemberKind::SymbolPin, Some("input"), false);
+        let no_connect_pin = member(
+            super::ConnectionMemberKind::SymbolPin,
+            Some("no_connect"),
+            false,
+        );
+
+        // SCH_LINE::ConnectionPropagatesTo() only compares bus-vs-wire for other lines;
+        // non-line items propagate. The connection is created only when both sides agree.
+        assert!(propagates(&wire, &wire, false));
+        assert!(!propagates(&wire, &bus, false));
+        assert!(!propagates(&bus, &wire, false));
+        assert!(propagates(&bus, &bus, false));
+        assert!(propagates(&wire, &graphic, false));
+        assert!(!propagates(&bus, &graphic, false));
+        assert!(propagates(&wire, &pin, false));
+
+        // SCH_PIN::ConnectionPropagatesTo() rejects PT_NC pins.
+        assert!(!propagates(&no_connect_pin, &wire, false));
+        assert!(propagates(&pin, &wire, false));
+
+        // SCH_BUS_WIRE_ENTRY rejects buses, bus junctions, bus labels, and peer entries.
+        assert!(propagates(&wire_entry, &wire, false));
+        assert!(!propagates(&wire_entry, &bus, false));
+        assert!(!propagates(&wire_entry, &wire_entry, false));
+        assert!(!propagates(&wire_entry, &junction, true));
+        assert!(propagates(&wire_entry, &junction, false));
+        assert!(!propagates(&wire_entry, &bus_label, false));
+        assert!(propagates(&wire_entry, &label, false));
+
+        // Other item classes inherit SCH_ITEM's default true result.
+        assert!(propagates(&junction, &pin, false));
+    }
+
+    #[test]
+    fn reduced_bus_label_classification_requires_valid_kicad_bus_syntax() {
+        for text in ["D[0..3]", "CTRL{D[0..3] CLK}"] {
+            assert!(super::reduced_text_has_bus_syntax(text), "{text}");
+        }
+
+        for text in ["D[0..x]", "D[3]", "ordinary{note", "trailing]"] {
+            assert!(!super::reduced_text_has_bus_syntax(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn plain_bus_alias_name_is_not_a_bus_label_syntax_match() {
+        let path = env::temp_dir().join(format!(
+            "ki2_plain_bus_alias_label_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        fs::write(
+            &path,
+            r#"(kicad_sch
+  (version 20260306)
+  (generator "ki2")
+  (uuid "73050000-0000-0000-0000-000000000250")
+  (paper "A4")
+  (bus_alias "DATA" (members D0 D1))
+  (label "DATA" (at 0 0 0) (effects (font (size 1 1))))
+  (label "D[0..1]" (at 10 0 0) (effects (font (size 1 1)))))"#,
+        )
+        .expect("write schematic");
+        let schematic = parse_schematic_file(&path).expect("parse schematic");
+
+        let label_bus_kinds = super::collect_connection_points(&schematic)
+            .into_values()
+            .flat_map(|point| point.members)
+            .filter(|member| member.kind == super::ConnectionMemberKind::Label)
+            .map(|member| (member.at, member.is_bus_label))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            label_bus_kinds,
+            vec![([0.0, 0.0], false), ([10.0, 0.0], true)]
+        );
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn item_connectivity_preserves_line_layers_and_junction_midpoints() {
+        assert!(super::point_on_kicad_segment(
+            [0.0, 0.0],
+            [-10.0, 0.0],
+            [10.0, 0.0]
+        ));
+        assert!(!super::point_on_kicad_segment(
+            [0.0, 0.0001],
+            [-10.0, 0.0],
+            [10.0, 0.0]
+        ));
+        assert!(!super::point_on_kicad_segment(
+            [11.0, 0.0],
+            [-10.0, 0.0],
+            [10.0, 0.0]
+        ));
+
+        let path = env::temp_dir().join(format!(
+            "ki2_item_connectivity_lines_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        fs::write(
+            &path,
+            r#"(kicad_sch
+  (version 20260306)
+  (generator "ki2")
+  (paper "A4")
+  (wire (pts (xy 0 0) (xy 10 0)))
+  (wire (pts (xy 10 0) (xy 20 0)))
+  (bus (pts (xy 10 0) (xy 10 10)))
+  (wire (pts (xy -10 30) (xy 10 30)))
+  (wire (pts (xy 0 20) (xy 0 40)))
+  (junction (at 0 30))
+  (wire (pts (xy -10 50) (xy 10 50)))
+  (wire (pts (xy 0 40) (xy 0 60)))
+  (global_label "OVERLAP" (shape input) (at 0 50 0) (effects (font (size 1 1))))
+  (wire (pts (xy -10 70) (xy 10 70)))
+  (global_label "SINGLE" (shape input) (at 0 70 0) (effects (font (size 1 1))))
+  (bus (pts (xy -30 0) (xy -40 0)))
+  (wire (pts (xy -27.46 2.54) (xy -20 2.54)))
+  (bus_entry (at -30 0) (size 2.54 2.54))
+  (wire (pts (xy -10 90) (xy 10 90)))
+  (wire (pts (xy 0 80) (xy 0 100)))
+  (global_label "NEAR_OVERLAP" (shape input) (at 0 90.0000011 0) (effects (font (size 1 1))))
+  (wire (pts (xy -10 110) (xy 10 110)))
+  (polyline (pts (xy -10 110) (xy 10 110)))
+  (global_label "WIRE_AND_GRAPHIC" (shape input) (at 0 110 0) (effects (font (size 1 1))))
+  (bus (pts (xy 0 130) (xy 10 130)))
+  (bus_entry (at 0 130.1) (size 2.54 2.54))
+  (bus (pts (xy 0 150) (xy 10 150)))
+  (bus_entry (at 0 150.1525) (size 2.54 2.54))
+  (wire (pts (xy 0 170) (xy 10 170)))
+  (junction (at 0 170)))"#,
+        )
+        .expect("write schematic");
+
+        let schematic = parse_schematic_file(&path).expect("parse schematic");
+        let sheet_path = crate::loader::LoadedSheetPath {
+            schematic_path: path.clone(),
+            instance_path: "/root".to_string(),
+            symbol_path: "/root".to_string(),
+            sheet_uuid: None,
+            sheet_name: None,
+            page: Some("1".to_string()),
+            sheet_number: 1,
+            sheet_count: 1,
+        };
+        let schematics = std::slice::from_ref(&schematic);
+        let sheet_paths = std::slice::from_ref(&sheet_path);
+        let graph_inputs = super::ReducedProjectGraphInputs {
+            schematics,
+            sheet_paths,
+            project: None,
+            current_variant: None,
+        };
+        let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
+        let indexed_order = screen_index.item_order();
+        assert_ne!(
+            indexed_order,
+            (0..schematic.screen.items.len()).collect::<Vec<_>>()
+        );
+        let connected =
+            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index);
+        let expected_item_order = indexed_order
+            .into_iter()
+            .filter(|index| {
+                matches!(
+                    schematic.screen.items[*index],
+                    SchItem::Wire(_)
+                        | SchItem::Bus(_)
+                        | SchItem::BusEntry(_)
+                        | SchItem::Label(_)
+                        | SchItem::Junction(_)
+                        | SchItem::NoConnect(_)
+                )
+            })
+            .map(
+                |screen_item_index| super::ConnectionItemIdentity::ScreenItem { screen_item_index },
+            )
+            .collect::<Vec<_>>();
+        assert_eq!(connected.item_order, expected_item_order);
+        let wire_0 = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 0,
+        };
+        let wire_1 = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 1,
+        };
+        let bus_2 = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 2,
+        };
+        let wire_3 = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 3,
+        };
+        let wire_4 = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 4,
+        };
+        let junction = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 5,
+        };
+        let overlap_wire_0 = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 6,
+        };
+        let overlap_wire_1 = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 7,
+        };
+        let overlap_label = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 8,
+        };
+        let single_wire = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 9,
+        };
+        let single_label = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 10,
+        };
+        let entry_bus = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 11,
+        };
+        let near_overlap_wire_0 = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 14,
+        };
+        let near_overlap_wire_1 = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 15,
+        };
+        let near_overlap_label = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 16,
+        };
+        let graphic_overlap_wire = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 17,
+        };
+        let graphic_overlap_line = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 18,
+        };
+        let graphic_overlap_label = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 19,
+        };
+        let tolerance_bus = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 20,
+        };
+        let tolerance_bus_entry = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 21,
+        };
+        let boundary_bus_entry = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 23,
+        };
+        let endpoint_wire = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 24,
+        };
+        let endpoint_junction = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 25,
+        };
+        let entry_wire = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 12,
+        };
+        let bus_entry = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 13,
+        };
+
+        assert!(connected.by_item[&wire_0].contains(&wire_1));
+        assert!(connected.by_item[&wire_1].contains(&wire_0));
+        assert!(!connected.by_item[&wire_0].contains(&bus_2));
+        assert!(!connected.by_item[&bus_2].contains(&wire_1));
+        assert!(connected.by_item[&wire_3].contains(&wire_4));
+        assert!(connected.by_item[&wire_3].contains(&junction));
+        assert!(connected.by_item[&wire_4].contains(&junction));
+        assert!(connected.by_item[&junction].contains(&wire_3));
+        assert_eq!(
+            connected.connection_types[&wire_0],
+            super::ReducedProjectConnectionType::Net
+        );
+        assert_eq!(
+            connected.connection_types[&bus_2],
+            super::ReducedProjectConnectionType::Bus
+        );
+        assert!(connected.by_item[&overlap_wire_0].contains(&overlap_wire_1));
+        assert!(connected.by_item[&overlap_wire_0].contains(&overlap_label));
+        assert!(connected.by_item[&overlap_label].contains(&overlap_wire_1));
+        assert!(!connected.by_item[&single_wire].contains(&single_label));
+        assert!(connected.by_item[&bus_entry].contains(&entry_wire));
+        assert!(!connected.by_item[&bus_entry].contains(&entry_bus));
+        assert_eq!(
+            connected.connection_types[&bus_entry],
+            super::ReducedProjectConnectionType::Net
+        );
+        assert_eq!(connected.connected_bus_items[&bus_entry], entry_bus);
+        assert!(connected.by_item[&near_overlap_wire_0].contains(&near_overlap_wire_1));
+        assert!(connected.by_item[&near_overlap_wire_0].contains(&near_overlap_label));
+        assert!(connected.by_item[&near_overlap_label].contains(&near_overlap_wire_1));
+        assert!(connected.by_item[&graphic_overlap_wire].contains(&graphic_overlap_line));
+        assert!(connected.by_item[&graphic_overlap_wire].contains(&graphic_overlap_label));
+        assert!(connected.by_item[&graphic_overlap_line].contains(&graphic_overlap_label));
+        assert!(!connected.item_order.contains(&graphic_overlap_line));
+        assert!(
+            !connected
+                .connection_types
+                .contains_key(&graphic_overlap_line)
+        );
+        assert_eq!(
+            connected.connected_bus_items[&tolerance_bus_entry],
+            tolerance_bus
+        );
+        assert!(
+            !connected
+                .connected_bus_items
+                .contains_key(&boundary_bus_entry),
+            "GetBus(point) uses default zero accuracy plus half the bus pen width"
+        );
+        assert!(connected.by_item[&endpoint_wire].contains(&endpoint_junction));
+        assert!(connected.by_item[&endpoint_junction].contains(&endpoint_wire));
+
+        let mut reused_occurrence = sheet_path.clone();
+        reused_occurrence.instance_path = "/root/reused".to_string();
+        let occurrence_paths = [sheet_path.clone(), reused_occurrence];
+        let graph = super::collect_reduced_project_net_graph(
+            std::slice::from_ref(&schematic),
+            &occurrence_paths,
+            None,
+            None,
+            false,
+        );
+        assert_eq!(graph.connected_items.by_occurrence.len(), 2);
+        assert!(graph.connected_items.by_occurrence.contains_key("/root"));
+        assert!(
+            graph
+                .connected_items
+                .by_occurrence
+                .contains_key("/root/reused")
         );
 
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn global_power_pin_classification_matches_kicad_parent_visibility_branches() {
+        let pin = |visible| super::ConnectionMember {
+            kind: super::ConnectionMemberKind::SymbolPin,
+            source_item: super::ConnectionItemIdentity::SymbolPin {
+                screen_item_index: 0,
+                pin_index: 0,
+            },
+            at: [0.0, 0.0],
+            symbol_uuid: None,
+            pin_number: Some("1".to_string()),
+            electrical_type: Some("power_in".to_string()),
+            is_bus_label: false,
+            visible,
+        };
+
+        let mut symbol = crate::model::Symbol::new();
+        let mut library = crate::model::LibSymbol::new("power:VCC".to_string());
+        library.power = true;
+        symbol.lib_symbol = Some(library.clone());
+        assert!(super::connection_member_is_global_power_pin(
+            &symbol,
+            &pin(true)
+        ));
+
+        library.local_power = true;
+        library.power = false;
+        symbol.lib_symbol = Some(library);
+        assert!(!super::connection_member_is_global_power_pin(
+            &symbol,
+            &pin(false)
+        ));
+
+        let mut ordinary_library = crate::model::LibSymbol::new("Device:R".to_string());
+        ordinary_library.power = false;
+        ordinary_library.local_power = false;
+        symbol.lib_symbol = Some(ordinary_library);
+        assert!(super::connection_member_is_global_power_pin(
+            &symbol,
+            &pin(false)
+        ));
+        assert!(!super::connection_member_is_global_power_pin(
+            &symbol,
+            &pin(true)
+        ));
     }
 
     #[test]
@@ -33952,6 +36022,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let candidate = super::reduced_project_subgraph_bus_entry_conflict_candidate(
@@ -34104,6 +36175,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let candidate = super::reduced_project_subgraph_bus_entry_conflict_candidate(
@@ -34189,6 +36261,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let candidate = super::reduced_project_subgraph_bus_entry_conflict_candidate(
@@ -34272,6 +36345,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let candidate = super::reduced_project_subgraph_bus_entry_conflict_candidate(
@@ -35977,6 +38051,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         assert_eq!(
@@ -45703,6 +47778,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let assignments =
@@ -45794,6 +47870,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let assignments =
@@ -45871,6 +47948,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let assignments =
@@ -45936,6 +48014,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let assignments =
@@ -46027,6 +48106,7 @@ mod tests {
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::new(),
+            connected_items: ConnectedItemsCache::default(),
         };
 
         let assignments =

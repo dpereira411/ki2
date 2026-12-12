@@ -168,6 +168,8 @@ pub struct LoadedSchematicSettings {
     pub intersheet_refs: LoadedIntersheetRefsSettings,
     pub page_layout_descr_file: Option<String>,
     pub connection_grid_size_mm: f64,
+    pub subpart_id_separator: i32,
+    pub subpart_first_id: i32,
     pub variant_descriptions: BTreeMap<String, String>,
     pub netclasses: BTreeSet<String>,
     pub default_netclass: String,
@@ -181,6 +183,8 @@ impl Default for LoadedSchematicSettings {
             intersheet_refs: LoadedIntersheetRefsSettings::default(),
             page_layout_descr_file: None,
             connection_grid_size_mm: 1.27,
+            subpart_id_separator: 0,
+            subpart_first_id: i32::from(b'A'),
             variant_descriptions: BTreeMap::new(),
             netclasses: BTreeSet::from(["Default".to_string()]),
             default_netclass: "Default".to_string(),
@@ -288,6 +292,22 @@ impl LoadedProjectSettings {
                 .filter(|value| *value > 0.0)
             {
                 schematic.connection_grid_size_mm = grid_size_mils * 0.0254;
+            }
+
+            if let Some(separator) = schematic_json
+                .get("subpart_id_separator")
+                .and_then(Value::as_i64)
+                .and_then(|value| i32::try_from(value).ok())
+            {
+                schematic.subpart_id_separator = separator.clamp(0, 126);
+            }
+
+            if let Some(first_id) = schematic_json
+                .get("subpart_first_id")
+                .and_then(Value::as_i64)
+                .and_then(|value| i32::try_from(value).ok())
+            {
+                schematic.subpart_first_id = first_id.clamp(i32::from(b'1'), i32::from(b'z'));
             }
 
             if let Some(variants) = schematic_json.get("variants").and_then(Value::as_array) {

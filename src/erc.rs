@@ -3075,15 +3075,13 @@ pub fn check_ground_pins(project: &SchematicProject) -> Vec<Diagnostic> {
     diagnostics
 }
 
-// Upstream parity: reduced local analogue for `ERC_TESTER::TestOffGridEndpoints()`. This is not a
-// 1:1 KiCad marker pass because the Rust tree still checks reduced wire/bus-entry endpoints and
-// graph-owned symbol-pin inventory in millimeter coordinates instead of live schematic items in
-// KiCad IU, but it preserves the exercised rule: connectable wire endpoints, bus-entry endpoints,
-// and non-NC symbol pins must land on the typed schematic connection grid from companion project
-// settings. It now de-duplicates reused sheet screens like upstream's `m_screens` traversal for
-// schematic items and reads symbol-pin occurrences from the shared graph-owned inventory instead
-// of re-entering per-sheet pin projection. Remaining divergence is fuller item coverage and KiCad
-// marker attachment.
+// upstream: ERC_TESTER::TestOffGridEndpoints()
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: uses reduced mm endpoints/pin inventory and diagnostics instead of native IU items and markers
+// local_only_reason: keeps exercised grid validation on shared graph-derived state
+// replaced_by: native SCH_MARKER ownership and integer-IU graph items
+// remove_when: ERC marker creation and off-grid checks use native graph items
 pub fn check_off_grid_endpoints(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let graph = project.reduced_project_net_graph(false);
@@ -3159,10 +3157,7 @@ pub fn check_off_grid_endpoints(project: &SchematicProject) -> Vec<Diagnostic> {
                     }
                 }
                 SchItem::BusEntry(entry) => {
-                    for point in [
-                        entry.at,
-                        [entry.at[0] + entry.size[0], entry.at[1] + entry.size[1]],
-                    ] {
+                    for point in [entry.at, crate::connectivity::bus_entry_end_point(entry)] {
                         if point_is_on_grid(point, grid_size_mm) {
                             continue;
                         }

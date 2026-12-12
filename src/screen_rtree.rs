@@ -12,7 +12,7 @@ use crate::model::{
 
 const MAX_BRANCHES: usize = 8;
 const MIN_BRANCHES: usize = 4;
-const IU_PER_MM: f64 = 1_000_000.0;
+const IU_PER_MM: f64 = 10_000.0;
 // First two coordinate characters from KiCad's `newstroke_font` entries for
 // printable ASCII U+0020..U+007E, converted to glyph advance units.
 const STROKE_GLYPH_WIDTHS: [u8; 95] = [
@@ -162,6 +162,25 @@ impl ScreenRTree {
         let mut items = Vec::new();
         self.walk(self.root, &mut items);
         items
+    }
+
+    pub(crate) fn overlapping(&self, rect: Rect) -> Vec<usize> {
+        let mut items = Vec::new();
+        self.collect_overlapping(self.root, rect, &mut items);
+        items
+    }
+
+    fn collect_overlapping(&self, node: usize, rect: Rect, items: &mut Vec<usize>) {
+        for branch in &self.nodes[node].branches {
+            if !branch.rect.overlaps(rect) {
+                continue;
+            }
+
+            match branch.child {
+                Child::Data(data) => items.push(data),
+                Child::Node(child) => self.collect_overlapping(child, rect, items),
+            }
+        }
     }
 
     fn walk(&self, node: usize, items: &mut Vec<usize>) {
@@ -436,12 +455,49 @@ impl ScreenRTree {
     }
 }
 
+/// A point-queryable screen index built from the same item rectangles used by
+/// the parser's symbol-order projection.
+pub(crate) struct ScreenItemIndex {
+    tree: ScreenRTree,
+}
+
+impl ScreenItemIndex {
+    pub(crate) fn new(screen: &Screen) -> Self {
+        Self {
+            tree: build_screen_rtree(screen),
+        }
+    }
+
+    /// Return items whose typed index rectangles overlap a point, in R-tree traversal order.
+    pub(crate) fn overlapping_at(&self, item_type: i32, at: [f64; 2]) -> Vec<usize> {
+        let x = ki_round(at[0] * IU_PER_MM);
+        let y = ki_round(at[1] * IU_PER_MM);
+        self.tree.overlapping(Rect {
+            min: [item_type, x, y],
+            max: [item_type, x, y],
+        })
+    }
+
+    /// Return the full traversal order used by the schematic screen's indexed item collection.
+    pub(crate) fn item_order(&self) -> Vec<usize> {
+        self.tree.iter()
+    }
+}
+
 /// Return screen symbol indices in the projected order of KiCad's initial
 /// screen index and `UpdateLocalLibSymbolLinks()` symbol reinsertion pass.
 /// Text extents for some schematic items are still approximations; this
 /// projection currently reproduces the upstream netlist order on three of the
 /// five fixtures that previously differed.
 pub(crate) fn symbol_iteration_order(screen: &Screen) -> Vec<usize> {
+    build_screen_rtree(screen)
+        .iter()
+        .into_iter()
+        .filter(|index| matches!(screen.items[*index], SchItem::Symbol(_)))
+        .collect()
+}
+
+fn build_screen_rtree(screen: &Screen) -> ScreenRTree {
     let mut tree = ScreenRTree::default();
     // KiCad parses schematic symbols before linking their embedded library
     // symbols. The initial screen index therefore contains the 400 mil dummy
@@ -484,26 +540,105 @@ pub(crate) fn symbol_iteration_order(screen: &Screen) -> Vec<usize> {
         }
     }
 
-    tree.iter()
-        .into_iter()
-        .filter(|index| matches!(screen.items[*index], SchItem::Symbol(_)))
-        .collect()
+    tree
 }
 
 // upstream: EE_RTREE::insert plus SCH_IO_KICAD_SEXPR_PARSER::resolveGroups
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: item boxes remain reduced projections; item type coordinates and group insertion
-// timing match the KiCad enum and parser sequence
+// divergence: two-point line boxes follow the integer-IU SCH_LINE formula; non-line boxes and
+// effective loaded widths remain reduced projections, though item types and group insertion timing
+// match the KiCad enum and parser sequence
 fn indexed_item_rect(item: &SchItem, before_library_link: bool) -> Rect {
+    if let Some((line, is_bus)) = match item {
+        SchItem::Wire(line) => Some((line, false)),
+        SchItem::Bus(line) => Some((line, true)),
+        SchItem::Polyline(line) if line.points.len() == 2 => Some((line, false)),
+        _ => None,
+    } {
+        let start = line.points.first().copied().unwrap_or([0.0, 0.0]);
+        let end = line.points.last().copied().unwrap_or(start);
+        let pen_width = ki_round(line_pen_width(line.stroke.as_ref(), is_bus) * IU_PER_MM);
+        let half_width = pen_width / 2;
+        let start = [
+            ki_round(start[0] * IU_PER_MM),
+            ki_round(start[1] * IU_PER_MM),
+        ];
+        let end = [ki_round(end[0] * IU_PER_MM), ki_round(end[1] * IU_PER_MM)];
+
+        // SCH_LINE::GetBoundingBox() uses integer half-width truncation and adds
+        // one IU to its right and bottom edges; EE_RTREE then inflates by the
+        // full pen width. Keep those operations in integer IU order.
+        return Rect {
+            min: [
+                60,
+                start[0].min(end[0]) - half_width - pen_width,
+                start[1].min(end[1]) - half_width - pen_width,
+            ],
+            max: [
+                60,
+                start[0].max(end[0]) + half_width + 1 + pen_width,
+                start[1].max(end[1]) + half_width + 1 + pen_width,
+            ],
+        };
+    }
+
+    if let SchItem::BusEntry(entry) = item {
+        // The s-expression parser stores (height, width) as the x/y size
+        // components. KiCad rounds the position and size independently to IU,
+        // adds them in integer coordinates, normalizes, then applies the
+        // integer half-pen + 1 bbox expansion and full-pen R-tree expansion.
+        let start = [
+            ki_round(entry.at[0] * IU_PER_MM),
+            ki_round(entry.at[1] * IU_PER_MM),
+        ];
+        let size = [
+            ki_round(entry.size[0] * IU_PER_MM),
+            ki_round(entry.size[1] * IU_PER_MM),
+        ];
+        let end = [start[0] + size[0], start[1] + size[1]];
+        let pen = ki_round(index_pen_width(item) * IU_PER_MM);
+        let bbox_inflate = pen / 2 + 1;
+        return Rect {
+            min: [
+                58,
+                start[0].min(end[0]) - bbox_inflate - pen,
+                start[1].min(end[1]) - bbox_inflate - pen,
+            ],
+            max: [
+                58,
+                start[0].max(end[0]) + bbox_inflate + pen,
+                start[1].max(end[1]) + bbox_inflate + pen,
+            ],
+        };
+    }
+
+    if let SchItem::Junction(junction) = item {
+        // SCH_JUNCTION::GetBoundingBox() uses the integer radius from
+        // GetEffectiveShape(); odd diameters truncate during integer division.
+        let center = [
+            ki_round(junction.at[0] * IU_PER_MM),
+            ki_round(junction.at[1] * IU_PER_MM),
+        ];
+        let diameter = junction
+            .diameter
+            .map(|diameter| ki_round(diameter * IU_PER_MM))
+            .unwrap_or(914_400);
+        let radius = (diameter / 2).max(1);
+        return Rect {
+            min: [56, center[0] - radius, center[1] - radius],
+            max: [56, center[0] + radius, center[1] + radius],
+        };
+    }
+
     let (kind, bounds) = match item {
-        SchItem::Junction(value) => (
-            56,
-            // SCH_JUNCTION::GetEffectiveShape falls back to
-            // DEFAULT_JUNCTION_DIAM (36 mil) before the screen is attached to
-            // a schematic with project settings.
-            Some(Bounds::point(value.at).inflate(value.diameter.unwrap_or(0.9144) * 0.5)),
-        ),
+        SchItem::Junction(_) => unreachable!("junction index rectangle returned above"),
+        SchItem::Wire(_) | SchItem::Bus(_) => {
+            unreachable!("two-point line index rectangle returned above")
+        }
+        SchItem::Polyline(value) if value.points.len() == 2 => {
+            unreachable!("two-point polyline index rectangle returned above")
+        }
         SchItem::NoConnect(value) => {
             // SCH_NO_CONNECT::GetBoundingBox uses integer `(pen + size) / 2`
             // before EE_RTREE adds the full pen width once more.
@@ -515,37 +650,8 @@ fn indexed_item_rect(item: &SchItem, before_library_link: bool) -> Rect {
                 Some(Bounds::point(value.at).inflate(f64::from(delta) / IU_PER_MM)),
             )
         }
-        SchItem::BusEntry(value) => {
-            let end = [value.at[0] + value.size[1], value.at[1] + value.size[0]];
-            (
-                58,
-                Bounds::from_points([value.at, end])
-                    .map(|bounds| bounds.inflate(index_pen_width(item) * 0.5 + 1.0 / IU_PER_MM)),
-            )
-        }
-        SchItem::Wire(value) | SchItem::Bus(value) => (
-            60,
-            Bounds::from_points(value.points.iter().copied()).map(|mut bounds| {
-                bounds = bounds.inflate(index_pen_width(item) * 0.5);
-                // SCH_LINE::GetBoundingBox adds one IU to its right and bottom edges.
-                bounds.max_x += 1.0 / IU_PER_MM;
-                bounds.max_y += 1.0 / IU_PER_MM;
-                bounds
-            }),
-        ),
-        // The KiCad s-expression loader converts two-point polylines into
-        // SCH_LINE before appending them to the screen. Longer polylines stay
-        // SCH_SHAPE items.
-        SchItem::Polyline(value) if value.points.len() == 2 => (
-            60,
-            Bounds::from_points(value.points.iter().copied()).map(|mut bounds| {
-                bounds = bounds.inflate(line_pen_width(value.stroke.as_ref(), false) * 0.5);
-                // SCH_LINE::GetBoundingBox adds one IU to its right and bottom edges.
-                bounds.max_x += 1.0 / IU_PER_MM;
-                bounds.max_y += 1.0 / IU_PER_MM;
-                bounds
-            }),
-        ),
+        SchItem::BusEntry(_) => unreachable!("bus-entry index rectangle returned above"),
+        // Two-point line items are handled above with exact integer-IU bounds.
         SchItem::Polyline(value) => (
             50,
             Bounds::from_points(value.points.iter().copied())
@@ -698,6 +804,13 @@ fn stroke_width(stroke: Option<&crate::model::Stroke>) -> f64 {
         .max(0.0)
 }
 
+// upstream: EE_RTREE::insert() / SCH_ITEM::GetPenWidth()
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: effective screen/project widths are inferred from parsed fields and defaults
+// local_only_reason: reproduces indexed bounds before native schematic ownership exists
+// replaced_by: direct SCH_ITEM::GetPenWidth() on parsed native item state
+// remove_when: screen indexing uses native item objects and owning schematic settings
 fn index_pen_width(item: &SchItem) -> f64 {
     match item {
         SchItem::Junction(_)
@@ -714,7 +827,9 @@ fn index_pen_width(item: &SchItem) -> f64 {
         SchItem::Polyline(value) => stroke_width(value.stroke.as_ref()),
         SchItem::TextBox(value) => stroke_width(value.stroke.as_ref()),
         SchItem::Shape(value) => stroke_width(value.stroke.as_ref()),
-        SchItem::NoConnect(_) => 0.1524,
+        // EE_RTREE inserts no-connect markers while the parsed screen has no
+        // owning schematic yet, so SCH_NO_CONNECT::GetPenWidth() returns 1 IU.
+        SchItem::NoConnect(_) => 1.0 / IU_PER_MM,
         SchItem::BusEntry(value) => value
             .stroke
             .as_ref()
@@ -1467,7 +1582,7 @@ mod integer_transform_tests {
 
     #[test]
     fn rotate_point_matches_kicad_integer_ius_rounding() {
-        assert_eq!(rotate_iupoint([1_000_000, 0], 45.0), [707_107, -707_107]);
+        assert_eq!(rotate_iupoint([10_000, 0], 45.0), [7_071, -7_071]);
         assert_eq!(
             rotate_iupoint_about([1.0, 0.0], [1.0, 1.0], 90.0),
             [0.0, 1.0]
@@ -1478,7 +1593,10 @@ mod integer_transform_tests {
 #[cfg(test)]
 mod rtree_type_axis_tests {
     use super::{indexed_item_rect, pin_decoration_bounds};
-    use crate::model::{Group, Label, LabelKind, LibDrawItem, SchItem};
+    use crate::model::{
+        BusEntry, Group, Junction, Label, LabelKind, LibDrawItem, Line, LineKind, NoConnect,
+        SchItem, Stroke,
+    };
 
     #[test]
     fn indexed_type_axis_matches_kicad_item_types_and_group_append_box() {
@@ -1495,8 +1613,57 @@ mod rtree_type_axis_tests {
 
         let group_rect = indexed_item_rect(&group, false);
         assert_eq!(group_rect.min[0], 70); // SCH_GROUP_T
-        assert_eq!(group_rect.min[1..], [-254_000, -254_000]);
-        assert_eq!(group_rect.max[1..], [254_000, 254_000]);
+        assert_eq!(group_rect.min[1..], [-2_540, -2_540]);
+        assert_eq!(group_rect.max[1..], [2_540, 2_540]);
+    }
+
+    #[test]
+    fn line_index_bounds_match_integer_kicad_bbox_then_full_pen_inflate() {
+        let mut line = Line::new(LineKind::Wire);
+        line.points = vec![[5.0, 2.0], [1.234567, 2.0]];
+        let mut stroke = Stroke::new();
+        stroke.width = Some(0.152401);
+        line.stroke = Some(stroke);
+
+        let rect = indexed_item_rect(&SchItem::Wire(line), false);
+
+        assert_eq!(rect.min, [60, 10_060, 17_714]);
+        assert_eq!(rect.max, [60, 52_287, 22_287]);
+    }
+
+    #[test]
+    fn no_connect_index_bounds_use_parser_time_one_iu_pen_width() {
+        let mut no_connect = NoConnect::new();
+        no_connect.at = [1.234567, 2.0];
+
+        let rect = indexed_item_rect(&SchItem::NoConnect(no_connect), false);
+
+        assert_eq!(rect.min, [57, 6_249, 13_903]);
+        assert_eq!(rect.max, [57, 18_443, 26_097]);
+    }
+
+    #[test]
+    fn junction_index_bounds_truncate_odd_iu_diameter_like_kicad() {
+        let mut junction = Junction::new();
+        junction.at = [1.2345, -2.0];
+        junction.diameter = Some(0.0003);
+
+        let rect = indexed_item_rect(&SchItem::Junction(junction), false);
+
+        assert_eq!(rect.min, [56, 12_344, -20_001]);
+        assert_eq!(rect.max, [56, 12_346, -19_999]);
+    }
+
+    #[test]
+    fn bus_entry_index_bounds_use_integer_height_width_and_pen_order() {
+        let mut entry = BusEntry::new();
+        entry.at = [1.234567, 2.0];
+        entry.size = [3.000001, 4.000003];
+
+        let rect = indexed_item_rect(&SchItem::BusEntry(entry), false);
+
+        assert_eq!(rect.min, [58, 10_059, 17_713]);
+        assert_eq!(rect.max, [58, 44_633, 62_287]);
     }
 
     #[test]
