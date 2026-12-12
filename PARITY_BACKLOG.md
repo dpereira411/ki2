@@ -687,7 +687,9 @@ no-connect index rectangle now models the parser-time `GetPenWidth() == 1 IU` re
 focused bounds regression; this closes that one known bounds mismatch, not the broader non-line
 ordering gap. Bus-entry index bounds now follow KiCad's integer position/size conversion,
 `(height, width)` x/y storage, integer bbox expansion, and full-pen R-tree expansion; a focused
-bounds regression covers non-integer-mm inputs and asymmetric dimensions. The live connection
+bounds regression covers non-integer-mm inputs and asymmetric dimensions. Junction index bounds
+now round center/diameter to IU and truncate the radius with KiCad's integer division, including
+the one-IU minimum; a focused odd-diameter regression covers this. The live connection
 cache now computes bus-entry endpoints by rounding position and size independently to IU before
 adding, matching KiCad's integer operation order. A focused native CLI differential exposed a
 missing driverless bus-only subgraph candidate: KiCad 10.0.0 reported no unconnected-entry warning
@@ -703,9 +705,10 @@ or declare the cache authoritative until the item cache is compared item-by-item
 Adjacency also still uses local stable identity ordering rather than KiCad pointer ordering. These
 concrete gaps keep Gate 1 open despite the focused edge-branch regressions.
 
-Latest bounded check (2026-12-12): `cargo fmt --check`, `cargo check --offline --locked`, both
-focused bus-entry ERC tests, and `git diff --check` pass. Full `cargo test --offline --locked`
-reports 583 passed, 1 failed, and 14 ignored; the only failure is the previously documented
+Latest bounded check (2026-12-12): `cargo fmt --check`, `cargo check --offline --locked`, the
+focused junction bounds test, both focused bus-entry ERC tests, and `git diff --check` pass. Full
+`cargo test --offline --locked` reports 583 passed, 1 failed, and 14 ignored; the only failure is
+the previously documented
 `initializes_sheet_pages_when_all_sheet_instance_pages_are_missing` regression, reproduced on
 HEAD before this work. Upstream source inspection confirmed the bus-entry parser's integer
 `height`/`width` placement and bbox/pen operation order. The focused `kicad-cli sch erc` vs `ki2`
