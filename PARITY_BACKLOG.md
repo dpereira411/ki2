@@ -674,10 +674,11 @@ leaves ordinary/local-power names unset and seeds global-power names; the separa
 remains transitional. Candidate collection now builds a `ScreenItemIndex` once per occurrence and
 uses typed point queries for labels, junctions, and bus discovery, replacing repeated whole-screen
 scans. Its rectangles still come from the reduced `indexed_item_rect()` projection and its final
-filter uses segment predicates instead of KiCad's actual screen index, `GetBusesAndWires()`,
-`GetBus()`, and each item's `HitTest()` behavior. Adjacency uses local stable identity ordering
-rather than KiCad pointer ordering. These concrete gaps keep Gate 1 open despite the focused
-edge-branch regressions.
+filter is still a local translation: label overlap now models `SCH_LINE::HitTest(point, -1)`'s
+integer-IU tolerance, while junction and bus membership use reduced segment predicates instead of
+KiCad's actual `GetBusesAndWires()`, `GetBus()`, and line objects. Adjacency uses local stable
+identity ordering rather than KiCad pointer ordering. These concrete gaps keep Gate 1 open despite
+the focused edge-branch regressions.
 
 ### Port sequence and acceptance gates
 
