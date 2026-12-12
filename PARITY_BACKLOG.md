@@ -4,17 +4,16 @@ This file is the authoritative execution backlog for parity work in this reposit
 
 ## Resume here
 
-- [ ] Continue Gate 1 by proving occurrence-scoped child identity and adjacency before changing
-  adjacency storage. The library projection now models serialized child order, `UpdatePins()` number
-  binding, leftover child reuse, and appended pins; its pointer-set ordering is still an explicit
-  approximation without native child-identity comparison. The native harness and alternate-path
-  searches are already complete for this environment. Do not repeat them or start a broad QA build
-  unless a concrete smaller target or ready artifact appears. Continue source-mapped identity and
-  comparator work in bounded units, and allow independent backlog items that add no graph consumer
-  or duplicate owner while native observation is unavailable. After child identity is established,
-  port `ConnectedItems()` comparator order and `AddConnectionTo()` equality suppression separately.
-  Keep the cache transitional until direct native item-level evidence confirms membership and order;
-  matching ERC totals or exported net membership is not a pass.
+- [ ] Continue Gate 1 by proving native pointer identity and `ConnectedItems()` order. Source review
+  found the earlier comparator model was wrong: KiCad's `SCH_ITEM_VEC` stores raw pointers, so
+  `std::sort`, `std::unique`, and `AddConnectionTo()` compare pointer addresses/identity; virtual
+  `SCH_ITEM::operator<` / `operator==` and `SCH_PIN::compare()` are not invoked by those calls. The
+  cache now retains distinct source identities and uses deterministic identity order only as a local
+  placeholder. This improves membership modeling but cannot establish native order. Direct native
+  adjacency evidence and child-pointer identity remain open. Keep the cache transitional. The native
+  harness/build search is complete; do not repeat it or start a broad QA build without a concrete
+  smaller target or ready artifact. Continue independent work only when it adds no graph consumer or
+  duplicate graph owner. Matching ERC totals or exported net membership is not a Gate 1 pass.
 - [x] Sort parsed library pins by source-mapped `SCH_PIN::compare()` fields and model existing
   serialized child-pin order before appending missing library pins. Regressions cover comparator
   ordering, symbol-wide ordinals, a placed pin order that differs from library order, and reuse of
@@ -635,20 +634,22 @@ the broad `CONNECTION_SUBGRAPH` port queued directly behind that proof, rather t
 optional future cleanup. This limits near-term churn while ensuring the highest redesign risks are
 resolved before more consumers rely on the reduced graph.
 
-**Current next step:** finish the source-mapped placed-pin sequence, including `UpdatePins()`'s
-reuse of unmatched serialized child records, and keep native pointer-order differences explicit.
-Then port adjacency ordering and comparator-equality suppression as a separate unit. These details
-can affect later owner mutations even when final netlists agree. Treat source-mapped code and Rust
-tests as local parity work, not native differential proof; keep the cache transitional until direct
-native item-level comparison confirms identity, membership, and order.
+**Current next step:** keep Gate 1 active, but treat direct native observation as blocked in this
+environment: LLDB/debugserver was denied by macOS, the installed app has no usable DWARF data, and
+the QA target is not built. Do not retry the same launch or begin a broad dependency install unless
+OS permissions change or a smaller, costed native harness/build route is identified. Meanwhile,
+continue source-mapped review of `ConnectedItems()` and `UpdatePins()` only in bounded units with a
+specific branch or fixture to close. The cache's stable local-identity ordering is a placeholder;
+Rust tests cannot prove native pointer order. Keep the cache transitional and broad cutover staged.
 
 This is also the stop-loss for native-tooling risk: do not spend an open-ended interval installing
-the full KiCad build dependency stack. First identify a minimal diagnostic target, the missing
-dependencies, and a practical effort estimate. If that path is disproportionate or unavailable,
-record the constraint and continue independent work; revisit when a ready build/artifact path,
-new native fixture, or graph-dependent parity issue changes the cost-benefit. The broad subgraph
-port remains queued immediately after Gate 1, so this fallback delays the cutover without silently
-dropping it or allowing new consumers to deepen the transitional graph.
+the full KiCad build dependency stack. Before any new native-tooling attempt, name the smallest
+target, required dependencies, expected evidence, and effort; proceed only if that route is
+materially narrower than the failed QA build or produces a reusable diagnostic. If no such route
+exists, record the blocker and work on independent backlog items. Reopen the tooling decision when
+OS permissions change, a ready build/artifact appears, or a reproduced graph-dependent parity gap
+makes the expected evidence worth the cost. The broad subgraph port remains queued behind its gates;
+this fallback neither silently drops it nor lets new consumers deepen the transitional graph.
 
 ### Timing checkpoints: move now, expand by evidence
 
@@ -767,9 +768,11 @@ and reuses it across sheet occurrences, while keeping each occurrence's connecte
 separate. Cache item insertion now follows that index traversal, matching `Recalculate()`'s
 `SCH_SCREEN::Items()` iteration, with symbol pins expanded in projected `GetPins()` order. A
 regression fixture verifies that indexed order differs from parser order and that the cache follows
-it. This establishes modeled item order, not native `SCH_ITEM::operator<` ordering inside
-`ConnectedItems()` vectors or item-by-item cache parity. `AddConnectionTo()` inserts into those
-vectors with `lower_bound`; `SCH_PIN::compare()` specializes the comparison for pins. A reused-screen
+it. This establishes modeled item order, not native pointer ordering inside
+`ConnectedItems()` vectors or item-by-item cache parity. Source review shows these vectors store raw
+pointers: their `std::sort`/`std::unique` and `AddConnectionTo()` ordering/equality use pointer values,
+not virtual item comparators. Local source identity is only a deterministic placeholder for native
+address order. A reused-screen
 regression now selects unit 1 on one sheet
 path and unit 2 on another, verifying that the occurrence caches retain five versus two projected
 pin owners (the shared pin plus unit 2's pin) instead of collapsing their membership. This checks
@@ -778,7 +781,7 @@ item-by-item adjacency comparison remains open. A focused regression now also ch
 `jumper_pin_groups` across inactive and selected units: KiCad's `GetPins(sheet)` filters the active
 unit for duplicate-number groups, while `GetPin(number)` used by explicit groups scans the full
 placed-symbol pin vector. The local cache keeps that edge symmetric without adding the inactive pin
-to active `item_order`; native child-pin identity and comparator order remain part of Gate 1. This fixture uses
+to active `item_order`; native child-pin identity and pointer order remain part of Gate 1. This fixture uses
 unique pin numbers across units and also exercises partially and wholly invalid group numbers,
 matching KiCad's null-safe `GetPin()` branch. A companion regression gives unit 2 the same number as
 unit 1 and verifies the duplicate-number jumper rule does not bridge to the inactive unit, matching
@@ -796,8 +799,7 @@ order, reuses remaining records for missing library pins, then appends any still
 focused fixture confirms existing child order and symbol-wide ordinal gaps. It approximates the
 native `std::set<SCH_PIN*>` ordering used for duplicate binding and missing-pin reuse, so neither
 child identity nor duplicate-number `GetPin()` first-match behavior is proven. Keep Gate 1 open
-until a native child-identity comparison or a source-faithful pointer-order model resolves that
-gap. Typed point queries for labels,
+until a native diagnostic resolves child identity and pointer order. Typed point queries for labels,
 junctions, and bus
 discovery replace repeated whole-screen scans. Two-point polylines are converted by KiCad's parser
 to `SCH_LINE` on `LAYER_NOTES`; they participate in label-overlap counting and line propagation but
@@ -832,14 +834,13 @@ wire propagation. Layering now moves bus-entry membership onto the bus point at 
 Both the fractional-endpoint case and the existing bus-touching-wire-side case pass. This covers
 those branches, not the full `buildItemSubGraphs()` surface. Do not broaden ERC/netlist consumers
 or declare the cache authoritative until the item cache is compared item-by-item against KiCad.
-Adjacency membership is currently stored in a `BTreeSet` keyed by local identity. KiCad's
-`ConnectedItems()` vector is ordered through `SCH_ITEM::operator<` and the specialized
-`SCH_PIN::compare()` path. `AddConnectionTo()` also suppresses an insertion when
-`SCH_ITEM::operator==` considers the candidate equal; that comparison dispatches through the same
-pin comparator, so distinct pin handles can compare equal. The reduced cache currently preserves
-neither comparator vector order nor comparator-based suppression. Port both behaviors and retain
-the underlying child identity before treating the cache as an owner. These concrete gaps keep Gate 1
-open despite the focused edge-branch regressions.
+Adjacency is stored as vectors keyed by local item identity. KiCad's `SCH_ITEM_VEC` is
+`std::vector<SCH_ITEM*>`; `std::sort` and `std::unique` operate on pointer values, and
+`AddConnectionTo()` calls `lower_bound` and pointer inequality on the same type. Therefore native
+identity and address order determine both duplicate removal and vector order. The cache currently
+uses local identities to preserve distinct objects and provide deterministic placeholder order; it
+cannot reproduce KiCad pointer ordering or reused child-pointer identity. Build a native diagnostic
+that emits per-occurrence pointer identities and vectors before treating the cache as an owner.
 
 Latest bounded check (2026-12-12): KiCad schematic coordinates use 10,000 IU/mm
 (`SCH_IU_PER_MM`), not the earlier 1,000,000-unit surrogate. The R-tree and connectivity geometry
@@ -878,8 +879,8 @@ passes 16/16 and `erc_lib_symbol_mismatch` passes 4/4 with
 `cargo test --offline --locked --quiet` suite passes (474 library and 585 validation tests; 9
 library, 14 validation, 4 ERC, and 16 upstream-QA tests are marked ignored by default). These
 results reduce uncertainty in important downstream branches, but they do not prove native
-`ConnectedItems` adjacency, child-item identity, comparator-sorted vector ordering, or
-comparator-based duplicate suppression. Keep Gate 1 open and use these fixtures as regression
+`ConnectedItems` adjacency, child-item identity, pointer-sorted vector ordering, or
+pointer-identity duplicate removal. Keep Gate 1 open and use these fixtures as regression
 protection while obtaining that owner-level comparison.
 
 A focused project-settings differential now also covers `SCH_PIN::GetDefaultNetName()` unit
@@ -897,9 +898,30 @@ but cannot expose the direct `SCH_ITEM::ConnectedItems(sheet)` adjacency vectors
 configure/build remains one possible route, but first compare its dependency/setup cost with an
 existing native harness or reproducible external CI artifact. Any chosen path must emit
 per-occurrence item identities and adjacency vectors for focused fixtures. Compare owner identity,
-the vector ordering produced by `SCH_ITEM::operator<` and the `SCH_PIN::compare()` override, and
-whether comparator-equal children are suppressed by `AddConnectionTo()`. Until then, keep Gate 1
+native pointer identity and the vector ordering produced by pointer sorting; confirm duplicate
+removal and `AddConnectionTo()` suppression operate on repeated pointers only. Until then, keep Gate 1
 open; do not claim a CLI netlist comparison proves adjacency.
+
+#### Pointer-order correction (2026-12-12)
+
+A source audit corrected the earlier adjacency-order assumption. `SCH_ITEM_VEC` is
+`std::vector<SCH_ITEM*>`; `std::sort(connection_vec.begin(), connection_vec.end())`,
+`alg::remove_duplicates(connection_vec)` (`std::unique`), and `AddConnectionTo()`'s
+`lower_bound` / `*it != aItem` therefore operate on raw pointer values. They do not dispatch to
+`SCH_ITEM::operator<`, `SCH_ITEM::operator==`, or `SCH_PIN::compare()`. The upstream connectivity
+unit tests currently assert membership, not vector order. The installed `kicad-cli` executable's symbol table exposes no graph-owner names. Its bundled
+`_eeschema.kiface` does contain local symbols for `CONNECTION_GRAPH::updateItemConnectivity`,
+`SCH_ITEM::AddConnectionTo`, `SCH_ITEM::ConnectedItems`, and `SCH_SYMBOL::UpdatePins`, but carries
+no DWARF type information and no app-bundled `.dSYM` is present. LLDB launch was denied by macOS
+with `attach failed (Not allowed to attach to process)`; the QA executable also remains unavailable.
+
+The local projection now deduplicates repeated projected identities while retaining distinct objects.
+It orders them by stable local identity solely as a deterministic placeholder; this is not native
+pointer order. This removes a known false merge in the cache but does not establish parity. The next
+low-cost native attempt requires macOS to permit LLDB/debugserver to launch KiCad; if that is enabled,
+check whether `kicad-cli` loads `_eeschema.kiface` and capture pointer pairs at `AddConnectionTo()`.
+Keep `CONNECTION_SUBGRAPH` and consumers staged until native identity and adjacency are compared. Do
+not spend an open-ended interval on a full KiCad dependency build without a scoped cost/benefit review.
 
 #### Timing decision and dead-end prevention (2026-12-12)
 
@@ -915,11 +937,11 @@ The bounded evidence-access spike is **complete**: installed KiCad CLI/QA source
 native `ConnectedItems(sheet)` adjacency, and the local `qa_eeschema` build is not configured; its
 first configure attempt stopped at missing GLM, with wxWidgets development dependencies also
 absent. Do not repeat that configure attempt or start installing/building the full dependency stack
-without first identifying a smaller target and estimating its cost. The next evidence task is to
-check for an existing native harness or reproducible external CI/build artifact that can emit
-occurrence-scoped item identities and adjacency. If neither is practical, record that route as
-blocked for this environment and continue source-backed owner review plus Rust regressions, keeping
-Gate 1 explicitly open. A follow-up search of the KiCad app bundle and source checkout found no
+without first identifying a smaller target and estimating its cost. The native harness and artifact
+search is complete for this environment: no installed `qa_eeschema` binary or executable adjacency
+harness was found. Continue source-backed owner review plus Rust regressions, keeping Gate 1
+explicitly open; do not repeat the search without a new lead. A review of the KiCad source checkout
+found direct owner tests in
 `qa_eeschema` binary or existing executable adjacency harness. The source checkout does contain
 direct owner tests in `qa/tests/eeschema/test_update_items_connectivity.cpp` and
 `test_issue23058_jumper_pin_groups.cpp`, but those require the unavailable QA build. This is a
@@ -931,7 +953,7 @@ graph owner indefinitely deferred.
 | Work | Decision | Why / condition to change the decision |
 | --- | --- | --- |
 | Item identity, occurrence scoping, and `ConnectedItems(sheet)` branch semantics | Work now in bounded units | These decisions determine whether the cache can represent KiCad's actual owners; discovering a flaw after consumer migration creates broad rework. Continue source-mapped branch review and focused fixtures while seeking native evidence. |
-| Native diagnostic access | Alternate-path search complete; pursue a native harness only with a concrete build route | Direct adjacency is the unresolved high-risk evidence. No installed QA binary or alternate harness was found. Avoid repeating a known dependency failure; any build or CI-artifact path must be concrete and costed. |
+| Native diagnostic access | Blocked for the current machine state; reopen only on a changed permission/tool/build route | Direct adjacency is unresolved high-risk evidence. LLDB was denied by macOS, and no installed QA binary or alternate harness was found. Avoid repeating the same attempts; any new path must name the target, dependencies, expected evidence, and effort first. |
 | `buildItemSubGraphs()` / `AddItem()` as authoritative and ERC/export cutover | Defer until Gate 1 passes; then proceed immediately | Porting now couples cache, identity, and membership failures and risks cementing a wrong owner. Pull the specific routine forward sooner only when a reproduced parity issue or planned feature depends on it; keep the scope to that dependency and preserve the gate. |
 | `Absorb()` and driver mutation sequence | Defer until Gate 2 membership passes | Its state transitions depend on correct per-item membership. Starting earlier obscures whether failures come from adjacency or absorption. |
 | Independent parser, library, loader, or report work | Continue between graph units when independent | This preserves project progress while native evidence is blocked. Do not add a new consumer or duplicate graph ownership on the reduced path. |
@@ -957,9 +979,10 @@ With the initial and alternate-path searches closed, use this allocation rule:
   for direct adjacency evidence.
 
 This gives the project a deliberate stop point before a costly tooling investment, while preventing
-the architectural risk from becoming invisible or indefinitely deferred. Reassess the cost against
-the value of Gate 1 evidence at the end of the spike and at every gate; record a changed decision
-with the evidence that caused it.
+the architectural risk from becoming invisible or indefinitely deferred. The native-access search
+is complete for the current environment; do not repeat it on the same machine state. Reassess at
+each gate and whenever a reopen trigger above occurs, and record the evidence that changed the
+decision.
 
 | Risk if delayed | Early signal / check | Response before it becomes expensive |
 | --- | --- | --- |
@@ -970,10 +993,10 @@ with the evidence that caused it.
 | Graph work starves independent project progress | A graph step is waiting on tooling or has no new source/fixture evidence | Work on independent parser/library/report items that do not add graph consumers, then return to the named Gate 1 unblock task |
 
 Revisit this balance when a concrete native build route appears and at every gate. If a repeatable
-native diagnostic is available, prioritize the focused Gate 1 comparison immediately. If it is not,
-keep the graph work active through source-backed branch review and pursue the cheapest alternate
-native observation path; do not silently park it behind an open-ended dependency install. If the
-owner model fails a focused comparison, revise it before Gate 2. If it passes, move directly to membership and
+native diagnostic becomes available, prioritize the focused Gate 1 comparison immediately. Until
+then, continue only source-backed branch work with a named gap and regression fixture; do not spend
+open-ended effort searching for another native observation path. If the owner model fails a focused
+comparison, revise it before Gate 2. If it passes, move directly to membership and
 `AddItem()` semantics. At no point should matching final netlists, ERC totals, or Rust-only tests be
 used to claim direct owner parity.
 
@@ -994,8 +1017,8 @@ used to claim direct owner parity.
    geometric component.
    **Gate:** branch tests cover each exercised connection type and disconnected/overlap cases;
    reused-screen occurrences remain distinct; same-number and stacked pin objects remain
-   individually addressable; compare owner identities, `ConnectedItems()` vector order, and
-   comparator-based duplicate suppression, not only component totals. Keep the current
+   individually addressable; compare owner identities, native pointer-ordered `ConnectedItems()` vectors, and repeated-pointer
+   removal, not only component totals. Keep the current
    label UUID-to-screen-item lookup as a label-only projection until the richer item identity
    lands.
 2. Port `CONNECTION_GRAPH::buildItemSubGraphs()` and `CONNECTION_SUBGRAPH::AddItem()` over that
