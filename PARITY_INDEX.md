@@ -81,6 +81,20 @@ Allowed `local_kind` values:
     `GetSubgraphForItem()` and now explicitly call out the missing live subgraph and dirty/recache
     lifecycle
 
+- upstream: CONNECTION_SUBGRAPH::GetNetName / CONNECTION_GRAPH::generateBusAliasMembers
+  local: `src/connectivity.rs::reduced_subgraph_net_map_name`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - `tests/validate.rs::cli_netlist_counts_implicit_bus_member_nets_without_emitting_them`
+    - `compare_netlists.py --full kicadsexpr` byte-identical on `bus_junctions`,
+      `group_bus_matching`, and `hierarchy_aliases`
+  blocker: the reduced graph marks implicit members through the reduced driver kind instead of a
+    live `m_driver` pointer
+  notes: implicit `generateBusAliasMembers()` subgraphs have no driver item, so upstream
+    `GetNetName()` is empty; they must stay in `GetNetMap()` and consume net codes without emitting
+    nodes
+
 - upstream: ERC_TESTER top-level runner / CONNECTION_GRAPH::RunERC exercised slice
   local: `src/erc.rs::run`
   status: partial

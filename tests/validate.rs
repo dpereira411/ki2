@@ -1299,6 +1299,177 @@ fn cli_netlist_skips_power_only_nets_without_renumbering_remaining_codes() {
 }
 
 #[test]
+fn cli_netlist_omits_unannotated_pin_nets_without_consuming_codes() {
+    let path = temp_schematic(
+        "cli_netlist_skip_unannotated_pin_nets",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "ki2")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:TP"
+      (property "Reference" "TP" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "TP" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "TP_1_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "~" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1))))))))
+  (symbol
+    (lib_id "Device:TP")
+    (at 0 0 0)
+    (unit 1)
+    (property "Reference" "TP?" (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "TP" (at 0 0 0) (effects (font (size 1 1)))))
+  (symbol
+    (lib_id "Device:TP")
+    (at 20 0 0)
+    (unit 1)
+    (property "Reference" "TP1" (at 20 0 0) (effects (font (size 1 1))))
+    (property "Value" "TP" (at 20 0 0) (effects (font (size 1 1)))))
+  (global_label "zzz" (shape input) (at 20 0 0) (effects (font (size 1 1))))
+  (sheet_instances
+    (path "/" (page "1"))))"#,
+    );
+    let report_path = path.with_extension("xml");
+
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            path.to_str().expect("path string"),
+            "--format",
+            "xml",
+        ])
+        .output()
+        .expect("run ki2 netlist");
+
+    assert!(output.status.success(), "netlist must succeed");
+    let report = fs::read_to_string(&report_path).expect("read netlist");
+    assert!(!report.contains("unconnected-("), "{report}");
+    assert!(
+        report.contains("<net code=\"1\" name=\"zzz\""),
+        "{report}"
+    );
+    assert!(report.contains("<node ref=\"TP1\" pin=\"1\""), "{report}");
+
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(report_path);
+}
+
+#[test]
+fn cli_netlist_counts_implicit_bus_member_nets_without_emitting_them() {
+    let path = temp_schematic(
+        "cli_netlist_implicit_bus_member_codes",
+        r##"(kicad_sch (version 20230121) (generator eeschema)
+
+  (uuid 11111111-1111-1111-1111-111111111111)
+
+  (paper "A4")
+
+  (lib_symbols
+    (symbol "Device:R" (pin_numbers hide) (pin_names (offset 0)) (in_bom yes) (on_board yes)
+      (property "Reference" "R" (at 2.032 0 90)
+        (effects (font (size 1.27 1.27)))
+      )
+      (property "Value" "R" (at 0 0 90)
+        (effects (font (size 1.27 1.27)))
+      )
+      (property "Footprint" "" (at -1.778 0 90)
+        (effects (font (size 1.27 1.27)) hide)
+      )
+      (property "Datasheet" "~" (at 0 0 0)
+        (effects (font (size 1.27 1.27)) hide)
+      )
+      (symbol "R_0_1"
+        (rectangle (start -1.016 -2.54) (end 1.016 2.54)
+          (stroke (width 0.254) (type default))
+          (fill (type none))
+        )
+      )
+      (symbol "R_1_1"
+        (pin passive line (at 0 3.81 270) (length 1.27)
+          (name "~" (effects (font (size 1.27 1.27))))
+          (number "1" (effects (font (size 1.27 1.27))))
+        )
+        (pin passive line (at 0 -3.81 90) (length 1.27)
+          (name "~" (effects (font (size 1.27 1.27))))
+          (number "2" (effects (font (size 1.27 1.27))))
+        )
+      )
+    )
+  )
+
+  (bus (pts (xy 100 100) (xy 120 100))
+    (stroke (width 0) (type default))
+    (uuid 22222222-2222-2222-2222-222222222222)
+  )
+  (label "{SCL SDA}" (at 110 100 0)
+    (effects (font (size 1.27 1.27)) (justify left bottom))
+    (uuid 33333333-3333-3333-3333-333333333333)
+  )
+
+  (wire (pts (xy 100 120) (xy 110 120))
+    (stroke (width 0) (type default))
+    (uuid 44444444-4444-4444-4444-444444444444)
+  )
+  (label "zzz" (at 110 120 0)
+    (effects (font (size 1.27 1.27)) (justify left bottom))
+    (uuid 55555555-5555-5555-5555-555555555555)
+  )
+  (symbol (lib_id "Device:R") (at 100 123.81 0) (unit 1)
+    (in_bom yes) (on_board yes) (dnp no)
+    (uuid 66666666-6666-6666-6666-666666666666)
+    (property "Reference" "R1" (at 102 122 0)
+      (effects (font (size 1.27 1.27)))
+    )
+    (property "Value" "R" (at 102 124.5 0)
+      (effects (font (size 1.27 1.27)))
+    )
+    (property "Footprint" "" (at 100 123.81 0)
+      (effects (font (size 1.27 1.27)) hide)
+    )
+    (property "Datasheet" "~" (at 100 123.81 0)
+      (effects (font (size 1.27 1.27)) hide)
+    )
+    (pin "1" (uuid 77777777-7777-7777-7777-777777777777))
+    (pin "2" (uuid 88888888-8888-8888-8888-888888888888))
+  )
+
+  (sheet_instances
+    (path "/" (page "1"))
+  )
+)"##,
+    );
+    let report_path = path.with_extension("xml");
+
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            path.to_str().expect("path string"),
+            "--format",
+            "xml",
+        ])
+        .output()
+        .expect("run ki2 netlist");
+
+    assert!(
+        output.status.success(),
+        "netlist must succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = fs::read_to_string(&report_path).expect("read netlist");
+    // CONNECTION_SUBGRAPH::GetNetName() returns "" for the implicit `generateBusAliasMembers()`
+    // subgraphs created for the two group-bus members, so they consume codes 1 and 2 without
+    // emitting a net.  The user label after them therefore keeps code 3.
+    assert!(
+        report.contains("<net code=\"3\" name=\"/zzz\""),
+        "{report}"
+    );
+
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(report_path);
+}
+
+#[test]
 fn cli_netlist_uses_default_symbol_pin_net_name() {
     let path = temp_schematic(
         "cli_netlist_default_pin_driver",

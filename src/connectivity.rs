@@ -9176,6 +9176,12 @@ pub(crate) fn collect_reduced_project_net_map(
 
     // makeListOfNets(): the net record class is the driver's effective netclass name.
     for entry in &mut entries {
+        // Implicit bus-member subgraphs have no driver item, so upstream leaves m_Class empty.
+        if entry.name.is_empty() {
+            entry.class.clear();
+            continue;
+        }
+
         entry.class = net_settings
             .get_effective_net_class(&entry.name, &label_assignments)
             .name();
@@ -9283,14 +9289,16 @@ fn collect_reduced_project_net_map_from_subgraphs(
     let mut driven = std::collections::BTreeSet::<(usize, String)>::new();
 
     for subgraph in graph.subgraphs {
-        let owner_name = reduced_project_effective_driver_connection(&subgraph)
-            .name
-            .clone();
+        if !reduced_subgraph_is_net_map_driver(&subgraph) {
+            continue;
+        }
+
+        let net_map_name = reduced_subgraph_net_map_name(&subgraph);
         if reduced_project_chosen_driver_index(&subgraph).is_some() {
-            driven.insert((subgraph.code, owner_name.clone()));
+            driven.insert((subgraph.code, net_map_name.clone()));
         }
         let entry = grouped
-            .entry((subgraph.code, owner_name.clone()))
+            .entry((subgraph.code, net_map_name.clone()))
             .or_insert_with(|| {
                 (
                     subgraph.class.clone(),
@@ -9306,13 +9314,13 @@ fn collect_reduced_project_net_map_from_subgraphs(
 
         entry.1 |= subgraph.has_no_connect;
 
-        let export_nodes = reduced_subgraph_exports_nodes(&subgraph, &owner_name);
+        let export_nodes = reduced_subgraph_exports_nodes(&subgraph, &net_map_name);
         for node in subgraph.nodes.into_iter().filter(|_| export_nodes) {
             let owner = reduced_export_node_owner(&node, &subgraph.base_pins);
             let key = reduced_export_node_key(&node, owner);
             let candidate = (
                 subgraph.code,
-                owner_name.clone(),
+                net_map_name.clone(),
                 subgraph.class.clone(),
                 subgraph.has_no_connect,
                 node,
@@ -9414,11 +9422,55 @@ fn reduced_export_node_owner<'a>(
     })
 }
 
+// upstream: CONNECTION_GRAPH::updateDirtySubgraphs non-driven subgraph discard +
+//   SCH_CONNECTION::IsDriver annotated-pin branch
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: reads reduced driver snapshots and pin nodes instead of calling live
+//   `SCH_CONNECTION::IsDriver()` on the parent symbol; a pin whose only nodes belong to
+//   unannotated symbols is treated as a non-driver, so its subgraph never enters the net map.
+// local_only_reason: none
+fn reduced_subgraph_is_net_map_driver(subgraph: &ReducedProjectSubgraphEntry) -> bool {
+    // KiCad's updateDirtySubgraphs() discards subgraphs without an `m_driver`, and
+    // SCH_CONNECTION::IsDriver() only lets a symbol pin drive when its symbol is annotated.
+    // The pins themselves remain in the graph for ERC and occurrence queries.
+    subgraph
+        .drivers
+        .iter()
+        .any(|driver| driver.kind != ReducedProjectDriverKind::Pin)
+        || subgraph
+            .nodes
+            .iter()
+            .any(|node| !node.reference.ends_with('?'))
+}
+
+// upstream: CONNECTION_SUBGRAPH::GetNetName
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: reads the reduced implicit-bus-member driver kind instead of testing the live
+//   `m_driver` pointer; a `generateBusAliasMembers()` implicit subgraph has no driver item, so
+//   upstream returns an empty net name and the entry sorts/keys as "" in `GetNetMap()`.
+// local_only_reason: none
+fn reduced_subgraph_is_implicit_bus_member(subgraph: &ReducedProjectSubgraphEntry) -> bool {
+    reduced_project_chosen_driver_index(subgraph)
+        .and_then(|index| subgraph.drivers.get(index))
+        .is_some_and(|driver| driver.kind == ReducedProjectDriverKind::ImplicitBusMember)
+}
+
+fn reduced_subgraph_net_map_name(subgraph: &ReducedProjectSubgraphEntry) -> String {
+    if reduced_subgraph_is_implicit_bus_member(subgraph) {
+        String::new()
+    } else {
+        reduced_project_effective_driver_connection(subgraph)
+            .name
+            .clone()
+    }
+}
+
 // KiCad XML omits pin-driven nets containing only unannotated symbols.
 // The pins themselves remain in the graph for ERC and occurrence queries.
 fn reduced_subgraph_exports_nodes(subgraph: &ReducedProjectSubgraphEntry, name: &str) -> bool {
     !(is_auto_generated_net_name(name)
-        && !subgraph.drivers.is_empty()
         && subgraph.drivers.iter().all(|driver| driver.kind == ReducedProjectDriverKind::Pin)
         && subgraph.nodes.iter().all(|node| node.reference.ends_with('?')))
 }
@@ -9476,7 +9528,12 @@ fn live_reduced_project_net_map_entries(
     let mut driven = std::collections::BTreeSet::<(usize, String)>::new();
 
     for (index, subgraph) in graph.subgraphs.iter().enumerate() {
-        let Some(net_identity) =
+        if !reduced_subgraph_is_net_map_driver(subgraph) {
+            continue;
+        }
+
+        let is_implicit_bus_member = reduced_subgraph_is_implicit_bus_member(subgraph);
+        let Some(mut net_identity) =
             live_subgraph_handle_by_projection_index(&graph.live_subgraphs, index)
                 .map(|handle| {
                     let live = handle.borrow();
@@ -9501,6 +9558,11 @@ fn live_reduced_project_net_map_entries(
         else {
             continue;
         };
+        // CONNECTION_SUBGRAPH::GetNetName() returns an empty string when the subgraph has no
+        // driver item (implicit bus members from generateBusAliasMembers()).
+        if is_implicit_bus_member {
+            net_identity.name.clear();
+        }
         let base_pins = live_subgraph_handle_by_projection_index(&graph.live_subgraphs, index)
             .map(|handle| live_base_pin_handles_to_snapshots(&handle.borrow().base_pins))
             .unwrap_or_else(|| subgraph.base_pins.clone());

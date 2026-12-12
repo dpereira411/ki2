@@ -32,13 +32,14 @@ This file is the authoritative execution backlog for parity work in this reposit
 - [x] Fill the export-tree content KiCad emits on `bus_entries` (shared by XML and
   S-expression): `Sheetname`/`Sheetfile` component properties, `libsource` description,
   unit names (`A` not `R_1_1`), the `libraries` section, net class `Default`, and net
-  `code` numbering (ki2 is one lower from the third net on).
-- [ ] Resolve the remaining 15/31 full `kicadsexpr` netlist diffs (`compare_netlists.py --full kicadsexpr`):
+  `code` numbering (including implicit bus-member records and unannotated pin nets).
+- [x] Preserve implicit bus-member subgraphs in the reduced net map with upstream
+  `CONNECTION_SUBGRAPH::GetNetName()` empty names, so they consume net codes exactly like
+  `generateBusAliasMembers()` and no longer shift later nets.
+- [ ] Resolve the remaining 11/31 full `kicadsexpr` netlist diffs (`compare_netlists.py --full kicadsexpr`):
   sheet path ordering / sheet inclusion (`complex_hierarchy`, `test_global_promotion*`, `video`,
   `weak_vector_bus_disambiguation`), multi-unit `tstamps` UUID order (`complex_hierarchy_shared`,
-  `test_multiunit_reannotate*`), net `code` numbering offsets (`bus_connection`, `bus_junctions`,
-  `group_bus_matching`, `hierarchy_aliases`, `test_multiunit_reannotate_4`), and
-  `hierarchical_component_classes`.
+  `test_multiunit_reannotate*`), and `hierarchical_component_classes`.
 
 Baseline: `aa83fa0` plus the self-contained `sym-lib-table` fix in
 `erc_reports_symbol_and_sheet_field_name_whitespace`. Run the historical hierarchy
@@ -64,6 +65,13 @@ names and J1/J2 pin pairs as KiCad. The hierarchy stack regression still passes.
 Taking a bus name from the selected bus driver prevents the sheet-local wire
 name from incorrectly causing bus-group absorption. The ERC differential on
 this fixture now matches KiCad's 38 findings by rule and count.
+The full `kicadsexpr` differential is now 20/31. `bus_connection`,
+`bus_junctions`, `group_bus_matching`, `hierarchy_aliases`, and
+`test_multiunit_reannotate_4` are byte-identical after the net-map entries for
+implicit bus members stopped borrowing the member connection name: upstream
+`CONNECTION_SUBGRAPH::GetNetName()` returns `""` for the driver-less subgraphs
+created by `generateBusAliasMembers()`, so they still consume net codes but
+never emit a `<net>` node or shift later codes.
 The `ERC_dynamic_power_symbol_test` regression now also passes. Pin
 projection uses the placed-symbol transform on the parser's Y-inverted library
 coordinates. The graph resolves power-driver text in the current sheet
