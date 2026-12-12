@@ -6519,6 +6519,10 @@ fn set_initial_page_numbers(sheet_paths: &mut [LoadedSheetPath]) {
     let mut page_number = 1;
 
     for sheet_path in sheet_paths.iter_mut() {
+        if sheet_path.instance_path.is_empty() {
+            continue;
+        }
+
         sheet_path.page = Some(page_number.to_string());
         page_number += 1;
     }
