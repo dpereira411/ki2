@@ -129,14 +129,17 @@ Allowed `local_kind` values:
     ERC checks
 
 - upstream: CONNECTION_GRAPH::ercCheckLabels
-  local: `src/erc.rs::check_label_connectivity`
+  local: `src/connectivity.rs::reduced_project_label_connectivity_diagnostics` and
+    `src/erc.rs::check_label_connectivity`
   status: partial
   local_kind: upstream-native
   evidence:
-    - inline parity comment present
-  blocker: fuller live bus-neighbor ownership and dangling-label state
-  notes: graph-backed label ownership is documented here and should absorb future label-related ERC
-    work instead of spawning parallel scans
+    - `src/connectivity.rs::tests::label_connectivity_diagnostics_are_decided_by_live_graph_owner`
+    - existing ERC label behavior regressions in `tests/validate.rs`
+  blocker: fuller live bus-neighbor ownership, marker attachment, and direct `SCH_TEXT` dangling
+    state remain unported
+  notes: the graph owner now decides the exercised dangling-label and single-pin-label branches;
+    ERC only maps owner events to diagnostic presentation
 
 - upstream: CONNECTION_GRAPH::ercCheckMultipleDrivers
   local: `src/erc.rs::check_driver_conflicts`

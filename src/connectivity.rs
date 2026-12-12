@@ -12575,6 +12575,18 @@ pub(crate) struct ReducedProjectLabelConnectivitySubgraph {
     pub(crate) label_links: Vec<ReducedLabelLink>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReducedProjectLabelConnectivityDiagnosticKind {
+    NotConnected,
+    SinglePin,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) struct ReducedProjectLabelConnectivityDiagnostic {
+    pub(crate) kind: ReducedProjectLabelConnectivityDiagnosticKind,
+    pub(crate) diagnostic_path: std::path::PathBuf,
+}
+
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct ReducedProjectLabelNameCaches {
     pub(crate) global_names: BTreeSet<String>,
@@ -13986,6 +13998,62 @@ pub(crate) fn reduced_project_label_connectivity_subgraphs(
     }
 
     label_subgraphs
+}
+
+// upstream: CONNECTION_GRAPH::ercCheckLabels decision branches
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: emits graph-owned findings from reduced label snapshots and live subgraph summaries;
+// marker creation and full SCH_TEXT item identity remain outside this owner
+// local_only_reason: keeps label rule decisions in the graph layer, matching KiCad's ownership,
+// while ERC retains only diagnostic presentation
+// replaced_by: full live CONNECTION_SUBGRAPH and SCH_TEXT marker-owner path
+// remove_when: label decisions can walk final live subgraph items and text owners directly
+pub(crate) fn reduced_project_label_connectivity_diagnostics(
+    graph: &ReducedProjectNetGraph,
+) -> Vec<ReducedProjectLabelConnectivityDiagnostic> {
+    let mut diagnostics = Vec::new();
+
+    for label_subgraph in reduced_project_label_connectivity_subgraphs(graph) {
+        for label in &label_subgraph.label_links {
+            if label.kind == LabelKind::Directive
+                || matches!(
+                    label.connection.connection_type,
+                    ReducedProjectConnectionType::Bus | ReducedProjectConnectionType::BusGroup
+                )
+            {
+                continue;
+            }
+
+            if label.dangling
+                || (label.kind == LabelKind::Local
+                    && label_subgraph.local_pins == 0
+                    && label_subgraph.all_pins > 1
+                    && !label_subgraph.has_no_connect
+                    && !label_subgraph.has_local_hierarchy)
+                || label_subgraph.all_pins == 0
+            {
+                diagnostics.push(ReducedProjectLabelConnectivityDiagnostic {
+                    kind: ReducedProjectLabelConnectivityDiagnosticKind::NotConnected,
+                    diagnostic_path: label_subgraph.diagnostic_path.clone(),
+                });
+                continue;
+            }
+
+            if label_subgraph.all_pins == 1
+                && !label_subgraph.has_no_connect
+                && !label_subgraph.has_multiple_drivers
+                && !label_subgraph.has_bus_member_hierarchy_route
+            {
+                diagnostics.push(ReducedProjectLabelConnectivityDiagnostic {
+                    kind: ReducedProjectLabelConnectivityDiagnosticKind::SinglePin,
+                    diagnostic_path: label_subgraph.diagnostic_path.clone(),
+                });
+            }
+        }
+    }
+
+    diagnostics
 }
 
 // upstream: CONNECTION_GRAPH::ercCheckLabels local-hierarchy bus-parent branch or none
@@ -17240,14 +17308,15 @@ mod tests {
         ReducedHierPortLink, ReducedHierSheetPinLink, ReducedLabelLink, ReducedNetBasePinKey,
         ReducedNoConnectPoint, ReducedProjectBasePin, ReducedProjectBusNeighborLink,
         ReducedProjectConnection, ReducedProjectConnectionType, ReducedProjectDriverKind,
-        ReducedProjectGraphInputs, ReducedProjectLabelNameCaches, ReducedProjectNetGraph,
-        ReducedProjectNetIdentity, ReducedProjectStrongDriver, ReducedProjectSubgraphEntry,
-        ReducedProjectSymbolPin, ReducedSubgraphWireItem,
-        apply_live_reduced_driver_connections_from_handles,
+        ReducedProjectGraphInputs, ReducedProjectLabelConnectivityDiagnosticKind,
+        ReducedProjectLabelNameCaches, ReducedProjectNetGraph, ReducedProjectNetIdentity,
+        ReducedProjectStrongDriver, ReducedProjectSubgraphEntry, ReducedProjectSymbolPin,
+        ReducedSubgraphWireItem, apply_live_reduced_driver_connections_from_handles,
         build_live_reduced_name_caches_from_handles, build_live_reduced_subgraph_handles,
         clone_reduced_connection_into_live_connection_owner,
         rebuild_reduced_project_graph_name_caches, recache_live_reduced_subgraph_name_from_handles,
         recache_live_reduced_subgraph_name_handle_cache_from_handles, reduced_bus_member_objects,
+        reduced_project_label_connectivity_diagnostics,
         reduced_project_label_connectivity_subgraphs, reduced_project_netclass_assignments,
         reduced_project_pin_not_connected_candidates, refresh_reduced_live_graph_propagation,
         resolve_reduced_net_name_at, resolve_reduced_project_driver_name_for_label,
@@ -18015,6 +18084,60 @@ mod tests {
         assert_eq!(label_subgraphs[0].local_pins, 2);
         assert_eq!(label_subgraphs[0].label_links.len(), 1);
         assert_eq!(label_subgraphs[0].label_links[0].connection.name, "/SIG");
+    }
+
+    #[test]
+    fn label_connectivity_diagnostics_are_decided_by_live_graph_owner() {
+        let single_connection = test_net_connection("/SINGLE", "SINGLE", "/SINGLE", "");
+        let mut single = test_net_subgraph(1, single_connection.clone(), Vec::new(), "");
+        single.label_links.push(ReducedLabelLink {
+            schematic_path: std::path::PathBuf::from("single.kicad_sch"),
+            at: PointKey(1, 1),
+            kind: LabelKind::Global,
+            dangling: false,
+            non_endpoint_wire_segment_count: 0,
+            connection: single_connection.clone(),
+        });
+        single.base_pins.push(test_base_pin(
+            "",
+            "single-symbol",
+            PointKey(2, 2),
+            "1",
+            "input",
+            single_connection,
+        ));
+
+        let dangling_connection = test_net_connection("", "DANGLING", "DANGLING", "");
+        let mut dangling = test_net_subgraph(2, dangling_connection.clone(), Vec::new(), "");
+        dangling.label_links.push(ReducedLabelLink {
+            schematic_path: std::path::PathBuf::from("dangling.kicad_sch"),
+            at: PointKey(3, 3),
+            kind: LabelKind::Local,
+            dangling: true,
+            non_endpoint_wire_segment_count: 0,
+            connection: dangling_connection,
+        });
+
+        let graph = test_graph_with_live_subgraphs(vec![single, dangling]);
+        let diagnostics = reduced_project_label_connectivity_diagnostics(&graph);
+
+        assert_eq!(diagnostics.len(), 2);
+        assert_eq!(
+            diagnostics[0].kind,
+            ReducedProjectLabelConnectivityDiagnosticKind::SinglePin
+        );
+        assert_eq!(
+            diagnostics[0].diagnostic_path,
+            std::path::PathBuf::from("single.kicad_sch")
+        );
+        assert_eq!(
+            diagnostics[1].kind,
+            ReducedProjectLabelConnectivityDiagnosticKind::NotConnected
+        );
+        assert_eq!(
+            diagnostics[1].diagnostic_path,
+            std::path::PathBuf::from("dangling.kicad_sch")
+        );
     }
 
     #[test]

@@ -4,7 +4,7 @@ use crate::connectivity::{
     reduced_project_dangling_directive_label_links, reduced_project_dangling_wire_endpoint_events,
     reduced_project_driver_conflicts, reduced_project_floating_wire_events,
     reduced_project_four_way_junction_points, reduced_project_hierarchical_sheet_events,
-    reduced_project_label_connectivity_subgraphs, reduced_project_label_multiple_wire_events,
+    reduced_project_label_connectivity_diagnostics, reduced_project_label_multiple_wire_events,
     reduced_project_named_label_entries, reduced_project_no_connect_events,
     reduced_project_no_connect_pin_has_connected_owner,
     reduced_project_same_local_global_label_conflicts, reduced_project_single_global_labels,
@@ -1915,81 +1915,37 @@ pub fn check_no_connect_markers(project: &SchematicProject) -> Vec<Diagnostic> {
     diagnostics
 }
 
-// Upstream parity: reduced local analogue for `CONNECTION_GRAPH::ercCheckLabels()`. This is not a
-// 1:1 KiCad graph pass because the Rust tree still lacks full cross-sheet subgraphs, bus-parent
-// neighbor walks, and live `SCH_TEXT::IsDangling()` state. It now consumes shared graph-owned
-// reduced label links plus shared reduced hierarchy pin/port links for local hierarchy state, and
-// shared reduced project subgraphs for pin counts and same-name neighbor aggregation instead of
-// grouping local component snapshots by ad-hoc `net_name` strings inside ERC. It now also follows
-// `RunERC()`-style reused-screen de-duplication through the shared reduced driver owner, walks
-// reduced member-keyed bus-parent links instead of bare parent index lists, and now also preserves
-// bus-parent-routed single-pin labels so vector-member labels carried through bus parents do not
-// regress into isolated-pin warnings. Subgraph net names on the real graph path now also flow from
-// the graph-owned reduced driver connection instead of the parallel reduced subgraph `name` field.
-// Remaining divergence is fuller live bus-neighbor connection ownership plus fuller live label
-// item dangling state.
+// upstream: CONNECTION_GRAPH::ercCheckLabels diagnostic presentation branch
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: connectivity emits reduced-owner events; full marker attachment and live SCH_TEXT
+// identity are not implemented
 pub fn check_label_connectivity(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let graph = project.reduced_project_net_graph(false);
 
-    for label_subgraph in reduced_project_label_connectivity_subgraphs(&graph) {
-        let all_pins = label_subgraph.all_pins;
-        let local_pins = label_subgraph.local_pins;
-        let has_no_connect = label_subgraph.has_no_connect;
-        let has_multiple_drivers = label_subgraph.has_multiple_drivers;
-        let has_local_hierarchy = label_subgraph.has_local_hierarchy;
-        let has_bus_member_hierarchy_route = label_subgraph.has_bus_member_hierarchy_route;
+    for event in reduced_project_label_connectivity_diagnostics(&graph) {
+        let (severity, code, message) = match event.kind {
+            crate::connectivity::ReducedProjectLabelConnectivityDiagnosticKind::NotConnected => {
+                (Severity::Error, "erc-label-dangling", "Label not connected")
+            }
+            crate::connectivity::ReducedProjectLabelConnectivityDiagnosticKind::SinglePin => (
+                Severity::Warning,
+                "erc-isolated-pin-label",
+                "Label connected to only one pin",
+            ),
+        };
 
-        for label in label_subgraph.label_links {
-            if label.kind == LabelKind::Directive {
-                continue;
-            }
-            if matches!(
-                label.connection.connection_type,
-                crate::connectivity::ReducedProjectConnectionType::Bus
-                    | crate::connectivity::ReducedProjectConnectionType::BusGroup
-            ) {
-                continue;
-            }
-
-            if label.dangling
-                || (label.kind == LabelKind::Local
-                    && local_pins == 0
-                    && all_pins > 1
-                    && !has_no_connect
-                    && !has_local_hierarchy)
-                || all_pins == 0
-            {
-                diagnostics.push(Diagnostic {
-                    severity: Severity::Error,
-                    code: "erc-label-dangling",
-                    kind: crate::diagnostic::DiagnosticKind::Validation,
-                    message: "Label not connected".to_string(),
-                    path: Some(label_subgraph.diagnostic_path.clone()),
-                    span: None,
-                    line: None,
-                    column: None,
-                });
-                continue;
-            }
-
-            if all_pins == 1
-                && !has_no_connect
-                && !has_multiple_drivers
-                && !has_bus_member_hierarchy_route
-            {
-                diagnostics.push(Diagnostic {
-                    severity: Severity::Warning,
-                    code: "erc-isolated-pin-label",
-                    kind: crate::diagnostic::DiagnosticKind::Validation,
-                    message: "Label connected to only one pin".to_string(),
-                    path: Some(label_subgraph.diagnostic_path.clone()),
-                    span: None,
-                    line: None,
-                    column: None,
-                });
-            }
-        }
+        diagnostics.push(Diagnostic {
+            severity,
+            code,
+            kind: crate::diagnostic::DiagnosticKind::Validation,
+            message: message.to_string(),
+            path: Some(event.diagnostic_path),
+            span: None,
+            line: None,
+            column: None,
+        });
     }
 
     diagnostics
