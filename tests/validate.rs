@@ -3916,7 +3916,7 @@ fn erc_bus_touching_wire_side_of_entry_does_not_satisfy_bus_entry_wire_endpoint(
   (paper "A4")
   (wire (pts (xy -5 0) (xy 0 0)))
   (bus (pts (xy -10 0) (xy 0 0)))
-  (bus (pts (xy 10 10) (xy 20 10)))
+  (bus (pts (xy 20 20) (xy 30 20)))
   (bus_entry (at 0 0) (size 10 10)))"#,
     );
 
@@ -3934,6 +3934,38 @@ fn erc_bus_touching_wire_side_of_entry_does_not_satisfy_bus_entry_wire_endpoint(
             .count(),
         1,
         "{diagnostics:#?}"
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn erc_two_wires_at_bus_entry_leave_one_endpoint_dangling() {
+    let path = temp_schematic(
+        "erc_two_wires_at_bus_entry",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "ki2")
+  (paper "A4")
+  (wire (pts (xy -5 0) (xy 0 0)))
+  (wire (pts (xy 10 10) (xy 15 10)))
+  (bus_entry (at 0 0) (size 10 10)))"#,
+    );
+
+    let loaded = load_schematic_tree(&path).expect("load tree");
+    let project = SchematicProject::from_load_result(loaded);
+    let diagnostics = erc::run(&project);
+
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|diagnostic| {
+                diagnostic.code == "erc-unconnected-wire-endpoint"
+                    && diagnostic.message == "Unconnected wire to bus entry"
+            })
+            .count(),
+        1,
+        "same-kind wire contacts connect only the first matching end per KiCad's state machine: {diagnostics:#?}"
     );
 
     let _ = fs::remove_file(path);

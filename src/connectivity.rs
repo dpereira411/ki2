@@ -12963,6 +12963,61 @@ fn live_reduced_wire_endpoint_has_graph_owner(
     )
 }
 
+// upstream: SCH_BUS_WIRE_ENTRY::UpdateDanglingState()
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: scans reduced live wire and bus segments instead of the native screen endpoint list
+// and uses projected coordinates
+// local_only_reason: reproduces the entry's two-end wire/bus state transition in the shared graph
+// replaced_by: native SCH_BUS_WIRE_ENTRY dangling flags on live connection items
+// remove_when: ERC reads entry dangling state from the authoritative graph item owner
+fn live_bus_wire_entry_dangling_states(
+    graph: &ReducedProjectNetGraph,
+    entry: &LiveReducedSubgraphWireItem,
+) -> [bool; 2] {
+    let endpoints = [entry.start, entry.end];
+    let mut has_wire = [false; 2];
+    let mut has_bus = [false; 2];
+
+    for subgraph_handle in &graph.live_subgraphs {
+        let subgraph = subgraph_handle.borrow();
+        for item_handle in &subgraph.wire_items {
+            let item = item_handle.borrow();
+            if item.is_bus_entry || item.schematic_path != entry.schematic_path {
+                continue;
+            }
+
+            for (endpoint_index, endpoint) in endpoints.iter().enumerate() {
+                has_wire[endpoint_index] |= *endpoint == item.start || *endpoint == item.end;
+            }
+        }
+
+        for item_handle in &subgraph.bus_items {
+            let item = item_handle.borrow();
+            if item.is_bus_entry || item.schematic_path != entry.schematic_path {
+                continue;
+            }
+
+            for (endpoint_index, endpoint) in endpoints.iter().enumerate() {
+                let at = [f64::from_bits(endpoint.0), f64::from_bits(endpoint.1)];
+                let start = [f64::from_bits(item.start.0), f64::from_bits(item.start.1)];
+                let end = [f64::from_bits(item.end.0), f64::from_bits(item.end.1)];
+                has_bus[endpoint_index] |= point_on_wire_segment(at, start, end);
+            }
+        }
+    }
+
+    if (has_wire[0] && has_bus[1]) || (has_wire[1] && has_bus[0]) {
+        [false, false]
+    } else if has_wire[0] || has_bus[0] {
+        [false, true]
+    } else if has_wire[1] || has_bus[1] {
+        [true, false]
+    } else {
+        [true, true]
+    }
+}
+
 #[cfg_attr(not(test), allow(dead_code))]
 // upstream: CONNECTION_GRAPH::ercCheckBusToBusEntryConflicts non-bus-owner branch or none
 // parity_status: partial
@@ -14320,16 +14375,24 @@ fn live_reduced_subgraph_dangling_wire_endpoints(
 
     for wire_item_handle in &subgraph.wire_items {
         let wire_item = wire_item_handle.borrow();
-        for endpoint in [wire_item.start, wire_item.end] {
+        let bus_entry_dangling_states = wire_item
+            .is_bus_entry
+            .then(|| live_bus_wire_entry_dangling_states(graph, &wire_item));
+        for (endpoint_index, endpoint) in [wire_item.start, wire_item.end].into_iter().enumerate() {
+            if bus_entry_dangling_states.is_some_and(|states| !states[endpoint_index]) {
+                continue;
+            }
+
             let endpoint_has_owner = live_reduced_wire_endpoint_has_graph_owner(
                 graph,
                 subgraph_handle,
                 wire_item_handle,
                 endpoint,
             );
-            let junction_owns_endpoint = graph.junction_endpoints.iter().any(|junction| {
-                junction.schematic_path == wire_item.schematic_path && junction.at == endpoint
-            });
+            let junction_owns_endpoint = !wire_item.is_bus_entry
+                && graph.junction_endpoints.iter().any(|junction| {
+                    junction.schematic_path == wire_item.schematic_path && junction.at == endpoint
+                });
 
             if endpoint_has_owner || junction_owns_endpoint {
                 continue;
