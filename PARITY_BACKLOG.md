@@ -9,8 +9,13 @@ This file is the authoritative execution backlog for parity work in this reposit
   `std::sort`, `std::unique`, and `AddConnectionTo()` compare pointer addresses/identity; virtual
   `SCH_ITEM::operator<` / `operator==` and `SCH_PIN::compare()` are not invoked by those calls. The
   cache now retains distinct source identities and uses deterministic identity order only as a local
-  placeholder. This improves membership modeling but cannot establish native order. Direct native
-  adjacency evidence and child-pointer identity remain open. Keep the cache transitional. The native
+  placeholder. A bounded review of `updateSymbolConnectivity()` found a second concrete dependency:
+  `SCH_SYMBOL::UpdatePins()` matches duplicate-number serialized children to library pins through
+  `std::set<SCH_PIN*>`, and explicit jumper groups later resolve each number with `GetPin(number)`,
+  which returns the first matching child in `m_pins`. The Rust projection matches duplicate numbers
+  by serialized child order, so it cannot establish which native child owns a duplicate library pin
+  or which child an explicit jumper group selects. Direct native adjacency evidence and child-pointer
+  identity remain open. Keep the cache transitional. The native
   harness/build search is complete; do not repeat it or start a broad QA build without a concrete
   smaller target or ready artifact. Continue independent work only when it adds no graph consumer or
   duplicate graph owner. Matching ERC totals or exported net membership is not a Gate 1 pass.
@@ -1024,6 +1029,8 @@ It orders them by stable local identity solely as a deterministic placeholder; t
 pointer order. This removes a known false merge in the cache but does not establish parity. The next
 low-cost native attempt requires macOS to permit LLDB/debugserver to launch KiCad; if that is enabled,
 check whether `kicad-cli` loads `_eeschema.kiface` and capture pointer pairs at `AddConnectionTo()`.
+For the duplicate-pin branch, capture the post-`UpdatePins()` `m_pins` order, library-pin binding,
+and the selected child for each explicit jumper number alongside the resulting per-sheet adjacency.
 Keep `CONNECTION_SUBGRAPH` and consumers staged until native identity and adjacency are compared. Do
 not spend an open-ended interval on a full KiCad dependency build without a scoped cost/benefit review.
 
@@ -1062,12 +1069,28 @@ graph owner indefinitely deferred.
 | `Absorb()` and driver mutation sequence | Defer until Gate 2 membership passes | Its state transitions depend on correct per-item membership. Starting earlier obscures whether failures come from adjacency or absorption. |
 | Independent parser, library, loader, or report work | Continue between graph units when independent | This preserves project progress while native evidence is blocked. Do not add a new consumer or duplicate graph ownership on the reduced path. |
 
-**Opportunity-cost rule:** do not reserve every work session for a graph proof that currently has no
-available observation path. Make one bounded attempt when it has a concrete source branch, fixture,
-or diagnostic target; if that attempt cannot change the evidence state, prioritize independent
-backlog work. Recheck graph priority as soon as its missing evidence becomes obtainable or another
-feature would otherwise depend on reduced graph facts. This keeps the risk visible without letting
-the blocker starve the rest of the project.
+**Near-term allocation:** keep Gate 1 active, but cap each graph work unit at one reviewable
+upstream branch cluster or one concrete diagnostic/fixture task. The next graph unit should audit
+the existing per-item cache builder against a named `updateItemConnectivity()` branch, record which
+owner identities and occurrence inputs that branch requires, and add or refine a focused Rust
+regression where local behavior is executable. Do not treat that regression as native adjacency
+proof. Finish the unit with an explicit result: branch matched by source and local evidence; exact
+unresolved native observation; or a source/model mismatch that needs correction.
+
+If the unit cannot change the evidence state because native adjacency is unobservable, stop graph
+implementation at that boundary and take an independent backlog item that adds no graph consumer or
+duplicate graph owner. Keep Gate 1 at the top of the return queue. Resume it immediately when a
+repeatable native diagnostic/build artifact becomes available, a focused comparison exposes a
+mismatch, or an active parity feature would otherwise depend on reduced graph facts. Do not spend
+another unit searching the same machine for `qa_eeschema`, LLDB access, or an existing harness; a
+new attempt needs a changed tool/permission/build route and a named expected artifact. Any proposed
+KiCad build or dependency installation must first state its narrow target, prerequisite list, and
+expected owner-level output so its cost can be compared with the value of the evidence.
+
+This bounds the cost of deferral: the project can make independent progress, while identity,
+occurrence, and adjacency remain explicit prerequisites rather than assumptions that migrate into
+more consumers. Reassess graph priority at each completed work unit and whenever one of the reopen
+triggers above occurs.
 
 **Dead-end checks before each expansion:** confirm the next owner can represent distinct child pins
 and sheet occurrences; identify the upstream routine and state lifecycle being ported; name a focused
@@ -1081,10 +1104,11 @@ With the initial and alternate-path searches closed, use this allocation rule:
 - If a practical native comparison path exists, prioritize Gate 1 next and compare occurrence and
   item identity plus adjacency membership. Start Gate 2 as soon as Gate 1 passes; do not insert an
   unrelated multi-feature detour between gates.
-- If native observation is blocked or disproportionate, keep the blocker explicit and work on
-  independent backlog items that do not add graph consumers or another owner of graph facts. Return
-  to the graph at the next concrete evidence opportunity, and pull it forward immediately if a
-  reproduced parity gap or planned feature depends on the missing owner.
+- If native observation is blocked or disproportionate, complete at most the bounded source/fixture
+  unit described above, then work on independent backlog items that do not add graph consumers or
+  another owner of graph facts. Return to the graph at the next concrete evidence opportunity, and
+  pull it forward immediately if a reproduced parity gap or planned feature depends on the missing
+  owner.
 - Do not broaden the cache or label it authoritative while evidence is unavailable. Source-mapped
   tests and CLI netlist/ERC agreement remain useful regression checks, but they are not a substitute
   for direct adjacency evidence.
