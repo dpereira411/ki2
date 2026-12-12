@@ -688,8 +688,10 @@ Current cache boundary: `ReducedProjectNetGraph` stores the first per-occurrence
 per-item connection types, projected default pin names, initialized global-power names, and the
 global-power pin inventory, but subgraph construction does not consume it. It does not yet port live
 per-item connection objects and their reset/dirty lifecycle. Pin-name projection now uses the
-per-occurrence unit and selected pin alternate's electrical type; exact reference/value fallback
-behavior and broader alternate cases still need coverage. The reduced base-pin initializer now
+per-occurrence unit and selected pin alternate's electrical type; pin positions are snapped to
+integer IU after rotation/mirror like `SCH_PIN::GetPosition()`'s integer transform. A
+large-coordinate rotation/mirror regression covers the final rounding step. Exact reference/value
+fallback behavior and broader alternate cases still need coverage. The reduced base-pin initializer now
 leaves ordinary/local-power names unset and seeds global-power names; the separate driver fallback
 remains transitional. Candidate collection now builds a `ScreenItemIndex` once per schematic screen
 and reuses it across sheet occurrences, while keeping each occurrence's connected-item cache
@@ -738,7 +740,7 @@ values have a regression test, and all nine internal-unit clamp tests pass with 
 separate loader parity gap was fixed: `SetInitialPageNumbers()` now skips the virtual root as
 KiCad does. The previously failing
 `initializes_sheet_pages_when_all_sheet_instance_pages_are_missing` regression now passes. Full
-`cargo test --offline --locked` passes: 477 library tests, 585 validation tests, zero failures;
+`cargo test --offline --locked` passes: 478 library tests, 585 validation tests, zero failures;
 9 library, 4 ERC, 15 upstream-QA, and 14 validation tests are ignored because they require external
 fixtures or libraries. Upstream source inspection confirmed the bus-entry parser's integer
 `height`/`width` placement and bbox/pen operation order. The focused `kicad-cli sch erc` vs `ki2`
@@ -748,7 +750,9 @@ counts on six upstream fixtures covering unconnected bus entries, issue12814 dri
 junctions, directive-label connectivity, and label behavior. Net/pin memberships match on eight
 export fixtures covering bus entries, bus junctions, hierarchical bus connections, reordered and
 prefixed aliases, weak vector disambiguation, hierarchical no-connect pins, and multiunit symbols.
-These are strong consumer-level branch checks, but they compare outputs rather than direct
+Those eight native netlist membership comparisons were rerun after the projected-pin IU rounding
+change and still match exactly. These are strong consumer-level branch checks, but they compare
+outputs rather than direct
 `ConnectedItems(sheet)` adjacency and do not close Gate 1. Keep Gate 1 active until item-level
 identity and adjacency have native differential evidence.
 Then proceed immediately through membership and absorption gates. General consumer cutover remains
