@@ -532,16 +532,20 @@ fn reduced_preferred_missing_driver_pin<'a>(
 }
 
 // Upstream parity: reduced local helper for the stacked-pin suppression branch inside
-// `ERC_TESTER::TestPinToPin()`. This is not a 1:1 KiCad `SCH_PIN` identity test because the Rust
-// tree still compares reduced projected pin context instead of live pin items, but it now also
-// keeps sheet-instance identity so reused-screen occurrences with the same schematic UUID do not
-// collapse into one stacked-pin match. Remaining divergence is fuller live pin ownership and
-// marker attachment.
+// `ERC_TESTER::TestPinToPin()` / `SCH_PIN::IsStacked()`. This is not a 1:1 KiCad identity test
+// because the Rust tree still compares reduced projected pin context instead of live pin items,
+// but it now matches the passive/PT_NIC type-compatibility branch and keeps sheet-instance identity
+// so reused-screen occurrences do not collapse into one stacked-pin match. Remaining divergence is
+// fuller live pin ownership and marker attachment.
 fn reduced_erc_pins_are_stacked(lhs: &ReducedErcPinContext, rhs: &ReducedErcPinContext) -> bool {
+    let is_passive_or_free =
+        |pin_type| matches!(pin_type, ReducedPinType::Passive | ReducedPinType::Free);
     lhs.path == rhs.path
         && lhs.sheet_instance_path == rhs.sheet_instance_path
         && lhs.symbol_uuid == rhs.symbol_uuid
-        && lhs.pin_type == rhs.pin_type
+        && (lhs.pin_type == rhs.pin_type
+            || is_passive_or_free(lhs.pin_type)
+            || is_passive_or_free(rhs.pin_type))
         && lhs.pin_name == rhs.pin_name
         && lhs.at[0].to_bits() == rhs.at[0].to_bits()
         && lhs.at[1].to_bits() == rhs.at[1].to_bits()
@@ -3326,8 +3330,8 @@ mod tests {
     }
 
     #[test]
-    fn stacked_pin_helper_only_matches_same_symbol_name_type_and_position() {
-        let lhs = ReducedErcPinContext {
+    fn stacked_pin_helper_uses_upstream_compatible_type_rule() {
+        let mut lhs = ReducedErcPinContext {
             at: [10.0, 20.0],
             visible: true,
             is_power_symbol: false,
@@ -3356,6 +3360,17 @@ mod tests {
 
         rhs.pin_name = Some("ALT".to_string());
         assert!(!super::reduced_erc_pins_are_stacked(&lhs, &rhs));
+
+        rhs.pin_name = lhs.pin_name.clone();
+        rhs.pin_type = ReducedPinType::Input;
+        assert!(!super::reduced_erc_pins_are_stacked(&lhs, &rhs));
+
+        rhs.pin_type = ReducedPinType::Free;
+        assert!(super::reduced_erc_pins_are_stacked(&lhs, &rhs));
+
+        rhs.pin_type = ReducedPinType::Passive;
+        lhs.pin_type = ReducedPinType::Input;
+        assert!(super::reduced_erc_pins_are_stacked(&lhs, &rhs));
     }
 
     #[test]

@@ -1205,6 +1205,12 @@ Fuller pin-to-pin exactness:
 - blocker:
   - reduced ERC settings support exists, but fuller marker ranking/selection exactness and the
     fuller live graph owner do not
+- [x] Match `SCH_PIN::IsStacked()`'s type compatibility in the `TestPinToPin()` suppression branch:
+  same-owner, same-position, same-name pins are stacked when their types match or either type is
+  passive / `PT_NIC` (`passive` / `free`). The reduced helper now follows that rule while retaining
+  occurrence identity; focused regressions cover incompatible types and both compatibility cases.
+  This closes only the stacked-pin predicate. Live pin identity, marker ranking/selection, and full
+  graph ownership remain open.
 - unblock path:
   1. keep remaining pin-to-pin marker ranking/selection logic aligned with upstream
      `ERC_TESTER::TestPinToPin()` on top of the graph-owned pin inventory now in place
