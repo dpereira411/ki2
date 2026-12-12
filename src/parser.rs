@@ -5859,10 +5859,17 @@ impl KiCadSchematicParser {
             .map_err(|_| self.error_here(format!("missing {field}")))
     }
 
+    // upstream: SCH_IO_KICAD_SEXPR_PARSER::parseInternalUnits
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: returns the rounded integer-IU value as millimeters for the reduced model
+    // local_only_reason: none
+    // replaced_by: integer IU storage on schematic model fields
+    // remove_when: schematic model coordinates and dimensions use integer IU directly
     fn parse_internal_units_atom(&mut self, field: impl Into<String>) -> Result<f64, Error> {
         let value = self.parse_f64_atom(field)?;
         let int_limit = f64::from(i32::MAX) * 0.7071;
-        Ok((value * SCH_IU_PER_MM).clamp(-int_limit, int_limit) / SCH_IU_PER_MM)
+        Ok((value * SCH_IU_PER_MM).clamp(-int_limit, int_limit).round() / SCH_IU_PER_MM)
     }
 
     fn parse_bool_atom(&mut self, field: &str) -> Result<bool, Error> {

@@ -26638,7 +26638,7 @@ fn clamps_shared_pin_lengths_to_kicad_internal_unit_limit() {
         .find(|item| item.kind == "pin")
         .expect("lib pin");
 
-    let expected_max = (f64::from(i32::MAX) * 0.7071) / 1e4;
+    let expected_max = (f64::from(i32::MAX) * 0.7071).round() / 1e4;
 
     let directive_length = directive.pin_length.expect("directive length");
     let pin_length = lib_pin.length.expect("pin length");
@@ -26668,7 +26668,7 @@ fn clamps_internal_unit_geometry_lengths_to_kicad_limit() {
     let path = temp_schematic("clamped_internal_unit_geometry_lengths", src);
     let schematic = parse_schematic_file(Path::new(&path)).expect("must parse");
 
-    let expected_max = (f64::from(i32::MAX) * 0.7071) / 1e4;
+    let expected_max = (f64::from(i32::MAX) * 0.7071).round() / 1e4;
 
     let junction = schematic
         .screen
@@ -26729,7 +26729,7 @@ fn clamps_shared_stroke_width_to_kicad_internal_unit_limit() {
     let path = temp_schematic("clamped_shared_stroke_width", src);
     let schematic = parse_schematic_file(Path::new(&path)).expect("must parse");
 
-    let expected_max = (f64::from(i32::MAX) * 0.7071) / 1e4;
+    let expected_max = (f64::from(i32::MAX) * 0.7071).round() / 1e4;
 
     let wire = schematic
         .screen
@@ -26796,7 +26796,7 @@ fn clamps_shared_xy_coordinates_and_sizes_to_kicad_internal_unit_limit() {
     let path = temp_schematic("clamped_shared_xy", src);
     let schematic = parse_schematic_file(Path::new(&path)).expect("must parse");
 
-    let expected_max = (f64::from(i32::MAX) * 0.7071) / 1e4;
+    let expected_max = ((f64::from(i32::MAX) * 0.7071).round()) / 1e4;
 
     let text = schematic
         .screen
@@ -26839,6 +26839,32 @@ fn clamps_shared_xy_coordinates_and_sizes_to_kicad_internal_unit_limit() {
 }
 
 #[test]
+fn rounds_shared_xy_values_to_integer_schematic_internal_units() {
+    let src = r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "63000000-0000-0000-0000-00000000001e")
+  (paper "A4")
+  (wire (pts (xy 0.00006 -0.00006) (xy 0.00004 -0.00004))))"#;
+    let path = temp_schematic("rounded_shared_xy", src);
+    let schematic = parse_schematic_file(Path::new(&path)).expect("must parse");
+    let wire = schematic
+        .screen
+        .items
+        .iter()
+        .find_map(|item| match item {
+            SchItem::Wire(wire) => Some(wire),
+            _ => None,
+        })
+        .expect("wire");
+
+    assert_eq!(wire.points[0], [0.0001, -0.0001]);
+    assert_eq!(wire.points[1], [0.0, 0.0]);
+
+    let _ = fs::remove_file(path);
+}
+
+#[test]
 fn clamps_table_dimensions_and_rectangle_corner_radii_to_kicad_limit() {
     let src = r#"(kicad_sch
   (version 20260306)
@@ -26858,7 +26884,7 @@ fn clamps_table_dimensions_and_rectangle_corner_radii_to_kicad_limit() {
     let path = temp_schematic("clamped_table_and_rectangles", src);
     let schematic = parse_schematic_file(Path::new(&path)).expect("must parse");
 
-    let expected_max = (f64::from(i32::MAX) * 0.7071) / 1e4;
+    let expected_max = (f64::from(i32::MAX) * 0.7071).round() / 1e4;
 
     let rectangle = schematic
         .screen
@@ -28777,7 +28803,7 @@ fn clamps_internal_unit_effects_and_pin_name_offset() {
     let path = temp_schematic("clamped_effects_internal_units", src);
     let schematic = parse_schematic_file(Path::new(&path)).expect("must parse");
 
-    let expected_max = (f64::from(i32::MAX) * 0.7071) / 1e4;
+    let expected_max = (f64::from(i32::MAX) * 0.7071).round() / 1e4;
 
     let text = schematic
         .screen
@@ -29704,7 +29730,7 @@ fn clamps_text_box_margins_to_kicad_internal_unit_limit() {
 )"#;
     let path = temp_schematic("clamped_textbox_margins", src);
     let schematic = parse_schematic_file(Path::new(&path)).expect("must parse");
-    let limit = f64::from(i32::MAX) * 0.7071 / 1e4;
+    let limit = (f64::from(i32::MAX) * 0.7071).round() / 1e4;
 
     let text_box = schematic
         .screen
