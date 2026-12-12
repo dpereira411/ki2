@@ -378,6 +378,13 @@ This file is the authoritative execution backlog for parity work in this reposit
   new differences. The marker contribution is source-backed but does not explain the two remaining
   traversal orders. Continue auditing exact box inputs and do not infer a fix from these changes.
 
+  Follow-up lifecycle review confirms this pin-box branch matches at index construction: schematic
+  parsing calls `UpdateLocalLibSymbolLinks()` before `resolveGroups()`, `SCH_SYMBOL::SetLibSymbol()`
+  invokes `UpdatePins()`, and placed pins begin dangling. `SCH_PIN::IsDangling()` then forces false
+  only for `PT_NC` and `PT_NIC`, parsed from `no_connect` and `free`, respectively. The projection's
+  marker inclusion/exclusion follows those states, so dangling-marker eligibility is not a remaining
+  candidate for the two timestamp-order diffs.
+
   A fresh source check against the local KiCad checkout verified that `TEXT_ATTRIBUTES` defaults
   both horizontal and vertical alignment to center, matching `parse_eda_text()` and
   `TextEffects::default()`; omitted field effects are not the cause of the U2 ordering mismatch.
