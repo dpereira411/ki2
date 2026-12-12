@@ -2897,7 +2897,18 @@ fn erc_reports_symbol_and_sheet_field_name_whitespace() {
     fs::create_dir_all(&dir).expect("mkdir");
     let root_path = dir.join("root.kicad_sch");
     let child_path = dir.join("child.kicad_sch");
+    let table_path = dir.join("sym-lib-table");
+    let lib_path = dir.join("Device.kicad_sym");
 
+    let table_src = r#"(sym_lib_table
+  (version 7)
+  (lib (name "Device") (type "KiCad") (uri "${KIPRJMOD}/Device.kicad_sym") (options "") (descr "")))
+"#;
+    let lib_src = r#"(kicad_symbol_lib
+  (version 20241209)
+  (generator "kicad_symbol_editor")
+  (symbol "R"))
+"#;
     let child_src = r#"(kicad_sch
   (version 20260306)
   (generator "eeschema")
@@ -2925,6 +2936,8 @@ fn erc_reports_symbol_and_sheet_field_name_whitespace() {
     (path "/73000000-0000-0000-0000-000000000003" (page "2")))
 )"#;
 
+    fs::write(&table_path, table_src).expect("write sym-lib-table");
+    fs::write(&lib_path, lib_src).expect("write Device.kicad_sym");
     fs::write(&root_path, root_src).expect("write root");
     fs::write(&child_path, child_src).expect("write child");
 
@@ -2945,6 +2958,8 @@ fn erc_reports_symbol_and_sheet_field_name_whitespace() {
         diagnostic.message == "Field name has leading or trailing whitespace: ' trailing '"
     }));
 
+    let _ = fs::remove_file(table_path);
+    let _ = fs::remove_file(lib_path);
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_path);
     let _ = fs::remove_dir(dir);

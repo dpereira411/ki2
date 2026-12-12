@@ -29,12 +29,19 @@ This file is the authoritative execution backlog for parity work in this reposit
 - [ ] Resolve remaining ERC differences on the QA corpus.
 - [x] Format the `kicadsexpr`/`kicad` netlist through ported `XNODE::Format` and
   `KICAD_FORMAT::Prettify` (`src/kicad_format.rs`).
-- [ ] Fill the export-tree content KiCad emits on `bus_entries` (shared by XML and
+- [x] Fill the export-tree content KiCad emits on `bus_entries` (shared by XML and
   S-expression): `Sheetname`/`Sheetfile` component properties, `libsource` description,
   unit names (`A` not `R_1_1`), the `libraries` section, net class `Default`, and net
   `code` numbering (ki2 is one lower from the third net on).
+- [ ] Resolve the remaining 15/31 full `kicadsexpr` netlist diffs (`compare_netlists.py --full kicadsexpr`):
+  sheet path ordering / sheet inclusion (`complex_hierarchy`, `test_global_promotion*`, `video`,
+  `weak_vector_bus_disambiguation`), multi-unit `tstamps` UUID order (`complex_hierarchy_shared`,
+  `test_multiunit_reannotate*`), net `code` numbering offsets (`bus_connection`, `bus_junctions`,
+  `group_bus_matching`, `hierarchy_aliases`, `test_multiunit_reannotate_4`), and
+  `hierarchical_component_classes`.
 
-Baseline: `6cba01b` plus the current working tree. Run the historical hierarchy
+Baseline: `aa83fa0` plus the self-contained `sym-lib-table` fix in
+`erc_reports_symbol_and_sheet_field_name_whitespace`. Run the historical hierarchy
 check explicitly with the upstream QA directory:
 
 ```sh
