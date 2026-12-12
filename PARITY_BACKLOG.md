@@ -743,7 +743,14 @@ KiCad does. The previously failing
 fixtures or libraries. Upstream source inspection confirmed the bus-entry parser's integer
 `height`/`width` placement and bbox/pen operation order. The focused `kicad-cli sch erc` vs `ki2`
 fixture now matches diagnostic counts after retaining and correctly layering the driverless bus
-owner. Keep Gate 1 active until item-level identity and adjacency have native differential evidence.
+owner. A wider native CLI audit (2026-12-12) also matches ERC diagnostic type/severity/message
+counts on six upstream fixtures covering unconnected bus entries, issue12814 driver/use cases, bus
+junctions, directive-label connectivity, and label behavior. Net/pin memberships match on eight
+export fixtures covering bus entries, bus junctions, hierarchical bus connections, reordered and
+prefixed aliases, weak vector disambiguation, hierarchical no-connect pins, and multiunit symbols.
+These are strong consumer-level branch checks, but they compare outputs rather than direct
+`ConnectedItems(sheet)` adjacency and do not close Gate 1. Keep Gate 1 active until item-level
+identity and adjacency have native differential evidence.
 Then proceed immediately through membership and absorption gates. General consumer cutover remains
 gated on those owners, but a reproduced parity issue pulls its specific upstream routine forward.
 This checkpoint is open because the live cache is not yet a full, 10,000-IU-scale item-by-item
