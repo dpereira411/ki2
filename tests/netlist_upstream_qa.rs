@@ -358,9 +358,20 @@ fn video_exports_legacy_power_and_mirrored_pin_nets() {
     assert!(nets["+5V"].contains(&("U11".to_owned(), "11".to_owned())));
     assert!(nets["+5F"].contains(&("L3".to_owned(), "2".to_owned())));
     assert!(nets["Net-(U20-VCC)"].contains(&("L2".to_owned(), "2".to_owned())));
+    // collect_xml_nets retains KiCad's escaped internal name; the XML exporter
+    // unescapes this to `//PCRD`, matching the native KiCad XML output.
+    let pcrd = nets.get("/{slash}PCRD").unwrap_or_else(|| {
+        panic!(
+            "missing escaped PCRD net; similar names: {:?}",
+            nets.keys()
+                .filter(|name| name.contains("PCRD"))
+                .collect::<Vec<_>>()
+        )
+    });
     assert_eq!(
-        nets["//PCRD"],
+        pcrd.as_slice(),
         [("RR3", "7"), ("U11", "72"), ("U23", "46"), ("U24", "133")]
             .map(|(reference, pin)| (reference.to_owned(), pin.to_owned()))
+            .as_slice()
     );
 }

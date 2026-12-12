@@ -4,11 +4,9 @@ This file is the authoritative execution backlog for parity work in this reposit
 
 ## Resume here
 
-- [ ] Fix the validation regression `initializes_sheet_pages_when_all_sheet_instance_pages_are_missing`:
-  the isolated test expects the two-sheet instance path but receives an empty path. Reproduced on
-  both the current worktree and `HEAD` with `cargo test --test validate`, so this is a pre-existing
-  failure, independent of the live connection-graph edits. Keep it visible for sign-off rather
-  than attributing it to the current migration.
+- [ ] Continue Gate 1 of the connection-graph migration: capture a direct, item-by-item comparison
+  of local occurrence-scoped `ConnectedItems` membership against KiCad on focused fixtures. Do
+  not treat matching ERC totals or exported net membership as a pass for this owner gate.
 - [x] Bound `unescape_string_netname()` brace-decoding recursion at 64 nested groups to prevent
   stack exhaustion and cap repeated nested rescanning on malformed project text.
 - [x] Correct `rectangle_intersects_polygon()` collinear segment handling with inclusive
@@ -23,6 +21,11 @@ This file is the authoritative execution backlog for parity work in this reposit
 - [x] Resolve the remaining extra multiple-net-names ERC finding on `bus_connection`.
 - [x] Match KiCad's per-sheet net names on the dynamic power fixture.
 - [x] Run external QA tests from one KiCad checkout using `KI2_QA_DIR`.
+- [x] Run the ignored upstream netlist QA regressions against the KiCad QA tree: 15/15 pass.
+  Correct the video fixture assertion to compare KiCad's escaped internal `/{slash}PCRD` name;
+  the XML exporter unescapes it to `//PCRD`. This was a test expectation mismatch, not a netlist
+  output difference. The ignored library-symbol ERC regressions also pass 4/4 against the same
+  fixture tree. These checks complement, but do not replace, the direct Gate 1 adjacency proof.
 - [x] Match KiCad's library warning defaults and missing project library URI diagnostic.
 - [x] Match the dynamic-power fixture's five ERC findings by rule, severity, and message.
 - [x] Match default unit and pad suffixes in unnamed pin nets.
@@ -576,6 +579,14 @@ identity and branch decisions most likely to force a redesign, while containing 
 and keeping failures localizable. Revisit the deferral at each gate below; it is not permission to
 leave an unfinished owner indefinitely.
 
+This balance is deliberate: invest in the graph identity/adjacency proof now, because it is the
+cheapest point to discover an occurrence or ownership flaw; defer broad consumer rewiring until
+that proof and the membership/absorption gates pass, because doing the flag-day cutover early would
+mix construction, identity, and consumer failures into one hard-to-debug change. In the meantime,
+continue independent work only when it neither adds another graph owner nor masks a graph-dependent
+parity gap. The next explicit decision point is Gate 1 evidence, not an arbitrary date or a claim
+that the cache is “good enough.”
+
 This sequencing is a risk-control decision, not a calendar estimate. The current cache has enough
 real owner branches and consumers to make indefinite postponement unsafe, while the missing
 per-item identity, native adjacency order, and reset/dirty lifecycle make an immediate all-consumer
@@ -765,6 +776,15 @@ This checkpoint is open because the live cache is not yet a full, 10,000-IU-scal
 comparison against KiCad; matching diagnostic totals for the saved bus-entry case is branch evidence
 only. Reassess at every gate and revise the owner before expanding consumers if identity/adjacency
 or native ordering cannot be established.
+
+The upstream fixture suites are now exercised directly as opt-in tests: `netlist_upstream_qa`
+passes 15/15 and `erc_lib_symbol_mismatch` passes 4/4 with
+`KI2_QA_DIR=/Users/Daniel/Desktop/kicad/qa/data/eeschema`. The default
+`cargo test --offline --locked --quiet` suite passes (469 library and 585 validation tests; 9
+library, 14 validation, 4 ERC, and 15 upstream-QA tests are marked ignored by default). These
+results reduce uncertainty in important downstream branches, but they do not prove native
+`ConnectedItems` adjacency, child-item identity, or pointer ordering. Keep Gate 1 open and use
+these fixtures as regression protection while obtaining that owner-level comparison.
 
 ### Port sequence and acceptance gates
 
