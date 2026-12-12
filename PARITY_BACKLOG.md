@@ -566,20 +566,22 @@ Work from top to bottom unless direct upstream comparison reveals a real prerequ
 
 ## CONNECTION_SUBGRAPH migration
 
-### Decision: start the ownership spine now; defer the broad cutover
+### Decision: finish the bounded ownership proof now; stage the broad cutover
 
 This is not a choice between porting all of `CONNECTION_SUBGRAPH` immediately and avoiding it.
-Proceed now with the smallest upstream-shaped ownership spine needed to prove item identity and
-occurrence behavior. Defer consumer-wide migration until the graph's construction and mutation
-semantics are ported. This spends some effort now to reduce the risk of a late rewrite, while
-avoiding a large cutover whose failures would be difficult to localize.
+Continue now through one bounded milestone: prove the per-occurrence connected-item cache against
+KiCad before making it authoritative. Defer the wider subgraph and consumer cutover until that
+cache and the construction/mutation routines pass their gates. This spends effort early on the
+identity and branch decisions most likely to force a redesign, while containing the immediate cost
+and keeping failures localizable. Revisit the deferral at each gate below; it is not permission to
+leave an unfinished owner indefinitely.
 
 Why start now:
 - strict ERC, net naming, and export parity all depend on the same connection owner
-- occurrence-scoped source item membership and item lookup are already being introduced; this
-  gives useful evidence about the identity model, but remains a projection assembled from reduced
-  connectivity and is not equivalent to KiCad's `SCH_ITEM::ConnectedItems(sheet)` cache or
-  `CONNECTION_SUBGRAPH::m_items`
+- the worktree now contains an occurrence-keyed `ConnectedItems` cache builder, including item
+  identities and several upstream connection branches; it is still under development and has not
+  passed branch-by-branch differential review against KiCad. Its presence is evidence about the
+  identity model, not proof of parity or authority for `CONNECTION_SUBGRAPH::m_items`
 - continuing to add point scans or reduced item state as if it were authoritative would increase
   duplicate ownership and make the eventual 1:1 port more expensive
 
@@ -591,13 +593,16 @@ Why stage the work:
 - independent parser, library, and report-format work can continue while graph work proceeds;
   consumer migrations can wait only while they do not add another owner or block an active parity
   requirement
+- the cost of doing the bounded cache work now is time taken from independent backlog items; the
+  cost of deferring even that proof is accumulating consumers on reduced ownership and discovering
+  occurrence or branch mismatches during a more expensive cutover
 
 Risk controls and no-dead-end gates:
 - keep the current reduced `source_items`/item-index path explicitly transitional; do not make it
   the basis for new major consumers or expand it to emulate connected-item behavior
-- before implementing downstream graph consumers, compare the proposed cache keys and values with
-  upstream `ConnectedItems(sheet)` and occurrence identity; include a reused-screen fixture so the
-  same screen item at two sheet paths cannot collapse into one occurrence
+- compare the cache builder's keys and values with upstream `ConnectedItems(sheet)` and occurrence
+  identity before using it downstream; include a reused-screen fixture so the same screen item at
+  two sheet paths cannot collapse into one occurrence
 - after each owner stage, compare the owning routine's important branches and state transitions
   against KiCad, not just final outputs; keep the reduced projection available only as a regression
   oracle until the live owner matches
@@ -612,18 +617,23 @@ The source-item membership and occurrence lookup have now reached an exercised l
 label UUID resolves to its source screen-item index, then to occurrence-scoped live membership.
 UUID-less synthetic labels are accepted only when their point/kind key is unique in that
 occurrence. This remains a reduced projection and does not complete live item membership. Keep the
-reused-screen and same-point/different-label regressions as identity gates. Next prioritize the
-per-item connection cache; do not broaden label/link projections as a substitute for that cache.
+reused-screen and same-point/different-label regressions as identity gates. The cache-builder pass
+is now in progress; next review and test its upstream branches and identity behavior. Do not broaden
+label/link projections as a substitute for that cache.
 
 Point-member snapshots now also retain a child slot for each projected symbol pin and sheet pin,
-matching KiCad's distinction between the parent screen item and its individual pin objects. These
-keys are not yet occurrence-scoped and the live subgraph source map still flattens them to parent
-screen indexes; treat this as groundwork only, not a passed item-cache gate.
+matching KiCad's distinction between the parent screen item and its individual pin objects. The
+snapshot's local keys remain screen-scoped; the new cache wraps them by sheet occurrence. The live
+subgraph source map still flattens them to parent screen indexes. Treat the cache as in-progress
+groundwork only, not a passed item-cache gate, until the identities and adjacency values match
+KiCad's cache on focused fixtures.
 
 ### Port sequence and acceptance gates
 
-1. Port the item-to-item connection owner used by `SCH_ITEM::ConnectedItems(sheet)` and
-   `CONNECTION_GRAPH::updateItemConnectivity()`. First replace the top-level `(screen item index,
+1. Finish and validate the item-to-item connection owner used by `SCH_ITEM::ConnectedItems(sheet)`
+   and `CONNECTION_GRAPH::updateItemConnectivity()`. The worktree has a first cache-builder pass;
+   review it branch by branch against upstream and add differential fixtures before treating this
+   stage as complete. Replace the top-level `(screen item index,
    member kind)` projection with an identity that can represent each actual owner: generic screen
    items, each projected symbol pin, and each sheet pin, all scoped to a sheet occurrence. KiCad's
    `m_items` contains individual `SCH_PIN`/`SCH_SHEET_PIN` items; the current source map collapses
@@ -660,6 +670,11 @@ screen indexes; treat this as groundwork only, not a passed item-cache gate.
 
 ### Safe deferrals
 
+- Keep the present deferral bounded to the downstream cutover. Do not start `buildItemSubGraphs()`
+  as authoritative until the connected-item cache gate passes; do not defer that gate while adding
+  more reduced item ownership. Reassess immediately after the cache gate and again after
+  `AddItem()`/membership, using the remaining parity gaps and active consumers to choose the next
+  work unit.
 - Defer broad ERC/export rewiring until live membership and absorption pass their gates. This is a
   bounded deferral: do not add new reduced ownership to those consumers, and revisit immediately
   when the relevant graph gate passes or an active parity issue requires the consumer.
@@ -668,6 +683,12 @@ screen indexes; treat this as groundwork only, not a passed item-cache gate.
   independent parser, library, and formatting tasks remain available in parallel.
 - Do not defer discovery of upstream branches, identity semantics, or fixtures. Those are needed
   before implementation so delayed work does not turn into a late architectural surprise.
+
+Decision rule for work between gates: prioritize graph work whenever a current parity issue or
+planned feature needs connected-item membership, occurrence identity, absorption, or graph-owned
+netclass facts. Otherwise, independent parser/library/report work may proceed, provided it adds no
+new consumer dependency on reduced graph ownership. This makes the deferral reversible: the next
+consumer that crosses that boundary pulls its graph prerequisite forward.
 
 Independent parser, library, and report-format work can proceed in parallel. Broader ERC and
 export migration can wait where callers already read the graph through a stable interface. Keep
