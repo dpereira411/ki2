@@ -557,6 +557,40 @@ fn reduced_erc_pins_are_stacked(lhs: &ReducedErcPinContext, rhs: &ReducedErcPinC
         && lhs.at[1].to_bits() == rhs.at[1].to_bits()
 }
 
+// upstream: ERC_TESTER::TestPinToPin() compares `SCH_SHEET_PATH::Cmp()` before pin distance
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: compares the reduced occurrence UUID path instead of live sheet UUID objects
+// local_only_reason: reduced ERC pin contexts retain occurrence strings but not live sheet objects
+// replaced_by: direct comparison of live pin `Sheet()` paths
+// remove_when: ERC marker ranking consumes live SCH_PIN contexts
+fn reduced_erc_pins_share_sheet_occurrence(
+    lhs: &ReducedErcPinContext,
+    rhs: &ReducedErcPinContext,
+) -> bool {
+    lhs.sheet_instance_path == rhs.sheet_instance_path
+}
+
+// upstream: ERC_TESTER::TestPinToPin() nearest conflict selection in `pin_mismatches`
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none for same-sheet distance and cross-sheet ordering branches
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn reduced_pin_conflict_replaces(
+    best_same_sheet: bool,
+    best_distance: f64,
+    candidate_same_sheet: bool,
+    candidate_distance: f64,
+) -> bool {
+    match (best_same_sheet, candidate_same_sheet) {
+        (true, false) => false,
+        (false, false) | (false, true) => true,
+        (true, true) => candidate_distance < best_distance,
+    }
+}
+
 // Upstream parity: reduced local analogue for the reused-screen power-symbol de-dup KiCad gets
 // from live screen-owned pin identity during `ERC_TESTER::TestPinToPin()`. This is not a 1:1 live
 // item pointer key because the Rust tree still projects through reduced pin context, but it now
@@ -2237,9 +2271,10 @@ pub fn check_bus_to_bus_entry_conflicts(project: &SchematicProject) -> Vec<Diagn
 // non-power marker target, skips same-symbol stacked pins before pin-map conflict checks, reports
 // the conflicting pin-type pair like upstream instead of dropping that branch detail into a
 // generic point-only message, and now also emits separate reduced missing-driver codes for ordinary versus power-input
-// nets so severity policy follows KiCad's owning ERC item split instead of message text. Remaining
-// divergence is richer settings, multi-marker emission, and the fuller live graph ownership behind
-// the reduced carrier.
+// nets so severity policy follows KiCad's owning ERC item split instead of message text. Nearest
+// conflict ranking also compares reduced full sheet occurrences, matching KiCad's
+// `SCH_SHEET_PATH::Cmp()` boundary. Remaining divergence is richer settings, multi-marker emission,
+// and the fuller live graph ownership behind the reduced carrier.
 pub fn check_pin_to_pin(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
 
@@ -2348,8 +2383,8 @@ pub fn check_pin_to_pin(project: &SchematicProject) -> Vec<Diagnostic> {
                 };
 
                 let other = &pins[other_index];
-                let same_path = pin.path == other.path;
-                let distance = if same_path {
+                let same_sheet = reduced_erc_pins_share_sheet_occurrence(pin, other);
+                let distance = if same_sheet {
                     let dx = pin.at[0] - other.at[0];
                     let dy = pin.at[1] - other.at[1];
                     (dx * dx + dy * dy).sqrt()
@@ -2357,14 +2392,18 @@ pub fn check_pin_to_pin(project: &SchematicProject) -> Vec<Diagnostic> {
                     f64::INFINITY
                 };
 
-                match &nearest_conflict {
-                    Some((_, _, best_same_path, _)) if *best_same_path && !same_path => {}
-                    Some((_, _, best_same_path, best_distance))
-                        if *best_same_path == same_path && *best_distance <= distance => {}
-                    _ => {
-                        nearest_conflict =
-                            Some((mismatch.conflict, other_index, same_path, distance));
-                    }
+                let replace_nearest = nearest_conflict.as_ref().is_none_or(
+                    |(_, _, best_same_sheet, best_distance)| {
+                        reduced_pin_conflict_replaces(
+                            *best_same_sheet,
+                            *best_distance,
+                            same_sheet,
+                            distance,
+                        )
+                    },
+                );
+                if replace_nearest {
+                    nearest_conflict = Some((mismatch.conflict, other_index, same_sheet, distance));
                 }
 
                 false
@@ -3407,6 +3446,43 @@ mod tests {
         };
 
         assert!(!super::reduced_erc_pins_are_stacked(&lhs, &rhs));
+    }
+
+    #[test]
+    fn pin_to_pin_distance_ranking_distinguishes_reused_screen_occurrences() {
+        let lhs = test_pin("U1", "1", ReducedPinType::Output, true, false);
+        let mut rhs = test_pin("U2", "1", ReducedPinType::Input, true, false);
+        rhs.sheet_instance_path = "/reused-A".to_string();
+        let mut same_occurrence = test_pin("U2", "1", ReducedPinType::Input, true, false);
+        same_occurrence.sheet_instance_path = lhs.sheet_instance_path.clone();
+        let mut different_screen = test_pin("U3", "1", ReducedPinType::Input, true, false);
+        different_screen.path = std::path::PathBuf::from("other.kicad_sch");
+
+        assert!(!super::reduced_erc_pins_share_sheet_occurrence(&lhs, &rhs));
+        assert!(super::reduced_erc_pins_share_sheet_occurrence(
+            &lhs,
+            &same_occurrence
+        ));
+        assert!(super::reduced_erc_pins_share_sheet_occurrence(
+            &lhs,
+            &different_screen
+        ));
+    }
+
+    #[test]
+    fn pin_to_pin_nearest_conflict_matches_cross_sheet_and_distance_ties() {
+        let replace = super::reduced_pin_conflict_replaces;
+
+        // KiCad keeps the closest same-sheet conflict, retaining the first exact-distance tie.
+        assert!(replace(true, f64::INFINITY, true, 10.0));
+        assert!(replace(true, 10.0, true, 9.0));
+        assert!(!replace(true, 10.0, true, 10.0));
+        assert!(!replace(true, 10.0, false, f64::INFINITY));
+
+        // Cross-sheet conflicts have no distance; KiCad keeps replacing them until a local
+        // same-sheet conflict appears, so the last cross-sheet conflict wins.
+        assert!(replace(false, f64::INFINITY, false, f64::INFINITY));
+        assert!(replace(false, f64::INFINITY, true, 5.0));
     }
 
     #[test]

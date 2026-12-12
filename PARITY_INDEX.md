@@ -132,9 +132,12 @@ Allowed `local_kind` values:
   local_kind: upstream-native
   evidence:
     - inline parity comment present
-  blocker: fuller graph-owned pin context, marker ranking, and broader ERC settings surface
-  notes: active-queue relevant and already documented; use this as the comment standard for nearby
-    ERC checks
+    - `src/erc.rs::tests::pin_to_pin_distance_ranking_distinguishes_reused_screen_occurrences`
+    - `src/erc.rs::tests::pin_to_pin_nearest_conflict_matches_cross_sheet_and_distance_ties`
+  blocker: fuller graph-owned pin context, live sheet-path identity, and broader ERC settings surface
+  notes: reduced nearest-conflict ordering now matches upstream `SCH_SHEET_PATH::Cmp()` gating,
+    nearest same-sheet distance, and cross-sheet replacement/tie behavior; marker attachment remains
+    reduced
 
 - upstream: CONNECTION_GRAPH::ercCheckLabels
   local: `src/connectivity.rs::reduced_project_label_connectivity_diagnostics` and

@@ -153,6 +153,13 @@ This file is the authoritative execution backlog for parity work in this reposit
   pass, and a native KiCad CLI schematic containing both the wire-at-entry case and two-wire case
   reports the same two bus-entry endpoint findings as ki2. This does not account for the five video
   ordinary-wire endpoints; keep their missing `ConnectedItems(sheet)` / subgraph owner unresolved.
+  The pin-to-pin marker ranking now compares full reduced sheet-occurrence UUID paths, matching the
+  `SCH_SHEET_PATH::Cmp()` boundary before measuring distance. The cross-sheet tie behavior also
+  matches the upstream loop: cross-sheet conflicts replace earlier cross-sheet candidates until a
+  same-sheet candidate exists, while same-sheet equal-distance ties keep the earlier candidate.
+  Focused regressions cover reused-screen occurrences, differing schematic paths, distance priority,
+  and tie ordering. This closes the reduced ranking branch only; live sheet/pin ownership, full ERC
+  settings, and marker attachment remain partial.
 - [x] Format the `kicadsexpr`/`kicad` netlist through ported `XNODE::Format` and
   `KICAD_FORMAT::Prettify` (`src/kicad_format.rs`).
 - [x] Fill the export-tree content KiCad emits on `bus_entries` (shared by XML and
