@@ -618,13 +618,21 @@ per-item connection cache; do not broaden label/link projections as a substitute
 ### Port sequence and acceptance gates
 
 1. Port the item-to-item connection owner used by `SCH_ITEM::ConnectedItems(sheet)` and
-   `CONNECTION_GRAPH::updateItemConnectivity()`. Preserve the owning item identity and sheet path
-   on each connection. Match upstream's endpoint, intersection, junction, bus-entry, and
-   symbol-pin branches before using this cache to create subgraphs. Point snapshots and geometric
-   component scans cannot stand in for this cache because an item's connected-item set is not the
-   same thing as all points in its geometric component.
+   `CONNECTION_GRAPH::updateItemConnectivity()`. First replace the top-level `(screen item index,
+   member kind)` projection with an identity that can represent each actual owner: generic screen
+   items, each projected symbol pin, and each sheet pin, all scoped to a sheet occurrence. KiCad's
+   `m_items` contains individual `SCH_PIN`/`SCH_SHEET_PIN` items; the current source map collapses
+   those to their parent symbol/sheet and a set of kinds, so it must not become authoritative as-is.
+   Preserve the owning identity and sheet path on every edge. Match upstream's endpoint,
+   intersection, junction, bus-entry, label-overlap, and symbol-pin branches before using this
+   cache to create subgraphs. Point snapshots and geometric component scans cannot stand in for
+   this cache because an item's connected-item set is not the same thing as all points in its
+   geometric component.
    **Gate:** branch tests cover each exercised connection type and disconnected/overlap cases;
-   reused-screen occurrences remain distinct; compare cache contents, not only component totals.
+   reused-screen occurrences remain distinct; same-number and stacked pin objects remain
+   individually addressable; compare cache contents, not only component totals. Keep the current
+   label UUID-to-screen-item lookup as a label-only projection until the richer item identity
+   lands.
 2. Port `CONNECTION_GRAPH::buildItemSubGraphs()` and `CONNECTION_SUBGRAPH::AddItem()` over that
    per-item cache. Make live subgraph membership authoritative. Verify that a reused screen can
    share schematic items while each sheet occurrence retains its own item connections and
