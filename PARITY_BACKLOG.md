@@ -943,10 +943,12 @@ rounds shared coordinates and dimensions to integer IU; positive/negative half-I
 values have a regression test, and all nine internal-unit clamp tests pass with rounded limits. A
 separate loader parity gap was fixed: `SetInitialPageNumbers()` now skips the virtual root as
 KiCad does. The previously failing
-`initializes_sheet_pages_when_all_sheet_instance_pages_are_missing` regression now passes. Full
-`cargo test --offline --locked` passes: 478 library tests, 585 validation tests, zero failures;
-9 library, 4 ERC, 15 upstream-QA, and 14 validation tests are ignored because they require external
-fixtures or libraries. Upstream source inspection confirmed the bus-entry parser's integer
+`initializes_sheet_pages_when_all_sheet_instance_pages_are_missing` regression now passes. The
+latest default-suite verification on 2026-12-12 passes 480 library and 586 validation tests with no
+failures; 44 fixture-backed tests are ignored by default. The fixture-enabled command
+`KI2_QA_DIR=/Users/Daniel/Desktop/kicad/qa/data/eeschema cargo test --offline --locked --tests -- --include-ignored`
+passes all 1,110 tests: 489 library, 4 ERC, 1 hierarchy-order, 16 upstream netlist, and 600
+validation tests. Upstream source inspection confirmed the bus-entry parser's integer
 `height`/`width` placement and bbox/pen operation order. The focused `kicad-cli sch erc` vs `ki2`
 fixture now matches diagnostic counts after retaining and correctly layering the driverless bus
 owner. A wider native CLI audit (2026-12-12) also matches ERC diagnostic type/severity/message
@@ -968,10 +970,11 @@ or native ordering cannot be established.
 
 The upstream fixture suites are now exercised directly as opt-in tests: `netlist_upstream_qa`
 passes 16/16 and `erc_lib_symbol_mismatch` passes 4/4 with
-`KI2_QA_DIR=/Users/Daniel/Desktop/kicad/qa/data/eeschema`. The default
-`cargo test --offline --locked --quiet` suite passes (474 library and 585 validation tests; 9
-library, 14 validation, 4 ERC, and 16 upstream-QA tests are marked ignored by default). These
-results reduce uncertainty in important downstream branches, but they do not prove native
+`KI2_QA_DIR=/Users/Daniel/Desktop/kicad/qa/data/eeschema`. The latest default
+`cargo test --offline --locked --quiet` suite passes (480 library and 586 validation tests; 9
+library, 14 validation, 4 ERC, 1 hierarchy-order, and 16 upstream-QA tests are marked ignored by
+default). These results reduce uncertainty in important downstream branches, but they do not
+prove native
 `ConnectedItems` adjacency, child-item identity, pointer-sorted vector ordering, or
 pointer-identity duplicate removal. Keep Gate 1 open and use these fixtures as regression
 protection while obtaining that owner-level comparison.
