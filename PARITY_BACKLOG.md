@@ -19,8 +19,10 @@ This file is the authoritative execution backlog for parity work in this reposit
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC
   differential remains unchanged at 1,662 total / 1,005 unconnected endpoints / 371 library issues,
   so this closes a geometry helper gap without resolving the remaining corpus findings. The
-  separate `SCH_LINE::HitTest()` `SEG::SquaredDistance()` projection, native pointer identity, and
-  adjacency ordering remain open.
+  `SCH_LINE::HitTest()` projection now follows `TestSegmentHit()` and `SEG::SquaredDistance()`'s
+  rounded integer distance threshold, including a half-IU regression and degenerate segments. Its
+  native screen candidate filtering and effective pen-width inputs remain reduced projections;
+  native pointer identity and adjacency ordering remain open.
 - [x] Sort parsed library pins by source-mapped `SCH_PIN::compare()` fields and model existing
   serialized child-pin order before appending missing library pins. Regressions cover comparator
   ordering, symbol-wide ordinals, a placed pin order that differs from library order, and reuse of

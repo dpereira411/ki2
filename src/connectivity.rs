@@ -8370,46 +8370,63 @@ fn line_item_hit_test_with_accuracy(item: &SchItem, at: [f64; 2], accuracy: i32)
             return true;
         }
 
-        let min_x = start[0].min(end[0]);
-        let max_x = start[0].max(end[0]);
-        let min_y = start[1].min(end[1]);
-        let max_y = start[1].max(end[1]);
-        if point[0] < min_x - accuracy
-            || point[0] > max_x + accuracy
-            || point[1] < min_y - accuracy
-            || point[1] > max_y + accuracy
-        {
-            return false;
-        }
-
-        if start[0] == end[0] && point[1] > min_y && point[1] < max_y {
-            return (point[0] - start[0]).abs() <= accuracy;
-        }
-        if start[1] == end[1] && point[0] > min_x && point[0] < max_x {
-            return (point[1] - start[1]).abs() <= accuracy;
-        }
-
-        let ab = [end[0] - start[0], end[1] - start[1]];
-        let ap = [point[0] - start[0], point[1] - start[1]];
-        let dot = |left: [i64; 2], right: [i64; 2]| {
-            i128::from(left[0]) * i128::from(right[0]) + i128::from(left[1]) * i128::from(right[1])
-        };
-        let projection = dot(ap, ab);
-        let point_norm = dot(ap, ap);
-        if projection <= 0 {
-            return point_norm < i128::from(accuracy + 1).pow(2);
-        }
-
-        let segment_norm = dot(ab, ab);
-        if projection >= segment_norm {
-            let bp = [point[0] - end[0], point[1] - end[1]];
-            return dot(bp, bp) < i128::from(accuracy + 1).pow(2);
-        }
-
-        let distance_squared =
-            point_norm as f64 - (projection as f64 * projection as f64) / segment_norm as f64;
-        distance_squared.round() < ((accuracy + 1) * (accuracy + 1)) as f64
+        segment_hit_test_ius(point, start, end, accuracy)
     })
+}
+
+// upstream: kimath::TestSegmentHit() with SEG::SquaredDistance( VECTOR2I )
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: integer endpoints come from the millimeter projection, and this omits native screen
+// candidate filtering before the hit test
+// local_only_reason: keeps SCH_LINE::HitTest geometry exact while parsed items remain reduced
+// replaced_by: native SCH_LINE::HitTest( position, accuracy ) on screen-owned integer items
+// remove_when: graph candidate queries use native line handles
+fn segment_hit_test_ius(point: [i64; 2], start: [i64; 2], end: [i64; 2], accuracy: i64) -> bool {
+    let min_x = start[0].min(end[0]);
+    let max_x = start[0].max(end[0]);
+    let min_y = start[1].min(end[1]);
+    let max_y = start[1].max(end[1]);
+    if point[0] < min_x - accuracy
+        || point[0] > max_x + accuracy
+        || point[1] < min_y - accuracy
+        || point[1] > max_y + accuracy
+    {
+        return false;
+    }
+
+    if start[0] == end[0] && point[1] > min_y && point[1] < max_y {
+        return (point[0] - start[0]).abs() <= accuracy;
+    }
+    if start[1] == end[1] && point[0] > min_x && point[0] < max_x {
+        return (point[1] - start[1]).abs() <= accuracy;
+    }
+
+    let ab = [end[0] - start[0], end[1] - start[1]];
+    let ap = [point[0] - start[0], point[1] - start[1]];
+    let dot = |left: [i64; 2], right: [i64; 2]| {
+        i128::from(left[0]) * i128::from(right[0]) + i128::from(left[1]) * i128::from(right[1])
+    };
+    let projection = dot(ap, ab);
+    let point_norm = dot(ap, ap);
+    if projection <= 0 {
+        return point_norm < i128::from(accuracy + 1).pow(2);
+    }
+
+    let segment_norm = dot(ab, ab);
+    if projection >= segment_norm {
+        let bp = [point[0] - end[0], point[1] - end[1]];
+        return dot(bp, bp) < i128::from(accuracy + 1).pow(2);
+    }
+
+    let distance_squared =
+        point_norm as f64 - (projection as f64 * projection as f64) / segment_norm as f64;
+    let distance_squared = if distance_squared < 0.0 || distance_squared > i64::MAX as f64 {
+        0
+    } else {
+        distance_squared.round() as i64
+    };
+    i128::from(distance_squared) < i128::from(accuracy + 1).pow(2)
 }
 
 // upstream: std::map<VECTOR2I, std::vector<SCH_ITEM*>> keyed by integer internal-unit position
@@ -33082,6 +33099,14 @@ mod tests {
         );
 
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn segment_hit_test_matches_kicad_squared_distance_rounding() {
+        assert!(!super::segment_hit_test_ius([1, 0], [0, 0], [1, 1], 0));
+        assert!(super::segment_hit_test_ius([1, 0], [0, 0], [1, 1], 1));
+        assert!(super::segment_hit_test_ius([0, 0], [0, 0], [0, 0], 0));
+        assert!(!super::segment_hit_test_ius([1, 0], [0, 0], [0, 0], 0));
     }
 
     #[test]
