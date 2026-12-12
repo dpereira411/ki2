@@ -5,15 +5,16 @@ This file is the authoritative execution backlog for parity work in this reposit
 ## Resume here
 
 - [ ] Continue Gate 1 by proving occurrence-scoped child identity and adjacency before changing
-  adjacency storage. The library projection now models the broad `UpdatePins()` sequence, but its
-  placed-child binding and missing-pin append order still lack native child-identity comparison;
-  duplicate-number binding uses native pointer sets. First seek a minimal native observation path
-  for those identities. If none is practical, keep the exact mismatch visible, continue independent
-  backlog work that adds no graph consumer or duplicate owner, and return at the next evidence
-  opportunity. Once child identities are established, port `ConnectedItems()` comparator order and
-  `AddConnectionTo()` equality suppression in a separate focused unit. Keep the cache transitional
-  until direct native item-level evidence confirms membership and order; matching ERC totals or
-  exported net membership is not a pass.
+  adjacency storage. The library projection now models serialized child order, `UpdatePins()` number
+  binding, leftover child reuse, and appended pins; its pointer-set ordering is still an explicit
+  approximation without native child-identity comparison. The native harness and alternate-path
+  searches are already complete for this environment. Do not repeat them or start a broad QA build
+  unless a concrete smaller target or ready artifact appears. Continue source-mapped identity and
+  comparator work in bounded units, and allow independent backlog items that add no graph consumer
+  or duplicate owner while native observation is unavailable. After child identity is established,
+  port `ConnectedItems()` comparator order and `AddConnectionTo()` equality suppression separately.
+  Keep the cache transitional until direct native item-level evidence confirms membership and order;
+  matching ERC totals or exported net membership is not a pass.
 - [x] Sort parsed library pins by source-mapped `SCH_PIN::compare()` fields and model existing
   serialized child-pin order before appending missing library pins. Regressions cover comparator
   ordering, symbol-wide ordinals, and a placed pin order that differs from library order. This is
