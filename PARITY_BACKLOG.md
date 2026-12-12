@@ -734,12 +734,13 @@ Latest bounded check (2026-12-12): KiCad schematic coordinates use 10,000 IU/mm
 now use the upstream scale; focused integer transform and index-bound tests pass. A second upstream
 comparison found `parseInternalUnits()` applies `KiROUND()` after clamping. The local parser now
 rounds shared coordinates and dimensions to integer IU; positive/negative half-IU and sub-half-IU
-values have a regression test, and all nine internal-unit clamp tests pass with rounded limits. The
-full `cargo test --offline --locked` run reports 468 library tests and 584 validation tests passed,
-with 1 validation failure and 9 library plus 14 validation tests ignored. The only failure is
-the previously documented
-`initializes_sheet_pages_when_all_sheet_instance_pages_are_missing` regression, reproduced on
-HEAD before this work. Upstream source inspection confirmed the bus-entry parser's integer
+values have a regression test, and all nine internal-unit clamp tests pass with rounded limits. A
+separate loader parity gap was fixed: `SetInitialPageNumbers()` now skips the virtual root as
+KiCad does. The previously failing
+`initializes_sheet_pages_when_all_sheet_instance_pages_are_missing` regression now passes. Full
+`cargo test --offline --locked` passes: 477 library tests, 585 validation tests, zero failures;
+9 library, 4 ERC, 15 upstream-QA, and 14 validation tests are ignored because they require external
+fixtures or libraries. Upstream source inspection confirmed the bus-entry parser's integer
 `height`/`width` placement and bbox/pen operation order. The focused `kicad-cli sch erc` vs `ki2`
 fixture now matches diagnostic counts after retaining and correctly layering the driverless bus
 owner. Keep Gate 1 active until item-level identity and adjacency have native differential evidence.
