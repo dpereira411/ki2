@@ -1216,6 +1216,10 @@ Fuller pin-to-pin exactness:
   cover numeric order, leading zeroes, and case. The final comparator still uses a reduced
   coordinate tie-break instead of `ERC_SCH_PIN_CONTEXT::operator<`'s live identity/hash fallback;
   keep that ranking gap open.
+- [x] Keep `needsDriver` candidate ranking separate from default marker selection. KiCad prefers a
+  visible `needsDriver` candidate, but when non-power driven pins exist it marks the first such pin
+  in sorted order even if hidden. The reduced helper now preserves that distinction; the focused
+  regression covers a hidden first non-power pin and a later visible one.
 - unblock path:
   1. keep remaining pin-to-pin marker ranking/selection logic aligned with upstream
      `ERC_TESTER::TestPinToPin()` on top of the graph-owned pin inventory now in place

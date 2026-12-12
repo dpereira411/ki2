@@ -502,7 +502,14 @@ fn is_power_driver_pin_type(pin_type: ReducedPinType) -> bool {
     pin_type == ReducedPinType::PowerOut
 }
 
-fn reduced_preferred_missing_driver_pin<'a>(
+// upstream: ERC_TESTER::TestPinToPin() nonPowerPinsNeedingDrivers.front() / needsDriver fallback
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: classifies power pins from reduced context and uses reduced identity order for ties
+// local_only_reason: selects the projected pin context to receive a missing-driver diagnostic
+// replaced_by: live ERC_SCH_PIN_CONTEXT selection and SCH_PIN::IsPower()
+// remove_when: ERC consumes live sorted pin contexts and emits markers on their pin owners
+fn reduced_missing_driver_marker_pin<'a>(
     pins: &'a [ReducedErcPinContext],
     is_power_net: bool,
 ) -> Option<&'a ReducedErcPinContext> {
@@ -527,11 +534,7 @@ fn reduced_preferred_missing_driver_pin<'a>(
         is_driven_pin_type(pin.pin_type)
             && !(pin.pin_type == ReducedPinType::PowerIn && (pin.is_power_symbol || !pin.visible))
     };
-    pins.iter()
-        .filter(is_non_power_input)
-        .find(|pin| pin.visible)
-        .or_else(|| pins.iter().find(is_non_power_input))
-        .or(needs_driver)
+    pins.iter().find(is_non_power_input).or(needs_driver)
 }
 
 // Upstream parity: reduced local helper for the stacked-pin suppression branch inside
@@ -2230,10 +2233,10 @@ pub fn check_bus_to_bus_entry_conflicts(project: &SchematicProject) -> Vec<Diagn
 // instead of per-sheet connection components, applies the typed companion-project `erc.pin_map`
 // override slice on top of the upstream default matrix instead of hard-coding only the defaults,
 // reads exercised per-pin ERC context from shared graph-owned pin payload instead of re-walking
-// symbols at report time, prefers visible non-power pins for the reduced `needsDriver` report
-// target, skips same-symbol stacked pins before pin-map conflict checks, reports the conflicting
-// pin-type pair like upstream instead of dropping that branch detail into a generic point-only
-// message, and now also emits separate reduced missing-driver codes for ordinary versus power-input
+// symbols at report time, keeps `needsDriver` visibility ranking distinct from the first
+// non-power marker target, skips same-symbol stacked pins before pin-map conflict checks, reports
+// the conflicting pin-type pair like upstream instead of dropping that branch detail into a
+// generic point-only message, and now also emits separate reduced missing-driver codes for ordinary versus power-input
 // nets so severity policy follows KiCad's owning ERC item split instead of message text. Remaining
 // divergence is richer settings, multi-marker emission, and the fuller live graph ownership behind
 // the reduced carrier.
@@ -2294,7 +2297,7 @@ pub fn check_pin_to_pin(project: &SchematicProject) -> Vec<Diagnostic> {
                 is_normal_driver_pin_type(pin.pin_type)
             }
         });
-        let preferred_missing_driver = reduced_preferred_missing_driver_pin(&pins, is_power_net);
+        let preferred_missing_driver = reduced_missing_driver_marker_pin(&pins, is_power_net);
         let mut mismatches = Vec::<PinMismatch>::new();
         let mut mismatch_weights = BTreeMap::<usize, usize>::new();
 
@@ -3290,7 +3293,7 @@ pub fn check_field_name_whitespace(project: &SchematicProject) -> Vec<Diagnostic
 mod tests {
     use super::{
         ReducedErcPinContext, ReducedPinType, dedup_reused_screen_erc_pins,
-        reduced_preferred_missing_driver_pin,
+        reduced_missing_driver_marker_pin,
     };
     use crate::core::SchematicProject;
     use crate::loader::load_schematic_tree;
@@ -3316,7 +3319,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_driver_prefers_visible_non_power_pin() {
+    fn missing_driver_marker_uses_first_non_power_pin_before_needs_driver() {
         let pins = vec![
             test_pin("U1", "1", ReducedPinType::Input, false, false),
             test_pin("U2", "1", ReducedPinType::Input, true, false),
@@ -3324,11 +3327,11 @@ mod tests {
         ];
 
         let chosen =
-            reduced_preferred_missing_driver_pin(&pins, false).expect("preferred missing driver");
+            reduced_missing_driver_marker_pin(&pins, false).expect("missing-driver marker pin");
 
-        assert_eq!(chosen.reference, "U2");
+        assert_eq!(chosen.reference, "U1");
         assert_eq!(chosen.pin_number, "1");
-        assert!(chosen.visible);
+        assert!(!chosen.visible);
         assert!(!chosen.is_power_symbol);
     }
 
