@@ -32,9 +32,40 @@ pub(crate) enum ConnectionMemberKind {
     NoConnectMarker,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ConnectionItemIdentity {
+    ScreenItem {
+        screen_item_index: usize,
+    },
+    SymbolPin {
+        screen_item_index: usize,
+        pin_index: usize,
+    },
+    SheetPin {
+        screen_item_index: usize,
+        pin_index: usize,
+    },
+}
+
+impl ConnectionItemIdentity {
+    fn screen_item_index(self) -> usize {
+        match self {
+            Self::ScreenItem { screen_item_index }
+            | Self::SymbolPin {
+                screen_item_index, ..
+            }
+            | Self::SheetPin {
+                screen_item_index, ..
+            } => screen_item_index,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct ConnectionMember {
     pub(crate) kind: ConnectionMemberKind,
+    // Distinguishes child SCH_PIN/SCH_SHEET_PIN owners from their parent screen item.
+    source_item: ConnectionItemIdentity,
     pub(crate) at: [f64; 2],
     pub(crate) symbol_uuid: Option<String>,
     pub(crate) pin_number: Option<String>,
@@ -69,6 +100,7 @@ pub(crate) struct ReducedLabelComponentSnapshot {
 
 #[derive(Clone, Debug)]
 pub(crate) struct ProjectedSymbolPin {
+    pub(crate) pin_index: usize,
     pub(crate) at: [f64; 2],
     pub(crate) name: Option<String>,
     pub(crate) number: Option<String>,
@@ -7495,9 +7527,14 @@ pub(crate) fn projected_symbol_pin_info(symbol: &Symbol) -> Vec<ProjectedSymbolP
         .units
         .iter()
         .filter(|unit| unit.unit_number == unit_number && unit.body_style == body_style)
-        .flat_map(|unit| unit.draw_items.iter())
-        .filter(|item| item.kind == "pin")
-        .map(|pin| ProjectedSymbolPin {
+        .flat_map(|unit| {
+            unit.draw_items
+                .iter()
+                .filter(|item| item.kind == "pin")
+                .enumerate()
+        })
+        .map(|(pin_index, pin)| ProjectedSymbolPin {
+            pin_index,
             at: project_symbol_pin_at(symbol, pin.at.unwrap_or([0.0, 0.0])),
             name: pin.name.clone(),
             number: pin.number.clone(),
@@ -7511,19 +7548,41 @@ pub(crate) fn projected_symbol_pin_info(symbol: &Symbol) -> Vec<ProjectedSymbolP
 // is not a 1:1 KiCad pin object path because the Rust tree still lacks live `SCH_PIN` instances on
 // placed symbols. It exists so the shared reduced connectivity owner can include placed symbol pins
 // from linked lib-pin draw items instead of falling back to wire-only geometry, and now also keeps
-// pin-number identity so stacked pins on the same symbol/point are not collapsed before the shared
-// graph sees them.
-fn projected_symbol_pins(symbol: &Symbol) -> Vec<ConnectionMember> {
+// pin-number and per-unit pin-slot identity so stacked pins on the same symbol/point are not
+// collapsed before the shared graph sees them. The slot is still scoped only to the screen item;
+// the future connected-item cache must add the sheet occurrence key.
+fn projected_symbol_pins(symbol: &Symbol, screen_item_index: usize) -> Vec<ConnectionMember> {
     projected_symbol_pin_info(symbol)
         .into_iter()
         .map(|pin| ConnectionMember {
             kind: ConnectionMemberKind::SymbolPin,
+            source_item: ConnectionItemIdentity::SymbolPin {
+                screen_item_index,
+                pin_index: pin.pin_index,
+            },
             at: pin.at,
             symbol_uuid: symbol.uuid.clone(),
             pin_number: pin.number,
             visible: true,
         })
         .collect()
+}
+
+fn screen_item_connection_member(
+    kind: ConnectionMemberKind,
+    at: [f64; 2],
+    screen_item_index: usize,
+    symbol_uuid: Option<String>,
+    visible: bool,
+) -> ConnectionMember {
+    ConnectionMember {
+        kind,
+        source_item: ConnectionItemIdentity::ScreenItem { screen_item_index },
+        at,
+        symbol_uuid,
+        pin_number: None,
+        visible,
+    }
 }
 
 // Upstream parity: reduced local connection-point owner used before subgraph grouping. This still
@@ -7535,8 +7594,8 @@ fn projected_symbol_pins(symbol: &Symbol) -> Vec<ConnectionMember> {
 fn push_connection_member(
     snapshot: &mut BTreeMap<PointKey, ConnectionPointSnapshot>,
     member: ConnectionMember,
-    source_item_index: usize,
 ) {
+    let source_item_index = member.source_item.screen_item_index();
     let key = snapshot
         .keys()
         .copied()
@@ -7640,22 +7699,25 @@ pub(crate) fn collect_connection_points(
     for (source_item_index, item) in schematic.screen.items.iter().enumerate() {
         match item {
             SchItem::Symbol(symbol) => {
-                for pin in projected_symbol_pins(symbol) {
-                    push_connection_member(&mut snapshot, pin, source_item_index);
+                for pin in projected_symbol_pins(symbol, source_item_index) {
+                    push_connection_member(&mut snapshot, pin);
                 }
             }
             SchItem::Sheet(sheet) => {
-                for pin in &sheet.pins {
+                for (pin_index, pin) in sheet.pins.iter().enumerate() {
                     push_connection_member(
                         &mut snapshot,
                         ConnectionMember {
                             kind: ConnectionMemberKind::SheetPin,
+                            source_item: ConnectionItemIdentity::SheetPin {
+                                screen_item_index: source_item_index,
+                                pin_index,
+                            },
                             at: pin.at,
                             symbol_uuid: None,
                             pin_number: None,
                             visible: pin.visible,
                         },
-                        source_item_index,
                     );
                 }
             }
@@ -7663,14 +7725,13 @@ pub(crate) fn collect_connection_points(
                 for point in &line.points {
                     push_connection_member(
                         &mut snapshot,
-                        ConnectionMember {
-                            kind: ConnectionMemberKind::Wire,
-                            at: *point,
-                            symbol_uuid: None,
-                            pin_number: None,
-                            visible: true,
-                        },
-                        source_item_index,
+                        screen_item_connection_member(
+                            ConnectionMemberKind::Wire,
+                            *point,
+                            source_item_index,
+                            None,
+                            true,
+                        ),
                     );
                 }
             }
@@ -7678,14 +7739,13 @@ pub(crate) fn collect_connection_points(
                 for point in &line.points {
                     push_connection_member(
                         &mut snapshot,
-                        ConnectionMember {
-                            kind: ConnectionMemberKind::Bus,
-                            at: *point,
-                            symbol_uuid: None,
-                            pin_number: None,
-                            visible: true,
-                        },
-                        source_item_index,
+                        screen_item_connection_member(
+                            ConnectionMemberKind::Bus,
+                            *point,
+                            source_item_index,
+                            None,
+                            true,
+                        ),
                     );
                 }
             }
@@ -7696,54 +7756,50 @@ pub(crate) fn collect_connection_points(
                 ] {
                     push_connection_member(
                         &mut snapshot,
-                        ConnectionMember {
-                            kind: ConnectionMemberKind::BusEntry,
-                            at: point,
-                            symbol_uuid: entry.uuid.clone(),
-                            pin_number: None,
-                            visible: true,
-                        },
-                        source_item_index,
+                        screen_item_connection_member(
+                            ConnectionMemberKind::BusEntry,
+                            point,
+                            source_item_index,
+                            None,
+                            true,
+                        ),
                     );
                 }
             }
             SchItem::Label(label) => {
                 push_connection_member(
                     &mut snapshot,
-                    ConnectionMember {
-                        kind: ConnectionMemberKind::Label,
-                        at: label.at,
-                        symbol_uuid: None,
-                        pin_number: None,
-                        visible: true,
-                    },
-                    source_item_index,
+                    screen_item_connection_member(
+                        ConnectionMemberKind::Label,
+                        label.at,
+                        source_item_index,
+                        None,
+                        true,
+                    ),
                 );
             }
             SchItem::Junction(junction) => {
                 push_connection_member(
                     &mut snapshot,
-                    ConnectionMember {
-                        kind: ConnectionMemberKind::Junction,
-                        at: junction.at,
-                        symbol_uuid: None,
-                        pin_number: None,
-                        visible: true,
-                    },
-                    source_item_index,
+                    screen_item_connection_member(
+                        ConnectionMemberKind::Junction,
+                        junction.at,
+                        source_item_index,
+                        None,
+                        true,
+                    ),
                 );
             }
             SchItem::NoConnect(no_connect) => {
                 push_connection_member(
                     &mut snapshot,
-                    ConnectionMember {
-                        kind: ConnectionMemberKind::NoConnectMarker,
-                        at: no_connect.at,
-                        symbol_uuid: None,
-                        pin_number: None,
-                        visible: true,
-                    },
-                    source_item_index,
+                    screen_item_connection_member(
+                        ConnectionMemberKind::NoConnectMarker,
+                        no_connect.at,
+                        source_item_index,
+                        None,
+                        true,
+                    ),
                 );
             }
             _ => {}
@@ -29835,6 +29891,7 @@ mod tests {
         );
 
         let pin = super::ProjectedSymbolPin {
+            pin_index: 0,
             at: [0.0, 0.0],
             name: Some("A".to_string()),
             number: Some("[2-3]".to_string()),
@@ -29844,6 +29901,7 @@ mod tests {
         let unit_pins = vec![
             pin.clone(),
             super::ProjectedSymbolPin {
+                pin_index: 1,
                 at: [10.0, 0.0],
                 name: Some("A".to_string()),
                 number: Some("[4-5]".to_string()),
@@ -29869,6 +29927,7 @@ mod tests {
         );
 
         let pin = super::ProjectedSymbolPin {
+            pin_index: 0,
             at: [0.0, 0.0],
             name: Some("A".to_string()),
             number: Some("1".to_string()),
@@ -29902,6 +29961,7 @@ mod tests {
         );
 
         let pin = super::ProjectedSymbolPin {
+            pin_index: 0,
             at: [0.0, 0.0],
             name: Some("LOCAL_PWR".to_string()),
             number: Some("1".to_string()),
@@ -30876,6 +30936,20 @@ mod tests {
             member.kind == super::ConnectionMemberKind::SymbolPin
                 && member.pin_number.as_deref() == Some("2")
         }));
+        assert_eq!(
+            point
+                .members
+                .iter()
+                .filter_map(|member| match member.source_item {
+                    super::ConnectionItemIdentity::SymbolPin {
+                        screen_item_index,
+                        pin_index,
+                    } => Some((screen_item_index, pin_index)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            vec![(0, 0), (0, 1)]
+        );
 
         let _ = fs::remove_file(&path);
     }

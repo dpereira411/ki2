@@ -615,6 +615,11 @@ occurrence. This remains a reduced projection and does not complete live item me
 reused-screen and same-point/different-label regressions as identity gates. Next prioritize the
 per-item connection cache; do not broaden label/link projections as a substitute for that cache.
 
+Point-member snapshots now also retain a child slot for each projected symbol pin and sheet pin,
+matching KiCad's distinction between the parent screen item and its individual pin objects. These
+keys are not yet occurrence-scoped and the live subgraph source map still flattens them to parent
+screen indexes; treat this as groundwork only, not a passed item-cache gate.
+
 ### Port sequence and acceptance gates
 
 1. Port the item-to-item connection owner used by `SCH_ITEM::ConnectedItems(sheet)` and
