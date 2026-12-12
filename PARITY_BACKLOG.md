@@ -1211,6 +1211,11 @@ Fuller pin-to-pin exactness:
   occurrence identity; focused regressions cover incompatible types and both compatibility cases.
   This closes only the stacked-pin predicate. Live pin identity, marker ranking/selection, and full
   graph ownership remain open.
+- [x] Match `ERC_TESTER::TestPinToPin()`'s default case-sensitive `StrNumCmp()` for references and
+  pin numbers, including numeric runs where leading-zero variants compare equal. Focused regressions
+  cover numeric order, leading zeroes, and case. The final comparator still uses a reduced
+  coordinate tie-break instead of `ERC_SCH_PIN_CONTEXT::operator<`'s live identity/hash fallback;
+  keep that ranking gap open.
 - unblock path:
   1. keep remaining pin-to-pin marker ranking/selection logic aligned with upstream
      `ERC_TESTER::TestPinToPin()` on top of the graph-owned pin inventory now in place

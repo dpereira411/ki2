@@ -174,12 +174,16 @@ fn reduced_pin_type_text(pin_type: ReducedPinType) -> &'static str {
     }
 }
 
-fn reduced_str_num_cmp_ignore_case(a: &str, b: &str) -> std::cmp::Ordering {
+// upstream: StrNumCmp(lhs, rhs, false) in ERC_TESTER::TestPinToPin()
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: recognizes ASCII digit runs and leaves the upstream SCH_PIN pointer/hash fallback to
+// the caller's reduced-identity tie-break
+// local_only_reason: sorts the reduced pin contexts before local ERC mismatch ranking
+// replaced_by: live ERC_SCH_PIN_CONTEXT sort using StrNumCmp and its SCH_PIN fallback comparator
+// remove_when: pin sorting uses live pin owners and their upstream ordering
+fn reduced_str_num_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
-
-    if a.eq_ignore_ascii_case(b) {
-        return Ordering::Equal;
-    }
 
     let mut a_chars = a.chars().peekable();
     let mut b_chars = b.chars().peekable();
@@ -218,15 +222,14 @@ fn reduced_str_num_cmp_ignore_case(a: &str, b: &str) -> std::cmp::Ordering {
                 let ordering = a_normalized
                     .len()
                     .cmp(&b_normalized.len())
-                    .then_with(|| a_normalized.cmp(b_normalized))
-                    .then_with(|| a_digits.len().cmp(&b_digits.len()));
+                    .then_with(|| a_normalized.cmp(b_normalized));
 
                 if ordering != Ordering::Equal {
                     return ordering;
                 }
             }
             (Some(a_ch), Some(b_ch)) => {
-                let ordering = a_ch.to_ascii_lowercase().cmp(&b_ch.to_ascii_lowercase());
+                let ordering = a_ch.cmp(&b_ch);
                 a_chars.next();
                 b_chars.next();
 
@@ -2267,9 +2270,9 @@ pub fn check_pin_to_pin(project: &SchematicProject) -> Vec<Diagnostic> {
         }
 
         pins.sort_by(|lhs, rhs| {
-            let mut ordering = reduced_str_num_cmp_ignore_case(&lhs.reference, &rhs.reference);
+            let mut ordering = reduced_str_num_cmp(&lhs.reference, &rhs.reference);
             if ordering == std::cmp::Ordering::Equal {
-                ordering = reduced_str_num_cmp_ignore_case(&lhs.pin_number, &rhs.pin_number);
+                ordering = reduced_str_num_cmp(&lhs.pin_number, &rhs.pin_number);
             }
             if ordering == std::cmp::Ordering::Equal {
                 ordering = lhs.at[0].to_bits().cmp(&rhs.at[0].to_bits());
@@ -3401,6 +3404,15 @@ mod tests {
         };
 
         assert!(!super::reduced_erc_pins_are_stacked(&lhs, &rhs));
+    }
+
+    #[test]
+    fn reduced_pin_sort_matches_case_sensitive_numeric_str_num_cmp() {
+        use std::cmp::Ordering;
+
+        assert_eq!(super::reduced_str_num_cmp("U2", "U10"), Ordering::Less);
+        assert_eq!(super::reduced_str_num_cmp("U01", "U1"), Ordering::Equal);
+        assert_eq!(super::reduced_str_num_cmp("U2", "u2"), Ordering::Less);
     }
 
     #[test]
