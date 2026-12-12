@@ -691,20 +691,26 @@ bounds regression covers non-integer-mm inputs and asymmetric dimensions. The li
 cache now computes bus-entry endpoints by rounding position and size independently to IU before
 adding, matching KiCad's integer operation order. A focused native CLI differential exposed a
 missing driverless bus-only subgraph candidate: KiCad 10.0.0 reported no unconnected-entry warning
-while ki2 did. Retaining local subgraphs for driverless bus components fixes the case. The saved
-fixture `tests/fixtures/bus_entry_fractional_rounding.kicad_sch` now produces matching ERC counts
-against KiCad: 1 wire-dangling, 1 unconnected-wire-endpoint, 3 endpoint-off-grid, and no
-unconnected-bus-entry warning. This validates the exercised bus-entry endpoint and local owner
-branch, not the full `buildItemSubGraphs()` surface. Do not broaden ERC/netlist consumers or declare
-the cache authoritative until the item cache is compared item-by-item against KiCad. Adjacency
-also still uses local stable identity ordering rather than KiCad pointer ordering. These concrete
-gaps keep Gate 1 open despite the focused edge-branch regressions.
+while ki2 did. Retaining local subgraphs for driverless bus components fixes that case. The saved
+fixture `tests/fixtures/bus_entry_fractional_rounding.kicad_sch` produces matching ERC diagnostic
+counts against KiCad: 1 wire-dangling, 1 unconnected-wire-endpoint, 3 endpoint-off-grid, and no
+unconnected-bus-entry warning. Full-suite verification then exposed an existing bus-side overlap
+regression: the component projection kept a bus entry on the wire layer where `GetBus(point)` vetoes
+wire propagation. Layering now moves bus-entry membership onto the bus point at such overlaps.
+Both the fractional-endpoint case and the existing bus-touching-wire-side case pass. This covers
+those branches, not the full `buildItemSubGraphs()` surface. Do not broaden ERC/netlist consumers
+or declare the cache authoritative until the item cache is compared item-by-item against KiCad.
+Adjacency also still uses local stable identity ordering rather than KiCad pointer ordering. These
+concrete gaps keep Gate 1 open despite the focused edge-branch regressions.
 
-Latest bounded check (2026-12-12): `cargo fmt --check`, focused no-connect and bus-entry index
-bounds unit tests, `cargo check --offline --locked`, and `git diff --check` pass. Upstream source
-inspection confirmed the bus-entry parser's integer `height`/`width` placement and bbox/pen
-operation order. The focused `kicad-cli sch erc` vs `ki2 erc` fixture now has matching diagnostic
-counts after retaining the driverless bus owner. Keep the timing balance: continue Gate 1
+Latest bounded check (2026-12-12): `cargo fmt --check`, `cargo check --offline --locked`, both
+focused bus-entry ERC tests, and `git diff --check` pass. Full `cargo test --offline --locked`
+reports 583 passed, 1 failed, and 14 ignored; the only failure is the previously documented
+`initializes_sheet_pages_when_all_sheet_instance_pages_are_missing` regression, reproduced on
+HEAD before this work. Upstream source inspection confirmed the bus-entry parser's integer
+`height`/`width` placement and bbox/pen operation order. The focused `kicad-cli sch erc` vs `ki2`
+fixture now matches diagnostic counts after retaining and correctly layering the driverless bus
+owner. Keep the timing balance: continue Gate 1
 identity/order proof and port only `buildItemSubGraphs()` owner branches demanded by demonstrated
 parity gaps. Keep general `CONNECTION_SUBGRAPH` consumer cutover gated on item-by-item cache parity.
 Reassess at each gate; if identity/adjacency or native ordering cannot be established, revise the
