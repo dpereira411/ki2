@@ -668,13 +668,16 @@ Current cache boundary: `ReducedProjectNetGraph` stores the first per-occurrence
 per-item connection types, projected default pin names, initialized global-power names, and the
 global-power pin inventory, but subgraph construction does not consume it. It does not yet port live
 per-item connection objects and their reset/dirty lifecycle. Pin-name projection now uses the
-selected occurrence unit, but still needs coverage for alternates and exact reference/value fallback
-behavior. The reduced base-pin initializer now leaves ordinary/local-power names unset and seeds
-global-power names; the separate driver fallback remains transitional. Candidate discovery still
-uses reduced floating-point snapshots and segment predicates instead of
-`SCH_SCREEN::Items().Overlapping()`, `GetBusesAndWires()`, `GetBus()`, and each item's `HitTest()`
-behavior. Adjacency uses local stable identity ordering rather than KiCad pointer ordering. These
-concrete gaps keep Gate 1 open despite the focused edge-branch regressions.
+per-occurrence unit and selected pin alternate's electrical type; exact reference/value fallback
+behavior and broader alternate cases still need coverage. The reduced base-pin initializer now
+leaves ordinary/local-power names unset and seeds global-power names; the separate driver fallback
+remains transitional. Candidate collection now builds a `ScreenItemIndex` once per occurrence and
+uses typed point queries for labels, junctions, and bus discovery, replacing repeated whole-screen
+scans. Its rectangles still come from the reduced `indexed_item_rect()` projection and its final
+filter uses segment predicates instead of KiCad's actual screen index, `GetBusesAndWires()`,
+`GetBus()`, and each item's `HitTest()` behavior. Adjacency uses local stable identity ordering
+rather than KiCad pointer ordering. These concrete gaps keep Gate 1 open despite the focused
+edge-branch regressions.
 
 ### Port sequence and acceptance gates
 
