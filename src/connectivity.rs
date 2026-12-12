@@ -204,6 +204,12 @@ pub(crate) struct ReducedFourWayJunctionPoint {
     pub(crate) at: PointKey,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ReducedJunctionEndpoint {
+    schematic_path: std::path::PathBuf,
+    at: PointKey,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ReducedNoConnectPoint {
     pub(crate) schematic_path: std::path::PathBuf,
@@ -1406,6 +1412,7 @@ pub(crate) struct ReducedProjectNetGraph {
     live_subgraphs: Vec<LiveReducedSubgraphHandle>,
     dangling_directive_label_links: Vec<ReducedDirectiveLabelLink>,
     four_way_junction_points: Vec<ReducedFourWayJunctionPoint>,
+    junction_endpoints: Vec<ReducedJunctionEndpoint>,
     subgraphs_by_name: BTreeMap<String, Vec<usize>>,
     subgraphs_by_sheet_and_name: BTreeMap<(String, String), Vec<usize>>,
     symbol_pins_by_symbol:
@@ -8139,6 +8146,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     >::new();
     let mut dangling_directive_label_links = Vec::new();
     let mut four_way_junction_points = Vec::new();
+    let mut junction_endpoints = Vec::new();
     let mut nets = BTreeMap::<
         String,
         (
@@ -8179,6 +8187,13 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     at: point_key(at),
                 }),
         );
+        junction_endpoints.extend(schematic.screen.items.iter().filter_map(|item| match item {
+            SchItem::Junction(junction) => Some(ReducedJunctionEndpoint {
+                schematic_path: schematic.path.clone(),
+                at: point_key(junction.at),
+            }),
+            _ => None,
+        }));
         dangling_directive_label_links.extend(
             collect_reduced_dangling_directive_label_points(schematic)
                 .into_iter()
@@ -9138,12 +9153,14 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         build_reduced_project_symbol_pin_inventory(&inputs, &pin_subgraph_identities_by_location);
     dangling_directive_label_links.sort_by_key(|link| (link.schematic_path.clone(), link.at));
     four_way_junction_points.sort_by_key(|point| (point.schematic_path.clone(), point.at));
+    junction_endpoints.sort_by_key(|point| (point.schematic_path.clone(), point.at));
 
     ReducedProjectNetGraph {
         subgraphs: reduced_subgraphs,
         live_subgraphs,
         dangling_directive_label_links,
         four_way_junction_points,
+        junction_endpoints,
         subgraphs_by_name,
         subgraphs_by_sheet_and_name,
         symbol_pins_by_symbol,
@@ -13763,22 +13780,13 @@ pub(crate) fn reduced_project_subgraph_dangling_wire_endpoints(
 
     for wire_item in &subgraph.wire_items {
         for endpoint in [wire_item.start, wire_item.end] {
-            let endpoint_at = [f64::from_bits(endpoint.0), f64::from_bits(endpoint.1)];
             let endpoint_has_owner =
                 reduced_project_wire_endpoint_has_graph_owner(graph, subgraph, wire_item, endpoint);
-            let endpoint_wire_count = subgraph
-                .wire_items
-                .iter()
-                .filter(|other| {
-                    point_on_wire_segment(
-                        endpoint_at,
-                        [f64::from_bits(other.start.0), f64::from_bits(other.start.1)],
-                        [f64::from_bits(other.end.0), f64::from_bits(other.end.1)],
-                    )
-                })
-                .count();
+            let junction_owns_endpoint = graph.junction_endpoints.iter().any(|junction| {
+                junction.schematic_path == wire_item.schematic_path && junction.at == endpoint
+            });
 
-            if endpoint_has_owner || endpoint_wire_count > 1 {
+            if endpoint_has_owner || junction_owns_endpoint {
                 continue;
             }
 
@@ -13811,28 +13819,17 @@ fn live_reduced_subgraph_dangling_wire_endpoints(
     for wire_item_handle in &subgraph.wire_items {
         let wire_item = wire_item_handle.borrow();
         for endpoint in [wire_item.start, wire_item.end] {
-            let endpoint_at = [f64::from_bits(endpoint.0), f64::from_bits(endpoint.1)];
             let endpoint_has_owner = live_reduced_wire_endpoint_has_graph_owner(
                 graph,
                 subgraph_handle,
                 wire_item_handle,
                 endpoint,
             );
-            let endpoint_wire_count = subgraph
-                .wire_items
-                .iter()
-                .filter(|other| {
-                    let other = other.borrow();
-                    !other.is_bus_entry
-                        && point_on_wire_segment(
-                            endpoint_at,
-                            [f64::from_bits(other.start.0), f64::from_bits(other.start.1)],
-                            [f64::from_bits(other.end.0), f64::from_bits(other.end.1)],
-                        )
-                })
-                .count();
+            let junction_owns_endpoint = graph.junction_endpoints.iter().any(|junction| {
+                junction.schematic_path == wire_item.schematic_path && junction.at == endpoint
+            });
 
-            if endpoint_has_owner || endpoint_wire_count > 1 {
+            if endpoint_has_owner || junction_owns_endpoint {
                 continue;
             }
 
@@ -17404,6 +17401,7 @@ mod tests {
             live_subgraphs,
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -17743,6 +17741,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("unconnected-(R1-Pad1)".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "unconnected-(R1-Pad1)".to_string()),
@@ -17791,6 +17790,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("unconnected-(R1-Pad1)".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (
@@ -17900,6 +17900,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -18113,6 +18114,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -18276,6 +18278,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -18335,6 +18338,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -18393,6 +18397,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -18433,6 +18438,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -18612,6 +18618,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -18873,6 +18880,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -19004,6 +19012,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (("/a".to_string(), "/SIG".to_string()), vec![0]),
@@ -19084,6 +19093,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -19220,6 +19230,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -19348,6 +19359,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG1".to_string(), vec![0])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG1".to_string()),
@@ -19527,6 +19539,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -21029,6 +21042,7 @@ mod tests {
             live_subgraphs: handles,
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -21203,6 +21217,7 @@ mod tests {
             live_subgraphs: handles,
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -22174,6 +22189,7 @@ mod tests {
         let reduced = super::ReducedProjectNetGraph {
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![
                 ReducedProjectSubgraphEntry {
@@ -22326,6 +22342,7 @@ mod tests {
         let reduced = super::ReducedProjectNetGraph {
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![
                 ReducedProjectSubgraphEntry {
@@ -22460,6 +22477,7 @@ mod tests {
         let reduced = super::ReducedProjectNetGraph {
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![{
                 let mut subgraph = test_net_subgraph(
@@ -22592,6 +22610,7 @@ mod tests {
         let reduced = super::ReducedProjectNetGraph {
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![
                 ReducedProjectSubgraphEntry {
@@ -22817,6 +22836,7 @@ mod tests {
         let graph = super::ReducedProjectNetGraph {
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![{
                 let mut subgraph = test_net_subgraph(
@@ -24645,7 +24665,7 @@ mod tests {
     }
 
     #[test]
-    fn reduced_dangling_wire_endpoints_treat_endpoint_on_other_wire_segment_as_connected() {
+    fn reduced_dangling_wire_endpoints_treat_junction_endpoint_as_owner() {
         let path = env::temp_dir().join(format!(
             "ki2_connectivity_dangling_t_junction_reduced_{}.kicad_sch",
             SystemTime::now()
@@ -24728,7 +24748,7 @@ mod tests {
     }
 
     #[test]
-    fn live_dangling_wire_endpoints_treat_endpoint_on_other_wire_segment_as_connected() {
+    fn live_dangling_wire_endpoints_treat_junction_endpoint_as_owner() {
         let path = env::temp_dir().join(format!(
             "ki2_connectivity_dangling_t_junction_live_{}.kicad_sch",
             SystemTime::now()
@@ -24948,6 +24968,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -25146,6 +25167,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (("/a".to_string(), "/SIG".to_string()), vec![0]),
@@ -25259,6 +25281,7 @@ mod tests {
             live_subgraphs,
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -25348,6 +25371,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (("/a".to_string(), "/SIG".to_string()), vec![0]),
@@ -25443,6 +25467,7 @@ mod tests {
             live_subgraphs,
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -25534,6 +25559,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -25748,6 +25774,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (("/a".to_string(), "/SIG".to_string()), vec![0]),
@@ -25930,6 +25957,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -28381,6 +28409,7 @@ mod tests {
         let graph = super::ReducedProjectNetGraph {
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![super::ReducedProjectSubgraphEntry {
                 subgraph_code: 1,
@@ -28572,6 +28601,7 @@ mod tests {
         let graph = super::ReducedProjectNetGraph {
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![super::ReducedProjectSubgraphEntry {
                 subgraph_code: 1,
@@ -32830,6 +32860,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -32981,6 +33012,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -33065,6 +33097,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -33147,6 +33180,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -34829,6 +34863,7 @@ mod tests {
             live_subgraphs: handles,
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -44468,6 +44503,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -44558,6 +44594,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -44634,6 +44671,7 @@ mod tests {
             live_subgraphs: Vec::new(),
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -44698,6 +44736,7 @@ mod tests {
             live_subgraphs,
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -44788,6 +44827,7 @@ mod tests {
             live_subgraphs,
             dangling_directive_label_links: Vec::new(),
             four_way_junction_points: Vec::new(),
+            junction_endpoints: Vec::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
