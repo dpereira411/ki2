@@ -657,7 +657,16 @@ upstream branch, discriminating observation, or materially narrower evidence rou
    - `sheet_path_human_readable(..., escape_sheet_names = true)` now uses the shared
      `EscapeString(..., CTX_NETNAME)` port, including slash escaping and CR/LF removal; a focused
      regression covers both operations. Sheet-name `GetShownText()` and the long root-name form
-     remain open, so this closes only the escaping slice.
+     remain open, so this closes only the escaping slice. A native KiCad CLI comparison on a
+     temporary copy of `hierarchical.kicad_sch` with sheet name `Page-${#}` confirms a live output
+     gap: KiCad's XML netlist emits `/Page-/`, while ki2 emits the literal `/Page-${#}/`. Source
+     tracing shows the required context is caller-dependent: `SCHEMATIC` starts with an empty
+     current-sheet path; `NETLIST_EXPORTER_XML::makeDesignHeader()` calls `PathHumanReadable()`
+     without setting it, while `makeSymbols()` sets the current path for each occurrence and then
+     restores the prior path. `SCH_FIELD::GetShownText(false)` resolves through that current path.
+     Do not add a single path-agnostic resolver: model the empty design-header context and the
+     per-occurrence component context separately, then test both against KiCad before closing this
+     item.
 
 3. Loader / hierarchy 1:1 sign-off gaps
    - finish only the remaining ownership-visible gaps
