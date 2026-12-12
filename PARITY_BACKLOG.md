@@ -4,6 +4,11 @@ This file is the authoritative execution backlog for parity work in this reposit
 
 ## Resume here
 
+- [ ] Fix the validation regression `initializes_sheet_pages_when_all_sheet_instance_pages_are_missing`:
+  the isolated test expects the two-sheet instance path but receives an empty path. Reproduced on
+  both the current worktree and `HEAD` with `cargo test --test validate`, so this is a pre-existing
+  failure, independent of the live connection-graph edits. Keep it visible for sign-off rather
+  than attributing it to the current migration.
 - [x] Bound `unescape_string_netname()` brace-decoding recursion at 64 nested groups to prevent
   stack exhaustion and cap repeated nested rescanning on malformed project text.
 - [x] Correct `rectangle_intersects_polygon()` collinear segment handling with inclusive
@@ -603,11 +608,12 @@ Risk controls and no-dead-end gates:
 - retire each reduced lookup/snapshot only after all callers have moved and its parity evidence is
   captured; avoid a flag-day removal
 
-The current source-item membership and item-occurrence lookup work is an identity-model checkpoint,
-not completion of live membership. Continue by wiring the identity into an exercised production
-consumer only where it removes a duplicate query and still preserves the exact upstream owner
-boundary. Then prioritize the per-item connection cache; do not broaden label/link projections as a
-substitute for that cache.
+The source-item membership and occurrence lookup have now reached an exercised label-query path:
+label UUID resolves to its source screen-item index, then to occurrence-scoped live membership.
+UUID-less synthetic labels are accepted only when their point/kind key is unique in that
+occurrence. This remains a reduced projection and does not complete live item membership. Keep the
+reused-screen and same-point/different-label regressions as identity gates. Next prioritize the
+per-item connection cache; do not broaden label/link projections as a substitute for that cache.
 
 ### Port sequence and acceptance gates
 

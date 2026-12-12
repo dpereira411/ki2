@@ -187,6 +187,8 @@ pub(crate) struct ReducedProjectBusNeighborLink {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReducedLabelLink {
     pub(crate) schematic_path: std::path::PathBuf,
+    pub(crate) source_item_index: usize,
+    pub(crate) label_uuid: Option<String>,
     pub(crate) at: PointKey,
     pub(crate) kind: LabelKind,
     pub(crate) dangling: bool,
@@ -3200,6 +3202,8 @@ fn clone_live_connection_owner_into_live_base_pin_connection_owner(
 #[derive(Clone, Debug)]
 struct LiveReducedLabelLink {
     schematic_path: std::path::PathBuf,
+    source_item_index: usize,
+    label_uuid: Option<String>,
     at: PointKey,
     kind: LabelKind,
     dangling: bool,
@@ -6295,6 +6299,8 @@ fn build_live_reduced_subgraph_handles(
                     .map(|link| {
                         Rc::new(RefCell::new(LiveReducedLabelLink {
                             schematic_path: link.schematic_path.clone(),
+                            source_item_index: link.source_item_index,
+                            label_uuid: link.label_uuid.clone(),
                             at: link.at,
                             kind: link.kind,
                             dangling: link.dangling,
@@ -10247,8 +10253,9 @@ fn resolve_reduced_project_subgraph_index_at(
 // upstream: CONNECTION_GRAPH::GetSubgraphForItem() exercised live label-owner lookup or none
 // parity_status: partial
 // local_kind: local-only-transitional
-// divergence: still matches reduced live label carriers instead of final `SCH_LABEL_BASE*` item
-// pointers on `CONNECTION_SUBGRAPH`
+// divergence: resolves UUID-bearing labels through reduced source-item identity rather than final
+// `SCH_LABEL_BASE*` item pointers on `CONNECTION_SUBGRAPH`; UUID-less labels require a unique
+// geometry key within the occurrence
 // local_only_reason: keeps label-item lookup on the active live graph owner before fuller label
 // item ownership lands
 // replaced_by: fuller live `SCH_LABEL_BASE` / `CONNECTION_SUBGRAPH` owner graph
@@ -10258,23 +10265,54 @@ fn live_reduced_project_subgraph_index_for_label(
     sheet_path: &LoadedSheetPath,
     label: &Label,
 ) -> Option<usize> {
-    graph.live_subgraphs.iter().find_map(|subgraph| {
-        let subgraph = subgraph.borrow();
-        (subgraph.sheet_instance_path == sheet_path.instance_path
-            && subgraph.label_links.iter().any(|candidate| {
-                let candidate = candidate.borrow();
-                candidate.kind == label.kind && point_key_matches(candidate.at, label.at)
-            }))
-        .then_some(subgraph.source_index)
-    })
+    let matching_item_indexes = graph
+        .live_subgraphs
+        .iter()
+        .flat_map(|subgraph| {
+            let subgraph = subgraph.borrow();
+            if subgraph.sheet_instance_path != sheet_path.instance_path {
+                return Vec::new();
+            }
+
+            subgraph
+                .label_links
+                .iter()
+                .filter_map(|candidate| {
+                    let candidate = candidate.borrow();
+                    let same_identity = match &label.uuid {
+                        Some(uuid) => candidate.label_uuid.as_ref() == Some(uuid),
+                        None => {
+                            candidate.label_uuid.is_none()
+                                && candidate.kind == label.kind
+                                && point_key_matches(candidate.at, label.at)
+                        }
+                    };
+                    (same_identity
+                        && candidate.kind == label.kind
+                        && point_key_matches(candidate.at, label.at))
+                    .then_some(candidate.source_item_index)
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+
+    // KiCad receives the label item itself. UUID-less local labels can only use geometry when
+    // that key is unique in the sheet occurrence; otherwise pointer identity is unavailable.
+    (matching_item_indexes.len() == 1).then(|| {
+        live_reduced_project_subgraph_index_for_item(
+            &graph.live_subgraphs,
+            &sheet_path.instance_path,
+            matching_item_indexes[0],
+        )
+    })?
 }
 
 // upstream: CONNECTION_GRAPH::GetSubgraphForItem() label branch or none
 // parity_status: partial
 // local_kind: local-only-transitional
-// divergence: still keys labels by reduced `(sheet path, point, kind)` identity instead of final
-// live `SCH_LABEL_BASE*` owners, but live-backed graphs now stop after exact reduced-key fallback
-// instead of broad approximate rescans
+// divergence: live lookup uses label UUID and source-item index in reduced carriers rather than
+// final `SCH_LABEL_BASE*` pointers; UUID-less fallback requires a unique point/kind match, while
+// non-live graphs retain the reduced identity map
 // local_only_reason: keeps label ownership on the shared graph while the Rust port still stores
 // reduced label identity tables for non-live callers
 // replaced_by: fuller live `SCH_LABEL_BASE` / `CONNECTION_SUBGRAPH` owner graph
@@ -11116,9 +11154,9 @@ fn reduced_label_kind_sort_key(kind: LabelKind) -> u8 {
 // `CONNECTION_SUBGRAPH`. This is not a 1:1 item-owner cache because the Rust tree still stores
 // reduced snapshots instead of live `SCH_ITEM*`, but it now attaches reduced connection ownership
 // directly to label links instead of splitting label point state from bus/net text state, and the
-// reduced label payload now also keeps schematic-path identity so later live driver owners can
-// derive label identity from the owner itself. Remaining divergence is fuller live item identity
-// plus in-place connection updates.
+// reduced label payload keeps schematic path, source screen-item index, and UUID so the live query
+// can preserve label identity even when labels share coordinates. Remaining divergence is fuller
+// live item identity plus in-place connection updates.
 fn collect_reduced_subgraph_local_membership(
     bus_aliases: &[crate::model::BusAlias],
     schematics: &[Schematic],
@@ -11138,88 +11176,100 @@ fn collect_reduced_subgraph_local_membership(
 ) {
     let sheet_path_prefix = reduced_net_name_sheet_path_prefix(sheet_paths, sheet_path);
     let wire_segments = collect_wire_segments(schematic);
-    let mut label_links = connected_component
-        .members
-        .iter()
-        .filter_map(|member| {
-            if member.kind != ConnectionMemberKind::Label {
-                return None;
-            }
-
-            schematic.screen.items.iter().find_map(|item| match item {
-                SchItem::Label(label) if points_equal(label.at, member.at) => {
-                    let shown = crate::string_utils::escape_string_netname(
-                        &shown_label_text_without_connectivity(
-                            schematics,
-                            sheet_paths,
-                            sheet_path,
-                            project,
-                            current_variant,
-                            label,
-                        ),
-                    );
-                    let source = match label.kind {
-                        LabelKind::Global => ReducedNetNameSource::GlobalLabel,
-                        LabelKind::Local => ReducedNetNameSource::LocalLabel,
-                        LabelKind::Hierarchical => ReducedNetNameSource::HierarchicalLabel,
-                        LabelKind::Directive => return None,
-                    };
-                    let full_name = reduced_driver_full_name(&shown, source, &sheet_path_prefix);
-                    // KiCad unescapes before ConfigureFromLabel decides if text is a bus.
-                    let bus_text = crate::string_utils::unescape_string_netname(&shown);
-                    let text_is_bus = reduced_text_is_bus_in_connected_component(
-                        schematic,
-                        connected_component,
-                        &bus_text,
-                    );
-                    let members = if text_is_bus {
-                        let member_sheet_prefix = if label.kind == LabelKind::Global {
-                            ""
-                        } else {
-                            &sheet_path_prefix
-                        };
-                        collect_reduced_bus_member_objects_with_aliases(
-                            bus_aliases,
-                            &bus_text,
-                            "",
-                            member_sheet_prefix,
-                            &mut BTreeSet::new(),
-                        )
-                    } else {
-                        Vec::new()
-                    };
-
-                    Some(ReducedLabelLink {
-                        schematic_path: schematic.path.clone(),
-                        at: point_key(label.at),
-                        kind: label.kind,
-                        dangling: label_is_dangling_on_component(
-                            schematic,
-                            connected_component,
-                            label.at,
-                        ),
-                        non_endpoint_wire_segment_count: label_non_endpoint_wire_segment_count(
-                            &wire_segments,
-                            label.at,
-                        ),
-                        connection: ReducedProjectConnection {
-                            net_code: 0,
-                            connection_type: reduced_project_connection_type_from_text(
-                                &shown,
-                                text_is_bus,
-                            ),
-                            name: full_name.clone(),
-                            local_name: shown,
-                            full_local_name: full_name,
-                            sheet_instance_path: sheet_path.instance_path.clone(),
-                            members,
-                        },
-                    })
+    let mut matched_label_items = BTreeSet::new();
+    let mut label_links =
+        connected_component
+            .members
+            .iter()
+            .filter_map(|member| {
+                if member.kind != ConnectionMemberKind::Label {
+                    return None;
                 }
-                _ => None,
+
+                schematic
+                    .screen
+                    .items
+                    .iter()
+                    .enumerate()
+                    .find_map(|(source_item_index, item)| match item {
+                        SchItem::Label(label)
+                            if points_equal(label.at, member.at)
+                                && !matched_label_items.contains(&source_item_index) =>
+                        {
+                            matched_label_items.insert(source_item_index);
+                            let shown = crate::string_utils::escape_string_netname(
+                                &shown_label_text_without_connectivity(
+                                    schematics,
+                                    sheet_paths,
+                                    sheet_path,
+                                    project,
+                                    current_variant,
+                                    label,
+                                ),
+                            );
+                            let source = match label.kind {
+                                LabelKind::Global => ReducedNetNameSource::GlobalLabel,
+                                LabelKind::Local => ReducedNetNameSource::LocalLabel,
+                                LabelKind::Hierarchical => ReducedNetNameSource::HierarchicalLabel,
+                                LabelKind::Directive => return None,
+                            };
+                            let full_name =
+                                reduced_driver_full_name(&shown, source, &sheet_path_prefix);
+                            // KiCad unescapes before ConfigureFromLabel decides if text is a bus.
+                            let bus_text = crate::string_utils::unescape_string_netname(&shown);
+                            let text_is_bus = reduced_text_is_bus_in_connected_component(
+                                schematic,
+                                connected_component,
+                                &bus_text,
+                            );
+                            let members = if text_is_bus {
+                                let member_sheet_prefix = if label.kind == LabelKind::Global {
+                                    ""
+                                } else {
+                                    &sheet_path_prefix
+                                };
+                                collect_reduced_bus_member_objects_with_aliases(
+                                    bus_aliases,
+                                    &bus_text,
+                                    "",
+                                    member_sheet_prefix,
+                                    &mut BTreeSet::new(),
+                                )
+                            } else {
+                                Vec::new()
+                            };
+
+                            Some(ReducedLabelLink {
+                                schematic_path: schematic.path.clone(),
+                                source_item_index,
+                                label_uuid: label.uuid.clone(),
+                                at: point_key(label.at),
+                                kind: label.kind,
+                                dangling: label_is_dangling_on_component(
+                                    schematic,
+                                    connected_component,
+                                    label.at,
+                                ),
+                                non_endpoint_wire_segment_count:
+                                    label_non_endpoint_wire_segment_count(&wire_segments, label.at),
+                                connection: ReducedProjectConnection {
+                                    net_code: 0,
+                                    connection_type: reduced_project_connection_type_from_text(
+                                        &shown,
+                                        text_is_bus,
+                                    ),
+                                    name: full_name.clone(),
+                                    local_name: shown,
+                                    full_local_name: full_name,
+                                    sheet_instance_path: sheet_path.instance_path.clone(),
+                                    members,
+                                },
+                            })
+                        }
+                        _ => None,
+                    })
             })
-        })
-        .collect::<Vec<_>>();
+            .collect::<Vec<_>>();
     label_links.sort_by_key(|link| {
         (
             link.at.0,
@@ -14499,6 +14549,8 @@ fn live_reduced_subgraph_has_no_connect_via_parent_chain(
 fn live_reduced_label_link_snapshot(label: &LiveReducedLabelLink) -> ReducedLabelLink {
     ReducedLabelLink {
         schematic_path: label.schematic_path.clone(),
+        source_item_index: label.source_item_index,
+        label_uuid: label.label_uuid.clone(),
         at: label.at,
         kind: label.kind,
         dangling: label.dangling,
@@ -18423,6 +18475,8 @@ mod tests {
         let mut label_subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Local,
             dangling: false,
@@ -18464,6 +18518,8 @@ mod tests {
         let mut single = test_net_subgraph(1, single_connection.clone(), Vec::new(), "");
         single.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("single.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 1),
             kind: LabelKind::Global,
             dangling: false,
@@ -18483,6 +18539,8 @@ mod tests {
         let mut dangling = test_net_subgraph(2, dangling_connection.clone(), Vec::new(), "");
         dangling.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("dangling.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(3, 3),
             kind: LabelKind::Local,
             dangling: true,
@@ -18518,6 +18576,8 @@ mod tests {
         let mut label_subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Local,
             dangling: false,
@@ -18568,6 +18628,8 @@ mod tests {
         let mut label_subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Local,
             dangling: false,
@@ -18637,6 +18699,8 @@ mod tests {
             test_net_subgraph(1, child_connection.clone(), Vec::new(), "/child");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("child.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Local,
             dangling: false,
@@ -18683,6 +18747,8 @@ mod tests {
             test_net_subgraph(1, child_connection.clone(), Vec::new(), "/child");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("child.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Local,
             dangling: false,
@@ -18794,6 +18860,8 @@ mod tests {
         let mut label_subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Local,
             dangling: false,
@@ -18858,6 +18926,8 @@ mod tests {
         let mut label_subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Local,
             dangling: false,
@@ -18916,6 +18986,8 @@ mod tests {
         let mut label_subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Local,
             dangling: false,
@@ -18957,6 +19029,8 @@ mod tests {
         let mut label_subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Local,
             dangling: false,
@@ -18999,6 +19073,8 @@ mod tests {
         let mut label_subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Local,
             dangling: false,
@@ -19035,6 +19111,8 @@ mod tests {
         let mut label_subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Local,
             dangling: false,
@@ -19200,6 +19278,8 @@ mod tests {
         );
         subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: point,
             kind: LabelKind::Local,
             dangling: false,
@@ -19213,6 +19293,8 @@ mod tests {
             .push(std::rc::Rc::new(std::cell::RefCell::new(
                 super::LiveReducedLabelLink {
                     schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                    source_item_index: 0,
+                    label_uuid: None,
                     at: point,
                     kind: LabelKind::Local,
                     dangling: false,
@@ -19299,6 +19381,8 @@ mod tests {
             .push(std::rc::Rc::new(std::cell::RefCell::new(
                 super::LiveReducedLabelLink {
                     schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                    source_item_index: 0,
+                    label_uuid: None,
                     at: point,
                     kind: LabelKind::Local,
                     dangling: false,
@@ -19497,6 +19581,8 @@ mod tests {
         let mut label_subgraph = test_net_subgraph(1, connection_a.clone(), Vec::new(), "/a");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("a.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Global,
             dangling: false,
@@ -19540,6 +19626,8 @@ mod tests {
         let mut label_subgraph = test_net_subgraph(1, connection_a.clone(), Vec::new(), "/a");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("a.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Global,
             dangling: false,
@@ -19563,6 +19651,8 @@ mod tests {
         let mut label_subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Local,
             dangling: false,
@@ -19620,6 +19710,8 @@ mod tests {
         let mut label_subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Local,
             dangling: false,
@@ -19656,6 +19748,8 @@ mod tests {
         let mut label_subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Local,
             dangling: false,
@@ -19707,6 +19801,8 @@ mod tests {
         let mut label_subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Local,
             dangling: false,
@@ -19757,6 +19853,8 @@ mod tests {
         let mut label_subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Local,
             dangling: false,
@@ -19788,6 +19886,8 @@ mod tests {
         let mut label_subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Local,
             dangling: false,
@@ -19886,6 +19986,8 @@ mod tests {
         let mut label_subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
         label_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Local,
             dangling: false,
@@ -22062,6 +22164,8 @@ mod tests {
             base_pins: Vec::new(),
             label_links: vec![ReducedLabelLink {
                 schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                source_item_index: 0,
+                label_uuid: None,
                 at: PointKey(0, 0),
                 kind: LabelKind::Local,
                 dangling: false,
@@ -22154,7 +22258,8 @@ mod tests {
         );
         assert_eq!(
             reduced[0].label_links[0].connection.members[0].vector_index,
-            Some(0)
+            // SCH_CONNECTION::Clone updates an existing member without cloning its vector index.
+            Some(1)
         );
     }
 
@@ -22819,6 +22924,8 @@ mod tests {
                     base_pins: Vec::new(),
                     label_links: vec![ReducedLabelLink {
                         schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                        source_item_index: 0,
+                        label_uuid: None,
                         at: PointKey(0, 0),
                         kind: LabelKind::Global,
                         dangling: false,
@@ -23099,6 +23206,8 @@ mod tests {
                 );
                 subgraph.label_links.push(ReducedLabelLink {
                     schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                    source_item_index: 0,
+                    label_uuid: None,
                     at: PointKey(0, 0),
                     kind: LabelKind::Global,
                     dangling: false,
@@ -25452,6 +25561,8 @@ mod tests {
                 base_pins: Vec::new(),
                 label_links: vec![ReducedLabelLink {
                     schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                    source_item_index: 0,
+                    label_uuid: None,
                     at: PointKey(10, 0),
                     kind: LabelKind::Local,
                     dangling: false,
@@ -27830,6 +27941,8 @@ mod tests {
             .label_links
             .push(Rc::new(RefCell::new(super::LiveReducedLabelLink {
                 schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                source_item_index: 0,
+                label_uuid: None,
                 at: PointKey(0, 0),
                 kind: LabelKind::Global,
                 dangling: false,
@@ -27843,6 +27956,10 @@ mod tests {
                 driver: None,
                 shown_text_local_name: "LIVE".to_string(),
             })));
+        graph.live_subgraphs[0]
+            .borrow_mut()
+            .source_items
+            .insert(0, BTreeSet::from([super::ConnectionMemberKind::Label]));
 
         let subgraph = test_projected_subgraph_for_label(&graph, &sheet_path, &label)
             .expect("live label owner");
@@ -27916,6 +28033,8 @@ mod tests {
             .label_links
             .push(Rc::new(RefCell::new(super::LiveReducedLabelLink {
                 schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                source_item_index: 0,
+                label_uuid: None,
                 at: PointKey(0, 0),
                 kind: LabelKind::Global,
                 dangling: false,
@@ -27929,6 +28048,10 @@ mod tests {
                 driver: None,
                 shown_text_local_name: "LIVE".to_string(),
             })));
+        graph.live_subgraphs[0]
+            .borrow_mut()
+            .source_items
+            .insert(0, BTreeSet::from([super::ConnectionMemberKind::Label]));
         clone_reduced_connection_into_live_connection_owner(
             &mut graph.live_subgraphs[0]
                 .borrow()
@@ -32379,6 +32502,82 @@ mod tests {
     }
 
     #[test]
+    fn live_label_lookup_uses_item_identity_for_same_point_labels() {
+        let mut first = test_net_subgraph(
+            1,
+            test_net_connection("/FIRST", "FIRST", "/FIRST", "/root"),
+            Vec::new(),
+            "/root",
+        );
+        first
+            .source_items
+            .insert(11, BTreeSet::from([super::ConnectionMemberKind::Label]));
+        first.label_links.push(ReducedLabelLink {
+            schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 11,
+            label_uuid: Some("first-label".to_string()),
+            at: PointKey(0, 0),
+            kind: LabelKind::Global,
+            dangling: false,
+            non_endpoint_wire_segment_count: 0,
+            connection: test_net_connection("/FIRST", "FIRST", "/FIRST", "/root"),
+        });
+        let mut second = test_net_subgraph(
+            2,
+            test_net_connection("/SECOND", "SECOND", "/SECOND", "/root"),
+            Vec::new(),
+            "/root",
+        );
+        second
+            .source_items
+            .insert(12, BTreeSet::from([super::ConnectionMemberKind::Label]));
+        second.label_links.push(ReducedLabelLink {
+            schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 12,
+            label_uuid: Some("second-label".to_string()),
+            at: PointKey(0, 0),
+            kind: LabelKind::Global,
+            dangling: false,
+            non_endpoint_wire_segment_count: 0,
+            connection: test_net_connection("/SECOND", "SECOND", "/SECOND", "/root"),
+        });
+        let graph = test_graph_with_live_subgraphs(vec![first, second]);
+        let sheet_path = crate::loader::LoadedSheetPath {
+            schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            instance_path: "/root".to_string(),
+            symbol_path: String::new(),
+            sheet_uuid: Some("root-sheet".to_string()),
+            sheet_name: None,
+            page: None,
+            sheet_number: 1,
+            sheet_count: 1,
+        };
+        let make_label = |uuid: &str| {
+            let mut label = crate::model::Label::new(LabelKind::Global, "SHARED".to_string());
+            label.at = [0.0, 0.0];
+            label.uuid = Some(uuid.to_string());
+            label
+        };
+
+        assert_eq!(
+            super::live_reduced_project_subgraph_index_for_label(
+                &graph,
+                &sheet_path,
+                &make_label("first-label"),
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            super::live_reduced_project_subgraph_index_for_label(
+                &graph,
+                &sheet_path,
+                &make_label("second-label"),
+            ),
+            Some(1)
+        );
+    }
+
+    #[test]
     fn build_live_reduced_subgraph_handles_attach_sheet_pin_driver_owners() {
         let reduced = vec![ReducedProjectSubgraphEntry {
             subgraph_code: 1,
@@ -32653,6 +32852,8 @@ mod tests {
             base_pins: Vec::new(),
             label_links: vec![ReducedLabelLink {
                 schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                source_item_index: 0,
+                label_uuid: None,
                 at: PointKey(5, 6),
                 kind: LabelKind::Global,
                 dangling: false,
@@ -32790,6 +32991,8 @@ mod tests {
             base_pins: Vec::new(),
             label_links: vec![ReducedLabelLink {
                 schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                source_item_index: 0,
+                label_uuid: None,
                 at: PointKey(5, 6),
                 kind: LabelKind::Global,
                 dangling: false,
@@ -34596,6 +34799,8 @@ mod tests {
             base_pins: Vec::new(),
             label_links: vec![ReducedLabelLink {
                 schematic_path: std::path::PathBuf::from("child.kicad_sch"),
+                source_item_index: 0,
+                label_uuid: None,
                 at: PointKey(10, 20),
                 kind: LabelKind::Hierarchical,
                 dangling: false,
@@ -34635,6 +34840,8 @@ mod tests {
         let mut subgraph = test_net_subgraph(1, bus_connection.clone(), Vec::new(), "");
         subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("child.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(10, 20),
             kind: LabelKind::Hierarchical,
             dangling: false,
@@ -34695,6 +34902,8 @@ mod tests {
             base_pins: Vec::new(),
             label_links: vec![ReducedLabelLink {
                 schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                source_item_index: 0,
+                label_uuid: None,
                 at: PointKey(5, 6),
                 kind: LabelKind::Global,
                 dangling: false,
@@ -34795,6 +35004,8 @@ mod tests {
             label_links: vec![
                 ReducedLabelLink {
                     schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                    source_item_index: 0,
+                    label_uuid: None,
                     at: PointKey(5, 6),
                     kind: LabelKind::Local,
                     dangling: false,
@@ -34803,6 +35014,8 @@ mod tests {
                 },
                 ReducedLabelLink {
                     schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                    source_item_index: 0,
+                    label_uuid: None,
                     at: PointKey(9, 10),
                     kind: LabelKind::Global,
                     dangling: false,
@@ -38927,6 +39140,8 @@ mod tests {
                 }],
                 label_links: vec![ReducedLabelLink {
                     schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                    source_item_index: 0,
+                    label_uuid: None,
                     at: PointKey(0, 0),
                     kind: LabelKind::Local,
                     dangling: false,
@@ -42743,6 +42958,8 @@ mod tests {
             }],
             label_links: vec![ReducedLabelLink {
                 schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                source_item_index: 0,
+                label_uuid: None,
                 at: PointKey(0, 0),
                 kind: LabelKind::Global,
                 dangling: false,
@@ -42899,6 +43116,8 @@ mod tests {
             }],
             label_links: vec![ReducedLabelLink {
                 schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                source_item_index: 0,
+                label_uuid: None,
                 at: PointKey(0, 0),
                 kind: LabelKind::Global,
                 dangling: false,
@@ -43045,6 +43264,8 @@ mod tests {
             }],
             label_links: vec![ReducedLabelLink {
                 schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                source_item_index: 0,
+                label_uuid: None,
                 at: PointKey(0, 0),
                 kind: LabelKind::Global,
                 dangling: false,
@@ -43704,6 +43925,8 @@ mod tests {
             base_pins: Vec::new(),
             label_links: vec![ReducedLabelLink {
                 schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                source_item_index: 0,
+                label_uuid: None,
                 at: PointKey(0, 0),
                 kind: LabelKind::Local,
                 dangling: false,
@@ -43800,6 +44023,8 @@ mod tests {
             base_pins: Vec::new(),
             label_links: vec![ReducedLabelLink {
                 schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                source_item_index: 0,
+                label_uuid: None,
                 at: PointKey(0, 0),
                 kind: LabelKind::Local,
                 dangling: false,
@@ -43897,6 +44122,8 @@ mod tests {
             base_pins: Vec::new(),
             label_links: vec![ReducedLabelLink {
                 schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                source_item_index: 0,
+                label_uuid: None,
                 at: PointKey(0, 0),
                 kind: LabelKind::Local,
                 dangling: false,
@@ -45899,6 +46126,8 @@ mod tests {
         let mut subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
         subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Global,
             dangling: false,
@@ -45923,6 +46152,8 @@ mod tests {
             test_net_subgraph(1, test_net_connection("/G", "G", "/G", ""), Vec::new(), "");
         global_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(1, 2),
             kind: LabelKind::Global,
             dangling: false,
@@ -45938,6 +46169,8 @@ mod tests {
         );
         local_subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("child.kicad_sch"),
+            source_item_index: 0,
+            label_uuid: None,
             at: PointKey(3, 4),
             kind: LabelKind::Local,
             dangling: false,
@@ -45966,6 +46199,8 @@ impl PartialEq for LiveReducedLabelLink {
     fn eq(&self, other: &Self) -> bool {
         (
             &self.schematic_path,
+            self.source_item_index,
+            &self.label_uuid,
             self.at,
             self.kind,
             self.dangling,
@@ -45976,6 +46211,8 @@ impl PartialEq for LiveReducedLabelLink {
             live_optional_driver_snapshot(&self.driver),
         ) == (
             &other.schematic_path,
+            other.source_item_index,
+            &other.label_uuid,
             other.at,
             other.kind,
             other.dangling,
