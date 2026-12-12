@@ -104,6 +104,12 @@ This file is the authoritative execution backlog for parity work in this reposit
   before creating a process, so neither attempt yielded runtime state. Do not add a UUID-specific
   suppression or claim a verified null link. The remaining check is whether the symbol unexpectedly
   disappears from its R-tree or has a null live reference after `UpdateLocalLibSymbolLinks()`.
+  The local `check_lib_symbol_issues()` now follows the upstream early skip for a null schematic-side
+  library-symbol reference, using the parsed embedded-copy option as its current approximation; a
+  focused regression passes for an unresolved placed symbol. A fresh video ERC remains at 1,662
+  findings, so this branch closure does not resolve `#FLG076`. Its live KiCad reference state and
+  screen ownership remain unobserved; keep the issue open and do not infer the native state from the
+  local cache copy.
   A fresh KiCad 10.0.0 CLI run on the current fixture again reports 1,656 total ERC violations and
   370 library-symbol issues, with `#FLG076` still absent. The fixture's project files contain no
   ERC exclusion, and the local parser has a cache copy for the instance.

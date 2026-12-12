@@ -932,7 +932,8 @@ pub fn check_lib_symbol_mismatches(project: &SchematicProject) -> Vec<Diagnostic
 // upstream: ERC_TESTER::TestLibSymbolIssues
 // parity_status: partial
 // local_kind: local-only-transitional
-// divergence: resolves project rows and local library files but lacks KiCad's full adapter stack.
+// divergence: parsed embedded-copy presence approximates live GetLibSymbolRef(); project rows
+// and local files still lack KiCad's full adapter stack
 // local_only_reason: the Rust tree still lacks KiCad's full symbol-library table and adapter stack
 // replaced_by: upstream-shaped symbol-library-table ownership feeding ERC library checks
 // remove_when: library resolution and URI-backed symbol loading move onto the upstream-shaped owner
@@ -947,6 +948,12 @@ pub fn check_lib_symbol_issues(project: &SchematicProject) -> Vec<Diagnostic> {
             let SchItem::Symbol(symbol) = item else {
                 continue;
             };
+
+            // `ERC_TESTER::TestLibSymbolIssues()` skips symbols whose schematic-side
+            // `GetLibSymbolRef()` is null before consulting the project library table.
+            if symbol.lib_symbol.is_none() {
+                continue;
+            }
 
             let Some((lib_nickname, item_name)) = symbol.lib_id.split_once(':') else {
                 continue;
@@ -3472,5 +3479,39 @@ mod tests {
                 .all(|diagnostic| diagnostic.code != "erc-isolated-pin-label"),
             "{diagnostics:#?}"
         );
+    }
+
+    #[test]
+    fn lib_symbol_issues_skips_symbol_with_null_embedded_reference() {
+        let nickname = format!("NoSuchKi2BacklogTest{}", uuid::Uuid::new_v4().simple());
+        let lib_id = format!("{nickname}:R");
+        let schematic = include_str!("../tests/fixtures/sample.kicad_sch")
+            .replace("Device:R", &lib_id)
+            .replace(
+                &format!("(lib_symbols (symbol \"{lib_id}\"))"),
+                "(lib_symbols (symbol \"Unrelated:Definition\"))",
+            )
+            .replace("(future_sch 1 2)", "");
+        let path = std::env::temp_dir().join(format!(
+            "ki2-erc-null-lib-ref-{}.kicad_sch",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::write(&path, schematic).expect("write temporary schematic");
+
+        let loaded = load_schematic_tree(&path).expect("load schematic");
+        let project = SchematicProject::from_load_result(loaded);
+        assert!(project.schematics[0].screen.items.iter().any(|item| {
+            matches!(item, crate::model::SchItem::Symbol(symbol) if symbol.lib_symbol.is_none())
+        }));
+
+        let diagnostics = super::check_lib_symbol_issues(&project);
+        assert!(
+            diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.code != "erc-lib-symbol-issues"),
+            "{diagnostics:#?}"
+        );
+
+        std::fs::remove_file(path).expect("remove temporary schematic");
     }
 }
