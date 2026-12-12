@@ -490,10 +490,15 @@ pub(crate) fn symbol_iteration_order(screen: &Screen) -> Vec<usize> {
         .collect()
 }
 
+// upstream: EE_RTREE::insert plus SCH_IO_KICAD_SEXPR_PARSER::resolveGroups
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: item boxes remain reduced projections; item type coordinates and group insertion
+// timing match the KiCad enum and parser sequence
 fn indexed_item_rect(item: &SchItem, before_library_link: bool) -> Rect {
     let (kind, bounds) = match item {
         SchItem::Junction(value) => (
-            57,
+            56,
             // SCH_JUNCTION::GetEffectiveShape falls back to
             // DEFAULT_JUNCTION_DIAM (36 mil) before the screen is attached to
             // a schematic with project settings.
@@ -506,20 +511,20 @@ fn indexed_item_rect(item: &SchItem, before_library_link: bool) -> Rect {
             let size = ki_round(value.size * IU_PER_MM);
             let delta = (pen + size) / 2;
             (
-                58,
+                57,
                 Some(Bounds::point(value.at).inflate(f64::from(delta) / IU_PER_MM)),
             )
         }
         SchItem::BusEntry(value) => {
             let end = [value.at[0] + value.size[1], value.at[1] + value.size[0]];
             (
-                59,
+                58,
                 Bounds::from_points([value.at, end])
                     .map(|bounds| bounds.inflate(index_pen_width(item) * 0.5 + 1.0 / IU_PER_MM)),
             )
         }
         SchItem::Wire(value) | SchItem::Bus(value) => (
-            61,
+            60,
             Bounds::from_points(value.points.iter().copied()).map(|mut bounds| {
                 bounds = bounds.inflate(index_pen_width(item) * 0.5);
                 // SCH_LINE::GetBoundingBox adds one IU to its right and bottom edges.
@@ -532,7 +537,7 @@ fn indexed_item_rect(item: &SchItem, before_library_link: bool) -> Rect {
         // SCH_LINE before appending them to the screen. Longer polylines stay
         // SCH_SHAPE items.
         SchItem::Polyline(value) if value.points.len() == 2 => (
-            61,
+            60,
             Bounds::from_points(value.points.iter().copied()).map(|mut bounds| {
                 bounds = bounds.inflate(line_pen_width(value.stroke.as_ref(), false) * 0.5);
                 // SCH_LINE::GetBoundingBox adds one IU to its right and bottom edges.
@@ -542,23 +547,24 @@ fn indexed_item_rect(item: &SchItem, before_library_link: bool) -> Rect {
             }),
         ),
         SchItem::Polyline(value) => (
-            51,
+            50,
             Bounds::from_points(value.points.iter().copied())
                 .map(|bounds| bounds.inflate(stroke_width(value.stroke.as_ref()) * 0.5)),
         ),
         SchItem::Label(value) => {
             let kind = match value.kind {
-                LabelKind::Local | LabelKind::Directive => 65,
-                LabelKind::Global => 66,
-                LabelKind::Hierarchical => 67,
+                LabelKind::Local => 64,
+                LabelKind::Global => 65,
+                LabelKind::Hierarchical => 66,
+                LabelKind::Directive => 68,
             };
             (kind, label_bounds(value))
         }
         SchItem::Text(value) => (
             if matches!(value.kind, crate::model::TextKind::TextBox) {
-                54
-            } else {
                 53
+            } else {
+                52
             },
             text_bounds(
                 [value.at[0], value.at[1]],
@@ -569,30 +575,33 @@ fn indexed_item_rect(item: &SchItem, before_library_link: bool) -> Rect {
             .map(|bounds| rotate_box_corners(bounds, [value.at[0], value.at[1]], -value.at[2])),
         ),
         SchItem::TextBox(value) => (
-            54,
+            53,
             Bounds::from_points([value.at, value.end])
                 .map(|bounds| bounds.inflate(stroke_width(value.stroke.as_ref()) * 0.5)),
         ),
-        SchItem::Table(value) => (63, table_bounds(value)),
-        SchItem::Image(value) => (62, Some(Bounds::point(value.at))),
+        SchItem::Table(value) => (62, table_bounds(value)),
+        SchItem::Image(value) => (61, Some(Bounds::point(value.at))),
         SchItem::Shape(value) => {
             let kind = if value.kind == ShapeKind::RuleArea {
-                68
+                67
             } else {
-                51
+                50
             };
             (kind, shape_bounds(value.points.as_slice(), value.radius))
         }
         SchItem::Symbol(value) => (
-            70,
+            69,
             if before_library_link {
                 symbol_initial_bounds(value)
             } else {
                 symbol_bounds(value)
             },
         ),
-        SchItem::Sheet(value) => (73, sheet_bounds(value)),
-        SchItem::Group(_) => (56, Some(Bounds::point([0.0, 0.0]))),
+        SchItem::Sheet(value) => (72, sheet_bounds(value)),
+        // resolveGroups appends empty SCH_GROUP items before filling their
+        // membership. EE_RTREE therefore indexes the default empty box after
+        // SCH_GROUP::GetBoundingBox inflates it by 10 mil.
+        SchItem::Group(_) => (70, Some(Bounds::point([0.0, 0.0]).inflate(0.254))),
     };
 
     let bounds = bounds.unwrap_or_else(|| Bounds::point([0.0, 0.0]));
@@ -1166,6 +1175,10 @@ fn lib_draw_bounds(item: &LibDrawItem) -> Option<Bounds> {
     }
 }
 
+// upstream: PIN_LAYOUT_CACHE::getUntransformedDecorationBox and SCH_PIN::GetBoundingBox
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: reduced pin graphic support; dimensions are converted from KiCad IU to model mm
 fn pin_decoration_bounds(
     item: &LibDrawItem,
     at: [f64; 2],
@@ -1187,12 +1200,12 @@ fn pin_decoration_bounds(
         .unwrap_or_else(|| ki_round(1.27 * IU_PER_MM));
     // PIN_LAYOUT_CACHE uses GetNumberTextSize()/2 for external decorations and
     // GetNameTextSize()/2 (falling back to the number size) for clock marks.
-    let external = f64::from(number_size / 2);
+    let external = f64::from(number_size / 2) / IU_PER_MM;
     let internal = f64::from(if name_size != 0 {
         name_size / 2
     } else {
         number_size / 2
-    });
+    }) / IU_PER_MM;
     let local_bounds = match shape {
         "inverted" => Some(Bounds {
             min_x: length - 2.0 * external,
@@ -1459,5 +1472,45 @@ mod integer_transform_tests {
             rotate_iupoint_about([1.0, 0.0], [1.0, 1.0], 90.0),
             [0.0, 1.0]
         );
+    }
+}
+
+#[cfg(test)]
+mod rtree_type_axis_tests {
+    use super::{indexed_item_rect, pin_decoration_bounds};
+    use crate::model::{Group, Label, LabelKind, LibDrawItem, SchItem};
+
+    #[test]
+    fn indexed_type_axis_matches_kicad_item_types_and_group_append_box() {
+        let directive = SchItem::Label(Label::new(LabelKind::Directive, "rule".to_string()));
+        let group = SchItem::Group(Group {
+            name: None,
+            uuid: None,
+            lib_id: None,
+            members: Vec::new(),
+        });
+
+        let directive_rect = indexed_item_rect(&directive, false);
+        assert_eq!(directive_rect.min[0], 68); // SCH_DIRECTIVE_LABEL_T
+
+        let group_rect = indexed_item_rect(&group, false);
+        assert_eq!(group_rect.min[0], 70); // SCH_GROUP_T
+        assert_eq!(group_rect.min[1..], [-254_000, -254_000]);
+        assert_eq!(group_rect.max[1..], [254_000, 254_000]);
+    }
+
+    #[test]
+    fn pin_decoration_font_size_is_converted_from_internal_units_to_mm() {
+        let mut pin = LibDrawItem::new("pin", 1, 1);
+        pin.graphic_shape = Some("inverted".to_string());
+        pin.at = Some([0.0, 0.0]);
+        pin.length = Some(6.35);
+
+        let bounds = pin_decoration_bounds(&pin, [0.0, 0.0], 6.35, 0.0)
+            .expect("inverted pin decoration bounds");
+        assert_eq!(bounds.min_x, 5.08);
+        assert_eq!(bounds.min_y, -0.635);
+        assert_eq!(bounds.max_x, 6.35);
+        assert_eq!(bounds.max_y, 0.635);
     }
 }
