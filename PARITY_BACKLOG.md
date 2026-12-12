@@ -149,6 +149,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   still decodes those names; S-expression output now preserves KiCad's `{slash}` representation.
   The only remaining full-format diffs are multi-unit `tstamps` ordering in
   `complex_hierarchy_shared` and `test_multiunit_reannotate_5`.
+  A fresh full run also caught root-sheet ordering drift that the earlier note missed: legacy
+  child paths with page numbers sorted ahead of the synthetic empty-path root, which reordered
+  design sheets and components. The exporter now puts the root occurrence first and preserves
+  loaded page order for child occurrences across the design, component, class, and group walks,
+  matching `NETLIST_EXPORTER_XML::makeDesignHeader()`'s hierarchy traversal. The focused QA
+  regression passes; a full rerun restores byte identity for `complex_hierarchy`,
+  `test_global_promotion_2`, and `video`. XML remains 31/31 and S-expression output 29/31, with
+  only the two duplicate-unit timestamp groups still differing.
   KiCad collects duplicate symbol units from `SCH_SCREEN::Items().OfType(SCH_SYMBOL_T)` and
   retains that R-tree traversal order in `extra_units`; local export originally retained parser item
   order. `SCH_SCREEN::UpdateLocalLibSymbolLinks()` also reads symbols in the initial R-tree order,

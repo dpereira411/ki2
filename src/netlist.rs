@@ -361,7 +361,7 @@ fn collect_rule_area_component_classes(
 fn collect_sheet_component_classes(project: &SchematicProject) -> Vec<(String, Vec<String>)> {
     let mut result = Vec::new();
 
-    for sheet_path in &project.sheet_paths {
+    for sheet_path in exporter_sheet_paths(project) {
         let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
             continue;
         };
@@ -653,11 +653,14 @@ fn str_num_cmp(a: &str, b: &str, ignore_case: bool) -> std::cmp::Ordering {
     }
 }
 
-// Upstream parity: reduced local helper for the `findNextSymbol()` + `makeSymbols()` ordered
-// symbol walk in KiCad's common netlist exporter base. The local projection picks one primary
-// symbol per same-reference group, keeps the lowest-UUID symbol as primary, and walks duplicate
-// units in projected screen-R-tree order. Item text extents remain approximate, so strict
-// duplicate-unit ordering is not yet complete on every upstream fixture.
+// upstream: NETLIST_EXPORTER_BASE::findNextSymbol() and NETLIST_EXPORTER_XML::makeSymbols()
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: uses reduced symbols and projected screen-R-tree order; duplicate-unit order still
+// differs on two upstream fixtures
+// local_only_reason: supplies the current shared occurrence-aware symbol walk to netlist exporters
+// replaced_by: live SCH_SHEET_PATH and SCH_SCREEN item traversal with native library ownership
+// remove_when: exporter symbol discovery consumes the upstream hierarchy and item owners
 fn collect_ordered_netlist_symbols<'a>(
     project: &'a SchematicProject,
     for_board: bool,
@@ -665,7 +668,7 @@ fn collect_ordered_netlist_symbols<'a>(
     let mut ordered = Vec::new();
     let mut seen_multi_unit_refs = BTreeMap::<String, ()>::new();
 
-    for sheet_path in &project.sheet_paths {
+    for sheet_path in exporter_sheet_paths(project) {
         if for_board
             && !resolved_sheet_text_state(
                 &project.schematics,
@@ -1411,11 +1414,14 @@ fn path_filename(path: &Path) -> String {
         .to_string()
 }
 
-// Upstream parity: reduced local analogue for `NETLIST_EXPORTER_XML::makeDesignHeader()`. This is
-// not a 1:1 KiCad design header because the Rust tree still lacks the full hierarchy-path display
-// strings, project/build-version ownership, and broader worksheet/project metadata stack, but it
-// preserves the current root-source/date/tool ownership, project text vars, and per-sheet
-// title-block/source export needed by the live XML CLI slice.
+// upstream: NETLIST_EXPORTER_XML::makeDesignHeader() hierarchy loop
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: iterates reduced LoadedSheetPath records and lacks full project/build-version and
+// worksheet metadata ownership
+// local_only_reason: builds the current Rust export design header from the loaded project model
+// replaced_by: live SCH_SHEET_PATH hierarchy and project-owned export metadata
+// remove_when: netlist export consumes the upstream-shaped schematic hierarchy owner
 pub fn collect_xml_design(project: &SchematicProject) -> NetlistDesign {
     let text_vars = project
         .project
@@ -1431,7 +1437,7 @@ pub fn collect_xml_design(project: &SchematicProject) -> NetlistDesign {
 
     let mut sheets = Vec::new();
 
-    for (index, sheet_path) in project.sheet_paths.iter().enumerate() {
+    for (index, sheet_path) in exporter_sheet_paths(project).enumerate() {
         let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
             continue;
         };
@@ -1499,10 +1505,36 @@ pub fn collect_xml_design(project: &SchematicProject) -> NetlistDesign {
     }
 }
 
-// Upstream parity: reduced local analogue for `NETLIST_EXPORTER_XML::makeGroups()` under KiCad's
-// `GNL_OPT_KICAD` path. This is not a 1:1 design-block/group owner because the Rust tree still
-// lacks KiCad's live `SCH_GROUP` item graph, but it preserves the exercised group name/uuid/lib_id
-// payload and the symbol-member-only filtering used by the KiCad-format netlist root.
+// upstream: NETLIST_EXPORTER_XML hierarchy consumers over `SCHEMATIC::Hierarchy()`
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: reorders reduced loaded paths to put the synthetic root occurrence first; child
+// occurrences retain loader page order instead of live SCH_SHEET_PATH traversal
+// local_only_reason: local hierarchy sorting can place the synthetic root after legacy page paths
+// replaced_by: direct iteration of the upstream schematic hierarchy owner
+// remove_when: netlist exporters consume live SCH_SHEET_PATH hierarchy order
+fn exporter_sheet_paths(
+    project: &SchematicProject,
+) -> impl Iterator<Item = &crate::loader::LoadedSheetPath> {
+    project
+        .sheet_paths
+        .iter()
+        .filter(|sheet_path| sheet_path.instance_path.is_empty())
+        .chain(
+            project
+                .sheet_paths
+                .iter()
+                .filter(|sheet_path| !sheet_path.instance_path.is_empty()),
+        )
+}
+
+// upstream: NETLIST_EXPORTER_XML::makeGroups() under `GNL_OPT_KICAD`
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: reads reduced group members and symbol UUIDs instead of the live SCH_GROUP item graph
+// local_only_reason: exports the exercised group payload while the Rust model remains parsed data
+// replaced_by: live SCH_GROUP membership and hierarchy owners
+// remove_when: group export consumes the upstream schematic item graph
 pub fn collect_kicad_groups(project: &SchematicProject) -> Vec<NetlistGroup> {
     let symbol_uuids = project
         .schematics
@@ -1515,7 +1547,7 @@ pub fn collect_kicad_groups(project: &SchematicProject) -> Vec<NetlistGroup> {
         .collect::<std::collections::BTreeSet<_>>();
     let mut groups = Vec::new();
 
-    for sheet_path in &project.sheet_paths {
+    for sheet_path in exporter_sheet_paths(project) {
         let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
             continue;
         };
