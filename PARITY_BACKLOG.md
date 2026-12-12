@@ -693,8 +693,12 @@ behavior and broader alternate cases still need coverage. The reduced base-pin i
 leaves ordinary/local-power names unset and seeds global-power names; the separate driver fallback
 remains transitional. Candidate collection now builds a `ScreenItemIndex` once per schematic screen
 and reuses it across sheet occurrences, while keeping each occurrence's connected-item cache
-separate. Typed point queries for labels, junctions, and bus discovery replace repeated whole-screen
-scans. Two-point graphic polylines now participate in label-overlap counting and adjacency, while
+separate. Cache item insertion now follows that index traversal, matching `Recalculate()`'s
+`SCH_SCREEN::Items()` iteration, with symbol pins expanded in projected `GetPins()` order. A
+regression fixture verifies that indexed order differs from parser order and that the cache follows
+it. This establishes modeled item order, not native pointer ordering inside `ConnectedItems()`
+vectors or item-by-item cache parity. Typed point queries for labels, junctions, and bus discovery
+replace repeated whole-screen scans. Two-point graphic polylines now participate in label-overlap counting and adjacency, while
 remaining outside connectable-item order, matching their distinct role in KiCad's `SCH_LINE_T`
 query and `IsConnectable()` paths. Two-point line bounds now follow integer-IU
 `SCH_LINE::GetBoundingBox()` and `EE_RTREE::insert()` inflation. `ScreenItemIndex` construction
