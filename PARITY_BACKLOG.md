@@ -699,8 +699,12 @@ separate. Cache item insertion now follows that index traversal, matching `Recal
 `SCH_SCREEN::Items()` iteration, with symbol pins expanded in projected `GetPins()` order. A
 regression fixture verifies that indexed order differs from parser order and that the cache follows
 it. This establishes modeled item order, not native pointer ordering inside `ConnectedItems()`
-vectors or item-by-item cache parity. Typed point queries for labels, junctions, and bus discovery
-replace repeated whole-screen scans. Two-point graphic polylines now participate in label-overlap counting and adjacency, while
+vectors or item-by-item cache parity. A reused-screen regression now selects unit 1 on one sheet
+path and unit 2 on another, verifying that the occurrence caches retain five versus one projected
+pin owner instead of collapsing their membership. This checks occurrence scoping locally; a native
+item-by-item adjacency comparison remains open. Typed point queries for labels, junctions, and bus
+discovery replace repeated whole-screen scans. Two-point graphic polylines now participate in
+label-overlap counting and adjacency, while
 remaining outside connectable-item order, matching their distinct role in KiCad's `SCH_LINE_T`
 query and `IsConnectable()` paths. Two-point line bounds now follow integer-IU
 `SCH_LINE::GetBoundingBox()` and `EE_RTREE::insert()` inflation. `ScreenItemIndex` construction
