@@ -23,7 +23,10 @@ fn parse_alpha_numeric_pin(pin_num: &str) -> (&str, Option<i64>) {
     }
 
     if num_start < pin_num.len() {
-        (&pin_num[..num_start], pin_num[num_start..].parse::<i64>().ok())
+        (
+            &pin_num[..num_start],
+            pin_num[num_start..].parse::<i64>().ok(),
+        )
     } else {
         ("", None)
     }
@@ -48,6 +51,87 @@ pub fn escape_string_netname(source: &str) -> String {
     }
 
     converted
+}
+
+// upstream: UnescapeString( aSource )
+// parity_status: same
+// local_kind: upstream-native
+// divergence: recursive decoding preserves input unchanged after 64 nested brace groups
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn unescape_string_netname(source: &str) -> String {
+    // Unknown brace groups are decoded recursively so recognized escapes inside them
+    // still work. Bound that recursion: malformed project text must not be able to
+    // exhaust the process stack, and the bound also caps repeated nested rescanning.
+    fn decode(source: &str, previous: Option<char>, recursion_depth: usize) -> String {
+        if recursion_depth >= 64 {
+            return source.to_string();
+        }
+
+        let chars = source.chars().collect::<Vec<_>>();
+        let mut output = String::with_capacity(source.len());
+        let mut index = 0;
+        let mut previous_source = previous;
+        while index < chars.len() {
+            if chars[index] != '{' {
+                output.push(chars[index]);
+                previous_source = Some(chars[index]);
+                index += 1;
+                continue;
+            }
+            let start = index + 1;
+            let mut brace_depth = 1usize;
+            index = start;
+            while index < chars.len() && brace_depth > 0 {
+                match chars[index] {
+                    '{' => brace_depth += 1,
+                    '}' => brace_depth -= 1,
+                    _ => {}
+                }
+                index += 1;
+            }
+            let terminated = brace_depth == 0;
+            let end = if terminated { index - 1 } else { index };
+            let token = chars[start..end].iter().collect::<String>();
+            if !terminated || matches!(previous_source, Some('$' | '~' | '^' | '_')) {
+                output.push('{');
+                output.push_str(&decode(&token, None, recursion_depth + 1));
+                if terminated {
+                    output.push('}');
+                }
+            } else if let Some(decoded) = match token.as_str() {
+                "dblquote" => Some('"'),
+                "quote" => Some('\''),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "backslash" => Some('\\'),
+                "slash" => Some('/'),
+                "bar" => Some('|'),
+                "comma" => Some(','),
+                "colon" => Some(':'),
+                "space" => Some(' '),
+                "dollar" => Some('$'),
+                "tab" => Some('\t'),
+                "return" => Some('\n'),
+                "brace" => Some('{'),
+                _ => None,
+            } {
+                output.push(decoded);
+            } else {
+                output.push('{');
+                output.push_str(&decode(&token, None, recursion_depth + 1));
+                output.push('}');
+            }
+            previous_source = Some(if terminated {
+                '}'
+            } else {
+                *chars.last().unwrap_or(&'{')
+            });
+        }
+        output
+    }
+    decode(source, None, 0)
 }
 
 // upstream: ExpandStackedPinNotation
@@ -141,7 +225,9 @@ mod tests {
 
     #[test]
     fn malformed_notation_is_invalid_and_returns_the_input() {
-        for pin in ["1]", "[1", "x[1]", "[3-1]", "[A1-B2]", "[A-B]", "[]", "[ , ]"] {
+        for pin in [
+            "1]", "[1", "x[1]", "[3-1]", "[A1-B2]", "[A-B]", "[]", "[ , ]",
+        ] {
             assert_eq!(expand(pin), (vec![pin.to_string()], false), "{pin}");
         }
     }

@@ -7,11 +7,11 @@ use crate::core::SchematicProject;
 use crate::loader::{
     LoadedProjectSettings, LoadedSheetPath, SymbolPinTextVarKind, collect_wire_segments,
     point_on_wire_segment, points_equal, reduced_net_name_sheet_path_prefix,
-    reduced_shown_sheet_pin_text, resolve_point_connectivity_text_var,
-    resolve_schematic_text_var, resolve_sheet_text_var,
-    resolve_text_variables, resolved_label_text_property_value_without_connectivity,
-    resolved_sheet_text_state, resolved_symbol_text_property_value,
-    shown_label_text_without_connectivity, shown_sheet_pin_text,
+    reduced_shown_sheet_pin_text, resolve_point_connectivity_text_var, resolve_schematic_text_var,
+    resolve_sheet_text_var, resolve_text_variables,
+    resolved_label_text_property_value_without_connectivity, resolved_sheet_text_state,
+    resolved_symbol_text_property_value, shown_label_text_without_connectivity,
+    shown_sheet_pin_text,
 };
 use crate::model::{
     Label, LabelKind, MirrorAxis, SchItem, Schematic, Shape, ShapeKind, SheetPinShape, Symbol,
@@ -1796,10 +1796,12 @@ fn build_reduced_project_driver_connection(
 ) -> ReducedProjectConnection {
     let local_name = local_name.into();
     let full_name = full_name.into();
-    let members = if reduced_text_is_bus(schematic, &local_name) {
+    let bus_text = crate::string_utils::unescape_string_netname(&local_name);
+    let text_is_bus = reduced_text_is_bus(schematic, &bus_text);
+    let members = if text_is_bus {
         collect_reduced_bus_member_objects_with_aliases(
             bus_aliases,
-            &local_name,
+            &bus_text,
             "",
             member_sheet_prefix,
             &mut BTreeSet::new(),
@@ -1829,12 +1831,13 @@ fn build_reduced_project_driver_connection_in_connected_component(
 ) -> ReducedProjectConnection {
     let local_name = local_name.into();
     let full_name = full_name.into();
+    let bus_text = crate::string_utils::unescape_string_netname(&local_name);
     let text_is_bus =
-        reduced_text_is_bus_in_connected_component(schematic, connected_component, &local_name);
+        reduced_text_is_bus_in_connected_component(schematic, connected_component, &bus_text);
     let members = if text_is_bus {
         collect_reduced_bus_member_objects_with_aliases(
             bus_aliases,
-            &local_name,
+            &bus_text,
             "",
             member_sheet_prefix,
             &mut BTreeSet::new(),
@@ -3739,6 +3742,7 @@ struct LiveReducedSubgraphWireItem {
     schematic_path: std::path::PathBuf,
     start: PointKey,
     end: PointKey,
+    is_bus: bool,
     is_bus_entry: bool,
     start_is_wire_side: bool,
     connection: LiveProjectConnectionHandle,
@@ -3831,6 +3835,7 @@ impl PartialEq for LiveReducedSubgraphWireItem {
         self.start == other.start
             && self.schematic_path == other.schematic_path
             && self.end == other.end
+            && self.is_bus == other.is_bus
             && self.is_bus_entry == other.is_bus_entry
             && self.start_is_wire_side == other.start_is_wire_side
             && live_reduced_subgraph_wire_item_extra_eq(self, other)
@@ -6212,6 +6217,7 @@ fn build_live_reduced_subgraph_handles(
                             schematic_path: item.schematic_path.clone(),
                             start: item.start,
                             end: item.end,
+                            is_bus: !item.is_bus_entry,
                             is_bus_entry: item.is_bus_entry,
                             start_is_wire_side: item.start_is_wire_side,
                             connection: Rc::new(RefCell::new(
@@ -6230,6 +6236,7 @@ fn build_live_reduced_subgraph_handles(
                             schematic_path: item.schematic_path.clone(),
                             start: item.start,
                             end: item.end,
+                            is_bus: false,
                             is_bus_entry: item.is_bus_entry,
                             start_is_wire_side: item.start_is_wire_side,
                             connection: Rc::new(RefCell::new(
@@ -7241,7 +7248,13 @@ fn collect_reduced_bus_member_objects_with_aliases(
             .collect();
     }
 
-    expand_reduced_bus_member_entry(bus_aliases, text, local_prefix, sheet_prefix, active_aliases)
+    expand_reduced_bus_member_entry(
+        bus_aliases,
+        text,
+        local_prefix,
+        sheet_prefix,
+        active_aliases,
+    )
 }
 
 fn collect_reduced_bus_member_objects_inner(
@@ -7344,14 +7357,12 @@ pub(crate) fn projected_symbol_pin_info(symbol: &Symbol) -> Vec<ProjectedSymbolP
         .filter(|unit| unit.unit_number == unit_number && unit.body_style == body_style)
         .flat_map(|unit| unit.draw_items.iter())
         .filter(|item| item.kind == "pin")
-        .map(|pin| {
-            ProjectedSymbolPin {
-                at: project_symbol_pin_at(symbol, pin.at.unwrap_or([0.0, 0.0])),
-                name: pin.name.clone(),
-                number: pin.number.clone(),
-                electrical_type: pin.electrical_type.clone(),
-                visible: pin.visible,
-            }
+        .map(|pin| ProjectedSymbolPin {
+            at: project_symbol_pin_at(symbol, pin.at.unwrap_or([0.0, 0.0])),
+            name: pin.name.clone(),
+            number: pin.number.clone(),
+            electrical_type: pin.electrical_type.clone(),
+            visible: pin.visible,
         })
         .collect()
 }
@@ -7919,8 +7930,7 @@ where
     let mut net_name_order = Vec::<String>::new();
 
     for (component_index, component) in components.iter().enumerate() {
-        let Some(net_name) = resolve_net_name(component).filter(|name| !name.is_empty())
-        else {
+        let Some(net_name) = resolve_net_name(component).filter(|name| !name.is_empty()) else {
             continue;
         };
         if !net_map.contains_key(&net_name) {
@@ -7959,7 +7969,8 @@ where
                     let trimmed = name.trim();
                     (!trimmed.is_empty() && trimmed != "~").then_some(name)
                 });
-                let (expanded_numbers, _) = crate::string_utils::expand_stacked_pin_notation(&base_pin_number);
+                let (expanded_numbers, _) =
+                    crate::string_utils::expand_stacked_pin_notation(&base_pin_number);
                 let base_pin = ReducedProjectBasePin {
                     schematic_path: schematic.path.clone(),
                     key: ReducedNetBasePinKey {
@@ -7992,7 +8003,7 @@ where
                         shown_reference.as_deref(),
                     ),
                     preserve_local_name_on_refresh: reduced_power_pin_driver_priority(symbol, pin)
-                    .is_some()
+                        .is_some()
                         && reduced_power_pin_driver_text(symbol, pin).is_some(),
                 };
                 base_pins.push(base_pin);
@@ -8219,13 +8230,15 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     component,
                     Some(&sheet_path_prefix),
                     |label| {
-                        shown_label_text_without_connectivity(
-                            inputs.schematics,
-                            inputs.sheet_paths,
-                            sheet_path,
-                            inputs.project,
-                            inputs.current_variant,
-                            label,
+                        crate::string_utils::escape_string_netname(
+                            &shown_label_text_without_connectivity(
+                                inputs.schematics,
+                                inputs.sheet_paths,
+                                sheet_path,
+                                inputs.project,
+                                inputs.current_variant,
+                                label,
+                            ),
                         )
                     },
                     |sheet, pin| {
@@ -8656,9 +8669,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         .iter()
         .filter(|subgraph| {
             subgraph.driver_connection.connection_type == ReducedProjectConnectionType::Net
-                && subgraph.drivers.iter().any(|driver| {
-                    driver.priority >= reduced_hierarchical_label_driver_priority()
-                })
+                && subgraph
+                    .drivers
+                    .iter()
+                    .any(|driver| driver.priority >= reduced_hierarchical_label_driver_priority())
         })
         .map(|subgraph| {
             (
@@ -8670,6 +8684,30 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     let mut implicit_members = Vec::new();
     for subgraph in &pending_subgraphs {
         for label in &subgraph.label_links {
+            // Upstream `CONNECTION_SUBGRAPH::GetAllBusLabels()` reads only bus-typed label
+            // items in the subgraph's driver set. Local membership also retains labels that are
+            // attached to the component but did not become graph drivers, so intersect it with
+            // the owned driver identities before projecting implicit member subgraphs.
+            let is_bus_driver = matches!(
+                label.connection.connection_type,
+                ReducedProjectConnectionType::Bus | ReducedProjectConnectionType::BusGroup
+            ) && subgraph.drivers.iter().any(|driver| {
+                driver.kind == ReducedProjectDriverKind::Label
+                    && matches!(
+                        driver.identity.as_ref(),
+                        Some(ReducedProjectDriverIdentity::Label {
+                            schematic_path,
+                            at,
+                            kind,
+                        }) if schematic_path == &label.schematic_path
+                            && at == &label.at
+                            && *kind == reduced_label_kind_sort_key(label.kind)
+                    )
+            });
+            if !is_bus_driver {
+                continue;
+            }
+
             for member in &label.connection.members {
                 if member.kind != ReducedBusMemberKind::Net
                     || !existing_member_nets.insert((
@@ -9205,7 +9243,11 @@ fn reduced_project_netclass_label_assignments(
 
     for subgraph in subgraphs {
         by_net_name
-            .entry(reduced_project_effective_driver_connection(subgraph).name.clone())
+            .entry(
+                reduced_project_effective_driver_connection(subgraph)
+                    .name
+                    .clone(),
+            )
             .or_default()
             .push(subgraph);
     }
@@ -9250,10 +9292,7 @@ fn reduced_project_netclass_label_assignments(
             }
         }
 
-        assignments
-            .entry(net_name)
-            .or_default()
-            .extend(netclasses);
+        assignments.entry(net_name).or_default().extend(netclasses);
     }
 
     assignments
@@ -9262,7 +9301,6 @@ fn reduced_project_netclass_label_assignments(
 fn collect_reduced_project_net_map_from_subgraphs(
     graph: ReducedProjectNetGraph,
 ) -> Vec<ReducedProjectNetEntry> {
-
     let mut grouped = BTreeMap::<
         (usize, String),
         (
@@ -9352,8 +9390,7 @@ fn collect_reduced_project_net_map_from_subgraphs(
         }
     }
 
-    for (code, name, class, has_no_connect, node, base_pin_key) in candidates.into_values()
-    {
+    for (code, name, class, has_no_connect, node, base_pin_key) in candidates.into_values() {
         let entry = grouped
             .entry((code, name))
             .or_insert_with(|| (class.clone(), has_no_connect, BTreeMap::new(), Vec::new()));
@@ -9382,15 +9419,10 @@ fn collect_reduced_project_net_map_from_subgraphs(
         .filter_map(
             |((code, name), (class, has_no_connect, nodes, base_pins))| {
                 let nodes = nodes.into_values().collect::<Vec<_>>();
-                ((!nodes.is_empty()) || !base_pins.is_empty() || driven.contains(&(code, name.clone())))
-                    .then_some((
-                    code,
-                    name,
-                    class,
-                    has_no_connect,
-                    nodes,
-                    base_pins,
-                ))
+                ((!nodes.is_empty())
+                    || !base_pins.is_empty()
+                    || driven.contains(&(code, name.clone())))
+                .then_some((code, name, class, has_no_connect, nodes, base_pins))
             },
         )
         .map(
@@ -9417,7 +9449,9 @@ fn reduced_export_node_owner<'a>(
             && pin.number.as_deref().is_some_and(|number| {
                 number == node.pin
                     || (number.starts_with('[')
-                        && crate::string_utils::expand_stacked_pin_notation(number).0.contains(&node.pin))
+                        && crate::string_utils::expand_stacked_pin_notation(number)
+                            .0
+                            .contains(&node.pin))
             })
     })
 }
@@ -9471,8 +9505,14 @@ fn reduced_subgraph_net_map_name(subgraph: &ReducedProjectSubgraphEntry) -> Stri
 // The pins themselves remain in the graph for ERC and occurrence queries.
 fn reduced_subgraph_exports_nodes(subgraph: &ReducedProjectSubgraphEntry, name: &str) -> bool {
     !(is_auto_generated_net_name(name)
-        && subgraph.drivers.iter().all(|driver| driver.kind == ReducedProjectDriverKind::Pin)
-        && subgraph.nodes.iter().all(|node| node.reference.ends_with('?')))
+        && subgraph
+            .drivers
+            .iter()
+            .all(|driver| driver.kind == ReducedProjectDriverKind::Pin)
+        && subgraph
+            .nodes
+            .iter()
+            .all(|node| node.reference.ends_with('?')))
 }
 
 fn reduced_export_node_key(
@@ -9537,7 +9577,8 @@ fn live_reduced_project_net_map_entries(
             live_subgraph_handle_by_projection_index(&graph.live_subgraphs, index)
                 .map(|handle| {
                     let live = handle.borrow();
-                    let driver_connection = live_reduced_subgraph_effective_driver_connection(&live);
+                    let driver_connection =
+                        live_reduced_subgraph_effective_driver_connection(&live);
                     let driver_connection = driver_connection.borrow();
                     ReducedProjectNetIdentity {
                         code: subgraph.code,
@@ -9624,8 +9665,7 @@ fn live_reduced_project_net_map_entries(
         }
     }
 
-    for (code, name, class, has_no_connect, node, base_pin_key) in candidates.into_values()
-    {
+    for (code, name, class, has_no_connect, node, base_pin_key) in candidates.into_values() {
         let entry = grouped
             .entry((code, name))
             .or_insert_with(|| (class.clone(), has_no_connect, BTreeMap::new(), Vec::new()));
@@ -9654,15 +9694,10 @@ fn live_reduced_project_net_map_entries(
         .filter_map(
             |((code, name), (class, has_no_connect, nodes, base_pins))| {
                 let nodes = nodes.into_values().collect::<Vec<_>>();
-                ((!nodes.is_empty()) || !base_pins.is_empty() || driven.contains(&(code, name.clone())))
-                    .then_some((
-                    code,
-                    name,
-                    class,
-                    has_no_connect,
-                    nodes,
-                    base_pins,
-                ))
+                ((!nodes.is_empty())
+                    || !base_pins.is_empty()
+                    || driven.contains(&(code, name.clone())))
+                .then_some((code, name, class, has_no_connect, nodes, base_pins))
             },
         )
         .map(
@@ -10122,8 +10157,12 @@ pub(crate) fn resolve_reduced_project_net_for_sheet_pin(
     at: [f64; 2],
     child_sheet_uuid: Option<&str>,
 ) -> Option<ReducedProjectNetIdentity> {
-    let index =
-        resolve_reduced_project_subgraph_index_for_sheet_pin(graph, sheet_path, at, child_sheet_uuid)?;
+    let index = resolve_reduced_project_subgraph_index_for_sheet_pin(
+        graph,
+        sheet_path,
+        at,
+        child_sheet_uuid,
+    )?;
     reduced_project_net_identity_by_index(graph, index)
 }
 
@@ -10138,8 +10177,12 @@ pub(crate) fn resolve_reduced_project_driver_name_for_sheet_pin(
     at: [f64; 2],
     child_sheet_uuid: Option<&str>,
 ) -> Option<String> {
-    let index =
-        resolve_reduced_project_subgraph_index_for_sheet_pin(graph, sheet_path, at, child_sheet_uuid)?;
+    let index = resolve_reduced_project_subgraph_index_for_sheet_pin(
+        graph,
+        sheet_path,
+        at,
+        child_sheet_uuid,
+    )?;
     reduced_project_driver_local_name_by_index(graph, index)
 }
 
@@ -10719,13 +10762,15 @@ fn collect_reduced_subgraph_local_membership(
 
             schematic.screen.items.iter().find_map(|item| match item {
                 SchItem::Label(label) if points_equal(label.at, member.at) => {
-                    let shown = shown_label_text_without_connectivity(
-                        schematics,
-                        sheet_paths,
-                        sheet_path,
-                        project,
-                        current_variant,
-                        label,
+                    let shown = crate::string_utils::escape_string_netname(
+                        &shown_label_text_without_connectivity(
+                            schematics,
+                            sheet_paths,
+                            sheet_path,
+                            project,
+                            current_variant,
+                            label,
+                        ),
                     );
                     let source = match label.kind {
                         LabelKind::Global => ReducedNetNameSource::GlobalLabel,
@@ -10734,10 +10779,12 @@ fn collect_reduced_subgraph_local_membership(
                         LabelKind::Directive => return None,
                     };
                     let full_name = reduced_driver_full_name(&shown, source, &sheet_path_prefix);
+                    // KiCad unescapes before ConfigureFromLabel decides if text is a bus.
+                    let bus_text = crate::string_utils::unescape_string_netname(&shown);
                     let text_is_bus = reduced_text_is_bus_in_connected_component(
                         schematic,
                         connected_component,
-                        &shown,
+                        &bus_text,
                     );
                     let members = if text_is_bus {
                         let member_sheet_prefix = if label.kind == LabelKind::Global {
@@ -10747,7 +10794,7 @@ fn collect_reduced_subgraph_local_membership(
                         };
                         collect_reduced_bus_member_objects_with_aliases(
                             bus_aliases,
-                            &shown,
+                            &bus_text,
                             "",
                             member_sheet_prefix,
                             &mut BTreeSet::new(),
@@ -11843,24 +11890,27 @@ fn reduced_connected_bus_subgraph_index_for_wire_item_in(
         wire_item.start
     };
 
-    reduced_subgraphs.iter().enumerate().find_map(|(index, candidate)| {
-        (candidate.sheet_instance_path == owner_subgraph.sheet_instance_path
-            && !candidate.bus_items.is_empty()
-            && candidate.bus_items.iter().any(|bus_item| {
-                point_on_wire_segment(
-                    [f64::from_bits(bus_side.0), f64::from_bits(bus_side.1)],
-                    [
-                        f64::from_bits(bus_item.start.0),
-                        f64::from_bits(bus_item.start.1),
-                    ],
-                    [
-                        f64::from_bits(bus_item.end.0),
-                        f64::from_bits(bus_item.end.1),
-                    ],
-                )
-            }))
+    reduced_subgraphs
+        .iter()
+        .enumerate()
+        .find_map(|(index, candidate)| {
+            (candidate.sheet_instance_path == owner_subgraph.sheet_instance_path
+                && !candidate.bus_items.is_empty()
+                && candidate.bus_items.iter().any(|bus_item| {
+                    point_on_wire_segment(
+                        [f64::from_bits(bus_side.0), f64::from_bits(bus_side.1)],
+                        [
+                            f64::from_bits(bus_item.start.0),
+                            f64::from_bits(bus_item.start.1),
+                        ],
+                        [
+                            f64::from_bits(bus_item.end.0),
+                            f64::from_bits(bus_item.end.1),
+                        ],
+                    )
+                }))
             .then_some(index)
-    })
+        })
 }
 
 // upstream: CONNECTION_GRAPH::GetSubgraphForItem bus-entry attached-bus owner or none
@@ -11990,35 +12040,72 @@ pub(crate) fn reduced_project_wire_item_endpoint_has_connected_bus_owner(
 fn reduced_subgraph_endpoint_has_owner(
     subgraph: &ReducedProjectSubgraphEntry,
     endpoint: PointKey,
+    is_bus: bool,
+    current_item: Option<&ReducedSubgraphWireItem>,
 ) -> bool {
     let endpoint_at = [f64::from_bits(endpoint.0), f64::from_bits(endpoint.1)];
     let endpoint_matches = |point: PointKey| point_key_matches(point, endpoint_at);
 
-    subgraph
-        .base_pins
-        .iter()
-        .any(|base_pin| endpoint_matches(base_pin.key.at))
-        || subgraph
-            .bus_items
-            .iter()
-            .any(|item| endpoint_matches(item.start) || endpoint_matches(item.end))
-        || subgraph
+    if is_bus {
+        subgraph.bus_items.iter().any(|item| {
+            if current_item.is_some_and(|current| std::ptr::eq(current, item)) {
+                return false;
+            }
+            !item.is_bus_entry && (endpoint_matches(item.start) || endpoint_matches(item.end))
+        }) || subgraph
             .label_links
             .iter()
             .any(|label| endpoint_matches(label.at))
-        || subgraph
-            .hier_sheet_pins
+            || subgraph
+                .hier_sheet_pins
+                .iter()
+                .any(|pin| endpoint_matches(pin.at))
+            || subgraph
+                .hier_ports
+                .iter()
+                .any(|port| endpoint_matches(port.at))
+            || subgraph
+                .no_connect_points
+                .iter()
+                .any(|point| endpoint_matches(point.at))
+    } else {
+        subgraph
+            .base_pins
             .iter()
-            .any(|pin| endpoint_matches(pin.at))
-        || subgraph
-            .hier_ports
-            .iter()
-            .any(|port| endpoint_matches(port.at))
-        || subgraph
-            .no_connect_points
-            .iter()
-            .map(|point| point.at)
-            .any(endpoint_matches)
+            .any(|base_pin| endpoint_matches(base_pin.key.at))
+            || subgraph.wire_items.iter().any(|item| {
+                if current_item.is_some_and(|current| std::ptr::eq(current, item)) {
+                    return false;
+                }
+                if item.is_bus_entry {
+                    let wire_side = if item.start_is_wire_side {
+                        item.start
+                    } else {
+                        item.end
+                    };
+                    endpoint_matches(wire_side)
+                } else {
+                    endpoint_matches(item.start) || endpoint_matches(item.end)
+                }
+            })
+            || subgraph
+                .label_links
+                .iter()
+                .any(|label| endpoint_matches(label.at))
+            || subgraph
+                .hier_sheet_pins
+                .iter()
+                .any(|pin| endpoint_matches(pin.at))
+            || subgraph
+                .hier_ports
+                .iter()
+                .any(|port| endpoint_matches(port.at))
+            || subgraph
+                .no_connect_points
+                .iter()
+                .map(|point| point.at)
+                .any(endpoint_matches)
+    }
 }
 
 // upstream: CONNECTION_GRAPH::ercCheckDanglingWireEndpoints same-name sibling wire-owner branch or none
@@ -12035,11 +12122,18 @@ fn reduced_subgraph_endpoint_has_owner(
 fn reduced_subgraph_endpoint_has_wire_item_owner(
     subgraph: &ReducedProjectSubgraphEntry,
     endpoint: PointKey,
+    is_bus: bool,
 ) -> bool {
     let endpoint_at = [f64::from_bits(endpoint.0), f64::from_bits(endpoint.1)];
 
-    subgraph.wire_items.iter().any(|item| {
-        if item.is_bus_entry {
+    let items = if is_bus {
+        &subgraph.bus_items
+    } else {
+        &subgraph.wire_items
+    };
+
+    items.iter().any(|item| {
+        if item.is_bus_entry && !is_bus {
             let wire_side = if item.start_is_wire_side {
                 item.start
             } else {
@@ -12047,12 +12141,10 @@ fn reduced_subgraph_endpoint_has_wire_item_owner(
             };
 
             point_key_matches(wire_side, endpoint_at)
+        } else if !item.is_bus_entry {
+            point_key_matches(item.start, endpoint_at) || point_key_matches(item.end, endpoint_at)
         } else {
-            point_on_wire_segment(
-                endpoint_at,
-                [f64::from_bits(item.start.0), f64::from_bits(item.start.1)],
-                [f64::from_bits(item.end.0), f64::from_bits(item.end.1)],
-            )
+            false
         }
     })
 }
@@ -12070,15 +12162,13 @@ fn reduced_same_sheet_named_neighbor_endpoint_has_owner(
     graph: &ReducedProjectNetGraph,
     subgraph: &ReducedProjectSubgraphEntry,
     endpoint: PointKey,
+    is_bus: bool,
 ) -> bool {
     let driver_connection = reduced_project_effective_driver_connection(subgraph);
 
     if driver_connection.name.is_empty() {
         return false;
     }
-
-    let endpoint_at = [f64::from_bits(endpoint.0), f64::from_bits(endpoint.1)];
-    let endpoint_matches = |point: PointKey| point_key_matches(point, endpoint_at);
 
     graph
         .subgraphs_by_name
@@ -12091,28 +12181,8 @@ fn reduced_same_sheet_named_neighbor_endpoint_has_owner(
                 && neighbor.subgraph_code != subgraph.subgraph_code
         })
         .any(|neighbor| {
-            neighbor
-                .base_pins
-                .iter()
-                .any(|base_pin| endpoint_matches(base_pin.key.at))
-                || neighbor
-                    .label_links
-                    .iter()
-                    .any(|label| endpoint_matches(label.at))
-                || neighbor
-                    .hier_sheet_pins
-                    .iter()
-                    .any(|pin| endpoint_matches(pin.at))
-                || neighbor
-                    .hier_ports
-                    .iter()
-                    .any(|port| endpoint_matches(port.at))
-                || neighbor
-                    .no_connect_points
-                    .iter()
-                    .map(|point| point.at)
-                    .any(endpoint_matches)
-                || reduced_subgraph_endpoint_has_wire_item_owner(&neighbor, endpoint)
+            reduced_subgraph_endpoint_has_owner(neighbor, endpoint, is_bus, None)
+                || reduced_subgraph_endpoint_has_wire_item_owner(neighbor, endpoint, is_bus)
         })
 }
 
@@ -12132,45 +12202,92 @@ pub(crate) fn reduced_project_wire_endpoint_has_graph_owner(
     wire_item: &ReducedSubgraphWireItem,
     endpoint: PointKey,
 ) -> bool {
-    reduced_subgraph_endpoint_has_owner(subgraph, endpoint)
-        || reduced_project_wire_item_endpoint_has_connected_bus_owner(
-            graph, subgraph, wire_item, endpoint,
-        )
-        || reduced_same_sheet_named_neighbor_endpoint_has_owner(graph, subgraph, endpoint)
+    reduced_subgraph_endpoint_has_owner(
+        subgraph,
+        endpoint,
+        !wire_item.is_bus_entry,
+        Some(wire_item),
+    ) || reduced_project_wire_item_endpoint_has_connected_bus_owner(
+        graph, subgraph, wire_item, endpoint,
+    ) || reduced_same_sheet_named_neighbor_endpoint_has_owner(
+        graph,
+        subgraph,
+        endpoint,
+        !wire_item.is_bus_entry,
+    )
 }
 
 fn live_reduced_subgraph_endpoint_has_owner(
     subgraph: &LiveReducedSubgraph,
     endpoint: PointKey,
+    is_bus: bool,
+    current_item: Option<&LiveReducedSubgraphWireItemHandle>,
 ) -> bool {
     let endpoint_at = [f64::from_bits(endpoint.0), f64::from_bits(endpoint.1)];
     let endpoint_matches = |point: PointKey| point_key_matches(point, endpoint_at);
 
-    subgraph
-        .base_pins
-        .iter()
-        .any(|base_pin| endpoint_matches(base_pin.borrow().pin.key.at))
-        || subgraph.bus_items.iter().any(|item| {
+    if is_bus {
+        subgraph.bus_items.iter().any(|item| {
+            if current_item.is_some_and(|current| Rc::ptr_eq(current, item)) {
+                return false;
+            }
             let item = item.borrow();
-            endpoint_matches(item.start) || endpoint_matches(item.end)
-        })
-        || subgraph
+            !item.is_bus_entry && (endpoint_matches(item.start) || endpoint_matches(item.end))
+        }) || subgraph
             .label_links
             .iter()
             .any(|label| endpoint_matches(label.borrow().at))
-        || subgraph
-            .hier_sheet_pins
+            || subgraph
+                .hier_sheet_pins
+                .iter()
+                .any(|pin| endpoint_matches(pin.borrow().at))
+            || subgraph
+                .hier_ports
+                .iter()
+                .any(|port| endpoint_matches(port.borrow().at))
+            || subgraph
+                .no_connect_points
+                .iter()
+                .any(|point| endpoint_matches(point.at))
+    } else {
+        subgraph
+            .base_pins
             .iter()
-            .any(|pin| endpoint_matches(pin.borrow().at))
-        || subgraph
-            .hier_ports
-            .iter()
-            .any(|port| endpoint_matches(port.borrow().at))
-        || subgraph
-            .no_connect_points
-            .iter()
-            .map(|point| point.at)
-            .any(endpoint_matches)
+            .any(|base_pin| endpoint_matches(base_pin.borrow().pin.key.at))
+            || subgraph.wire_items.iter().any(|item| {
+                if current_item.is_some_and(|current| Rc::ptr_eq(current, item)) {
+                    return false;
+                }
+                let item = item.borrow();
+                if item.is_bus_entry {
+                    let wire_side = if item.start_is_wire_side {
+                        item.start
+                    } else {
+                        item.end
+                    };
+                    endpoint_matches(wire_side)
+                } else {
+                    endpoint_matches(item.start) || endpoint_matches(item.end)
+                }
+            })
+            || subgraph
+                .label_links
+                .iter()
+                .any(|label| endpoint_matches(label.borrow().at))
+            || subgraph
+                .hier_sheet_pins
+                .iter()
+                .any(|pin| endpoint_matches(pin.borrow().at))
+            || subgraph
+                .hier_ports
+                .iter()
+                .any(|port| endpoint_matches(port.borrow().at))
+            || subgraph
+                .no_connect_points
+                .iter()
+                .map(|point| point.at)
+                .any(endpoint_matches)
+    }
 }
 
 // upstream: CONNECTION_GRAPH::ercCheckDanglingWireEndpoints same-name sibling wire-owner branch or none
@@ -12187,13 +12304,20 @@ fn live_reduced_subgraph_endpoint_has_owner(
 fn live_reduced_subgraph_endpoint_has_wire_item_owner(
     subgraph: &LiveReducedSubgraph,
     endpoint: PointKey,
+    is_bus: bool,
 ) -> bool {
     let endpoint_at = [f64::from_bits(endpoint.0), f64::from_bits(endpoint.1)];
 
-    subgraph.wire_items.iter().any(|item| {
+    let items = if is_bus {
+        &subgraph.bus_items
+    } else {
+        &subgraph.wire_items
+    };
+
+    items.iter().any(|item| {
         let item = item.borrow();
 
-        if item.is_bus_entry {
+        if item.is_bus_entry && !is_bus {
             let wire_side = if item.start_is_wire_side {
                 item.start
             } else {
@@ -12201,12 +12325,10 @@ fn live_reduced_subgraph_endpoint_has_wire_item_owner(
             };
 
             point_key_matches(wire_side, endpoint_at)
+        } else if !item.is_bus_entry {
+            point_key_matches(item.start, endpoint_at) || point_key_matches(item.end, endpoint_at)
         } else {
-            point_on_wire_segment(
-                endpoint_at,
-                [f64::from_bits(item.start.0), f64::from_bits(item.start.1)],
-                [f64::from_bits(item.end.0), f64::from_bits(item.end.1)],
-            )
+            false
         }
     })
 }
@@ -12278,6 +12400,7 @@ fn live_same_sheet_named_neighbor_endpoint_has_owner(
     graph: &ReducedProjectNetGraph,
     subgraph_handle: &LiveReducedSubgraphHandle,
     endpoint: PointKey,
+    is_bus: bool,
 ) -> bool {
     let subgraph = subgraph_handle.borrow();
     let name = live_reduced_subgraph_effective_driver_connection(&subgraph)
@@ -12297,8 +12420,8 @@ fn live_same_sheet_named_neighbor_endpoint_has_owner(
         .filter(|neighbor| !Rc::ptr_eq(neighbor, subgraph_handle))
         .any(|neighbor| {
             let neighbor = neighbor.borrow();
-            live_reduced_subgraph_endpoint_has_owner(&neighbor, endpoint)
-                || live_reduced_subgraph_endpoint_has_wire_item_owner(&neighbor, endpoint)
+            live_reduced_subgraph_endpoint_has_owner(&neighbor, endpoint, is_bus, None)
+                || live_reduced_subgraph_endpoint_has_wire_item_owner(&neighbor, endpoint, is_bus)
         })
 }
 
@@ -12314,16 +12437,25 @@ fn live_same_sheet_named_neighbor_endpoint_has_owner(
 fn live_reduced_wire_endpoint_has_graph_owner(
     graph: &ReducedProjectNetGraph,
     subgraph_handle: &LiveReducedSubgraphHandle,
-    wire_item: &LiveReducedSubgraphWireItem,
+    wire_item_handle: &LiveReducedSubgraphWireItemHandle,
     endpoint: PointKey,
 ) -> bool {
-    live_reduced_subgraph_endpoint_has_owner(&subgraph_handle.borrow(), endpoint)
-        || live_reduced_wire_item_endpoint_has_connected_bus_owner(
-            &graph.live_subgraphs,
-            wire_item,
-            endpoint,
-        )
-        || live_same_sheet_named_neighbor_endpoint_has_owner(graph, subgraph_handle, endpoint)
+    let wire_item = wire_item_handle.borrow();
+    live_reduced_subgraph_endpoint_has_owner(
+        &subgraph_handle.borrow(),
+        endpoint,
+        wire_item.is_bus,
+        Some(wire_item_handle),
+    ) || live_reduced_wire_item_endpoint_has_connected_bus_owner(
+        &graph.live_subgraphs,
+        &wire_item,
+        endpoint,
+    ) || live_same_sheet_named_neighbor_endpoint_has_owner(
+        graph,
+        subgraph_handle,
+        endpoint,
+        wire_item.is_bus,
+    )
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -12392,6 +12524,8 @@ pub(crate) struct ReducedProjectBusEntryConflict {
 pub(crate) struct ReducedProjectDriverConflict {
     pub(crate) primary_name: String,
     pub(crate) secondary_name: String,
+    pub(crate) primary_global_power_pin: bool,
+    pub(crate) secondary_global_power_pin: bool,
     pub(crate) diagnostic_path: Option<std::path::PathBuf>,
 }
 
@@ -12798,12 +12932,11 @@ pub(crate) fn reduced_project_subgraph_bus_entry_conflict_candidate(
         ]
     };
 
-    let bus_connection = reduced_project_connected_bus_subgraph_index_for_wire_item(
-        graph, subgraph, bus_entry,
-    )
-    .and_then(|index| graph.subgraphs.get(index))
-    .map(reduced_project_effective_driver_connection)
-    .unwrap_or_else(|| reduced_project_effective_driver_connection(subgraph));
+    let bus_connection =
+        reduced_project_connected_bus_subgraph_index_for_wire_item(graph, subgraph, bus_entry)
+            .and_then(|index| graph.subgraphs.get(index))
+            .map(reduced_project_effective_driver_connection)
+            .unwrap_or_else(|| reduced_project_effective_driver_connection(subgraph));
 
     if !reduced_connection_is_bus(bus_connection.connection_type) {
         return None;
@@ -13024,9 +13157,9 @@ fn live_reduced_subgraph_bus_entry_conflict_candidate(
     let bus_full_local_name = bus_connection.full_local_name.clone();
     let bus_local_name = bus_connection.local_name.clone();
     // KiCad checks the scalar members of vectors nested in a bus group.
-    let bus_members = reduced_bus_member_full_local_names(
-        &live_bus_member_handles_to_snapshots(&bus_connection.members),
-    );
+    let bus_members = reduced_bus_member_full_local_names(&live_bus_member_handles_to_snapshots(
+        &bus_connection.members,
+    ));
 
     if bus_members.is_empty() {
         return None;
@@ -13259,9 +13392,9 @@ pub(crate) fn reduced_project_bus_entry_conflicts(
                 continue;
             };
 
-            if let Some(candidate) = reduced_project_subgraph_bus_entry_conflict_candidate(
-                graph, subgraph,
-            ) {
+            if let Some(candidate) =
+                reduced_project_subgraph_bus_entry_conflict_candidate(graph, subgraph)
+            {
                 process_candidate(candidate);
             }
         }
@@ -13305,6 +13438,14 @@ pub(crate) fn reduced_project_subgraph_driver_conflict(
     Some(ReducedProjectDriverConflict {
         primary_name: reduced_project_strong_driver_name(primary_driver).to_string(),
         secondary_name: reduced_project_strong_driver_name(secondary_driver).to_string(),
+        primary_global_power_pin: reduced_project_driver_is_global_power_pin(
+            primary_driver.kind,
+            primary_driver.priority,
+        ),
+        secondary_global_power_pin: reduced_project_driver_is_global_power_pin(
+            secondary_driver.kind,
+            secondary_driver.priority,
+        ),
         diagnostic_path: driver_identity_schematic_path(primary_driver)
             .or_else(|| driver_identity_schematic_path(secondary_driver)),
     })
@@ -13396,9 +13537,25 @@ fn live_reduced_subgraph_driver_conflict(
         primary_name,
         secondary_name: reduced_project_strong_driver_name(&secondary_driver.borrow().snapshot())
             .to_string(),
+        primary_global_power_pin: reduced_project_driver_is_global_power_pin(
+            primary_driver.borrow().kind(),
+            primary_driver.borrow().priority(),
+        ),
+        secondary_global_power_pin: reduced_project_driver_is_global_power_pin(
+            secondary_driver.borrow().kind(),
+            secondary_driver.borrow().priority(),
+        ),
         diagnostic_path: driver_identity_schematic_path(&primary_driver)
             .or_else(|| driver_identity_schematic_path(&secondary_driver)),
     })
+}
+
+fn reduced_project_driver_is_global_power_pin(
+    kind: ReducedProjectDriverKind,
+    priority: i32,
+) -> bool {
+    kind == ReducedProjectDriverKind::PowerPin
+        && priority == reduced_global_power_pin_driver_priority()
 }
 
 // upstream: CONNECTION_SUBGRAPH::ResolveDrivers chosen-driver fallback or none
@@ -13651,14 +13808,14 @@ fn live_reduced_subgraph_dangling_wire_endpoints(
     let mut endpoints = Vec::new();
     let subgraph = subgraph_handle.borrow();
 
-    for wire_item in &subgraph.wire_items {
-        let wire_item = wire_item.borrow();
+    for wire_item_handle in &subgraph.wire_items {
+        let wire_item = wire_item_handle.borrow();
         for endpoint in [wire_item.start, wire_item.end] {
             let endpoint_at = [f64::from_bits(endpoint.0), f64::from_bits(endpoint.1)];
             let endpoint_has_owner = live_reduced_wire_endpoint_has_graph_owner(
                 graph,
                 subgraph_handle,
-                &wire_item,
+                wire_item_handle,
                 endpoint,
             );
             let endpoint_wire_count = subgraph
@@ -13666,11 +13823,12 @@ fn live_reduced_subgraph_dangling_wire_endpoints(
                 .iter()
                 .filter(|other| {
                     let other = other.borrow();
-                    point_on_wire_segment(
-                        endpoint_at,
-                        [f64::from_bits(other.start.0), f64::from_bits(other.start.1)],
-                        [f64::from_bits(other.end.0), f64::from_bits(other.end.1)],
-                    )
+                    !other.is_bus_entry
+                        && point_on_wire_segment(
+                            endpoint_at,
+                            [f64::from_bits(other.start.0), f64::from_bits(other.start.1)],
+                            [f64::from_bits(other.end.0), f64::from_bits(other.end.1)],
+                        )
                 })
                 .count();
 
@@ -14579,7 +14737,8 @@ pub(crate) fn reduced_project_no_connect_marker_outcomes(
             )
         } else {
             let unique_pin_count = reduced_unique_stacked_pin_count(
-                graph.subgraphs_by_name
+                graph
+                    .subgraphs_by_name
                     .get(&driver_connection.name)
                     .into_iter()
                     .flat_map(|indexes| indexes.iter())
@@ -15881,7 +16040,8 @@ fn reduced_seeded_symbol_pin_connection(
 // Upstream parity: reduced local analogue for `SCH_PIN::GetDefaultNetName()`. This still runs on
 // reduced projected pin data instead of live `SCH_PIN` items, but it now applies the exercised
 // stacked-pin effective-pad-number branch instead of always naming from the raw shown pin number.
-// Named pins on multi-unit symbols include the default schematic unit suffix.
+// Named pins on multi-unit symbols include the default schematic unit suffix, and generated
+// names encode net-name slash tokens before they enter the shared export graph.
 // Remaining divergence includes custom subpart settings and live pin caching.
 fn reduced_symbol_pin_default_net_name(
     symbol: &Symbol,
@@ -15890,6 +16050,7 @@ fn reduced_symbol_pin_default_net_name(
     force_no_connect: bool,
     resolved_reference: Option<&str>,
 ) -> Option<String> {
+    let escape_netname = |name: String| crate::string_utils::escape_string_netname(&name);
     let reference = resolved_reference
         .map(str::to_string)
         .or_else(|| symbol_reference_text(symbol))?;
@@ -15898,7 +16059,9 @@ fn reduced_symbol_pin_default_net_name(
 
     if reference.ends_with('?') {
         let symbol_uuid = symbol.uuid.as_deref()?;
-        return Some(format!("Net-({symbol_uuid}-Pad{effective_pad_number})"));
+        return Some(escape_netname(format!(
+            "Net-({symbol_uuid}-Pad{effective_pad_number})"
+        )));
     }
 
     let pin_name = pin
@@ -15940,10 +16103,12 @@ fn reduced_symbol_pin_default_net_name(
         }
 
         name.push(')');
-        return Some(name);
+        return Some(escape_netname(name));
     }
 
-    Some(format!("{prefix}{reference}-Pad{effective_pad_number})"))
+    Some(escape_netname(format!(
+        "{prefix}{reference}-Pad{effective_pad_number})"
+    )))
 }
 
 fn label_uses_connectivity_dependent_text(label: &Label) -> bool {
@@ -16143,6 +16308,7 @@ where
         .members
         .iter()
         .any(|member| member.kind == ConnectionMemberKind::NoConnectMarker);
+    let escape_netname = |text: &str| crate::string_utils::escape_string_netname(text);
 
     for item in &schematic.screen.items {
         match item {
@@ -16154,7 +16320,7 @@ where
                             && points_equal(member.at, label.at)
                     }) =>
             {
-                let text = shown_label_text(label);
+                let text = escape_netname(&shown_label_text(label));
                 let source = match label.kind {
                     LabelKind::Global => ReducedNetNameSource::GlobalLabel,
                     LabelKind::Local => ReducedNetNameSource::LocalLabel,
@@ -16196,6 +16362,9 @@ where
                             && points_equal(member.at, pin.at)
                     })
                 }) {
+                    // Sheet-pin text can already contain a slash-delimited hierarchical path.
+                    // EscapeString(CTX_NETNAME) must apply to the displayed pin name only when
+                    // it is a net-name token, not to structural path separators in that text.
                     let shown = shown_sheet_pin_text(sheet, pin);
                     let full_name = reduced_driver_full_name(
                         &shown,
@@ -16239,11 +16408,9 @@ where
                         connection_member_matches_projected_symbol_pin(member, symbol, pin)
                     })
                 }) {
-                    if let Some(priority) =
-                        reduced_power_pin_driver_priority(symbol, pin)
-                    {
+                    if let Some(priority) = reduced_power_pin_driver_priority(symbol, pin) {
                         if let Some(raw_text) = reduced_power_pin_driver_text(symbol, pin) {
-                            let text = shown_power_name(&raw_text);
+                            let text = escape_netname(&shown_power_name(&raw_text));
                             let local_power = symbol
                                 .lib_symbol
                                 .as_ref()
@@ -16431,61 +16598,58 @@ where
                         connection_member_matches_projected_symbol_pin(member, symbol, pin)
                     })
                 }) {
-                    let candidate =
-                        reduced_power_pin_driver_priority(symbol, pin)
-                            .and_then(|priority| {
-                                reduced_power_pin_driver_text(symbol, pin).map(|text| {
-                                    let source = if symbol
-                                        .lib_symbol
-                                        .as_ref()
-                                        .is_some_and(|lib_symbol| lib_symbol.local_power)
-                                    {
-                                        ReducedNetNameSource::LocalPowerPin
-                                    } else {
-                                        ReducedNetNameSource::GlobalPowerPin
-                                    };
-
-                                    ReducedDriverNameCandidate {
-                                        priority,
-                                        sheet_pin_rank: 0,
-                                        text,
-                                        source,
-                                        identity: Some(ReducedLocalDriverIdentity::SymbolPin {
-                                            symbol_uuid: symbol.uuid.clone(),
-                                            at: point_key(pin.at),
-                                            pin_number: pin.number.clone(),
-                                        }),
-                                    }
-                                })
-                            })
-                            .or_else(|| {
-                                if !symbol.in_netlist
-                                    || reduced_symbol_lib_reference_starts_with_hash(symbol)
+                    let candidate = reduced_power_pin_driver_priority(symbol, pin)
+                        .and_then(|priority| {
+                            reduced_power_pin_driver_text(symbol, pin).map(|text| {
+                                let source = if symbol
+                                    .lib_symbol
+                                    .as_ref()
+                                    .is_some_and(|lib_symbol| lib_symbol.local_power)
                                 {
-                                    return None;
-                                }
+                                    ReducedNetNameSource::LocalPowerPin
+                                } else {
+                                    ReducedNetNameSource::GlobalPowerPin
+                                };
 
-                                reduced_symbol_pin_default_net_name(
-                                    symbol,
-                                    pin,
-                                    &unit_pins,
-                                    force_no_connect,
-                                    shown_reference.as_deref(),
-                                )
-                                .map(|text| {
-                                    ReducedDriverNameCandidate {
-                                        priority: reduced_pin_driver_priority(),
-                                        sheet_pin_rank: 0,
-                                        text,
-                                        source: ReducedNetNameSource::SymbolPinDefault,
-                                        identity: Some(ReducedLocalDriverIdentity::SymbolPin {
-                                            symbol_uuid: symbol.uuid.clone(),
-                                            at: point_key(pin.at),
-                                            pin_number: pin.number.clone(),
-                                        }),
-                                    }
-                                })
-                            });
+                                ReducedDriverNameCandidate {
+                                    priority,
+                                    sheet_pin_rank: 0,
+                                    text,
+                                    source,
+                                    identity: Some(ReducedLocalDriverIdentity::SymbolPin {
+                                        symbol_uuid: symbol.uuid.clone(),
+                                        at: point_key(pin.at),
+                                        pin_number: pin.number.clone(),
+                                    }),
+                                }
+                            })
+                        })
+                        .or_else(|| {
+                            if !symbol.in_netlist
+                                || reduced_symbol_lib_reference_starts_with_hash(symbol)
+                            {
+                                return None;
+                            }
+
+                            reduced_symbol_pin_default_net_name(
+                                symbol,
+                                pin,
+                                &unit_pins,
+                                force_no_connect,
+                                shown_reference.as_deref(),
+                            )
+                            .map(|text| ReducedDriverNameCandidate {
+                                priority: reduced_pin_driver_priority(),
+                                sheet_pin_rank: 0,
+                                text,
+                                source: ReducedNetNameSource::SymbolPinDefault,
+                                identity: Some(ReducedLocalDriverIdentity::SymbolPin {
+                                    symbol_uuid: symbol.uuid.clone(),
+                                    at: point_key(pin.at),
+                                    pin_number: pin.number.clone(),
+                                }),
+                            })
+                        });
 
                     if let Some(candidate) = candidate {
                         candidates.push(candidate);
@@ -16513,11 +16677,14 @@ where
     candidates.into_iter().next()
 }
 
-fn reduced_force_no_connect_net_name(name: &str, pin: Option<&LiveReducedBasePinPayload>) -> String {
+fn reduced_force_no_connect_net_name(
+    name: &str,
+    pin: Option<&LiveReducedBasePinPayload>,
+) -> String {
     let mut name = name.replacen("Net-(", "unconnected-(", 1);
-    if let Some((pin_number, pin_name)) = pin.and_then(|pin| {
-        pin.number.as_deref().zip(pin.key.name.as_deref())
-    }) {
+    if let Some((pin_number, pin_name)) =
+        pin.and_then(|pin| pin.number.as_deref().zip(pin.key.name.as_deref()))
+    {
         // GetDefaultNetName(forceNoConnect=true) always has the pad suffix on
         // an annotated named pin. A duplicate shown name already has a suffix.
         if !pin_name.is_empty()
@@ -16526,7 +16693,10 @@ fn reduced_force_no_connect_net_name(name: &str, pin: Option<&LiveReducedBasePin
             && let Some(end) = name.rfind(')')
             && name[..end].ends_with(&format!("-{pin_name}"))
         {
-            name.insert_str(end, &format!("-Pad{}", reduced_effective_pad_number(pin_number)));
+            name.insert_str(
+                end,
+                &format!("-Pad{}", reduced_effective_pad_number(pin_number)),
+            );
         }
     }
     name
@@ -16761,7 +16931,6 @@ where
 
     netclasses
 }
-
 
 // Upstream parity: reduced local analogue for the driver-netclass lookup side of
 // `CONNECTION_SUBGRAPH::GetNetclassesForDriver()`. This is not a 1:1 KiCad graph query because the
@@ -17075,9 +17244,9 @@ mod tests {
         ReducedNoConnectPoint, ReducedProjectBasePin, ReducedProjectBusNeighborLink,
         ReducedProjectConnection, ReducedProjectConnectionType, ReducedProjectDriverKind,
         ReducedProjectGraphInputs, ReducedProjectLabelNameCaches, ReducedProjectNetGraph,
-        ReducedProjectNetIdentity,
-        ReducedProjectStrongDriver, ReducedProjectSubgraphEntry, ReducedProjectSymbolPin,
-        ReducedSubgraphWireItem, apply_live_reduced_driver_connections_from_handles,
+        ReducedProjectNetIdentity, ReducedProjectStrongDriver, ReducedProjectSubgraphEntry,
+        ReducedProjectSymbolPin, ReducedSubgraphWireItem,
+        apply_live_reduced_driver_connections_from_handles,
         build_live_reduced_name_caches_from_handles, build_live_reduced_subgraph_handles,
         clone_reduced_connection_into_live_connection_owner,
         rebuild_reduced_project_graph_name_caches, recache_live_reduced_subgraph_name_from_handles,
@@ -17262,12 +17431,14 @@ mod tests {
     ) -> Option<ReducedProjectSubgraphEntry> {
         let mut subgraph = graph.subgraphs.get(index)?.clone();
 
-        if let Some(live) = super::live_subgraph_handle_by_projection_index(&graph.live_subgraphs, index)
+        if let Some(live) =
+            super::live_subgraph_handle_by_projection_index(&graph.live_subgraphs, index)
         {
             live.borrow()
                 .project_onto_reduced(&mut subgraph, &live, &graph.live_subgraphs);
         } else {
-            subgraph.driver_connection = super::reduced_project_effective_driver_connection(&subgraph).clone();
+            subgraph.driver_connection =
+                super::reduced_project_effective_driver_connection(&subgraph).clone();
             subgraph.sync_boundary_state_from_driver_owner();
         }
 
@@ -17278,7 +17449,8 @@ mod tests {
         graph: &ReducedProjectNetGraph,
         index: usize,
     ) -> Option<ReducedProjectNetIdentity> {
-        if let Some(handle) = super::live_subgraph_handle_by_projection_index(&graph.live_subgraphs, index)
+        if let Some(handle) =
+            super::live_subgraph_handle_by_projection_index(&graph.live_subgraphs, index)
         {
             let subgraph = graph.subgraphs.get(index)?;
             let live = handle.borrow();
@@ -17307,7 +17479,8 @@ mod tests {
         graph: &ReducedProjectNetGraph,
         index: usize,
     ) -> Option<String> {
-        if let Some(handle) = super::live_subgraph_handle_by_projection_index(&graph.live_subgraphs, index)
+        if let Some(handle) =
+            super::live_subgraph_handle_by_projection_index(&graph.live_subgraphs, index)
         {
             let live = handle.borrow();
             return Some(
@@ -17417,7 +17590,8 @@ mod tests {
                 .collect();
         }
 
-        graph.subgraphs_by_name
+        graph
+            .subgraphs_by_name
             .get(net_name)
             .into_iter()
             .flat_map(|indexes| indexes.iter())
@@ -17441,7 +17615,8 @@ mod tests {
                 });
         }
 
-        graph.subgraphs_by_name
+        graph
+            .subgraphs_by_name
             .get(net_name)
             .and_then(|indexes| indexes.first())
             .and_then(|index| test_projected_subgraph_by_index(graph, *index))
@@ -17468,7 +17643,8 @@ mod tests {
                 });
         }
 
-        graph.subgraphs_by_sheet_and_name
+        graph
+            .subgraphs_by_sheet_and_name
             .get(&(sheet_path.instance_path.clone(), net_name.to_string()))
             .and_then(|indexes| indexes.first())
             .and_then(|index| test_projected_subgraph_by_index(graph, *index))
@@ -19678,8 +19854,7 @@ mod tests {
         let mut graph = test_graph_with_live_subgraphs(reduced);
         graph.live_subgraphs.swap(0, 1);
 
-        let subgraph = test_projected_subgraph_by_index(&graph, 1)
-            .expect("projected subgraph");
+        let subgraph = test_projected_subgraph_by_index(&graph, 1).expect("projected subgraph");
 
         assert_eq!(subgraph.subgraph_code, 2);
         assert_eq!(subgraph.name, "/SECOND");
@@ -20865,12 +21040,13 @@ mod tests {
             sheet_pin_subgraph_identities: BTreeMap::new(),
         };
 
-        let connected_bus_index = super::reduced_project_connected_bus_subgraph_index_for_wire_item(
-            &graph,
-            &reduced[2],
-            &reduced[2].wire_items[0],
-        )
-        .expect("attached bus subgraph");
+        let connected_bus_index =
+            super::reduced_project_connected_bus_subgraph_index_for_wire_item(
+                &graph,
+                &reduced[2],
+                &reduced[2].wire_items[0],
+            )
+            .expect("attached bus subgraph");
         let connected_bus = graph
             .subgraphs
             .get(connected_bus_index)
@@ -21038,12 +21214,13 @@ mod tests {
             sheet_pin_subgraph_identities: BTreeMap::new(),
         };
 
-        let connected_bus_index = super::reduced_project_connected_bus_subgraph_index_for_wire_item(
-            &graph,
-            &reduced[2],
-            &reduced[2].wire_items[0],
-        )
-        .expect("attached bus subgraph");
+        let connected_bus_index =
+            super::reduced_project_connected_bus_subgraph_index_for_wire_item(
+                &graph,
+                &reduced[2],
+                &reduced[2].wire_items[0],
+            )
+            .expect("attached bus subgraph");
         let connected_bus = graph
             .subgraphs
             .get(connected_bus_index)
@@ -21978,13 +22155,13 @@ mod tests {
             })
             .expect("no-connect");
 
-        let by_label = test_projected_subgraph_for_label(&graph, &sheet_path, label)
-            .expect("label subgraph");
+        let by_label =
+            test_projected_subgraph_for_label(&graph, &sheet_path, label).expect("label subgraph");
         let by_no_connect =
             test_projected_subgraph_for_no_connect(&graph, &sheet_path, no_connect.at)
                 .expect("no-connect subgraph");
-        let by_point = test_projected_subgraph_at(&graph, &sheet_path, [10.0, 0.0])
-            .expect("point subgraph");
+        let by_point =
+            test_projected_subgraph_at(&graph, &sheet_path, [10.0, 0.0]).expect("point subgraph");
 
         assert_eq!(by_label.subgraph_code, by_point.subgraph_code);
         assert_eq!(by_no_connect.subgraph_code, by_point.subgraph_code);
@@ -22765,8 +22942,8 @@ mod tests {
         assert_eq!(by_sheet.resolved_connection.local_name, "SIG");
         assert_eq!(by_sheet.driver_connection.local_name, "SIG");
 
-        let by_point = test_projected_subgraph_at(&graph, child_sheet, [10.0, 0.0])
-            .expect("point subgraph");
+        let by_point =
+            test_projected_subgraph_at(&graph, child_sheet, [10.0, 0.0]).expect("point subgraph");
         assert_eq!(by_point.subgraph_code, by_sheet.subgraph_code);
         assert_eq!(by_point.name, "/Child/SIG");
 
@@ -24687,6 +24864,7 @@ mod tests {
             &graph,
             &graph.live_subgraphs[0],
             PointKey(10, 0),
+            false,
         ));
     }
 
@@ -24788,6 +24966,7 @@ mod tests {
             &graph,
             &graph.subgraphs[0],
             PointKey(10, 0),
+            false,
         ));
     }
 
@@ -24872,6 +25051,7 @@ mod tests {
             &graph,
             &graph.live_subgraphs[0],
             PointKey(10, 0),
+            false,
         ));
     }
 
@@ -26089,10 +26269,10 @@ mod tests {
             .expect("child sheet path");
         let graph = project.reduced_project_net_graph(false);
 
-        let root_subgraph = test_projected_subgraph_at(&graph, root_sheet, [0.0, 5.0])
-            .expect("root subgraph");
-        let child_subgraph = test_projected_subgraph_at(&graph, child_sheet, [0.0, 5.0])
-            .expect("child subgraph");
+        let root_subgraph =
+            test_projected_subgraph_at(&graph, root_sheet, [0.0, 5.0]).expect("root subgraph");
+        let child_subgraph =
+            test_projected_subgraph_at(&graph, child_sheet, [0.0, 5.0]).expect("child subgraph");
         let root_index = graph
             .subgraphs
             .iter()
@@ -26875,8 +27055,8 @@ mod tests {
             .points
             .push(PointKey(0, 0));
 
-        let subgraph = test_projected_subgraph_at(&graph, &sheet_path, [0.0, 0.0])
-            .expect("live point owner");
+        let subgraph =
+            test_projected_subgraph_at(&graph, &sheet_path, [0.0, 0.0]).expect("live point owner");
 
         assert_eq!(subgraph.subgraph_code, 1);
     }
@@ -26945,9 +27125,7 @@ mod tests {
             0,
         );
 
-        assert!(
-            test_projected_subgraph_at(&graph, &sheet_path, [0.0, 0.0]).is_none()
-        );
+        assert!(test_projected_subgraph_at(&graph, &sheet_path, [0.0, 0.0]).is_none());
     }
 
     #[test]
@@ -27010,9 +27188,8 @@ mod tests {
                 shown_text_local_name: "LIVE".to_string(),
             })));
 
-        let subgraph =
-            test_projected_subgraph_for_label(&graph, &sheet_path, &label)
-                .expect("live label owner");
+        let subgraph = test_projected_subgraph_for_label(&graph, &sheet_path, &label)
+            .expect("live label owner");
 
         assert_eq!(subgraph.subgraph_code, 1);
     }
@@ -27050,10 +27227,7 @@ mod tests {
             0,
         );
 
-        assert!(
-            test_projected_subgraph_for_label(&graph, &sheet_path, &label)
-                .is_none()
-        );
+        assert!(test_projected_subgraph_for_label(&graph, &sheet_path, &label).is_none());
     }
 
     #[test]
@@ -27107,9 +27281,8 @@ mod tests {
             &test_net_connection("/LIVE", "LIVE", "/LIVE", ""),
         );
 
-        let subgraph =
-            test_projected_subgraph_for_label(&graph, &sheet_path, &label)
-                .expect("live projected label owner");
+        let subgraph = test_projected_subgraph_for_label(&graph, &sheet_path, &label)
+            .expect("live projected label owner");
 
         assert_eq!(subgraph.name, "/LIVE");
         assert_eq!(subgraph.driver_connection.name, "/LIVE");
@@ -27157,9 +27330,8 @@ mod tests {
                 at: PointKey(0, 0),
             });
 
-        let subgraph =
-            test_projected_subgraph_for_no_connect(&graph, &sheet_path, [0.0, 0.0])
-                .expect("live no-connect owner");
+        let subgraph = test_projected_subgraph_for_no_connect(&graph, &sheet_path, [0.0, 0.0])
+            .expect("live no-connect owner");
 
         assert_eq!(subgraph.subgraph_code, 1);
     }
@@ -27200,9 +27372,8 @@ mod tests {
             });
         graph.live_subgraphs.swap(0, 1);
 
-        let subgraph =
-            test_projected_subgraph_for_no_connect(&graph, &sheet_path, [0.0, 0.0])
-                .expect("live no-connect owner");
+        let subgraph = test_projected_subgraph_for_no_connect(&graph, &sheet_path, [0.0, 0.0])
+            .expect("live no-connect owner");
 
         assert_eq!(subgraph.subgraph_code, 1);
     }
@@ -27233,10 +27404,7 @@ mod tests {
             0,
         );
 
-        assert!(
-            test_projected_subgraph_for_no_connect(&graph, &sheet_path, [0.0, 0.0])
-                .is_none()
-        );
+        assert!(test_projected_subgraph_for_no_connect(&graph, &sheet_path, [0.0, 0.0]).is_none());
     }
 
     #[test]
@@ -27291,13 +27459,9 @@ mod tests {
                 shown_text_local_name: "LIVE".to_string(),
             })));
 
-        let subgraph = test_projected_subgraph_for_sheet_pin(
-            &graph,
-            &sheet_path,
-            [0.0, 0.0],
-            Some("child"),
-        )
-        .expect("live sheet-pin owner");
+        let subgraph =
+            test_projected_subgraph_for_sheet_pin(&graph, &sheet_path, [0.0, 0.0], Some("child"))
+                .expect("live sheet-pin owner");
 
         assert_eq!(subgraph.subgraph_code, 1);
     }
@@ -27330,13 +27494,8 @@ mod tests {
         );
 
         assert!(
-            test_projected_subgraph_for_sheet_pin(
-                &graph,
-                &sheet_path,
-                [0.0, 0.0],
-                Some("child"),
-            )
-            .is_none()
+            test_projected_subgraph_for_sheet_pin(&graph, &sheet_path, [0.0, 0.0], Some("child"),)
+                .is_none()
         );
     }
 
@@ -27385,13 +27544,9 @@ mod tests {
             })));
         graph.live_subgraphs.swap(0, 1);
 
-        let subgraph = test_projected_subgraph_for_sheet_pin(
-            &graph,
-            &sheet_path,
-            [0.0, 0.0],
-            Some("child"),
-        )
-        .expect("live sheet-pin owner");
+        let subgraph =
+            test_projected_subgraph_for_sheet_pin(&graph, &sheet_path, [0.0, 0.0], Some("child"))
+                .expect("live sheet-pin owner");
 
         assert_eq!(subgraph.subgraph_code, 1);
     }
@@ -27439,13 +27594,9 @@ mod tests {
             &test_net_connection("/LIVE", "LIVE", "/LIVE", ""),
         );
 
-        let subgraph = test_projected_subgraph_for_sheet_pin(
-            &graph,
-            &sheet_path,
-            [0.0, 0.0],
-            Some("child"),
-        )
-        .expect("live projected sheet-pin owner");
+        let subgraph =
+            test_projected_subgraph_for_sheet_pin(&graph, &sheet_path, [0.0, 0.0], Some("child"))
+                .expect("live projected sheet-pin owner");
 
         assert_eq!(subgraph.name, "/LIVE");
         assert_eq!(subgraph.driver_connection.name, "/LIVE");
@@ -30318,10 +30469,10 @@ mod tests {
             .expect("root sheet path");
         let graph = project.reduced_project_net_graph(false);
 
-        let bus = test_projected_subgraph_at(&graph, root_sheet, [10.0, 0.0])
-            .expect("bus subgraph");
-        let net = test_projected_subgraph_at(&graph, root_sheet, [10.0, 20.0])
-            .expect("net subgraph");
+        let bus =
+            test_projected_subgraph_at(&graph, root_sheet, [10.0, 0.0]).expect("bus subgraph");
+        let net =
+            test_projected_subgraph_at(&graph, root_sheet, [10.0, 20.0]).expect("net subgraph");
 
         assert!(bus.bus_neighbor_links.iter().any(|link| {
             link.member.full_local_name == "/DATA0" && link.subgraph_index == net.subgraph_code - 1
@@ -30367,8 +30518,8 @@ mod tests {
             .expect("root sheet path");
         let graph = project.reduced_project_net_graph(false);
 
-        let entry = test_projected_subgraph_at(&graph, root_sheet, [-5.0, 5.0])
-            .expect("entry subgraph");
+        let entry =
+            test_projected_subgraph_at(&graph, root_sheet, [-5.0, 5.0]).expect("entry subgraph");
 
         let bus_entry = entry
             .wire_items
@@ -30438,10 +30589,10 @@ mod tests {
             .expect("root sheet path");
         let graph = project.reduced_project_net_graph(false);
 
-        let bus = test_projected_subgraph_at(&graph, root_sheet, [10.0, 0.0])
-            .expect("bus subgraph");
-        let net = test_projected_subgraph_at(&graph, root_sheet, [10.0, 20.0])
-            .expect("net subgraph");
+        let bus =
+            test_projected_subgraph_at(&graph, root_sheet, [10.0, 0.0]).expect("bus subgraph");
+        let net =
+            test_projected_subgraph_at(&graph, root_sheet, [10.0, 20.0]).expect("net subgraph");
 
         assert_eq!(net.driver_connection.full_local_name, "AAA");
         assert!(bus.bus_neighbor_links.iter().any(|link| {
@@ -30505,10 +30656,10 @@ mod tests {
             .expect("root sheet path");
         let graph = project.reduced_project_net_graph(false);
 
-        let bus = test_projected_subgraph_at(&graph, root_sheet, [10.0, 0.0])
-            .expect("bus subgraph");
-        let net = test_projected_subgraph_at(&graph, root_sheet, [10.0, 20.0])
-            .expect("net subgraph");
+        let bus =
+            test_projected_subgraph_at(&graph, root_sheet, [10.0, 0.0]).expect("bus subgraph");
+        let net =
+            test_projected_subgraph_at(&graph, root_sheet, [10.0, 20.0]).expect("net subgraph");
 
         assert_eq!(net.driver_connection.full_local_name, "AAA");
         assert!(
@@ -30582,8 +30733,8 @@ mod tests {
             .expect("root sheet path");
         let graph = project.reduced_project_net_graph(false);
 
-        let bus = test_projected_subgraph_at(&graph, root_sheet, [10.0, 0.0])
-            .expect("bus subgraph");
+        let bus =
+            test_projected_subgraph_at(&graph, root_sheet, [10.0, 0.0]).expect("bus subgraph");
         let net = test_projected_subgraph_at(&graph, root_sheet, [20.0, 20.0])
             .expect("sheet-pin net subgraph");
 
@@ -30630,8 +30781,8 @@ mod tests {
             .expect("root sheet path");
         let graph = project.reduced_project_net_graph(false);
 
-        let bus = test_projected_subgraph_at(&graph, root_sheet, [10.0, 0.0])
-            .expect("bus subgraph");
+        let bus =
+            test_projected_subgraph_at(&graph, root_sheet, [10.0, 0.0]).expect("bus subgraph");
         let candidate_bus = test_projected_subgraph_at(&graph, root_sheet, [10.0, 20.0])
             .expect("candidate bus subgraph");
 
@@ -34292,6 +34443,7 @@ mod tests {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
             start: PointKey(0, 0),
             end: PointKey(10, 0),
+            is_bus: false,
             is_bus_entry: false,
             start_is_wire_side: false,
             connection: connection.clone(),
@@ -38932,7 +39084,8 @@ mod tests {
     #[test]
     #[ignore = "requires upstream KiCad QA fixtures"]
     fn dynamic_power_hierarchy_preserves_text_driver_names_after_propagation() {
-        let root_path = crate::test_support::upstream_fixture("ERC_dynamic_power_symbol_test.kicad_sch");
+        let root_path =
+            crate::test_support::upstream_fixture("ERC_dynamic_power_symbol_test.kicad_sch");
         let loaded = load_schematic_tree(&root_path).expect("load tree");
         let project = SchematicProject::from_load_result(loaded);
         let graph = project.reduced_project_net_graph(false);
@@ -38965,7 +39118,8 @@ mod tests {
     #[test]
     #[ignore = "requires upstream KiCad QA fixtures"]
     fn dynamic_power_live_hierarchy_preserves_text_driver_names_after_propagation() {
-        let root_path = crate::test_support::upstream_fixture("ERC_dynamic_power_symbol_test.kicad_sch");
+        let root_path =
+            crate::test_support::upstream_fixture("ERC_dynamic_power_symbol_test.kicad_sch");
         let loaded = load_schematic_tree(&root_path).expect("load tree");
         let project = SchematicProject::from_load_result(loaded);
         let graph = project.reduced_project_net_graph(false);
@@ -44737,7 +44891,8 @@ mod tests {
     #[test]
     #[ignore = "requires upstream KiCad QA fixtures"]
     fn dynamic_power_fixture_child_hier_labels_resolve_param_per_instance() {
-        let root_path = crate::test_support::upstream_fixture("ERC_dynamic_power_symbol_test.kicad_sch");
+        let root_path =
+            crate::test_support::upstream_fixture("ERC_dynamic_power_symbol_test.kicad_sch");
         let loaded = load_schematic_tree(&root_path).expect("load tree");
         let child_paths = loaded
             .sheet_paths
@@ -44796,7 +44951,8 @@ mod tests {
     #[test]
     #[ignore = "requires upstream KiCad QA fixtures"]
     fn dynamic_power_fixture_child_local_power_value_uses_sheet_number_text() {
-        let root_path = crate::test_support::upstream_fixture("ERC_dynamic_power_symbol_test.kicad_sch");
+        let root_path =
+            crate::test_support::upstream_fixture("ERC_dynamic_power_symbol_test.kicad_sch");
         let loaded = load_schematic_tree(&root_path).expect("load tree");
         let child_paths = loaded
             .sheet_paths
