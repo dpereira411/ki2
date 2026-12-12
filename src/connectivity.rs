@@ -20906,6 +20906,7 @@ mod tests {
   (generator "ki2")
   (uuid "73050000-0000-0000-0000-000000000072")
   (paper "A4")
+  (bus_alias "PAIR" (members DP DM))
 )"#,
         )
         .expect("write schematic");
@@ -20913,11 +20914,11 @@ mod tests {
         let schematic = parse_schematic_file(&path).expect("parse schematic");
 
         assert_eq!(
-            super::reduced_bus_subset_cmp(&schematic, "USB{PAIR{DP DM} AUX}", "USB{PAIR{DP DM}}"),
+            super::reduced_bus_subset_cmp(&schematic, "USB{PAIR AUX}", "USB{PAIR}"),
             std::cmp::Ordering::Less
         );
         assert_eq!(
-            super::reduced_bus_subset_cmp(&schematic, "USB{PAIR{DP DM}}", "USB{PAIR{DP DM} AUX}"),
+            super::reduced_bus_subset_cmp(&schematic, "USB{PAIR}", "USB{PAIR AUX}"),
             std::cmp::Ordering::Greater
         );
 
@@ -26868,9 +26869,9 @@ mod tests {
   (uuid "73050000-0000-0000-0000-000000000204")
   (paper "A4")
   (bus (pts (xy 0 0) (xy 10 0)))
-  (label "DATA[0..0]" (at 10 0 0) (effects (font (size 1 1))))
+  (label "DATA[0..1]" (at 10 0 0) (effects (font (size 1 1))))
   (bus (pts (xy 0 20) (xy 20 20)))
-  (label "ALT[0..0]" (at 0 20 0) (effects (font (size 1 1))))
+  (label "ALT[0..1]" (at 0 20 0) (effects (font (size 1 1))))
   (label "DATA0" (at 20 20 0) (effects (font (size 1 1)))))"#,
         )
         .expect("write schematic");
