@@ -4,20 +4,20 @@ This file is the authoritative execution backlog for parity work in this reposit
 
 ## Resume here
 
-- [ ] Continue Gate 1 with the next bounded owner task: replace identity-set adjacency ordering and
-  insertion with KiCad's `SCH_ITEM::operator<` / `SCH_PIN::compare()` ordering and
-  `AddConnectionTo()` equality suppression, preserving distinct child-pin and sheet-occurrence
-  identities. Add focused regressions from the source-mapped comparator cases. Keep this cache
-  transitional until a direct native item-level comparison confirms membership and order; matching
-  ERC totals or exported net membership is not a pass. In parallel, only pursue a native diagnostic
-  build when there is a concrete minimal target and a bounded cost estimate. If no such route is
-  available, continue independent backlog work that adds no graph consumer or duplicate graph
-  owner, and return at the next concrete evidence opportunity.
-- [x] Sort the parsed library pin projection by the source-mapped `SCH_PIN::compare()` fields
-  before assigning symbol-wide projected ordinals. The stacked-pin regression now confirms the
-  ordinal gap for a pin at another point. This improves the library pin sequence used by
-  `UpdatePins()` modeling, but does not reproduce placed `m_pins` identity or native pointer-order
-  binding for duplicate numbers; that remains a Gate 1 gap.
+- [ ] Continue Gate 1 by proving occurrence-scoped child identity and adjacency before changing
+  adjacency storage. The library projection now models the broad `UpdatePins()` sequence, but its
+  placed-child binding and missing-pin append order still lack native child-identity comparison;
+  duplicate-number binding uses native pointer sets. First seek a minimal native observation path
+  for those identities. If none is practical, keep the exact mismatch visible, continue independent
+  backlog work that adds no graph consumer or duplicate owner, and return at the next evidence
+  opportunity. Once child identities are established, port `ConnectedItems()` comparator order and
+  `AddConnectionTo()` equality suppression in a separate focused unit. Keep the cache transitional
+  until direct native item-level evidence confirms membership and order; matching ERC totals or
+  exported net membership is not a pass.
+- [x] Sort parsed library pins by source-mapped `SCH_PIN::compare()` fields and model existing
+  serialized child-pin order before appending missing library pins. Regressions cover comparator
+  ordering, symbol-wide ordinals, and a placed pin order that differs from library order. This is
+  still a projection: native child-pointer ordering and duplicate-number binding remain Gate 1 gaps.
 - [x] Match `SCH_CONNECTION::IsBusLabel()` vector/group syntax parsing instead of treating every
   bracket or brace as bus syntax; malformed text and plain bus-alias names do not take the
   bus-label syntax path.
@@ -789,12 +789,14 @@ duplicate numbers, it selects an unassigned placed pin through a `std::set<SCH_P
 order depends on native child-pointer ordering. `LIB_SYMBOL::GetPins()` delegates to
 `GetGraphicalPins()`, which walks `m_drawings[SCH_PIN_T]` after `LIB_SYMBOL::AddDrawItem()` sorts it
 with `SCH_PIN::compare()`: unit, body style, privacy, natural pin number, integer position, then
-library pin length/orientation/shape/type/visibility/text sizes/alternates. The Rust library-pin
-projection now sorts on those parsed comparator fields before assigning its symbol-wide ordinal,
-and preserves gaps for pins at other points. However, that ordinal is not the placed `m_pins`
-identity and native pointer-order binding is not reproduced. Keep explicit duplicate-number
-first-match parity open until a native child-identity differential or a model of that binding is
-available. Typed point queries for labels,
+library pin length/orientation/shape/type/visibility/text sizes/alternates. The Rust projection now
+sorts library pins by those parsed fields, binds same-number serialized records in their vector
+order, reuses remaining records for missing library pins, then appends any still-unbound pins. Its
+focused fixture confirms existing child order and symbol-wide ordinal gaps. It approximates the
+native `std::set<SCH_PIN*>` ordering used for duplicate binding and missing-pin reuse, so neither
+child identity nor duplicate-number `GetPin()` first-match behavior is proven. Keep Gate 1 open
+until a native child-identity comparison or a source-faithful pointer-order model resolves that
+gap. Typed point queries for labels,
 junctions, and bus
 discovery replace repeated whole-screen scans. Two-point polylines are converted by KiCad's parser
 to `SCH_LINE` on `LAYER_NOTES`; they participate in label-overlap counting and line propagation but
