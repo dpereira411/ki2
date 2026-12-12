@@ -539,32 +539,10 @@ Work from top to bottom unless direct upstream comparison reveals a real prerequ
      item-to-subgraph lookup, resolved net names, and exporter-visible net ownership
    - once a shared graph owner exists for an exercised fact, move callers onto it instead of
      adding one-off scans
-   - transition trigger:
-     - reduced graph work has already clarified the needed exercised identity, driver, and
-       exporter-visible facts
-     - stop extending reduced carriers when those facts start getting duplicated across graph,
-       ERC, export, or loader helpers
-     - stop extending reduced carriers when a second major consumer would require their ownership
-       footprint to grow again
-   - freeze after:
-     - no new callers to reduced whole-net rebuild helpers
-     - no new duplicated resolved-name, driver, or pin-context carriers outside the shared graph
-       owner
-   - first replacement steps:
-     1. introduce the first live `SCH_CONNECTION` analogue for exercised pin/label/sheet-pin
-        ownership
-     2. introduce the first `CONNECTION_SUBGRAPH` analogue for exercised connected-component
-        ownership
-     3. migrate one ERC query path to the live owner
-     4. migrate one export/net-map query path to the live owner
-     5. deprecate or delete the replaced reduced helper once the live owner serves that fact
-   - current narrowed miss:
-     - the exercised dynamic/local-power hierarchy chain is now covered by dedicated live-graph
-       regressions and no longer leads the queue
-     - the next concrete lower-layer gain is replacing reduced same-name/subgraph snapshot queries
-       with live-owner reads on the shared graph boundary
-     - the highest-value consumers are still label/no-connect/pin-not-connected ERC queries and
-       exporter-visible net-map reads that project back through reduced subgraph snapshots
+   - Ki2 already has live handles for propagation, drivers, and pin export. Construction and
+     same-name absorption still run on reduced entries before those handles are built. See the
+     [subgraph migration plan](#connection_subgraph-migration) for what to port next and when
+     dependent ERC and export work can proceed.
 
 2. Remaining connection-backed shown-text exactness
    - keep this tied to graph/settings ownership, not ad hoc text-variable helpers
@@ -581,6 +559,39 @@ Work from top to bottom unless direct upstream comparison reveals a real prerequ
 
 6. Simulation-model parity last
 
+## CONNECTION_SUBGRAPH migration
+
+Start live item membership in the next connection graph work unit. KiCad adds items during
+per-sheet graph construction and uses `CONNECTION_SUBGRAPH::Absorb()` to move those same items
+into the surviving subgraph. Netclasses already show the cost of deferring this: Ki2 scans points
+for data that KiCad obtains from the subgraph's items. A single cutover across construction,
+propagation, ERC, and export would make changes in driver selection and mutation order hard to
+isolate. Move one owning routine or closely related group at a time.
+
+1. Port the per-sheet item attachment path and `CONNECTION_SUBGRAPH::AddItem()`. Make the live
+   subgraph authoritative for membership for the migrated path. Verify that a reused sheet can
+   share schematic items while each occurrence retains its own connections and subgraph membership.
+2. Port `Absorb()` and its caller's driver resolution sequence. Check which live items move,
+   when their connection codes change, and which driver survives or is selected again. Compare
+   same-name merges, secondary drivers, and bus links with KiCad. Exercise the existing reused
+   sheet and hierarchy regressions, and compare affected ERC findings and exported net membership.
+3. Use live membership for `GetNetclassesForDriver()` and the `Recalculate()` netclass sweep.
+   Follow the netclass blocker below for the rule area and field prerequisites. Compare netclass
+   assignments and exported classes for direct fields, rule area directives, and bus members
+   before deleting the point-scan path.
+
+Independent parser, library, and report-format work can proceed in parallel. Broader ERC and
+export migration can wait where callers already read the graph through a stable interface. Keep
+reduced structures as projections for facts that have moved to the live owner and retire each
+replaced helper once its callers have migrated.
+
+Before taking on a task that needs new reduced item state, repeats a graph query in a consumer,
+or relies on same-name absorption or occurrence identity, check whether it depends on an
+unfinished step above. If it does, port that prerequisite first. If a port cannot go forward,
+record the exact upstream branch, the missing owner or state, and a fixture that exposes the
+gap. Function-level parity requires matching upstream ownership, branch behavior, and mutation
+order as well as output.
+
 ## Blockers
 
 Netclass ownership in the live connection graph:
@@ -589,10 +600,11 @@ Netclass ownership in the live connection graph:
     gathered by point scans; KiCad `CONNECTION_SUBGRAPH::GetNetclassesForDriver()` reads the
     subgraph's owned items, each item's rule-area cache, and direct child fields
   - live label and hierarchical-port driver identities now retain sheet occurrence, but the graph
-    still lacks owned subgraph items and item-attached rule-area/child-field state
+    still lacks authoritative item membership during construction and absorption, and
+    item-attached rule area and child-field access
 - unblock path:
-  1. introduce live subgraph item ownership and per-item rule-area/child-field access matching
-     `GetNetclassesForDriver()`
+  1. use live item membership from the migration above and port rule area cache attachment and
+     direct child field access in the relevant sheet occurrence for `GetNetclassesForDriver()`
   2. run `CONNECTION_GRAPH::Recalculate()` netclass-driver aggregation against those owned items
   3. make net-map/export consumers read the graph-assigned effective netclass directly and remove
      reduced snapshot class aggregation
