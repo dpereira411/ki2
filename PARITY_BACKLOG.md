@@ -159,13 +159,11 @@ This file is the authoritative execution backlog for parity work in this reposit
   same-sheet candidate exists, while same-sheet equal-distance ties keep the earlier candidate.
   Focused regressions cover reused-screen occurrences, differing schematic paths, distance priority,
   and tie ordering. This closes the reduced ranking branch only; live sheet/pin ownership, full ERC
-  settings, and marker attachment remain partial. A source comparison of `ERC_SETTINGS` identified
-  a specific remaining ranking input: KiCad supports both `SM_HEURISTICS` and
-  `SM_VIOLATION_COUNT`, while the local reduced runner always applies the default pin-type weights.
-  The metric is a KiCad settings preference rather than a project field, and the local CLI does not
-  yet load that preference. Keep non-default sorting behavior open until the settings source and
-  marker output contract are represented; do not describe the ranking port as complete for every
-  KiCad configuration.
+  settings, and marker attachment remain partial. KiCad's source contains a
+  `SM_VIOLATION_COUNT` branch, but a repository-wide check found that current `ERC_SETTINGS`
+  initializes only `SM_HEURISTICS` and has no setter or persistence path for the alternate metric.
+  Treat this as a dormant upstream branch to watch, not a current user-configurable mismatch; reopen
+  it if KiCad adds an assignment or settings input.
 - [x] Format the `kicadsexpr`/`kicad` netlist through ported `XNODE::Format` and
   `KICAD_FORMAT::Prettify` (`src/kicad_format.rs`).
 - [x] Fill the export-tree content KiCad emits on `bus_entries` (shared by XML and

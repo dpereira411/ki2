@@ -134,12 +134,12 @@ Allowed `local_kind` values:
     - inline parity comment present
     - `src/erc.rs::tests::pin_to_pin_distance_ranking_distinguishes_reused_screen_occurrences`
     - `src/erc.rs::tests::pin_to_pin_nearest_conflict_matches_cross_sheet_and_distance_ties`
-  blocker: fuller graph-owned pin context, live sheet-path identity, non-default
-    `SM_VIOLATION_COUNT` settings, and broader ERC settings surface
+  blocker: fuller graph-owned pin context, live sheet-path identity, and broader ERC settings surface
   notes: reduced nearest-conflict ordering now matches upstream `SCH_SHEET_PATH::Cmp()` gating,
     nearest same-sheet distance, and cross-sheet replacement/tie behavior under the default
-    heuristic metric; Ki2 does not yet load KiCad's alternate global sorting metric, and marker
-    attachment remains reduced
+    heuristic metric; current KiCad source initializes `SM_HEURISTICS` and has no setter or
+    persistence path for its alternate enum branch, so `SM_VIOLATION_COUNT` is tracked as dormant
+    upstream code rather than an active config mismatch; marker attachment remains reduced
 
 - upstream: CONNECTION_GRAPH::ercCheckLabels
   local: `src/connectivity.rs::reduced_project_label_connectivity_diagnostics` and
