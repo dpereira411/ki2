@@ -74,7 +74,7 @@ pub(crate) struct ProjectedSymbolPin {
     pub(crate) visible: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ReducedNetNode {
     pub(crate) reference: String,
     pub(crate) pin: String,
@@ -3251,6 +3251,7 @@ struct LiveReducedBasePinPayload {
 // the live pin carrier.
 struct LiveReducedBasePin {
     pin: LiveReducedBasePinPayload,
+    export_nodes: Vec<ReducedNetNode>,
     connection: LiveProjectConnectionHandle,
     driver_connection: LiveProjectConnectionHandle,
     driver: Option<LiveProjectStrongDriverHandle>,
@@ -3720,6 +3721,7 @@ impl PartialEq for LiveReducedBasePin {
             self.pin.key.clone(),
             self.pin.number.clone(),
             self.pin.electrical_type.clone(),
+            self.export_nodes.clone(),
             self.connection.borrow().snapshot(),
             self.driver_connection.borrow().snapshot(),
             live_optional_driver_snapshot(&self.driver),
@@ -3728,6 +3730,7 @@ impl PartialEq for LiveReducedBasePin {
             other.pin.key.clone(),
             other.pin.number.clone(),
             other.pin.electrical_type.clone(),
+            other.export_nodes.clone(),
             other.connection.borrow().snapshot(),
             other.driver_connection.borrow().snapshot(),
             live_optional_driver_snapshot(&other.driver),
@@ -3750,6 +3753,7 @@ impl Ord for LiveReducedBasePin {
             self.pin.key.clone(),
             self.pin.number.clone(),
             self.pin.electrical_type.clone(),
+            self.export_nodes.clone(),
             self.connection.borrow().snapshot(),
             self.driver_connection.borrow().snapshot(),
             live_optional_driver_snapshot(&self.driver),
@@ -3759,6 +3763,7 @@ impl Ord for LiveReducedBasePin {
                 other.pin.key.clone(),
                 other.pin.number.clone(),
                 other.pin.electrical_type.clone(),
+                other.export_nodes.clone(),
                 other.connection.borrow().snapshot(),
                 other.driver_connection.borrow().snapshot(),
                 live_optional_driver_snapshot(&other.driver),
@@ -3992,6 +3997,7 @@ struct LiveReducedSubgraph {
     sheet_instance_path: String,
     has_no_connect: bool,
     points: Vec<PointKey>,
+    unowned_export_nodes: Vec<ReducedNetNode>,
     bus_neighbor_links: Vec<LiveReducedSubgraphLinkHandle>,
     bus_parent_links: Vec<LiveReducedSubgraphLinkHandle>,
     #[cfg(test)]
@@ -5822,6 +5828,38 @@ fn live_base_pin_handles_to_snapshots(
         .collect()
 }
 
+// upstream: NETLIST_EXPORTER_XML::makeListOfNets iterates subgraph-owned SCH_PIN items
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: node attributes are seeded from reduced graph records until live `SCH_PIN` owners
+//   are built directly from placed symbol pins
+// local_only_reason: keeps exporter node ownership attached to the live pin owners used by the
+//   shared connection graph
+// replaced_by: direct node projection from final live `SCH_PIN` and parent `SCH_SYMBOL` owners
+// remove_when: graph construction creates live pin owners from the loader's placed symbol items
+fn live_subgraph_export_nodes(
+    subgraph: &LiveReducedSubgraph,
+) -> Vec<(ReducedNetNode, Option<ReducedProjectBasePin>)> {
+    let mut nodes = Vec::new();
+    for base_pin in &subgraph.base_pins {
+        let snapshot = live_base_pin_handle_snapshot(base_pin);
+        let export_nodes = base_pin.borrow().export_nodes.clone();
+        nodes.extend(
+            export_nodes
+                .into_iter()
+                .map(|node| (node, Some(snapshot.clone()))),
+        );
+    }
+    nodes.extend(
+        subgraph
+            .unowned_export_nodes
+            .iter()
+            .cloned()
+            .map(|node| (node, None)),
+    );
+    nodes
+}
+
 impl PartialEq for LiveReducedSubgraph {
     fn eq(&self, other: &Self) -> bool {
         self.driver_connection == other.driver_connection
@@ -5832,6 +5870,7 @@ impl PartialEq for LiveReducedSubgraph {
             && self.sheet_instance_path == other.sheet_instance_path
             && self.has_no_connect == other.has_no_connect
             && self.points == other.points
+            && self.unowned_export_nodes == other.unowned_export_nodes
             && self.bus_neighbor_links == other.bus_neighbor_links
             && self.bus_parent_links == other.bus_parent_links
             && live_reduced_subgraph_extra_projection_eq(self, other)
@@ -6114,6 +6153,19 @@ fn build_live_reduced_subgraph_handles(
                         .then(|| subgraph.resolved_connection.clone())
                 })
                 .unwrap_or_else(|| subgraph.driver_connection.clone());
+            let mut export_nodes_by_pin =
+                BTreeMap::<ReducedNetBasePinKey, Vec<ReducedNetNode>>::new();
+            let mut unowned_export_nodes = Vec::new();
+            for node in &subgraph.nodes {
+                if let Some(owner) = reduced_export_node_owner(node, &subgraph.base_pins) {
+                    export_nodes_by_pin
+                        .entry(owner.key.clone())
+                        .or_default()
+                        .push(node.clone());
+                } else {
+                    unowned_export_nodes.push(node.clone());
+                }
+            }
             let live_driver_connection = Rc::new(RefCell::new(
                 reduced_subgraph_driver_connection(subgraph).into(),
             ));
@@ -6125,6 +6177,7 @@ fn build_live_reduced_subgraph_handles(
                 sheet_instance_path: subgraph.sheet_instance_path.clone(),
                 has_no_connect: subgraph.has_no_connect,
                 points: subgraph.points.clone(),
+                unowned_export_nodes,
                 bus_neighbor_links: subgraph
                     .bus_neighbor_links
                     .iter()
@@ -6169,6 +6222,10 @@ fn build_live_reduced_subgraph_handles(
                                 visible: pin.visible,
                                 is_power_symbol: pin.is_power_symbol,
                             },
+                            export_nodes: export_nodes_by_pin
+                                .get(&pin.key)
+                                .cloned()
+                                .unwrap_or_default(),
                             connection: Rc::new(RefCell::new(pin.connection.clone().into())),
                             driver_connection: Rc::new(RefCell::new(
                                 pin.driver_connection.clone().into(),
@@ -9635,6 +9692,8 @@ fn reduced_export_node_key(
 // of first projecting every subgraph back into a cloned reduced vector
 // local_only_reason: keeps exporter/ERC whole-net consumers on one shared graph owner while the
 // fuller live net-map container is still being ported
+// live node iteration now follows pin owners; their node records are seeded from reduced symbols
+// until graph construction can attach final `SCH_PIN` / parent `SCH_SYMBOL` objects directly
 // replaced_by: fuller live `CONNECTION_GRAPH::GetNetMap()` analogue with live `CONNECTION_SUBGRAPH`
 // storage behind the exported whole-net view
 // remove_when: production whole-net consumers can iterate final live net-map storage directly
@@ -9743,16 +9802,29 @@ fn live_reduced_project_net_map_entries(
             .as_ref()
             .map(|live| live_reduced_subgraph_exports_nodes(live, &net_identity.name))
             .unwrap_or_else(|| reduced_subgraph_exports_nodes(subgraph, &net_identity.name));
-        for node in subgraph.nodes.iter().filter(|_| export_nodes) {
-            let owner = reduced_export_node_owner(node, &base_pins);
-            let key = reduced_export_node_key(node, owner);
+        let node_records = live_subgraph
+            .as_ref()
+            .map(|live| live_subgraph_export_nodes(live))
+            .unwrap_or_else(|| {
+                subgraph
+                    .nodes
+                    .iter()
+                    .cloned()
+                    .map(|node| {
+                        let owner = reduced_export_node_owner(&node, &base_pins).cloned();
+                        (node, owner)
+                    })
+                    .collect()
+            });
+        for (node, owner) in node_records.into_iter().filter(|_| export_nodes) {
+            let key = reduced_export_node_key(&node, owner.as_ref());
             let candidate = (
                 net_identity.code,
                 net_identity.name.clone(),
                 net_identity.class.clone(),
                 net_identity.has_no_connect,
-                node.clone(),
-                owner.cloned(),
+                node,
+                owner,
             );
 
             match candidates.get(&key) {
@@ -19975,7 +20047,7 @@ mod tests {
             pintype: "input".to_string(),
         });
 
-        let graph = test_graph_with_live_subgraphs(vec![subgraph]);
+        let mut graph = test_graph_with_live_subgraphs(vec![subgraph]);
         {
             let subgraph = graph.live_subgraphs[0].borrow();
             clone_reduced_connection_into_live_connection_owner(
@@ -19988,6 +20060,7 @@ mod tests {
                 &live_connection,
             );
         }
+        graph.subgraphs[0].nodes.clear();
 
         let entries = super::live_reduced_project_net_map_entries(&graph);
 
@@ -31515,6 +31588,7 @@ mod tests {
                 sheet_instance_path: String::new(),
                 has_no_connect: false,
                 points: Vec::new(),
+                unowned_export_nodes: Vec::new(),
                 bus_neighbor_links: Vec::new(),
                 bus_parent_links: Vec::new(),
                 bus_parent_indexes: Vec::new(),
@@ -31551,6 +31625,7 @@ mod tests {
                 sheet_instance_path: "/child".to_string(),
                 has_no_connect: false,
                 points: Vec::new(),
+                unowned_export_nodes: Vec::new(),
                 bus_neighbor_links: Vec::new(),
                 bus_parent_links: Vec::new(),
                 bus_parent_indexes: Vec::new(),
@@ -31622,6 +31697,7 @@ mod tests {
             sheet_instance_path: String::new(),
             has_no_connect: false,
             points: Vec::new(),
+            unowned_export_nodes: Vec::new(),
             bus_neighbor_links: Vec::new(),
             bus_parent_links: Vec::new(),
             bus_parent_indexes: Vec::new(),
@@ -31703,6 +31779,7 @@ mod tests {
             sheet_instance_path: String::new(),
             has_no_connect: false,
             points: Vec::new(),
+            unowned_export_nodes: Vec::new(),
             bus_neighbor_links: Vec::new(),
             bus_parent_links: Vec::new(),
             bus_parent_indexes: Vec::new(),
@@ -31771,6 +31848,7 @@ mod tests {
             sheet_instance_path: String::new(),
             has_no_connect: false,
             points: Vec::new(),
+            unowned_export_nodes: Vec::new(),
             bus_neighbor_links: Vec::new(),
             bus_parent_links: Vec::new(),
             bus_parent_indexes: Vec::new(),
@@ -35348,6 +35426,7 @@ mod tests {
                 sheet_instance_path: String::new(),
                 has_no_connect: false,
                 points: Vec::new(),
+                unowned_export_nodes: Vec::new(),
                 bus_neighbor_links: Vec::new(),
                 bus_parent_links: Vec::new(),
                 bus_parent_indexes: Vec::new(),
@@ -35392,6 +35471,7 @@ mod tests {
                 sheet_instance_path: "/child".to_string(),
                 has_no_connect: false,
                 points: Vec::new(),
+                unowned_export_nodes: Vec::new(),
                 bus_neighbor_links: Vec::new(),
                 bus_parent_links: Vec::new(),
                 bus_parent_indexes: Vec::new(),

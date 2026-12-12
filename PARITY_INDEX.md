@@ -91,6 +91,7 @@ Allowed `local_kind` values:
     - `live_reduced_subgraph_is_implicit_bus_member`
     - `live_reduced_subgraph_exports_nodes`
     - `connectivity::tests::live_net_map_implicit_member_check_reads_live_chosen_driver`
+    - `connectivity::tests::live_net_map_entries_read_live_driver_and_base_pin_owner`
     - subgraph lookup helpers in `src/connectivity.rs`
   blocker: still reduced graph ownership; no full live `CONNECTION_SUBGRAPH` analogue
   notes: this owner boundary is comparatively well-commented already and should remain the primary
@@ -98,8 +99,9 @@ Allowed `local_kind` values:
     `CONNECTION_GRAPH::Recalculate()`, `updateItemConnectivity()`, `ResolveDrivers()`, and
     `GetSubgraphForItem()` and now explicitly call out the missing live subgraph and dirty/recache
     lifecycle. The exporter-facing live net-map path now makes driver eligibility, implicit bus
-    member classification, and unannotated-node filtering from live driver/pin owners; emitted
-    node data, net-class assignments, and final map storage still use reduced projections.
+    member classification, unannotated-node filtering, and emitted node iteration from live
+    driver/pin owners. Node records are seeded on pin owners from reduced graph input; net-class
+    assignments and final map storage still use reduced projections.
 
 - upstream: CONNECTION_SUBGRAPH::GetNetName / CONNECTION_GRAPH::generateBusAliasMembers
   local: `src/connectivity.rs::reduced_subgraph_net_map_name`
