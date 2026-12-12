@@ -9520,6 +9520,28 @@ fn reduced_subgraph_is_net_map_driver(subgraph: &ReducedProjectSubgraphEntry) ->
             .any(|node| !node.reference.ends_with('?'))
 }
 
+// upstream: CONNECTION_GRAPH::updateDirtySubgraphs net-map driver eligibility
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: annotated-pin eligibility still uses reduced reference text instead of the
+//   parent symbol's live annotation state and `SCH_CONNECTION::IsDriver()` result
+// local_only_reason: keeps the live exporter query on graph-owned driver and pin owners
+// replaced_by: direct live `SCH_CONNECTION::IsDriver()` state on the final subgraph owner
+// remove_when: the live connection owner stores upstream driver eligibility directly
+fn live_reduced_subgraph_is_net_map_driver(subgraph: &LiveReducedSubgraph) -> bool {
+    subgraph
+        .drivers
+        .iter()
+        .any(|driver| driver.borrow().kind() != ReducedProjectDriverKind::Pin)
+        || subgraph.base_pins.iter().any(|pin| {
+            pin.borrow()
+                .pin
+                .reference
+                .as_deref()
+                .is_some_and(|reference| !reference.ends_with('?'))
+        })
+}
+
 // upstream: CONNECTION_SUBGRAPH::GetNetName
 // parity_status: partial
 // local_kind: upstream-native
@@ -9531,6 +9553,18 @@ fn reduced_subgraph_is_implicit_bus_member(subgraph: &ReducedProjectSubgraphEntr
     reduced_project_chosen_driver_index(subgraph)
         .and_then(|index| subgraph.drivers.get(index))
         .is_some_and(|driver| driver.kind == ReducedProjectDriverKind::ImplicitBusMember)
+}
+
+// upstream: CONNECTION_SUBGRAPH::GetNetName implicit bus-member no-driver branch
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: the live driver owner is still a reduced `CONNECTION_SUBGRAPH` analogue
+// local_only_reason: keeps the live net-map name decision on the active driver owner
+// replaced_by: final live `CONNECTION_SUBGRAPH::m_driver` ownership
+// remove_when: the final subgraph owner exposes its chosen driver directly
+fn live_reduced_subgraph_is_implicit_bus_member(subgraph: &LiveReducedSubgraph) -> bool {
+    live_reduced_subgraph_primary_driver(subgraph)
+        .is_some_and(|driver| driver.borrow().kind() == ReducedProjectDriverKind::ImplicitBusMember)
 }
 
 fn reduced_subgraph_net_map_name(subgraph: &ReducedProjectSubgraphEntry) -> String {
@@ -9555,6 +9589,29 @@ fn reduced_subgraph_exports_nodes(subgraph: &ReducedProjectSubgraphEntry, name: 
             .nodes
             .iter()
             .all(|node| node.reference.ends_with('?')))
+}
+
+// upstream: NETLIST_EXPORTER_XML::makeListOfNets unannotated-net node filter
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: uses reduced reference text because parent symbol annotation state is not a live
+//   connection fact yet
+// local_only_reason: keeps node filtering on the live pin inventory used by net-map collection
+// replaced_by: live symbol annotation state plus `SCH_CONNECTION::IsDriver()`
+// remove_when: live pin owners expose KiCad driver eligibility directly
+fn live_reduced_subgraph_exports_nodes(subgraph: &LiveReducedSubgraph, name: &str) -> bool {
+    !(is_auto_generated_net_name(name)
+        && subgraph
+            .drivers
+            .iter()
+            .all(|driver| driver.borrow().kind() == ReducedProjectDriverKind::Pin)
+        && subgraph.base_pins.iter().all(|pin| {
+            pin.borrow()
+                .pin
+                .reference
+                .as_deref()
+                .is_none_or(|reference| reference.ends_with('?'))
+        }))
 }
 
 fn reduced_export_node_key(
@@ -9610,34 +9667,42 @@ fn live_reduced_project_net_map_entries(
     let mut driven = std::collections::BTreeSet::<(usize, String)>::new();
 
     for (index, subgraph) in graph.subgraphs.iter().enumerate() {
-        if !reduced_subgraph_is_net_map_driver(subgraph) {
+        let live_handle = live_subgraph_handle_by_projection_index(&graph.live_subgraphs, index);
+        let live_subgraph = live_handle.as_ref().map(|handle| handle.borrow());
+        let is_net_map_driver = live_subgraph
+            .as_ref()
+            .map(|live| live_reduced_subgraph_is_net_map_driver(live))
+            .unwrap_or_else(|| reduced_subgraph_is_net_map_driver(subgraph));
+        if !is_net_map_driver {
             continue;
         }
 
-        let is_implicit_bus_member = reduced_subgraph_is_implicit_bus_member(subgraph);
-        let Some(mut net_identity) =
-            live_subgraph_handle_by_projection_index(&graph.live_subgraphs, index)
-                .map(|handle| {
-                    let live = handle.borrow();
-                    let driver_connection =
-                        live_reduced_subgraph_effective_driver_connection(&live);
-                    let driver_connection = driver_connection.borrow();
-                    ReducedProjectNetIdentity {
-                        code: subgraph.code,
-                        name: driver_connection.name.clone(),
-                        class: subgraph.class.clone(),
-                        has_no_connect: live.has_no_connect,
-                    }
+        let is_implicit_bus_member = live_subgraph
+            .as_ref()
+            .map(|live| live_reduced_subgraph_is_implicit_bus_member(live))
+            .unwrap_or_else(|| reduced_subgraph_is_implicit_bus_member(subgraph));
+        let Some(mut net_identity) = live_handle
+            .as_ref()
+            .map(|_| {
+                let live = live_subgraph.as_ref().expect("live handle was borrowed");
+                let driver_connection = live_reduced_subgraph_effective_driver_connection(live);
+                let driver_connection = driver_connection.borrow();
+                ReducedProjectNetIdentity {
+                    code: subgraph.code,
+                    name: driver_connection.name.clone(),
+                    class: subgraph.class.clone(),
+                    has_no_connect: live.has_no_connect,
+                }
+            })
+            .or_else(|| {
+                let driver_connection = reduced_project_effective_driver_connection(subgraph);
+                Some(ReducedProjectNetIdentity {
+                    code: subgraph.code,
+                    name: driver_connection.name.clone(),
+                    class: subgraph.class.clone(),
+                    has_no_connect: subgraph.has_no_connect,
                 })
-                .or_else(|| {
-                    let driver_connection = reduced_project_effective_driver_connection(subgraph);
-                    Some(ReducedProjectNetIdentity {
-                        code: subgraph.code,
-                        name: driver_connection.name.clone(),
-                        class: subgraph.class.clone(),
-                        has_no_connect: subgraph.has_no_connect,
-                    })
-                })
+            })
         else {
             continue;
         };
@@ -9646,10 +9711,15 @@ fn live_reduced_project_net_map_entries(
         if is_implicit_bus_member {
             net_identity.name.clear();
         }
-        let base_pins = live_subgraph_handle_by_projection_index(&graph.live_subgraphs, index)
-            .map(|handle| live_base_pin_handles_to_snapshots(&handle.borrow().base_pins))
+        let base_pins = live_subgraph
+            .as_ref()
+            .map(|live| live_base_pin_handles_to_snapshots(&live.base_pins))
             .unwrap_or_else(|| subgraph.base_pins.clone());
-        if reduced_project_chosen_driver_index(subgraph).is_some() {
+        let has_driver = live_subgraph
+            .as_ref()
+            .map(|live| live_reduced_subgraph_primary_driver(live).is_some())
+            .unwrap_or_else(|| reduced_project_chosen_driver_index(subgraph).is_some());
+        if has_driver {
             driven.insert((net_identity.code, net_identity.name.clone()));
         }
         let entry = grouped
@@ -9669,7 +9739,10 @@ fn live_reduced_project_net_map_entries(
 
         entry.1 |= net_identity.has_no_connect;
 
-        let export_nodes = reduced_subgraph_exports_nodes(subgraph, &net_identity.name);
+        let export_nodes = live_subgraph
+            .as_ref()
+            .map(|live| live_reduced_subgraph_exports_nodes(live, &net_identity.name))
+            .unwrap_or_else(|| reduced_subgraph_exports_nodes(subgraph, &net_identity.name));
         for node in subgraph.nodes.iter().filter(|_| export_nodes) {
             let owner = reduced_export_node_owner(node, &base_pins);
             let key = reduced_export_node_key(node, owner);
@@ -19894,6 +19967,7 @@ mod tests {
             "input",
             reduced_connection,
         ));
+        subgraph.base_pins[0].reference = Some("U1".to_string());
         subgraph.nodes.push(super::ReducedNetNode {
             reference: "U1".to_string(),
             pin: "1".to_string(),
@@ -19921,6 +19995,41 @@ mod tests {
         assert_eq!(entries[0].name, "/LIVE");
         assert_eq!(entries[0].base_pins[0].connection.name, "/LIVE");
         assert_eq!(entries[0].nodes[0].reference, "U1");
+    }
+
+    #[test]
+    fn live_net_map_implicit_member_check_reads_live_chosen_driver() {
+        let connection = test_net_connection("/BUS0", "BUS0", "/BUS0", "");
+        let mut subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
+        subgraph.drivers.push(ReducedProjectStrongDriver {
+            kind: ReducedProjectDriverKind::ImplicitBusMember,
+            priority: 0,
+            connection,
+            identity: None,
+        });
+        subgraph.chosen_driver_index = Some(0);
+
+        let graph = test_graph_with_live_subgraphs(vec![subgraph]);
+        let handle = &graph.live_subgraphs[0];
+        assert!(super::live_reduced_subgraph_is_implicit_bus_member(
+            &handle.borrow()
+        ));
+
+        let driver = handle.borrow().drivers[0].clone();
+        if let super::LiveProjectStrongDriverOwner::Floating { kind, .. } =
+            &mut *driver.borrow_mut()
+        {
+            *kind = ReducedProjectDriverKind::PowerPin;
+        } else {
+            panic!("expected floating test driver");
+        }
+
+        assert!(!super::live_reduced_subgraph_is_implicit_bus_member(
+            &handle.borrow()
+        ));
+        assert!(super::reduced_subgraph_is_implicit_bus_member(
+            &graph.subgraphs[0]
+        ));
     }
 
     #[test]
