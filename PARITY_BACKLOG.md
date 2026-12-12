@@ -678,13 +678,14 @@ scans. Two-point graphic polylines now participate in label-overlap counting and
 remaining outside connectable-item order, matching their distinct role in KiCad's `SCH_LINE_T`
 query and `IsConnectable()` paths. Two-point line bounds now follow integer-IU
 `SCH_LINE::GetBoundingBox()` and `EE_RTREE::insert()` inflation; loaded effective widths and the
-parser-maintained screen-index lifecycle remain unmodeled. The final filter is still a local
-translation: label overlap models `SCH_LINE::HitTest(point, -1)`'s integer-IU tolerance, junction
-midpoints model `IsPointOnSegment()` with integer-IU cross/dot checks, and `GetBus()` uses a
-pen-aware `HitTest()` tolerance. Effective live pen widths, native line objects, and R-tree
-candidate ordering remain unverified. Adjacency uses local stable identity ordering rather than
-KiCad pointer ordering. These concrete gaps keep Gate 1 open despite the focused edge-branch
-regressions.
+screen index now follows KiCad's symbol reinsert and group append sequence. The final filter is
+still a local translation: label overlap models `SCH_LINE::HitTest(point, -1)`'s integer-IU
+tolerance; junction midpoints model `IsPointOnSegment()` with integer-IU cross/dot checks; and
+`GetBus()` uses a
+pen-aware `HitTest()` tolerance. Non-line item rectangles can still alter R-tree split and
+first-match order; effective live pen widths and native line objects remain unverified. Adjacency
+uses local stable identity ordering rather than KiCad pointer ordering. These concrete gaps keep
+Gate 1 open despite the focused edge-branch regressions.
 
 ### Port sequence and acceptance gates
 
