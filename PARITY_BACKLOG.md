@@ -685,18 +685,24 @@ pen-aware `HitTest()` tolerance. Non-line item rectangles can still alter R-tree
 first-match order; effective live pen widths and native line objects remain unverified. The
 no-connect index rectangle now models the parser-time `GetPenWidth() == 1 IU` result and has a
 focused bounds regression; this closes that one known bounds mismatch, not the broader non-line
-ordering gap. Adjacency uses local stable identity ordering rather than KiCad pointer ordering.
-These concrete gaps keep Gate 1 open despite the focused edge-branch regressions.
+ordering gap. Bus-entry index bounds now follow KiCad's integer position/size conversion,
+`(height, width)` x/y storage, integer bbox expansion, and full-pen R-tree expansion; a focused
+bounds regression covers non-integer-mm inputs and asymmetric dimensions. The live connection
+cache still forms bus-entry endpoints from floating-point sums, so its endpoint keys and segment
+membership need a separate IU-level parity check before Gate 1 closes. Adjacency uses local stable
+identity ordering rather than KiCad pointer ordering. These concrete gaps keep Gate 1 open despite
+the focused edge-branch regressions.
 
-Latest bounded check (2026-12-12): `cargo fmt --check`, the focused
-`no_connect_index_bounds_use_parser_time_one_iu_pen_width` unit test, and `git diff --check` pass.
-This is useful owner work with low blast radius and does not change the cutover decision. Keep the
-current balance: finish Gate 1 while the R-tree identity/ordering evidence is active; do not begin
-the broad `CONNECTION_SUBGRAPH` consumer cutover until the cache is compared item-by-item against
-KiCad. If upcoming checks cannot establish exact cache identity/adjacency or native ordering, pause
-feature expansion and revise the owner at the Gate 1 redesign point. Reassess after each gate, and
-allow independent backlog work between checks when it does not add another graph owner or block an
-active parity requirement.
+Latest bounded check (2026-12-12): `cargo fmt --check`, focused no-connect and bus-entry index
+bounds unit tests, and `git diff --check` pass. Upstream source inspection confirmed the bus-entry
+parser's integer `height`/`width` placement and bbox/pen operation order. This is useful owner work
+with low blast radius and does not change the cutover decision.
+Keep the current balance: finish Gate 1 while the R-tree identity/ordering evidence is active; do
+not begin the broad `CONNECTION_SUBGRAPH` consumer cutover until the cache is compared item-by-item
+against KiCad. If upcoming checks cannot establish exact cache identity/adjacency or native
+ordering, pause feature expansion and revise the owner at the Gate 1 redesign point. Reassess after
+each gate, and allow independent backlog work between checks when it does not add another graph
+owner or block an active parity requirement.
 
 ### Port sequence and acceptance gates
 
