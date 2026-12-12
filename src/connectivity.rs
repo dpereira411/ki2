@@ -24509,6 +24509,48 @@ mod tests {
     }
 
     #[test]
+    fn reduced_wire_endpoint_owner_skips_only_the_current_record() {
+        let mut subgraph = test_net_subgraph(
+            1,
+            test_net_connection("/SIG", "SIG", "/SIG", ""),
+            Vec::new(),
+            "",
+        );
+        let endpoint = PointKey(10, 0);
+        subgraph.wire_items = vec![
+            ReducedSubgraphWireItem {
+                schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                start: PointKey(0, 0),
+                end: endpoint,
+                is_bus_entry: false,
+                start_is_wire_side: false,
+                connected_bus_subgraph_index: None,
+            },
+            ReducedSubgraphWireItem {
+                schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                start: endpoint,
+                end: PointKey(20, 0),
+                is_bus_entry: false,
+                start_is_wire_side: false,
+                connected_bus_subgraph_index: None,
+            },
+        ];
+
+        assert!(super::reduced_subgraph_endpoint_has_owner(
+            &subgraph,
+            endpoint,
+            false,
+            Some(&subgraph.wire_items[0]),
+        ));
+        assert!(super::reduced_subgraph_endpoint_has_owner(
+            &subgraph,
+            endpoint,
+            false,
+            Some(&subgraph.wire_items[1]),
+        ));
+    }
+
+    #[test]
     fn live_dangling_wire_endpoints_treat_endpoint_on_other_wire_segment_as_connected() {
         let path = env::temp_dir().join(format!(
             "ki2_connectivity_dangling_t_junction_live_{}.kicad_sch",
