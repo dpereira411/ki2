@@ -561,12 +561,55 @@ Work from top to bottom unless direct upstream comparison reveals a real prerequ
 
 ## CONNECTION_SUBGRAPH migration
 
-Start live item membership in the next connection graph work unit. KiCad adds items during
-per-sheet graph construction and uses `CONNECTION_SUBGRAPH::Absorb()` to move those same items
-into the surviving subgraph. Netclasses already show the cost of deferring this: Ki2 scans points
-for data that KiCad obtains from the subgraph's items. A single cutover across construction,
-propagation, ERC, and export would make changes in driver selection and mutation order hard to
-isolate. Move one owning routine or closely related group at a time.
+### Decision: start the ownership spine now; defer the broad cutover
+
+This is not a choice between porting all of `CONNECTION_SUBGRAPH` immediately and avoiding it.
+Proceed now with the smallest upstream-shaped ownership spine needed to prove item identity and
+occurrence behavior. Defer consumer-wide migration until the graph's construction and mutation
+semantics are ported. This spends some effort now to reduce the risk of a late rewrite, while
+avoiding a large cutover whose failures would be difficult to localize.
+
+Why start now:
+- strict ERC, net naming, and export parity all depend on the same connection owner
+- occurrence-scoped source item membership and item lookup are already being introduced; this
+  gives useful evidence about the identity model, but remains a projection assembled from reduced
+  connectivity and is not equivalent to KiCad's `SCH_ITEM::ConnectedItems(sheet)` cache or
+  `CONNECTION_SUBGRAPH::m_items`
+- continuing to add point scans or reduced item state as if it were authoritative would increase
+  duplicate ownership and make the eventual 1:1 port more expensive
+
+Why stage the work:
+- `updateItemConnectivity()`, `buildItemSubGraphs()`, `AddItem()`, and `Absorb()` jointly define
+  membership, connection codes, driver selection, and mutation order
+- switching ERC and export before those owners agree could create two competing sources of truth
+  and hide parity regressions behind plausible output
+- independent parser, library, and report-format work can continue while graph work proceeds;
+  consumer migrations can wait only while they do not add another owner or block an active parity
+  requirement
+
+Risk controls and no-dead-end gates:
+- keep the current reduced `source_items`/item-index path explicitly transitional; do not make it
+  the basis for new major consumers or expand it to emulate connected-item behavior
+- before implementing downstream graph consumers, compare the proposed cache keys and values with
+  upstream `ConnectedItems(sheet)` and occurrence identity; include a reused-screen fixture so the
+  same screen item at two sheet paths cannot collapse into one occurrence
+- after each owner stage, compare the owning routine's important branches and state transitions
+  against KiCad, not just final outputs; keep the reduced projection available only as a regression
+  oracle until the live owner matches
+- require focused branch tests plus affected hierarchy/ERC/export differential checks at the
+  migration gates below; if a gate fails, stop expanding consumers and fix the owner first
+- at each gate record any upstream behavior not yet represented, the fixture that exposes it, and
+  whether it blocks the next stage; do not silently defer an unknown branch
+- retire each reduced lookup/snapshot only after all callers have moved and its parity evidence is
+  captured; avoid a flag-day removal
+
+The current source-item membership and item-occurrence lookup work is an identity-model checkpoint,
+not completion of live membership. Continue by wiring the identity into an exercised production
+consumer only where it removes a duplicate query and still preserves the exact upstream owner
+boundary. Then prioritize the per-item connection cache; do not broaden label/link projections as a
+substitute for that cache.
+
+### Port sequence and acceptance gates
 
 1. Port the item-to-item connection owner used by `SCH_ITEM::ConnectedItems(sheet)` and
    `CONNECTION_GRAPH::updateItemConnectivity()`. Preserve the owning item identity and sheet path
@@ -574,18 +617,38 @@ isolate. Move one owning routine or closely related group at a time.
    symbol-pin branches before using this cache to create subgraphs. Point snapshots and geometric
    component scans cannot stand in for this cache because an item's connected-item set is not the
    same thing as all points in its geometric component.
+   **Gate:** branch tests cover each exercised connection type and disconnected/overlap cases;
+   reused-screen occurrences remain distinct; compare cache contents, not only component totals.
 2. Port `CONNECTION_GRAPH::buildItemSubGraphs()` and `CONNECTION_SUBGRAPH::AddItem()` over that
    per-item cache. Make live subgraph membership authoritative. Verify that a reused screen can
    share schematic items while each sheet occurrence retains its own item connections and
-   membership.
+   membership. Keep the reduced membership as a temporary differential oracle.
+   **Gate:** compare item membership and connection-code assignment by occurrence against KiCad
+   before routing additional consumers through the live owner.
 3. Port `Absorb()` and its caller's driver resolution sequence. Check which live items move,
    when their connection codes change, and which driver survives or is selected again. Compare
    same-name merges, secondary drivers, and bus links with KiCad. Exercise the existing reused
    sheet and hierarchy regressions, and compare affected ERC findings and exported net membership.
+   **Gate:** same-name and non-merge branches, driver survival/reselection, bus links, and mutation
+   order have differential evidence; unexplained differences block consumer cutover.
 4. Use live membership for `GetNetclassesForDriver()` and the `Recalculate()` netclass sweep.
    Follow the netclass blocker below for the rule area and field prerequisites. Compare netclass
    assignments and exported classes for direct fields, rule area directives, and bus members
-   before deleting the point-scan path.
+   before deleting the point-scan path. Preserve the old path until comparison passes, then remove
+   it in the same feature that migrates its final caller.
+   **Gate:** no point-scan ownership remains for migrated class facts; direct fields, rule areas,
+   and bus-member results match KiCad.
+
+### Safe deferrals
+
+- Defer broad ERC/export rewiring until live membership and absorption pass their gates. This is a
+  bounded deferral: do not add new reduced ownership to those consumers, and revisit immediately
+  when the relevant graph gate passes or an active parity issue requires the consumer.
+- Defer simulation-model parity; it does not currently unblock ERC, net naming, or export.
+- Defer unrelated CLI/report schema work only when it would depend on unfinished graph ownership;
+  independent parser, library, and formatting tasks remain available in parallel.
+- Do not defer discovery of upstream branches, identity semantics, or fixtures. Those are needed
+  before implementation so delayed work does not turn into a late architectural surprise.
 
 Independent parser, library, and report-format work can proceed in parallel. Broader ERC and
 export migration can wait where callers already read the graph through a stable interface. Keep
