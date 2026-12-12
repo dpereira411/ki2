@@ -689,21 +689,28 @@ ordering gap. Bus-entry index bounds now follow KiCad's integer position/size co
 `(height, width)` x/y storage, integer bbox expansion, and full-pen R-tree expansion; a focused
 bounds regression covers non-integer-mm inputs and asymmetric dimensions. The live connection
 cache now computes bus-entry endpoints by rounding position and size independently to IU before
-adding, matching KiCad's integer operation order. It still needs a focused differential fixture
-that proves the resulting endpoint keys and segment membership against KiCad before Gate 1 closes.
-Adjacency uses local stable identity ordering rather than KiCad pointer ordering. These concrete
-gaps keep Gate 1 open despite the focused edge-branch regressions.
+adding, matching KiCad's integer operation order. A focused native CLI differential then exposed a
+deeper owner gap: with a wire at the bus-entry wire endpoint and a bus starting at its rounded bus
+endpoint, KiCad 10.0.0 reports no unconnected-entry warning while ki2 still reports one. Temporary
+instrumentation showed that bus-entry attachment sees no candidate bus-containing live subgraph.
+This is not evidence that the endpoint arithmetic is still wrong; it shows that the reduced owner
+omits a driverless bus subgraph that KiCad's `buildItemSubGraphs()` constructs from item
+connectivity. Pull that narrow bus-only owner path forward as the next parity-critical graph task
+while Gate 1 identity work continues. Do not broaden ERC/netlist consumers or declare the cache
+authoritative until the item cache is compared item-by-item against KiCad. Adjacency also still uses
+local stable identity ordering rather than KiCad pointer ordering. These concrete gaps keep Gate 1
+open despite the focused edge-branch regressions.
 
 Latest bounded check (2026-12-12): `cargo fmt --check`, focused no-connect and bus-entry index
 bounds unit tests, `cargo check --offline --locked`, and `git diff --check` pass. Upstream source
 inspection confirmed the bus-entry parser's integer `height`/`width` placement and bbox/pen
-operation order. The endpoint conversion compiles but has not yet been differentially exercised.
-This is useful owner work with low blast radius and does not change the cutover decision.
-Keep the current balance: finish Gate 1 while the R-tree identity/ordering evidence is active; do
-not begin the broad `CONNECTION_SUBGRAPH` consumer cutover until the cache is compared item-by-item
-against KiCad. If upcoming checks cannot establish exact cache identity/adjacency or native
-ordering, pause feature expansion and revise the owner at the Gate 1 redesign point. Reassess after
-each gate, and allow independent backlog work between checks when it does not add another graph
+operation order. A manual `kicad-cli sch erc` vs `ki2 erc` fixture disproved full bus-entry ERC
+parity and identified the missing driverless bus-subgraph candidate; the endpoint conversion alone
+does not close the differential. Keep the timing balance: continue Gate 1 identity/order proof,
+and pull forward only the `buildItemSubGraphs()` owner behavior required by this demonstrated ERC
+mismatch. Keep general `CONNECTION_SUBGRAPH` consumer cutover gated on item-by-item cache parity.
+Reassess at each gate; if identity/adjacency or native ordering cannot be established, revise the
+owner before expanding consumers. Independent work may continue when it does not add another graph
 owner or block an active parity requirement.
 
 ### Port sequence and acceptance gates
