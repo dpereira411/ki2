@@ -576,6 +576,39 @@ identity and branch decisions most likely to force a redesign, while containing 
 and keeping failures localizable. Revisit the deferral at each gate below; it is not permission to
 leave an unfinished owner indefinitely.
 
+### Timing checkpoints: move now, expand by evidence
+
+- **Now:** finish Gate 1's owner and identity proof. This is the minimum investment that reduces
+  the risk of discovering late that occurrence identity, child-pin identity, or connection
+  discovery cannot support the subgraph model. Do not start a broad `CONNECTION_SUBGRAPH` port
+  before this proof; doing both at once would make mismatches harder to localize and could cement
+  the wrong owner.
+- **At Gate 1:** if cache membership and adjacency match KiCad on focused differential fixtures,
+  start Gate 2 immediately. If they do not, keep graph work active only on the specific upstream
+  branch, identity, or geometry gap exposed by the fixture. Record the missing upstream owner and
+  the smallest fixture that can prove it. Do not call the cache validated based on Rust-only branch
+  tests or matching aggregate net counts.
+- **At Gate 2:** once item membership and connection-code assignment match by occurrence, proceed
+  to `Absorb()` and driver mutation order. If Gate 1 or Gate 2 exposes a model gap that cannot be
+  closed with the current cache, revise the owner before adding consumers; preserve the evidence
+  and restart the affected gate against the revised model. This is the explicit redesign point,
+  before ERC/export cutover makes the change expensive.
+- **After Gate 3:** move consumers in dependency order. A parity bug in ERC, net naming, or export
+  that depends on absorption or live membership pulls that graph stage forward immediately; absent
+  such a blocker, independent parser, library, and report work may use the time while the broader
+  consumer migration remains staged.
+- **Revisit cadence:** make this decision at completion of each gate and whenever a planned task
+  would add a second owner for graph facts. Do not let “deferred” remain the status without a named
+  next checkpoint and an explicit dependency reason.
+
+Trade-off to preserve: doing Gate 1 now costs time that could close independent backlog items, but
+it buys down the highest architectural uncertainty before more consumers depend on reduced graph
+state. Deferring the broad cutover limits near-term churn, but deferring the owner proof as well
+risks duplicating graph semantics and turning an eventual parity fix into a coordinated rewrite.
+The chosen balance is therefore a narrow, evidence-driven graph workstream now, with broad cutover
+earned gate by gate and independent work allowed between gates when it does not deepen the reduced
+owner.
+
 Why start now:
 - strict ERC, net naming, and export parity all depend on the same connection owner
 - the worktree now contains an occurrence-keyed `ConnectedItems` cache builder, including item
@@ -618,8 +651,11 @@ label UUID resolves to its source screen-item index, then to occurrence-scoped l
 UUID-less synthetic labels are accepted only when their point/kind key is unique in that
 occurrence. This remains a reduced projection and does not complete live item membership. Keep the
 reused-screen and same-point/different-label regressions as identity gates. The cache-builder pass
-is now in progress; next review and test its upstream branches and identity behavior. Do not broaden
-label/link projections as a substitute for that cache.
+is now in progress. Focused Rust fixtures currently exercise same-layer wire joins, wire/bus
+separation, junction midpoint joins, the two-line label-overlap threshold, bus-entry wire/bus
+ownership, shared-unit pin slots, jumper groups, and no-connect pin propagation. These are branch
+regressions, including per-occurrence unit selection and reused-screen cache separation; they are
+not KiCad differential proof. Do not broaden label/link projections as a substitute for that cache.
 
 Point-member snapshots now also retain a child slot for each projected symbol pin and sheet pin,
 matching KiCad's distinction between the parent screen item and its individual pin objects. The
@@ -627,6 +663,18 @@ snapshot's local keys remain screen-scoped; the new cache wraps them by sheet oc
 subgraph source map still flattens them to parent screen indexes. Treat the cache as in-progress
 groundwork only, not a passed item-cache gate, until the identities and adjacency values match
 KiCad's cache on focused fixtures.
+
+Current cache boundary: `ReducedProjectNetGraph` stores the first per-occurrence adjacency pass,
+per-item connection types, projected default pin names, initialized global-power names, and the
+global-power pin inventory, but subgraph construction does not consume it. It does not yet port live
+per-item connection objects and their reset/dirty lifecycle. Pin-name projection now uses the
+selected occurrence unit, but still needs coverage for alternates and exact reference/value fallback
+behavior. The reduced base-pin initializer now leaves ordinary/local-power names unset and seeds
+global-power names; the separate driver fallback remains transitional. Candidate discovery still
+uses reduced floating-point snapshots and segment predicates instead of
+`SCH_SCREEN::Items().Overlapping()`, `GetBusesAndWires()`, `GetBus()`, and each item's `HitTest()`
+behavior. Adjacency uses local stable identity ordering rather than KiCad pointer ordering. These
+concrete gaps keep Gate 1 open despite the focused edge-branch regressions.
 
 ### Port sequence and acceptance gates
 
