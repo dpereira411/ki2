@@ -4,11 +4,20 @@ This file is the authoritative execution backlog for parity work in this reposit
 
 ## Resume here
 
-- [ ] Continue Gate 1 of the connection-graph migration: capture a direct, item-by-item comparison
-  of local occurrence-scoped `ConnectedItems` membership against KiCad on focused fixtures. Do
-  not treat matching ERC totals or exported net membership as a pass for this owner gate.
+- [ ] Continue Gate 1 with the next bounded owner task: replace identity-set adjacency ordering and
+  insertion with KiCad's `SCH_ITEM::operator<` / `SCH_PIN::compare()` ordering and
+  `AddConnectionTo()` equality suppression, preserving distinct child-pin and sheet-occurrence
+  identities. Add focused regressions from the source-mapped comparator cases. Keep this cache
+  transitional until a direct native item-level comparison confirms membership and order; matching
+  ERC totals or exported net membership is not a pass. In parallel, only pursue a native diagnostic
+  build when there is a concrete minimal target and a bounded cost estimate. If no such route is
+  available, continue independent backlog work that adds no graph consumer or duplicate graph
+  owner, and return at the next concrete evidence opportunity.
 - [x] Match `SCH_CONNECTION::IsBusLabel()` vector/group syntax parsing instead of treating every
-  bracket or brace as bus syntax; malformed and ordinary text no longer takes the bus-label path.
+  bracket or brace as bus syntax; malformed text and plain bus-alias names do not take the
+  bus-label syntax path.
+- [x] Keep a plain bus-alias name out of the label's `IsBusLabel()` flag while allowing parsed
+  vector/group syntax to set it; a focused label-owner regression covers both cases.
 - [x] Bound `unescape_string_netname()` brace-decoding recursion at 64 nested groups to prevent
   stack exhaustion and cap repeated nested rescanning on malformed project text.
 - [x] Correct `rectangle_intersects_polygon()` collinear segment handling with inclusive
@@ -23,7 +32,7 @@ This file is the authoritative execution backlog for parity work in this reposit
 - [x] Resolve the remaining extra multiple-net-names ERC finding on `bus_connection`.
 - [x] Match KiCad's per-sheet net names on the dynamic power fixture.
 - [x] Run external QA tests from one KiCad checkout using `KI2_QA_DIR`.
-- [x] Run the ignored upstream netlist QA regressions against the KiCad QA tree: 15/15 pass.
+- [x] Run the ignored upstream netlist QA regressions against the KiCad QA tree: 16/16 pass.
   Correct the video fixture assertion to compare KiCad's escaped internal `/{slash}PCRD` name;
   the XML exporter unescapes it to `//PCRD`. This was a test expectation mismatch, not a netlist
   output difference. The ignored library-symbol ERC regressions also pass 4/4 against the same
@@ -31,6 +40,17 @@ This file is the authoritative execution backlog for parity work in this reposit
 - [x] Match KiCad's library warning defaults and missing project library URI diagnostic.
 - [x] Match the dynamic-power fixture's five ERC findings by rule, severity, and message.
 - [x] Match default unit and pad suffixes in unnamed pin nets.
+- [x] Project the selected pin alternate's shown name as well as its electrical type, matching
+  `SCH_PIN::GetShownName()` and its use by `GetDefaultNetName()`; the alternate-name regression
+  expects the selected alternate in the generated unconnected net. Duplicate pin-number records
+  follow `SCH_SYMBOL::UpdatePins()`'s last alternate assignment for that number.
+- [x] Preserve the library pin's base name for hidden legacy power-input defaults; KiCad uses
+  `GetLibPin()->GetName()` in that branch even when an alternate is selected.
+- [x] Honor project `subpart_first_id` and `subpart_id_separator` through the reduced project
+  driver/name owner, following `SCHEMATIC_SETTINGS::SubReference()`. A copied
+  `test_multiunit_reannotate_5` project with numeric suffixes and `-` separator matches KiCad's
+  native XML net names and pin membership across all 24 nets; the opt-in QA regression checks the
+  affected unconnected pin nets.
 - [x] Load all eight `video` sheets for validation without building a connectivity graph.
 - [x] Match `group_bus_matching` by member name when group labels list members in reverse order.
 - [x] Export the `video` hierarchy and match all 486 KiCad net names and pin memberships.
@@ -78,10 +98,12 @@ This file is the authoritative execution backlog for parity work in this reposit
   cannot identify the source sheet; compare wire item geometry across the hierarchy instead. Source
   tracing shows that KiCad recalculates dangling flags by scanning all screen items and their
   children, and `SCH_LINE::UpdateDanglingState()` clears an endpoint only for a compatible item at
-  that exact position. The five candidate wire records are connectable and enter the connection
-  graph on the normal CLI recalculation path, so omission from `CONNECTION_SUBGRAPH::m_items` is
-  unlikely. The reduced local check instead infers dangling state from graph-owned point owners.
-  A coordinate scan against embedded symbol pins found exact pin matches at one end of each wire:
+  that exact position. The five candidate wire records are serialized as wire-layer lines and pass
+  the source-level `IsConnectable()` condition. That does not prove that `ConnectedItems(sheet)`
+  places each one in `CONNECTION_GRAPH::m_items`, or that `buildItemSubGraphs()` retains it in the
+  subgraph checked by ERC; keep omission at either owner stage as a live hypothesis until the direct
+  comparison exists. The reduced local check instead infers dangling state from graph-owned point
+  owners. A coordinate scan against embedded symbol pins found exact pin matches at one end of each wire:
   `(55.88,77.47)` on `BUSPCI-5V`, `(355.6,156.21)` on `RR8`, and `(71.12,199.39)`,
   `(287.02,30.48)`, `(256.54,99.06)` on `SIM4X32`. Their other ends have no serialized point
   owner, crossing wire, or junction.
@@ -94,6 +116,11 @@ This file is the authoritative execution backlog for parity work in this reposit
   scale (`pos × 100`, description length × 100); neighboring wires with the same orientation and
   length produce markers at their source starts, while the five listed candidates do not. This
   confirms the count mismatch, but the missing owner item for each endpoint is still unresolved.
+  A fresh CLI rerun on the current worktree still reports 1,656 native versus 1,662 local total
+  violations, including 1,000 versus 1,005 unconnected-wire endpoints. Next compare those exact
+  wire identities at `ConnectedItems(sheet)`, `m_items`, and cached dangling state before changing
+  the endpoint rule; output-marker totals alone cannot distinguish a construction omission from a
+  dangling-state mismatch.
   The live endpoint check previously counted the wire item being evaluated as its own owner,
   unlike KiCad `SCH_LINE::UpdateDanglingState()`, which skips the current item before checking
   endpoint types. The live scan now receives the wire-item handle and excludes that exact owner.
@@ -425,8 +452,12 @@ export now takes about five seconds in a debug build after sharing the
 sheet's components and computing the bus-entry wire endpoint once per
 item. Applying the placed mirror after rotation, recognizing legacy
 hidden power-input pins, and keeping leading slashes in local label
-text brought all 486 nets into agreement with KiCad. Custom subpart
-separator and numbering settings remain outside the unnamed-pin fix.
+text brought all 486 nets into agreement with KiCad. The projected pin
+default-name path and XML netlist output now honor project subpart separator
+and numbering settings. A native CLI differential on the 24-net
+`test_multiunit_reannotate_5` fixture with numeric suffixes and a custom
+separator matches all net names and pin membership. This proves that pin-name
+branch, not the broader `ConnectedItems` owner gate.
 
 On 2026-12-12, the current worktree built with `cargo build --offline --locked`. Full XML
 net-name/pin-membership comparison matched 31/31 projects; full `kicadsexpr` matched 26/31, with
@@ -597,6 +628,22 @@ the broad `CONNECTION_SUBGRAPH` port queued directly behind that proof, rather t
 optional future cleanup. This limits near-term churn while ensuring the highest redesign risks are
 resolved before more consumers rely on the reduced graph.
 
+**Current next step:** the cache still stores adjacency by local identity sets, while KiCad inserts
+into `ConnectedItems()` in comparator order and suppresses comparator-equal items. Implement and
+review that collection behavior as one bounded Gate 1 unit, using the upstream comparator and
+equality routines as the source of truth. This is worth doing now because ordering and duplicate
+handling can change later owner mutations even when final netlists happen to agree. Do not treat
+that source-mapped port or Rust-only tests as native differential proof. Keep direct native
+comparison as the Gate 1 acceptance check and the cache transitional until it is available.
+
+This is also the stop-loss for native-tooling risk: do not spend an open-ended interval installing
+the full KiCad build dependency stack. First identify a minimal diagnostic target, the missing
+dependencies, and a practical effort estimate. If that path is disproportionate or unavailable,
+record the constraint and continue independent work; revisit when a ready build/artifact path,
+new native fixture, or graph-dependent parity issue changes the cost-benefit. The broad subgraph
+port remains queued immediately after Gate 1, so this fallback delays the cutover without silently
+dropping it or allowing new consumers to deepen the transitional graph.
+
 ### Timing checkpoints: move now, expand by evidence
 
 - **Now:** finish Gate 1's owner and identity proof. This is the minimum investment that reduces
@@ -629,7 +676,7 @@ resolved before more consumers rely on the reduced graph.
 - **Deferral limit:** if Gate 1 cannot be proven with focused native comparisons, the next task is
   to revise the owner/identity model or identify the exact upstream obstacle. Do not route around
   the failure by adding more reduced projections. If the evidence is blocked by unavailable native
-  fixtures or nondeterministic pointer order, record the missing evidence and unblock path here.
+  fixtures or unresolved item identity/order, record the missing evidence and unblock path here.
 - **Revisit cadence:** make this decision at completion of each gate and whenever a planned task
   would add a second owner for graph facts. Do not let “deferred” remain the status without a named
   next checkpoint and an explicit dependency reason.
@@ -695,14 +742,17 @@ matching KiCad's distinction between the parent screen item and its individual p
 snapshot's local keys remain screen-scoped; the new cache wraps them by sheet occurrence. The live
 subgraph source map still flattens them to parent screen indexes. Treat the cache as in-progress
 groundwork only, not a passed item-cache gate, until the identities and adjacency values match
-KiCad's cache on focused fixtures.
+KiCad's cache on focused fixtures. A focused source-mapped propagation matrix now covers the
+`SCH_LINE`, `SCH_PIN`, `SCH_BUS_WIRE_ENTRY`, and default `SCH_ITEM` propagation branches; it is
+Rust-side branch coverage and does not replace execution of KiCad's owner or the direct Gate 1
+differential.
 
 Current cache boundary: `ReducedProjectNetGraph` stores the first per-occurrence adjacency pass,
 per-item connection types, projected default pin names, initialized global-power names, and the
 global-power pin inventory, but subgraph construction does not consume it. It does not yet port live
 per-item connection objects and their reset/dirty lifecycle. Pin-name projection now uses the
-per-occurrence unit and selected pin alternate's electrical type; pin positions are snapped to
-integer IU after rotation/mirror like `SCH_PIN::GetPosition()`'s integer transform. A
+per-occurrence unit and selected pin alternate's shown name and electrical type; pin positions are
+snapped to integer IU after rotation/mirror like `SCH_PIN::GetPosition()`'s integer transform. A
 large-coordinate rotation/mirror regression covers the final rounding step. Exact reference/value
 fallback behavior and broader alternate cases still need coverage. The reduced base-pin initializer now
 leaves ordinary/local-power names unset and seeds global-power names; the separate driver fallback
@@ -711,20 +761,42 @@ and reuses it across sheet occurrences, while keeping each occurrence's connecte
 separate. Cache item insertion now follows that index traversal, matching `Recalculate()`'s
 `SCH_SCREEN::Items()` iteration, with symbol pins expanded in projected `GetPins()` order. A
 regression fixture verifies that indexed order differs from parser order and that the cache follows
-it. This establishes modeled item order, not native pointer ordering inside `ConnectedItems()`
-vectors or item-by-item cache parity. A reused-screen regression now selects unit 1 on one sheet
-path and unit 2 on another, verifying that the occurrence caches retain five versus one projected
-pin owner instead of collapsing their membership. This checks occurrence scoping locally; a native
-item-by-item adjacency comparison remains open. Typed point queries for labels, junctions, and bus
-discovery replace repeated whole-screen scans. Two-point graphic polylines now participate in
-label-overlap counting and adjacency, while
-remaining outside connectable-item order, matching their distinct role in KiCad's `SCH_LINE_T`
-query and `IsConnectable()` paths. Two-point line bounds now follow integer-IU
+it. This establishes modeled item order, not native `SCH_ITEM::operator<` ordering inside
+`ConnectedItems()` vectors or item-by-item cache parity. `AddConnectionTo()` inserts into those
+vectors with `lower_bound`; `SCH_PIN::compare()` specializes the comparison for pins. A reused-screen
+regression now selects unit 1 on one sheet
+path and unit 2 on another, verifying that the occurrence caches retain five versus two projected
+pin owners (the shared pin plus unit 2's pin) instead of collapsing their membership. This checks
+occurrence scoping locally; a native
+item-by-item adjacency comparison remains open. A focused regression now also checks explicit
+`jumper_pin_groups` across inactive and selected units: KiCad's `GetPins(sheet)` filters the active
+unit for duplicate-number groups, while `GetPin(number)` used by explicit groups scans the full
+placed-symbol pin vector. The local cache keeps that edge symmetric without adding the inactive pin
+to active `item_order`; native child-pin identity and comparator order remain part of Gate 1. This fixture uses
+unique pin numbers across units and also exercises partially and wholly invalid group numbers,
+matching KiCad's null-safe `GetPin()` branch. A companion regression gives unit 2 the same number as
+unit 1 and verifies the duplicate-number jumper rule does not bridge to the inactive unit, matching
+its `GetPins(sheet)` source. Duplicate-number explicit groups remain an open ordering case:
+KiCad's `GetPin(number)` returns the first match in `SCH_SYMBOL::m_pins`, populated by
+`UpdatePins()` from `LIB_SYMBOL::GetPins()` order. `LIB_SYMBOL::GetPins()` walks the sorted pin
+container; `SCH_ITEM::compare()` orders pins by unit, body style, privacy, integer position, then
+UUID. The Rust parser sorts `LibDrawItem`s by the same leading fields but breaks ties using parsed
+name/number fields and does not retain a library-pin UUID. Compare tie behavior or add a native
+duplicate-number fixture before claiming first-match parity. Typed point queries for labels,
+junctions, and bus
+discovery replace repeated whole-screen scans. Two-point polylines are converted by KiCad's parser
+to `SCH_LINE` on `LAYER_NOTES`; they participate in label-overlap counting and line propagation but
+remain outside connectable-item order. This differs from longer `SCH_SHAPE` polylines, which are
+not selected by the `SCH_LINE_T` label-overlap query. Two-point line bounds now follow integer-IU
 `SCH_LINE::GetBoundingBox()` and `EE_RTREE::insert()` inflation. `ScreenItemIndex` construction
 follows KiCad's symbol reinsertion and group append sequence. The final filters remain local
 translations: label overlap models `SCH_LINE::HitTest(point, -1)`'s integer-IU tolerance; junction
-midpoints model `IsPointOnSegment()` with integer-IU cross/dot checks; and `GetBus()` uses a
-pen-aware `HitTest()` tolerance. Non-line item rectangles can still alter R-tree split and
+midpoints model `IsPointOnSegment()` with integer-IU cross/dot checks. KiCad's midpoint query
+ignores line endpoints, which are already present through the normal endpoint map; a regression now
+covers both a true midpoint and that endpoint interaction. `GetBus()` now uses its
+default zero-accuracy `HitTest()` plus half the effective pen width. A boundary regression places a
+bus entry exactly one IU outside that threshold; the earlier extra-IU tolerance incorrectly chose
+the bus. Non-line item rectangles can still alter R-tree split and
 first-match order; effective live pen widths and native line objects remain unverified. The
 no-connect index rectangle now models the parser-time `GetPenWidth() == 1 IU` result and has a
 focused bounds regression; this closes that one known bounds mismatch, not the broader non-line
@@ -745,8 +817,14 @@ wire propagation. Layering now moves bus-entry membership onto the bus point at 
 Both the fractional-endpoint case and the existing bus-touching-wire-side case pass. This covers
 those branches, not the full `buildItemSubGraphs()` surface. Do not broaden ERC/netlist consumers
 or declare the cache authoritative until the item cache is compared item-by-item against KiCad.
-Adjacency also still uses local stable identity ordering rather than KiCad pointer ordering. These
-concrete gaps keep Gate 1 open despite the focused edge-branch regressions.
+Adjacency membership is currently stored in a `BTreeSet` keyed by local identity. KiCad's
+`ConnectedItems()` vector is ordered through `SCH_ITEM::operator<` and the specialized
+`SCH_PIN::compare()` path. `AddConnectionTo()` also suppresses an insertion when
+`SCH_ITEM::operator==` considers the candidate equal; that comparison dispatches through the same
+pin comparator, so distinct pin handles can compare equal. The reduced cache currently preserves
+neither comparator vector order nor comparator-based suppression. Port both behaviors and retain
+the underlying child identity before treating the cache as an owner. These concrete gaps keep Gate 1
+open despite the focused edge-branch regressions.
 
 Latest bounded check (2026-12-12): KiCad schematic coordinates use 10,000 IU/mm
 (`SCH_IU_PER_MM`), not the earlier 1,000,000-unit surrogate. The R-tree and connectivity geometry
@@ -780,13 +858,109 @@ only. Reassess at every gate and revise the owner before expanding consumers if 
 or native ordering cannot be established.
 
 The upstream fixture suites are now exercised directly as opt-in tests: `netlist_upstream_qa`
-passes 15/15 and `erc_lib_symbol_mismatch` passes 4/4 with
+passes 16/16 and `erc_lib_symbol_mismatch` passes 4/4 with
 `KI2_QA_DIR=/Users/Daniel/Desktop/kicad/qa/data/eeschema`. The default
-`cargo test --offline --locked --quiet` suite passes (469 library and 585 validation tests; 9
-library, 14 validation, 4 ERC, and 15 upstream-QA tests are marked ignored by default). These
+`cargo test --offline --locked --quiet` suite passes (473 library and 585 validation tests; 9
+library, 14 validation, 4 ERC, and 16 upstream-QA tests are marked ignored by default). These
 results reduce uncertainty in important downstream branches, but they do not prove native
-`ConnectedItems` adjacency, child-item identity, or pointer ordering. Keep Gate 1 open and use
-these fixtures as regression protection while obtaining that owner-level comparison.
+`ConnectedItems` adjacency, child-item identity, comparator-sorted vector ordering, or
+comparator-based duplicate suppression. Keep Gate 1 open and use these fixtures as regression
+protection while obtaining that owner-level comparison.
+
+A focused project-settings differential now also covers `SCH_PIN::GetDefaultNetName()` unit
+suffixes: changing `subpart_first_id` to numeric and `subpart_id_separator` to `-` on a copied
+`test_multiunit_reannotate_5` project produced exact native/local XML net-name and pin-membership
+agreement across all 24 nets. The opt-in regression asserts the affected unit pin nets. This closes
+that net-name branch, not the broader graph gate.
+
+Gate 1's remaining proof has a tooling dependency: this machine has KiCad 10's `kicad-cli` and QA
+test sources, but no configured KiCad build tree or `qa_eeschema` test executable (`tools/build`
+contains only helper scripts). An out-of-tree CMake configure under `/tmp/ki2-kicad-qa-build`
+stopped at the first missing development dependency, GLM (headers/version); `wx-config` and the
+wxWidgets development package are also absent. CLI exports can verify transitive net membership
+but cannot expose the direct `SCH_ITEM::ConnectedItems(sheet)` adjacency vectors. A full upstream
+configure/build remains one possible route, but first compare its dependency/setup cost with an
+existing native harness or reproducible external CI artifact. Any chosen path must emit
+per-occurrence item identities and adjacency vectors for focused fixtures. Compare owner identity,
+the vector ordering produced by `SCH_ITEM::operator<` and the `SCH_PIN::compare()` override, and
+whether comparator-equal children are suppressed by `AddConnectionTo()`. Until then, keep Gate 1
+open; do not claim a CLI netlist comparison proves adjacency.
+
+#### Timing decision and dead-end prevention (2026-12-12)
+
+**Decision: keep graph ownership as an active near-term workstream, but do not begin a broad
+`CONNECTION_SUBGRAPH` cutover until the owner evidence supports it.** The current reduced graph
+already serves ERC, net naming, and export. Deferring all graph work lets duplicated ownership grow
+and makes an identity or occurrence correction more expensive. Making the cache authoritative now,
+without native item-level comparison, risks spreading a plausible but divergent model through those
+consumers. The balanced choice is to resolve the highest architectural uncertainty first, then move
+through the gates in small, reviewable changes.
+
+The bounded evidence-access spike is **complete**: installed KiCad CLI/QA sources cannot expose
+native `ConnectedItems(sheet)` adjacency, and the local `qa_eeschema` build is not configured; its
+first configure attempt stopped at missing GLM, with wxWidgets development dependencies also
+absent. Do not repeat that configure attempt or start installing/building the full dependency stack
+without first identifying a smaller target and estimating its cost. The next evidence task is to
+check for an existing native harness or reproducible external CI/build artifact that can emit
+occurrence-scoped item identities and adjacency. If neither is practical, record that route as
+blocked for this environment and continue source-backed owner review plus Rust regressions, keeping
+Gate 1 explicitly open. A follow-up search of the KiCad app bundle and source checkout found no
+`qa_eeschema` binary or existing executable adjacency harness. The source checkout does contain
+direct owner tests in `qa/tests/eeschema/test_update_items_connectivity.cpp` and
+`test_issue23058_jumper_pin_groups.cpp`, but those require the unavailable QA build. This is a
+bounded fallback, not permission to call output-level agreement direct owner proof or to leave the
+graph owner indefinitely deferred.
+
+### Work-now versus defer rule
+
+| Work | Decision | Why / condition to change the decision |
+| --- | --- | --- |
+| Item identity, occurrence scoping, and `ConnectedItems(sheet)` branch semantics | Work now in bounded units | These decisions determine whether the cache can represent KiCad's actual owners; discovering a flaw after consumer migration creates broad rework. Continue source-mapped branch review and focused fixtures while seeking native evidence. |
+| Native diagnostic access | Alternate-path search complete; pursue a native harness only with a concrete build route | Direct adjacency is the unresolved high-risk evidence. No installed QA binary or alternate harness was found. Avoid repeating a known dependency failure; any build or CI-artifact path must be concrete and costed. |
+| `buildItemSubGraphs()` / `AddItem()` as authoritative and ERC/export cutover | Defer until Gate 1 passes; then proceed immediately | Porting now couples cache, identity, and membership failures and risks cementing a wrong owner. Pull the specific routine forward sooner only when a reproduced parity issue or planned feature depends on it; keep the scope to that dependency and preserve the gate. |
+| `Absorb()` and driver mutation sequence | Defer until Gate 2 membership passes | Its state transitions depend on correct per-item membership. Starting earlier obscures whether failures come from adjacency or absorption. |
+| Independent parser, library, loader, or report work | Continue between graph units when independent | This preserves project progress while native evidence is blocked. Do not add a new consumer or duplicate graph ownership on the reduced path. |
+
+**Dead-end checks before each expansion:** confirm the next owner can represent distinct child pins
+and sheet occurrences; identify the upstream routine and state lifecycle being ported; name a focused
+fixture and the expected owner-level observation; and state what result would fail the gate. If any
+of these is unknown, spend the next unit closing that specific discovery gap instead of expanding
+consumers. At each gate, record the evidence, remaining mismatch, and next decision here. A missing
+native tool is a visible limitation, not a pass and not a reason to block all independent work.
+
+With the initial and alternate-path searches closed, use this allocation rule:
+
+- If a practical native comparison path exists, prioritize Gate 1 next and compare occurrence and
+  item identity plus adjacency membership. Start Gate 2 as soon as Gate 1 passes; do not insert an
+  unrelated multi-feature detour between gates.
+- If native observation is blocked or disproportionate, keep the blocker explicit and work on
+  independent backlog items that do not add graph consumers or another owner of graph facts. Return
+  to the graph at the next concrete evidence opportunity, and pull it forward immediately if a
+  reproduced parity gap or planned feature depends on the missing owner.
+- Do not broaden the cache or label it authoritative while evidence is unavailable. Source-mapped
+  tests and CLI netlist/ERC agreement remain useful regression checks, but they are not a substitute
+  for direct adjacency evidence.
+
+This gives the project a deliberate stop point before a costly tooling investment, while preventing
+the architectural risk from becoming invisible or indefinitely deferred. Reassess the cost against
+the value of Gate 1 evidence at the end of the spike and at every gate; record a changed decision
+with the evidence that caused it.
+
+| Risk if delayed | Early signal / check | Response before it becomes expensive |
+| --- | --- | --- |
+| Screen items, child pins, or reused-screen occurrences collapse to the wrong graph identity | Native item-level membership differs, or the diagnostic cannot name each occurrence and child item | Fix the identity model at Gate 1; retain the reduced graph only as an oracle |
+| Cache adjacency looks right in Rust fixtures but differs in KiCad branches or ordering-sensitive mutations | Source-mapped tests pass while direct owner data is unavailable; CLI netlists match only transitively | Keep Gate 1 open; compare adjacency sets first and investigate native order where it affects later state |
+| Building KiCad QA becomes a disproportionate prerequisite | Configure/build requires a large dependency set beyond the identified GLM/wxWidgets gap | Stop before a full environment investment; evaluate a minimal test target, a diagnostic in another existing native harness, or a reproducible external CI/build artifact |
+| More consumers make a later owner correction a coordinated rewrite | A planned task adds new point-scan ownership or a second source of graph facts | Pull forward only the required owner routine and dependency; do not extend reduced ownership |
+| Graph work starves independent project progress | A graph step is waiting on tooling or has no new source/fixture evidence | Work on independent parser/library/report items that do not add graph consumers, then return to the named Gate 1 unblock task |
+
+Revisit this balance when a concrete native build route appears and at every gate. If a repeatable
+native diagnostic is available, prioritize the focused Gate 1 comparison immediately. If it is not,
+keep the graph work active through source-backed branch review and pursue the cheapest alternate
+native observation path; do not silently park it behind an open-ended dependency install. If the
+owner model fails a focused comparison, revise it before Gate 2. If it passes, move directly to membership and
+`AddItem()` semantics. At no point should matching final netlists, ERC totals, or Rust-only tests be
+used to claim direct owner parity.
 
 ### Port sequence and acceptance gates
 
@@ -805,7 +979,8 @@ these fixtures as regression protection while obtaining that owner-level compari
    geometric component.
    **Gate:** branch tests cover each exercised connection type and disconnected/overlap cases;
    reused-screen occurrences remain distinct; same-number and stacked pin objects remain
-   individually addressable; compare cache contents, not only component totals. Keep the current
+   individually addressable; compare owner identities, `ConnectedItems()` vector order, and
+   comparator-based duplicate suppression, not only component totals. Keep the current
    label UUID-to-screen-item lookup as a label-only projection until the richer item identity
    lands.
 2. Port `CONNECTION_GRAPH::buildItemSubGraphs()` and `CONNECTION_SUBGRAPH::AddItem()` over that
