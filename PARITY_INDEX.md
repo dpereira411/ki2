@@ -243,6 +243,17 @@ Allowed `local_kind` values:
   notes: this ownership boundary is critical for future graph/ERC/export correctness and should
     stay loader-owned rather than leaking into downstream consumers
 
+- upstream: `SCH_SHEET_PATH::PathHumanReadable`
+  local: `src/loader.rs::sheet_path_human_readable`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - `src/loader.rs::sheet_path_human_readable_tests::netname_sheet_path_uses_kicad_context_escape_rules`
+  blocker: reduced loaded paths remain in use; sheet-name `GetShownText()` and the long root-name
+    form are not ported
+  notes: the `escape_sheet_names` branch now delegates to the shared `EscapeString(...,
+    CTX_NETNAME)` port, including slash escaping and CR/LF removal
+
 - upstream: `SCHEMATIC::RecomputeIntersheetRefs()` and
     `SCH_SHEET_PATH::UpdateAllScreenReferences()`
   local: `recompute_intersheet_refs`, `build_intersheet_ref_maps`,

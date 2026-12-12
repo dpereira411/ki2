@@ -649,6 +649,10 @@ upstream branch, discriminating observation, or materially narrower evidence rou
 
 2. Remaining connection-backed shown-text exactness
    - keep this tied to graph/settings ownership, not ad hoc text-variable helpers
+   - `sheet_path_human_readable(..., escape_sheet_names = true)` now uses the shared
+     `EscapeString(..., CTX_NETNAME)` port, including slash escaping and CR/LF removal; a focused
+     regression covers both operations. Sheet-name `GetShownText()` and the long root-name form
+     remain open, so this closes only the escaping slice.
 
 3. Loader / hierarchy 1:1 sign-off gaps
    - finish only the remaining ownership-visible gaps

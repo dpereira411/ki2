@@ -59,8 +59,7 @@ pub struct LoadedSheetPath {
 // parity_status: partial
 // local_kind: upstream-native
 // divergence: reads reduced loaded sheet paths instead of live `SCH_SHEET_PATH` nodes; the
-//   long root-name form is not ported, sheet names are not passed through GetShownText(), and
-//   CTX_NETNAME escaping only covers `/`
+//   long root-name form is not ported, and sheet names are not passed through GetShownText()
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -96,7 +95,7 @@ pub(crate) fn sheet_path_human_readable(
             .unwrap_or(segment);
 
         if escape_sheet_names {
-            s.push_str(&sheet_name.replace('/', "{slash}"));
+            s.push_str(&crate::string_utils::escape_string_netname(sheet_name));
         } else {
             s.push_str(sheet_name);
         }
@@ -6525,5 +6524,38 @@ fn set_initial_page_numbers(sheet_paths: &mut [LoadedSheetPath]) {
 
         sheet_path.page = Some(page_number.to_string());
         page_number += 1;
+    }
+}
+
+#[cfg(test)]
+mod sheet_path_human_readable_tests {
+    use super::{LoadedSheetPath, sheet_path_human_readable};
+    use std::path::PathBuf;
+
+    #[test]
+    fn netname_sheet_path_uses_kicad_context_escape_rules() {
+        let child_path = LoadedSheetPath {
+            schematic_path: PathBuf::from("child.kicad_sch"),
+            instance_path: "/root-uuid/child-uuid".to_string(),
+            symbol_path: String::new(),
+            sheet_uuid: Some("child-uuid".to_string()),
+            sheet_name: Some("Child/Line\nPage\r".to_string()),
+            page: Some("2".to_string()),
+            sheet_number: 2,
+            sheet_count: 2,
+        };
+
+        assert_eq!(
+            sheet_path_human_readable(&[child_path.clone()], &child_path, false, true),
+            "/Child{slash}LinePage/"
+        );
+        assert_eq!(
+            sheet_path_human_readable(&[child_path.clone()], &child_path, false, false),
+            "/Child/Line\nPage\r/"
+        );
+        assert_eq!(
+            sheet_path_human_readable(&[child_path.clone()], &child_path, true, true),
+            "/Child{slash}LinePage"
+        );
     }
 }
