@@ -8475,9 +8475,9 @@ fn connection_item_member_at(
 // parity_status: partial
 // local_kind: local-only-transitional
 // divergence: models per-occurrence identities, projected pin names/global-power state, and
-// adjacency membership; native pointer ordering, pointer-level sort/unique behavior, exact integer
-// `SEG::SquaredDistance()` rounding, connection-object reset/dirty state, and live SCH_ITEM/SCH_PIN
-// objects remain approximate or unported
+// adjacency membership; native pointer ordering, pointer-level sort/unique behavior,
+// connection-object reset/dirty state, and live SCH_ITEM/SCH_PIN objects remain approximate or
+// unported
 // local_only_reason: source identities stand in for native addresses until a native item-level
 // diagnostic can observe ConnectedItems() order
 // replaced_by: live SCH_ITEM::ConnectedItems(sheet) cache on the connection graph
