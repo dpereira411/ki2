@@ -677,11 +677,10 @@ separate. Typed point queries for labels, junctions, and bus discovery replace r
 scans. Two-point graphic polylines now participate in label-overlap counting and adjacency, while
 remaining outside connectable-item order, matching their distinct role in KiCad's `SCH_LINE_T`
 query and `IsConnectable()` paths. Two-point line bounds now follow integer-IU
-`SCH_LINE::GetBoundingBox()` and `EE_RTREE::insert()` inflation; loaded effective widths and the
-screen index now follows KiCad's symbol reinsert and group append sequence. The final filter is
-still a local translation: label overlap models `SCH_LINE::HitTest(point, -1)`'s integer-IU
-tolerance; junction midpoints model `IsPointOnSegment()` with integer-IU cross/dot checks; and
-`GetBus()` uses a
+`SCH_LINE::GetBoundingBox()` and `EE_RTREE::insert()` inflation. `ScreenItemIndex` construction
+follows KiCad's symbol reinsertion and group append sequence. The final filters remain local
+translations: label overlap models `SCH_LINE::HitTest(point, -1)`'s integer-IU tolerance; junction
+midpoints model `IsPointOnSegment()` with integer-IU cross/dot checks; and `GetBus()` uses a
 pen-aware `HitTest()` tolerance. Non-line item rectangles can still alter R-tree split and
 first-match order; effective live pen widths and native line objects remain unverified. Adjacency
 uses local stable identity ordering rather than KiCad pointer ordering. These concrete gaps keep
