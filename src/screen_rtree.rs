@@ -966,13 +966,10 @@ fn stroke_text_width(text: &str, size_x: i32) -> i32 {
         cursor_x += ki_round(f64::from(size_x) * width);
     }
 
-    // FONT::drawMarkup ends stroke-font text 0.2 em before the final cursor.
-    // An empty line has no glyph box before StringBoundaryLimits pen inflation.
-    if text.is_empty() {
-        0
-    } else {
-        (cursor_x - ki_round(f64::from(size_x) * 0.2)).abs()
-    }
+    // KiCad's STROKE_FONT::GetTextAsGlyphs always ends the text box 0.2 em
+    // before the final cursor, including for an empty string. StringBoundaryLimits
+    // then inflates that box by the effective pen width.
+    (cursor_x - ki_round(f64::from(size_x) * 0.2)).abs()
 }
 
 fn ki_round(value: f64) -> i32 {
