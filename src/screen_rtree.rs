@@ -987,13 +987,7 @@ fn property_bounds(property: &Property) -> Option<Bounds> {
 fn property_bounds_at(property: &Property, at: [f64; 2]) -> Option<Bounds> {
     let bounds = text_bounds(at, &property.value, property.effects.as_ref(), true)?;
     let angle = property.angle.unwrap_or(0.0);
-    let rotate_corner = |point: [f64; 2]| {
-        let relative = [point[0] - at[0], point[1] - at[1]];
-        // KiCad's RotatePoint uses screen coordinates: positive angles map
-        // (x, y) to (y, -x), opposite the Cartesian helper's sign.
-        let rotated = rotate(relative, -angle);
-        [at[0] + rotated[0], at[1] + rotated[1]]
-    };
+    let rotate_corner = |point: [f64; 2]| rotate_iupoint_about(point, at, angle);
     // SCH_FIELD::GetBoundingBox rotates the text box's origin and end
     // corners, then normalizes them. Keep that two-corner behavior instead of
     // expanding all four corners as a continuous rotated rectangle.
@@ -1278,13 +1272,13 @@ fn pin_decoration_bounds(
 }
 
 fn transform_symbol_bounds(bounds: Bounds, symbol: &Symbol) -> Bounds {
-    transform_bounds(bounds, |mut point| {
+    transform_bounds_ius(bounds, |mut point| {
         match symbol.mirror {
             Some(MirrorAxis::X) => point[1] = -point[1],
             Some(MirrorAxis::Y) => point[0] = -point[0],
             None => {}
         }
-        rotate(point, -symbol.angle)
+        rotate_iupoint(point, -symbol.angle)
     })
 }
 
@@ -1335,6 +1329,67 @@ fn rotate(point: [f64; 2], angle: f64) -> [f64; 2] {
         point[0] * cos - point[1] * sin,
         point[0] * sin + point[1] * cos,
     ]
+}
+
+fn rotate_iupoint_about(point: [f64; 2], center: [f64; 2], angle: f64) -> [f64; 2] {
+    let point = [
+        ki_round(point[0] * IU_PER_MM),
+        ki_round(point[1] * IU_PER_MM),
+    ];
+    let center = [
+        ki_round(center[0] * IU_PER_MM),
+        ki_round(center[1] * IU_PER_MM),
+    ];
+    let relative = [point[0] - center[0], point[1] - center[1]];
+    let rotated = rotate_iupoint(relative, angle);
+    [
+        f64::from(rotated[0] + center[0]) / IU_PER_MM,
+        f64::from(rotated[1] + center[1]) / IU_PER_MM,
+    ]
+}
+
+fn rotate_iupoint(point: [i32; 2], angle: f64) -> [i32; 2] {
+    let angle = angle.rem_euclid(360.0);
+    if angle == 0.0 {
+        return point;
+    }
+    if angle == 90.0 {
+        return [point[1], -point[0]];
+    }
+    if angle == 180.0 {
+        return [-point[0], -point[1]];
+    }
+    if angle == 270.0 {
+        return [-point[1], point[0]];
+    }
+    let (sin, cos) = angle.to_radians().sin_cos();
+    [
+        ki_round(f64::from(point[1]) * sin + f64::from(point[0]) * cos),
+        ki_round(f64::from(point[1]) * cos - f64::from(point[0]) * sin),
+    ]
+}
+
+fn transform_bounds_ius(bounds: Bounds, transform: impl Fn([i32; 2]) -> [i32; 2]) -> Bounds {
+    Bounds::from_points(
+        [
+            [bounds.min_x, bounds.min_y],
+            [bounds.min_x, bounds.max_y],
+            [bounds.max_x, bounds.min_y],
+            [bounds.max_x, bounds.max_y],
+        ]
+        .map(|point| {
+            let point = [
+                ki_round(point[0] * IU_PER_MM),
+                ki_round(point[1] * IU_PER_MM),
+            ];
+            let transformed = transform(point);
+            [
+                f64::from(transformed[0]) / IU_PER_MM,
+                f64::from(transformed[1]) / IU_PER_MM,
+            ]
+        }),
+    )
+    .unwrap_or(bounds)
 }
 
 fn sheet_bounds(sheet: &crate::model::Sheet) -> Option<Bounds> {
@@ -1393,5 +1448,19 @@ mod table_bounds_tests {
         assert_eq!(bounds.min_y, 0.0);
         assert_eq!(bounds.max_x, 15.0);
         assert_eq!(bounds.max_y, 5.0);
+    }
+}
+
+#[cfg(test)]
+mod integer_transform_tests {
+    use super::{rotate_iupoint, rotate_iupoint_about};
+
+    #[test]
+    fn rotate_point_matches_kicad_integer_ius_rounding() {
+        assert_eq!(rotate_iupoint([1_000_000, 0], 45.0), [707_107, -707_107]);
+        assert_eq!(
+            rotate_iupoint_about([1.0, 0.0], [1.0, 1.0], 90.0),
+            [0.0, 1.0]
+        );
     }
 }
