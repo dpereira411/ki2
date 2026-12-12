@@ -1738,21 +1738,34 @@ fn reduced_effective_pad_number(pin_number: &str) -> String {
     }
 }
 
-// Upstream parity: reduced local analogue for the bus-kind discrimination KiCad gets from
-// `SCH_CONNECTION::Type()` after `ConfigureFromLabel()`. This is not a 1:1 connection-object
-// query because the Rust tree still infers bus-ness from raw label text plus parsed aliases
-// instead of cached `SCH_CONNECTION` state, but it lets the shared connectivity owner make one
-// consistent bus-vs-net decision for ERC, naming, and export paths.
+// upstream: SCH_CONNECTION::IsBusLabel and ConfigureFromLabel bus syntax branches
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: uses reduced text and alias state rather than cached SCH_CONNECTION ownership
+// local_only_reason: reduced graph construction needs bus-vs-net discrimination before live
+//   item-owned connections exist
+// replaced_by: live SCH_CONNECTION configured from its owning label item
+// remove_when: graph construction configures label connections from final live item owners
 pub(crate) fn reduced_text_is_bus(schematic: &Schematic, text: &str) -> bool {
-    text.contains('[')
-        || text.contains(']')
-        || text.contains('{')
-        || text.contains('}')
+    reduced_text_has_bus_syntax(text)
         || schematic
             .screen
             .bus_aliases
             .iter()
             .any(|alias| alias.name.eq_ignore_ascii_case(text))
+}
+
+// upstream: SCH_CONNECTION::IsBusLabel after UnescapeString
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none for vector/group recognition
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn reduced_text_has_bus_syntax(text: &str) -> bool {
+    let unescaped = crate::string_utils::unescape_string_netname(text);
+    crate::net_settings::NetSettings::parse_bus_vector(&unescaped).is_some()
+        || crate::net_settings::NetSettings::parse_bus_group(&unescaped).is_some()
 }
 
 // upstream: SCH_CONNECTION::ConfigureFromLabel item-context alias branch or none
@@ -1770,7 +1783,7 @@ fn reduced_text_is_bus_in_connected_component(
     connected_component: &ConnectionComponent,
     text: &str,
 ) -> bool {
-    if text.contains('[') || text.contains(']') || text.contains('{') || text.contains('}') {
+    if reduced_text_has_bus_syntax(text) {
         return true;
     }
 
@@ -17815,6 +17828,17 @@ mod tests {
     use std::fs;
     use std::rc::{Rc, Weak};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn reduced_bus_label_classification_requires_valid_kicad_bus_syntax() {
+        for text in ["D[0..3]", "CTRL{D[0..3] CLK}"] {
+            assert!(super::reduced_text_has_bus_syntax(text), "{text}");
+        }
+
+        for text in ["D[0..x]", "D[3]", "ordinary{note", "trailing]"] {
+            assert!(!super::reduced_text_has_bus_syntax(text), "{text}");
+        }
+    }
 
     fn test_net_connection(
         name: &str,

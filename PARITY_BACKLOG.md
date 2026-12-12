@@ -7,6 +7,8 @@ This file is the authoritative execution backlog for parity work in this reposit
 - [ ] Continue Gate 1 of the connection-graph migration: capture a direct, item-by-item comparison
   of local occurrence-scoped `ConnectedItems` membership against KiCad on focused fixtures. Do
   not treat matching ERC totals or exported net membership as a pass for this owner gate.
+- [x] Match `SCH_CONNECTION::IsBusLabel()` vector/group syntax parsing instead of treating every
+  bracket or brace as bus syntax; malformed and ordinary text no longer takes the bus-label path.
 - [x] Bound `unescape_string_netname()` brace-decoding recursion at 64 nested groups to prevent
   stack exhaustion and cap repeated nested rescanning on malformed project text.
 - [x] Correct `rectangle_intersects_polygon()` collinear segment handling with inclusive
