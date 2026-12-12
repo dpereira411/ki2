@@ -731,10 +731,12 @@ concrete gaps keep Gate 1 open despite the focused edge-branch regressions.
 
 Latest bounded check (2026-12-12): KiCad schematic coordinates use 10,000 IU/mm
 (`SCH_IU_PER_MM`), not the earlier 1,000,000-unit surrogate. The R-tree and connectivity geometry
-now use the upstream scale; focused integer transform and index-bound tests pass. The full
-`cargo test --offline --locked` run after this correction reports 468 library tests passed and
-583 validation tests passed, with 1 validation failure and 9 library plus 14 validation tests
-ignored. The only failure is
+now use the upstream scale; focused integer transform and index-bound tests pass. A second upstream
+comparison found `parseInternalUnits()` applies `KiROUND()` after clamping. The local parser now
+rounds shared coordinates and dimensions to integer IU; positive/negative half-IU and sub-half-IU
+values have a regression test, and all nine internal-unit clamp tests pass with rounded limits. The
+full `cargo test --offline --locked` run reports 468 library tests and 584 validation tests passed,
+with 1 validation failure and 9 library plus 14 validation tests ignored. The only failure is
 the previously documented
 `initializes_sheet_pages_when_all_sheet_instance_pages_are_missing` regression, reproduced on
 HEAD before this work. Upstream source inspection confirmed the bus-entry parser's integer
