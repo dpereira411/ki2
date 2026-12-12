@@ -20,7 +20,7 @@ use crate::model::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct PointKey(pub(crate) u64, pub(crate) u64);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ConnectionMemberKind {
     SymbolPin,
     SheetPin,
@@ -45,12 +45,14 @@ pub(crate) struct ConnectionMember {
 pub(crate) struct ConnectionPointSnapshot {
     pub(crate) at: [f64; 2],
     pub(crate) members: Vec<ConnectionMember>,
+    pub(crate) source_items: BTreeMap<usize, BTreeSet<ConnectionMemberKind>>,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct ConnectionComponent {
     pub(crate) anchor: [f64; 2],
     pub(crate) members: Vec<ConnectionMember>,
+    pub(crate) source_items: BTreeMap<usize, BTreeSet<ConnectionMemberKind>>,
 }
 
 #[derive(Clone, Debug)]
@@ -7500,6 +7502,7 @@ fn projected_symbol_pins(symbol: &Symbol) -> Vec<ConnectionMember> {
 fn push_connection_member(
     snapshot: &mut BTreeMap<PointKey, ConnectionPointSnapshot>,
     member: ConnectionMember,
+    source_item_index: usize,
 ) {
     let key = snapshot
         .keys()
@@ -7511,7 +7514,13 @@ fn push_connection_member(
         .or_insert_with(|| ConnectionPointSnapshot {
             at: member.at,
             members: Vec::new(),
+            source_items: BTreeMap::new(),
         });
+    entry
+        .source_items
+        .entry(source_item_index)
+        .or_default()
+        .insert(member.kind);
 
     if member.kind == ConnectionMemberKind::SymbolPin {
         if let Some(existing) = entry.members.iter_mut().find(|existing| {
@@ -7528,6 +7537,48 @@ fn push_connection_member(
     }
 
     entry.members.push(member);
+}
+
+// upstream: CONNECTION_GRAPH::updateItemConnectivity source-item connection map
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: point member ownership is tracked, while segment-interior item links remain absent
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn move_source_item_kind(
+    source: &mut BTreeMap<usize, BTreeSet<ConnectionMemberKind>>,
+    destination: &mut BTreeMap<usize, BTreeSet<ConnectionMemberKind>>,
+    kind: ConnectionMemberKind,
+) {
+    let indexes = source
+        .iter_mut()
+        .filter_map(|(index, kinds)| kinds.remove(&kind).then_some(*index))
+        .collect::<Vec<_>>();
+    source.retain(|_, kinds| !kinds.is_empty());
+    for index in indexes {
+        destination.entry(index).or_default().insert(kind);
+    }
+}
+
+// upstream: CONNECTION_GRAPH::updateItemConnectivity junction-on-bus connection branch
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: copies point ownership for layered junctions without the upstream item connection cache
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn copy_source_item_kind(
+    source: &BTreeMap<usize, BTreeSet<ConnectionMemberKind>>,
+    destination: &mut BTreeMap<usize, BTreeSet<ConnectionMemberKind>>,
+    kind: ConnectionMemberKind,
+) {
+    for index in source
+        .iter()
+        .filter_map(|(index, kinds)| kinds.contains(&kind).then_some(index))
+    {
+        destination.entry(*index).or_default().insert(kind);
+    }
 }
 
 fn connection_member_matches_projected_symbol_pin(
@@ -7553,11 +7604,11 @@ pub(crate) fn collect_connection_points(
 ) -> BTreeMap<PointKey, ConnectionPointSnapshot> {
     let mut snapshot = BTreeMap::new();
 
-    for item in &schematic.screen.items {
+    for (source_item_index, item) in schematic.screen.items.iter().enumerate() {
         match item {
             SchItem::Symbol(symbol) => {
                 for pin in projected_symbol_pins(symbol) {
-                    push_connection_member(&mut snapshot, pin);
+                    push_connection_member(&mut snapshot, pin, source_item_index);
                 }
             }
             SchItem::Sheet(sheet) => {
@@ -7571,6 +7622,7 @@ pub(crate) fn collect_connection_points(
                             pin_number: None,
                             visible: pin.visible,
                         },
+                        source_item_index,
                     );
                 }
             }
@@ -7585,6 +7637,7 @@ pub(crate) fn collect_connection_points(
                             pin_number: None,
                             visible: true,
                         },
+                        source_item_index,
                     );
                 }
             }
@@ -7599,6 +7652,7 @@ pub(crate) fn collect_connection_points(
                             pin_number: None,
                             visible: true,
                         },
+                        source_item_index,
                     );
                 }
             }
@@ -7616,6 +7670,7 @@ pub(crate) fn collect_connection_points(
                             pin_number: None,
                             visible: true,
                         },
+                        source_item_index,
                     );
                 }
             }
@@ -7629,6 +7684,7 @@ pub(crate) fn collect_connection_points(
                         pin_number: None,
                         visible: true,
                     },
+                    source_item_index,
                 );
             }
             SchItem::Junction(junction) => {
@@ -7641,6 +7697,7 @@ pub(crate) fn collect_connection_points(
                         pin_number: None,
                         visible: true,
                     },
+                    source_item_index,
                 );
             }
             SchItem::NoConnect(no_connect) => {
@@ -7653,6 +7710,7 @@ pub(crate) fn collect_connection_points(
                         pin_number: None,
                         visible: true,
                     },
+                    source_item_index,
                 );
             }
             _ => {}
@@ -7879,14 +7937,25 @@ fn collect_connection_components_with_options(
         let mut bus_point = ConnectionPointSnapshot {
             at: point.at,
             members: Vec::new(),
+            source_items: BTreeMap::new(),
         };
         point.members.retain(|member| match member.kind {
             ConnectionMemberKind::Bus => {
                 bus_point.members.push(member.clone());
+                move_source_item_kind(
+                    &mut point.source_items,
+                    &mut bus_point.source_items,
+                    ConnectionMemberKind::Bus,
+                );
                 false
             }
             ConnectionMemberKind::Junction => {
                 bus_point.members.push(member.clone());
+                copy_source_item_kind(
+                    &point.source_items,
+                    &mut bus_point.source_items,
+                    ConnectionMemberKind::Junction,
+                );
                 true
             }
             _ => true,
@@ -7996,7 +8065,15 @@ fn collect_connection_components_with_options(
         let entry = groups.entry(root).or_insert_with(|| ConnectionComponent {
             anchor: point.at,
             members: Vec::new(),
+            source_items: BTreeMap::new(),
         });
+        for (source_item_index, kinds) in point.source_items {
+            entry
+                .source_items
+                .entry(source_item_index)
+                .or_default()
+                .extend(kinds);
+        }
         entry.members.extend(point.members);
     }
 
@@ -30794,24 +30871,49 @@ mod tests {
         let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
         let (components, _) = super::collect_connection_components_with_options(&schematic, false);
 
+        let wire_item_index = schematic
+            .screen
+            .items
+            .iter()
+            .position(|item| matches!(item, SchItem::Wire(_)))
+            .expect("wire item");
+        let bus_item_index = schematic
+            .screen
+            .items
+            .iter()
+            .position(|item| matches!(item, SchItem::Bus(_)))
+            .expect("bus item");
+
         assert_eq!(components.len(), 2, "{components:#?}");
         assert!(components.iter().any(|component| {
-            component.members.iter().any(|member| {
-                member.kind == super::ConnectionMemberKind::Bus
-                    && crate::loader::points_equal(member.at, [5.0, 5.0])
-            }) && component.members.iter().any(|member| {
-                member.kind == super::ConnectionMemberKind::Label
-                    && crate::loader::points_equal(member.at, [15.0, 5.0])
-            })
+            component.source_items.contains_key(&bus_item_index)
+                && component
+                    .source_items
+                    .get(&bus_item_index)
+                    .is_some_and(|kinds| kinds.contains(&super::ConnectionMemberKind::Bus))
+                && component.members.iter().any(|member| {
+                    member.kind == super::ConnectionMemberKind::Bus
+                        && crate::loader::points_equal(member.at, [5.0, 5.0])
+                })
+                && component.members.iter().any(|member| {
+                    member.kind == super::ConnectionMemberKind::Label
+                        && crate::loader::points_equal(member.at, [15.0, 5.0])
+                })
         }));
         assert!(components.iter().any(|component| {
-            component.members.iter().any(|member| {
-                member.kind == super::ConnectionMemberKind::Wire
-                    && crate::loader::points_equal(member.at, [0.0, 0.0])
-            }) && component.members.iter().any(|member| {
-                member.kind == super::ConnectionMemberKind::Label
-                    && crate::loader::points_equal(member.at, [-5.0, 0.0])
-            })
+            component.source_items.contains_key(&wire_item_index)
+                && component
+                    .source_items
+                    .get(&wire_item_index)
+                    .is_some_and(|kinds| kinds.contains(&super::ConnectionMemberKind::Wire))
+                && component.members.iter().any(|member| {
+                    member.kind == super::ConnectionMemberKind::Wire
+                        && crate::loader::points_equal(member.at, [0.0, 0.0])
+                })
+                && component.members.iter().any(|member| {
+                    member.kind == super::ConnectionMemberKind::Label
+                        && crate::loader::points_equal(member.at, [-5.0, 0.0])
+                })
         }));
 
         let _ = fs::remove_file(&path);
