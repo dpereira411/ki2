@@ -576,6 +576,14 @@ identity and branch decisions most likely to force a redesign, while containing 
 and keeping failures localizable. Revisit the deferral at each gate below; it is not permission to
 leave an unfinished owner indefinitely.
 
+This sequencing is a risk-control decision, not a calendar estimate. The current cache has enough
+real owner branches and consumers to make indefinite postponement unsafe, while the missing
+per-item identity, native adjacency order, and reset/dirty lifecycle make an immediate all-consumer
+cutover unsafe too. Spend the next focused work on proving or correcting those foundations. Keep
+the broad `CONNECTION_SUBGRAPH` port queued directly behind that proof, rather than treating it as
+optional future cleanup. This limits near-term churn while ensuring the highest redesign risks are
+resolved before more consumers rely on the reduced graph.
+
 ### Timing checkpoints: move now, expand by evidence
 
 - **Now:** finish Gate 1's owner and identity proof. This is the minimum investment that reduces
@@ -583,6 +591,10 @@ leave an unfinished owner indefinitely.
   discovery cannot support the subgraph model. Do not start a broad `CONNECTION_SUBGRAPH` port
   before this proof; doing both at once would make mismatches harder to localize and could cement
   the wrong owner.
+- **While Gate 1 is open:** continue branch-complete owner work and native differential fixtures.
+  Independent parser/library/report work is reasonable when it neither adds a consumer of reduced
+  graph facts nor delays the next Gate 1 comparison. Do not spend a long interval on unrelated work
+  while the cache's item identity and adjacency remain unproven.
 - **At Gate 1:** if cache membership and adjacency match KiCad on focused differential fixtures,
   start Gate 2 immediately. If they do not, keep graph work active only on the specific upstream
   branch, identity, or geometry gap exposed by the fixture. Record the missing upstream owner and
@@ -597,6 +609,14 @@ leave an unfinished owner indefinitely.
   that depends on absorption or live membership pulls that graph stage forward immediately; absent
   such a blocker, independent parser, library, and report work may use the time while the broader
   consumer migration remains staged.
+- **Pull-forward trigger:** begin the relevant `buildItemSubGraphs()`, `AddItem()`, `Absorb()`, or
+  consumer routine as soon as a reproduced ERC/net-name/export mismatch depends on that routine, or
+  a planned feature would otherwise add another graph owner. Keep the port scoped to that routine
+  and its dependencies; do not broaden all consumers on the strength of one failing case.
+- **Deferral limit:** if Gate 1 cannot be proven with focused native comparisons, the next task is
+  to revise the owner/identity model or identify the exact upstream obstacle. Do not route around
+  the failure by adding more reduced projections. If the evidence is blocked by unavailable native
+  fixtures or nondeterministic pointer order, record the missing evidence and unblock path here.
 - **Revisit cadence:** make this decision at completion of each gate and whenever a planned task
   would add a second owner for graph facts. Do not let “deferred” remain the status without a named
   next checkpoint and an explicit dependency reason.
@@ -705,20 +725,24 @@ or declare the cache authoritative until the item cache is compared item-by-item
 Adjacency also still uses local stable identity ordering rather than KiCad pointer ordering. These
 concrete gaps keep Gate 1 open despite the focused edge-branch regressions.
 
-Latest bounded check (2026-12-12): `cargo fmt --check`, `cargo check --offline --locked`, the
-focused junction bounds test, both focused bus-entry ERC tests, and `git diff --check` pass. Full
-`cargo test --offline --locked` reports 583 passed, 1 failed, and 14 ignored; the only failure is
+Latest bounded check (2026-12-12): KiCad schematic coordinates use 10,000 IU/mm
+(`SCH_IU_PER_MM`), not the earlier 1,000,000-unit surrogate. The R-tree and connectivity geometry
+now use the upstream scale; focused integer transform and index-bound tests pass. The full
+`cargo test --offline --locked` run after this correction reports 468 library tests passed and
+583 validation tests passed, with 1 validation failure and 9 library plus 14 validation tests
+ignored. The only failure is
 the previously documented
 `initializes_sheet_pages_when_all_sheet_instance_pages_are_missing` regression, reproduced on
 HEAD before this work. Upstream source inspection confirmed the bus-entry parser's integer
 `height`/`width` placement and bbox/pen operation order. The focused `kicad-cli sch erc` vs `ki2`
 fixture now matches diagnostic counts after retaining and correctly layering the driverless bus
-owner. Keep the timing balance: continue Gate 1
-identity/order proof and port only `buildItemSubGraphs()` owner branches demanded by demonstrated
-parity gaps. Keep general `CONNECTION_SUBGRAPH` consumer cutover gated on item-by-item cache parity.
-Reassess at each gate; if identity/adjacency or native ordering cannot be established, revise the
-owner before expanding consumers. Independent work may continue when it does not add another graph
-owner or block an active parity requirement.
+owner. Keep Gate 1 active until item-level identity and adjacency have native differential evidence.
+Then proceed immediately through membership and absorption gates. General consumer cutover remains
+gated on those owners, but a reproduced parity issue pulls its specific upstream routine forward.
+This checkpoint is open because the live cache is not yet a full, 10,000-IU-scale item-by-item
+comparison against KiCad; matching diagnostic totals for the saved bus-entry case is branch evidence
+only. Reassess at every gate and revise the owner before expanding consumers if identity/adjacency
+or native ordering cannot be established.
 
 ### Port sequence and acceptance gates
 
