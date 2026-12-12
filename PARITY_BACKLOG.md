@@ -131,7 +131,13 @@ This file is the authoritative execution backlog for parity work in this reposit
   unlike KiCad `SCH_LINE::UpdateDanglingState()`, which skips the current item before checking
   endpoint types. The live scan now receives the wire-item handle and excludes that exact owner.
   The focused live T-junction and same-name neighboring-wire unit tests pass; the full video ERC
-  fixture is still needed to confirm whether this resolves the five corpus differences.
+  rerun remains at 1,662 local violations, so this self-owner correction does not resolve the five
+  corpus differences. `SCH_BUS_WIRE_ENTRY::UpdateDanglingState()` is now separately source-mapped
+  as its two-end wire/bus state machine: wire-wire and bus-bus contacts connect only the first
+  matching end, while a wire on one end and bus on the other connect both. Focused local regressions
+  pass, and a native KiCad CLI schematic containing both the wire-at-entry case and two-wire case
+  reports the same two bus-entry endpoint findings as ki2. This does not account for the five video
+  ordinary-wire endpoints; keep their missing `ConnectedItems(sheet)` / subgraph owner unresolved.
 - [x] Format the `kicadsexpr`/`kicad` netlist through ported `XNODE::Format` and
   `KICAD_FORMAT::Prettify` (`src/kicad_format.rs`).
 - [x] Fill the export-tree content KiCad emits on `bus_entries` (shared by XML and
@@ -615,6 +621,39 @@ Work from top to bottom unless direct upstream comparison reveals a real prerequ
 6. Simulation-model parity last
 
 ## CONNECTION_SUBGRAPH migration
+
+### Current decision snapshot (2026-12-12)
+
+**Do a small amount of graph work now to reduce redesign risk; do not make the reduced graph
+authoritative or start a broad consumer cutover yet.** The current worktree has active cache and
+ERC changes, but direct native `ConnectedItems()` identity/order evidence is still unavailable on
+this machine. That means the risk of postponing all discovery is real, while an open-ended attempt
+to recreate KiCad's native build environment or a flag-day port would spend heavily without
+resolving the key uncertainty.
+
+- **Work now:** finish only bounded, source-mapped owner branches that have a concrete parity
+  symptom or regression fixture. Record which KiCad routine/state transition is being matched and
+  the observable result. Keep the reduced graph explicitly transitional; do not add consumers or
+  duplicate graph ownership to it as a shortcut.
+- **Defer:** authoritative `CONNECTION_SUBGRAPH` membership, `Absorb()` mutation order, and broad
+  ERC/export cutover until the preceding identity/membership gates have evidence. Defer another
+  native-tooling attempt unless its target, dependencies, expected owner-level evidence, and effort
+  are materially narrower than the failed QA build, or the machine/build conditions change.
+- **Dead-end signal:** two consecutive graph work units produce neither a new source-backed branch
+  closure nor a fixture that distinguishes the local model from KiCad, or progress depends on
+  unavailable pointer identity with no viable diagnostic route. At that point stop expanding graph
+  code, record the exact missing proof and cheapest unblock route, and spend effort on independent
+  backlog work. Do not silently call the gate passed or leave graph work as an unbounded active task.
+- **Pull forward:** resume the smallest relevant graph owner immediately when a reproducible
+  ERC/net-name/export mismatch depends on it, a planned feature would add another reduced-graph
+  consumer, a usable native comparison route appears, or focused evidence shows the current
+  identity model cannot represent KiCad's owners. Reassess after each bounded graph unit and each
+  gate; a failed check narrows or revises the owner before downstream work expands.
+
+This is the balance point: early source/fixture work buys down the risk of a late architectural
+surprise at modest cost; deferring authority contains churn while native evidence is missing. The
+deferral is safe only while the stop condition and pull-forward triggers above remain visible and
+independent work does not deepen the reduced graph.
 
 ### Decision: finish the bounded ownership proof now; stage the broad cutover
 
