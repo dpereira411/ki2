@@ -9,6 +9,8 @@ use crate::loader::{
     resolved_symbol_text_property_value, resolved_symbol_text_state,
 };
 use crate::model::{LabelKind, Property, SchItem, ShapeKind, Symbol};
+use crate::screen_rtree::symbol_iteration_order;
+use crate::string_utils::unescape_string_netname;
 use time::{OffsetDateTime, macros::format_description};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,6 +169,140 @@ fn point_in_polygon(point: [f64; 2], polygon: &[[f64; 2]]) -> bool {
     inside
 }
 
+// upstream: SCH_RULE_AREA::RefreshContainedItemsAndDirectives `CollideEdge` label attachment
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: uses a coordinate tolerance instead of the live `SHAPE_POLY_SET::CollideEdge`
+//   clearance calculation
+// local_only_reason: none
+// replaced_by: none
+// remove_when: the reduced shape model carries the polygon collision engine
+fn point_on_polygon_boundary(point: [f64; 2], polygon: &[[f64; 2]], tolerance: f64) -> bool {
+    if polygon.len() < 2 {
+        return false;
+    }
+
+    for (index, start) in polygon.iter().enumerate() {
+        let end = polygon[(index + 1) % polygon.len()];
+        let dx = end[0] - start[0];
+        let dy = end[1] - start[1];
+        let length_squared = dx * dx + dy * dy;
+
+        let (closest_x, closest_y) = if length_squared <= f64::EPSILON {
+            (start[0], start[1])
+        } else {
+            let t = (((point[0] - start[0]) * dx + (point[1] - start[1]) * dy) / length_squared)
+                .clamp(0.0, 1.0);
+            (start[0] + t * dx, start[1] + t * dy)
+        };
+
+        let distance_x = point[0] - closest_x;
+        let distance_y = point[1] - closest_y;
+
+        if distance_x * distance_x + distance_y * distance_y <= tolerance * tolerance {
+            return true;
+        }
+    }
+
+    false
+}
+
+// upstream: SCH_RULE_AREA::RefreshContainedItemsAndDirectives `GetPolyShape().Collide( rect )`
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: axis-aligned rectangle approximation with no sheet rotation
+// local_only_reason: none
+// replaced_by: none
+// remove_when: the reduced shape model carries the polygon collision engine
+fn rectangle_intersects_polygon(origin: [f64; 2], size: [f64; 2], polygon: &[[f64; 2]]) -> bool {
+    if polygon.len() < 3 {
+        return false;
+    }
+
+    let corners = [
+        origin,
+        [origin[0] + size[0], origin[1]],
+        [origin[0] + size[0], origin[1] + size[1]],
+        [origin[0], origin[1] + size[1]],
+    ];
+
+    if corners
+        .iter()
+        .any(|corner| point_in_polygon(*corner, polygon))
+        || polygon.iter().any(|vertex| {
+            vertex[0] >= origin[0]
+                && vertex[0] <= origin[0] + size[0]
+                && vertex[1] >= origin[1]
+                && vertex[1] <= origin[1] + size[1]
+        })
+    {
+        return true;
+    }
+
+    let rect_edges = [
+        (corners[0], corners[1]),
+        (corners[1], corners[2]),
+        (corners[2], corners[3]),
+        (corners[3], corners[0]),
+    ];
+
+    rect_edges.iter().any(|(rect_start, rect_end)| {
+        polygon.iter().enumerate().any(|(index, poly_start)| {
+            let poly_end = polygon[(index + 1) % polygon.len()];
+
+            let orientation = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+                (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+            };
+
+            let o1 = orientation(*rect_start, *rect_end, *poly_start);
+            let o2 = orientation(*rect_start, *rect_end, poly_end);
+            let o3 = orientation(*poly_start, poly_end, *rect_start);
+            let o4 = orientation(*poly_start, poly_end, *rect_end);
+
+            let on_segment = |start: [f64; 2], point: [f64; 2], end: [f64; 2]| {
+                point[0] >= start[0].min(end[0])
+                    && point[0] <= start[0].max(end[0])
+                    && point[1] >= start[1].min(end[1])
+                    && point[1] <= start[1].max(end[1])
+            };
+
+            ((o1 > 0.0 && o2 < 0.0) || (o1 < 0.0 && o2 > 0.0))
+                && ((o3 > 0.0 && o4 < 0.0) || (o3 < 0.0 && o4 > 0.0))
+                || (o1 == 0.0 && on_segment(*rect_start, *poly_start, *rect_end))
+                || (o2 == 0.0 && on_segment(*rect_start, poly_end, *rect_end))
+                || (o3 == 0.0 && on_segment(*poly_start, *rect_start, poly_end))
+                || (o4 == 0.0 && on_segment(*poly_start, *rect_end, poly_end))
+        })
+    })
+}
+
+// upstream: NETLIST_EXPORTER_XML::getSheetComponentClasses `getComponentClassFields` lambda
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: reads reduced directive-label fields instead of live `SCH_FIELD` state; text
+//   resolution goes through the loader helper
+// local_only_reason: none
+// replaced_by: none
+// remove_when: the reduced label model shares the live `SCH_FIELD` text resolver
+fn directive_component_classes(
+    project: &SchematicProject,
+    sheet_path: &crate::loader::LoadedSheetPath,
+    directive: &crate::model::Label,
+) -> Vec<String> {
+    resolved_label_text_property_value_without_connectivity(
+        &project.schematics,
+        &project.sheet_paths,
+        sheet_path,
+        project.project.as_ref(),
+        project.current_variant(),
+        directive,
+        "Component Class",
+    )
+    .filter(|value| !value.is_empty())
+    .into_iter()
+    .collect()
+}
+
 fn collect_rule_area_component_classes(
     project: &SchematicProject,
     sheet_path: &crate::loader::LoadedSheetPath,
@@ -197,39 +333,113 @@ fn collect_rule_area_component_classes(
                 .filter_map(move |item| match item {
                     SchItem::Label(label)
                         if label.kind == LabelKind::Directive
-                            && point_in_polygon(label.at, &rule_area.points) =>
+                            && (point_in_polygon(label.at, &rule_area.points)
+                                || point_on_polygon_boundary(
+                                    label.at,
+                                    &rule_area.points,
+                                    0.001,
+                                )) =>
                     {
                         Some(label)
                     }
                     _ => None,
                 })
         })
-        .filter_map(|directive| {
-            resolved_label_text_property_value_without_connectivity(
-                &project.schematics,
-                &project.sheet_paths,
-                sheet_path,
-                project.project.as_ref(),
-                project.current_variant(),
-                directive,
-                "Component Class",
-            )
-        })
-        .filter(|value| !value.is_empty())
+        .flat_map(|directive| directive_component_classes(project, sheet_path, directive))
         .collect()
+}
+
+// upstream: NETLIST_EXPORTER_XML::getSheetComponentClasses
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: builds the map from reduced loaded sheet paths instead of a live
+//   `SCH_SHEET_PATH` list keyed by `std::map`; rule-area containment uses the reduced
+//   rectangle/polygon helpers
+// local_only_reason: none
+// replaced_by: none
+// remove_when: the reduced hierarchy owns full `SCH_SHEET` objects and rule-area caches
+fn collect_sheet_component_classes(project: &SchematicProject) -> Vec<(String, Vec<String>)> {
+    let mut result = Vec::new();
+
+    for sheet_path in &project.sheet_paths {
+        let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
+            continue;
+        };
+
+        for item in &schematic.screen.items {
+            let SchItem::Sheet(sheet_item) = item else {
+                continue;
+            };
+            let Some(sheet_uuid) = sheet_item.uuid.as_deref() else {
+                continue;
+            };
+
+            let mut classes = Vec::new();
+
+            for item in &schematic.screen.items {
+                let SchItem::Shape(shape) = item else {
+                    continue;
+                };
+
+                if shape.kind != ShapeKind::RuleArea
+                    || !rectangle_intersects_polygon(sheet_item.at, sheet_item.size, &shape.points)
+                {
+                    continue;
+                }
+
+                for item in &schematic.screen.items {
+                    let SchItem::Label(label) = item else {
+                        continue;
+                    };
+
+                    if label.kind != LabelKind::Directive {
+                        continue;
+                    }
+
+                    if !(point_in_polygon(label.at, &shape.points)
+                        || point_on_polygon_boundary(label.at, &shape.points, 0.001))
+                    {
+                        continue;
+                    }
+
+                    classes.extend(directive_component_classes(project, sheet_path, label));
+                }
+            }
+
+            let child_instance_path = format!("{}/{}", sheet_path.symbol_path, sheet_uuid);
+            result.push((child_instance_path, classes));
+        }
+    }
+
+    result
+}
+
+// upstream: SCH_SHEET_PATH::IsContainedWithin
+// parity_status: same
+// local_kind: upstream-native
+// divergence: compares reduced instance-path strings instead of live sheet UUID lists
+// local_only_reason: none
+// replaced_by: none
+// remove_when: the hierarchy exposes live `SCH_SHEET_PATH` objects
+fn sheet_path_is_contained_within(path: &str, container: &str) -> bool {
+    path == container
+        || path
+            .strip_prefix(container)
+            .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
 // Upstream parity: reduced local analogue for `NETLIST_EXPORTER_XML::getComponentClassNamesForAllSymbolUnits()`.
 // This is not a 1:1 KiCad component-class owner because the Rust tree still lacks KiCad's cached
-// rule-area child-item membership and sheet-level component-class map, but it preserves the
-// exported symbol-field and enclosing-rule-area directive-field collection, merges across
-// same-reference units, and sorts/deduplicates class names before `<component_classes>` export.
-// Remaining divergence is the still-missing child-pin/sheet-level rule-area coverage.
+// rule-area child-item membership, but it preserves the exported symbol-field and
+// enclosing-rule-area directive-field collection, merges across same-reference units, merges the
+// `getSheetComponentClasses()` sheet-level map, and sorts/deduplicates class names before
+// `<component_classes>` export.
 fn collect_component_class_names_for_all_symbol_units(
     project: &SchematicProject,
     symbol: &Symbol,
     symbol_sheet: &crate::loader::LoadedSheetPath,
     reference: &str,
+    sheet_component_classes: &[(String, Vec<String>)],
 ) -> Vec<String> {
     let mut class_names = Vec::new();
 
@@ -283,6 +493,12 @@ fn collect_component_class_names_for_all_symbol_units(
                 candidate_path,
                 candidate_symbol,
             ));
+
+            for (sheet_path, classes) in sheet_component_classes {
+                if sheet_path_is_contained_within(&candidate_path.instance_path, sheet_path) {
+                    class_names.extend(classes.iter().cloned());
+                }
+            }
         }
     }
 
@@ -438,13 +654,10 @@ fn str_num_cmp(a: &str, b: &str, ignore_case: bool) -> std::cmp::Ordering {
 }
 
 // Upstream parity: reduced local helper for the `findNextSymbol()` + `makeSymbols()` ordered
-// symbol walk in KiCad's common netlist exporter base. This is not a 1:1 exporter-base iterator
-// because the Rust tree still lacks live `SCH_SYMBOL*` / libpart pointer ownership, but it now
-// picks one primary symbol per same-reference group before component/libpart export, keeps the
-// lowest-UUID symbol as the primary within each ordered per-sheet reference bucket, and skips
-// later multi-unit duplicates through one shared exporter-base-style pass instead of repairing that
-// ownership after raw component collection. Remaining divergence is the still-missing shared
-// libpart usage cache and fuller exporter-base symbol filters beyond the exercised XML/KiCad path.
+// symbol walk in KiCad's common netlist exporter base. The local projection picks one primary
+// symbol per same-reference group, keeps the lowest-UUID symbol as primary, and walks duplicate
+// units in projected screen-R-tree order. Item text extents remain approximate, so strict
+// duplicate-unit ordering is not yet complete on every upstream fixture.
 fn collect_ordered_netlist_symbols<'a>(
     project: &'a SchematicProject,
     for_board: bool,
@@ -473,8 +686,8 @@ fn collect_ordered_netlist_symbols<'a>(
         let mut primary_symbols =
             BTreeMap::<String, (String, String, &'a Symbol, Vec<&'a Symbol>)>::new();
 
-        for item in &schematic.screen.items {
-            let SchItem::Symbol(symbol) = item else {
+        for item_index in symbol_iteration_order(&schematic.screen) {
+            let SchItem::Symbol(symbol) = &schematic.screen.items[item_index] else {
                 continue;
             };
 
@@ -568,6 +781,7 @@ pub fn collect_xml_components(
     for_board: bool,
 ) -> Vec<NetlistComponent> {
     let mut components = Vec::new();
+    let sheet_component_classes = collect_sheet_component_classes(project);
 
     for ordered_symbol in collect_ordered_netlist_symbols(project, for_board) {
         if let Some(component) = symbol_to_xml_component(
@@ -575,6 +789,7 @@ pub fn collect_xml_components(
             ordered_symbol.sheet_path,
             ordered_symbol.symbol,
             &ordered_symbol.extra_symbols,
+            &sheet_component_classes,
         ) {
             components.push(component);
         }
@@ -657,8 +872,7 @@ pub fn collect_xml_nets(project: &SchematicProject, for_board: bool) -> Vec<Netl
             });
 
             // `m_Nodes.size()` still includes power/virtual pins at this point.
-            let mark_no_connect =
-                net.has_no_connect && (nodes.len() == 1 || all_net_pins_stacked);
+            let mark_no_connect = net.has_no_connect && (nodes.len() == 1 || all_net_pins_stacked);
 
             // Skip power symbols and virtual symbols.
             nodes.retain(|node| !node.reference.starts_with('#'));
@@ -702,6 +916,7 @@ fn symbol_to_xml_component(
     sheet_path: &crate::loader::LoadedSheetPath,
     symbol: &Symbol,
     extra_symbols: &[&Symbol],
+    sheet_component_classes: &[(String, Vec<String>)],
 ) -> Option<NetlistComponent> {
     fn upsert_component_field(
         fields: &mut Vec<(String, (i32, String))>,
@@ -756,8 +971,13 @@ fn symbol_to_xml_component(
             .map(|(lib, part)| (lib.to_string(), part.to_string()))
             .unwrap_or_else(|| (String::new(), symbol.lib_id.clone())),
     };
-    let component_classes =
-        collect_component_class_names_for_all_symbol_units(project, symbol, sheet_path, &reference);
+    let component_classes = collect_component_class_names_for_all_symbol_units(
+        project,
+        symbol,
+        sheet_path,
+        &reference,
+        sheet_component_classes,
+    );
     let variants = symbol
         .instances
         .iter()
@@ -1125,7 +1345,8 @@ fn lib_symbol_to_xml_libpart(lib_id: &str, lib_symbol: &crate::model::LibSymbol)
                 continue;
             };
             let name = pin.name.clone().unwrap_or_else(|| number.clone());
-            let (expanded_numbers, stacked_valid) = crate::string_utils::expand_stacked_pin_notation(&number);
+            let (expanded_numbers, stacked_valid) =
+                crate::string_utils::expand_stacked_pin_notation(&number);
 
             if stacked_valid {
                 for expanded_number in expanded_numbers {
@@ -1385,7 +1606,7 @@ pub fn collect_xml_libraries(project: &SchematicProject) -> Vec<NetlistLibrary> 
 // root ownership and the live reduced `design` / `components` / `libparts` / `nets` sections
 // instead of inventing a repo-local export schema.
 pub fn render_reduced_xml_netlist(project: &SchematicProject) -> String {
-    render_reduced_netlist(project, false)
+    render_reduced_netlist(project, false, false)
 }
 
 // upstream: NETLIST_EXPORTER_KICAD::Format / WriteNetlist
@@ -1400,7 +1621,7 @@ pub fn render_reduced_xml_netlist(project: &SchematicProject) -> String {
 pub fn render_reduced_kicad_netlist(
     project: &SchematicProject,
 ) -> Result<String, roxmltree::Error> {
-    let xml = render_reduced_netlist(project, true);
+    let xml = render_reduced_netlist(project, true, true);
     let document = roxmltree::Document::parse(&xml)?;
     let mut output = String::new();
     format_xnode(document.root_element(), &mut output);
@@ -1473,7 +1694,9 @@ fn format_xnode(node: roxmltree::Node<'_, '_>, output: &mut String) {
             // makeSymbols() adds one text node per unit UUID to `<comp><tstamps>` in
             // GNL_OPT_KICAD mode; the XML carrier joins them with spaces, so split them back.
             if node.tag_name().name() == "tstamps"
-                && node.parent_element().is_some_and(|parent| parent.tag_name().name() == "comp")
+                && node
+                    .parent_element()
+                    .is_some_and(|parent| parent.tag_name().name() == "comp")
             {
                 for uuid in text.split(' ').filter(|uuid| !uuid.is_empty()) {
                     output.push(' ');
@@ -1489,11 +1712,18 @@ fn format_xnode(node: roxmltree::Node<'_, '_>, output: &mut String) {
         first = false;
     }
 
-    let has_next = node.next_siblings().skip(1).any(|sibling| sibling.is_element());
+    let has_next = node
+        .next_siblings()
+        .skip(1)
+        .any(|sibling| sibling.is_element());
     output.push_str(if has_next { ")\n" } else { ")" });
 }
 
-fn render_reduced_netlist(project: &SchematicProject, include_kicad_sections: bool) -> String {
+fn render_reduced_netlist(
+    project: &SchematicProject,
+    include_kicad_sections: bool,
+    preserve_netname_escapes: bool,
+) -> String {
     let design = collect_xml_design(project);
     let mut xml = String::from("<export version=\"E\">\n");
     xml.push_str("  <design>\n");
@@ -1882,10 +2112,15 @@ fn render_reduced_netlist(project: &SchematicProject, include_kicad_sections: bo
     xml.push_str("  <nets>\n");
 
     for net in collect_xml_nets(project, include_kicad_sections) {
+        let net_name = if preserve_netname_escapes {
+            net.name.clone()
+        } else {
+            unescape_string_netname(&net.name)
+        };
         xml.push_str(&format!(
             "    <net code=\"{}\" name=\"{}\" class=\"{}\">\n",
             net.code,
-            escape_xml(&net.name),
+            escape_xml(&net_name),
             escape_xml(&net.class)
         ));
 
@@ -1908,4 +2143,26 @@ fn render_reduced_netlist(project: &SchematicProject, include_kicad_sections: bo
 
     xml.push_str("  </nets>\n</export>\n");
     xml
+}
+
+#[cfg(test)]
+mod netname_unescape_tests {
+    use crate::string_utils::unescape_string_netname;
+
+    #[test]
+    fn follows_kicad_unescape_string_markers_and_brace_rules() {
+        assert_eq!(
+            unescape_string_netname(
+                "{dblquote}{quote}{lt}{gt}{backslash}{slash}{bar}{comma}{colon}{space}{dollar}{tab}{return}{brace}"
+            ),
+            "\"'< >\\/|,: $\t\n{".replace("< >", "<>")
+        );
+        assert_eq!(unescape_string_netname("A{unknown}B"), "A{unknown}B");
+        assert_eq!(unescape_string_netname("A{nested{slash}}B"), "A{nested/}B");
+        assert_eq!(
+            unescape_string_netname("${slash}~{space}^{slash}_{colon}"),
+            "${slash}~{space}^{slash}_{colon}"
+        );
+        assert_eq!(unescape_string_netname("A{unfinished"), "A{unfinished");
+    }
 }

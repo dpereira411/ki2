@@ -4,7 +4,7 @@ use ki2::core::SchematicProject;
 use ki2::diagnostic::Severity;
 use ki2::erc::{check_bus_to_net_conflicts, check_driver_conflicts, check_pin_to_pin, run};
 use ki2::loader::load_schematic_tree;
-use ki2::netlist::collect_xml_nets;
+use ki2::netlist::{collect_xml_components, collect_xml_nets};
 
 fn qa_project(relative_path: &str) -> SchematicProject {
     let path = support::upstream_fixture(relative_path);
@@ -295,6 +295,38 @@ fn unnamed_pin_nets_match_kicad_unit_and_pad_suffixes() {
     let mut actual = net_pins(&project);
     actual.sort_unstable();
     assert_eq!(actual, expected);
+}
+
+#[test]
+#[ignore = "requires upstream KiCad QA fixtures"]
+fn multiunit_tstamps_match_kicad_order() {
+    let project =
+        qa_project("netlists/test_multiunit_reannotate/test_multiunit_reannotate.kicad_sch");
+    let components = collect_xml_components(&project, false);
+    let stamps = |reference| {
+        components
+            .iter()
+            .find(|component| component.reference == reference)
+            .unwrap_or_else(|| panic!("{reference} component"))
+            .tstamps
+            .clone()
+    };
+    assert_eq!(
+        stamps("U1"),
+        [
+            "e09508cd-85e8-48bb-9bcb-9bab32279ab6",
+            "e0a3a04a-2f9e-4cce-bac0-1a7c08ef4522",
+            "4beb5b03-60d3-49da-ad35-51f275a031d5",
+        ]
+    );
+    assert_eq!(
+        stamps("U99"),
+        [
+            "e6c8127f-e282-4128-8744-05f7893bc3ec",
+            "db066797-b21c-4c1c-9591-8c7c549f8087",
+            "cf058f25-2bad-4c49-a0c4-f059825c427f",
+        ]
+    );
 }
 
 #[test]

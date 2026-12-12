@@ -40,7 +40,11 @@ impl NetClass {
     pub fn new(name: &str, init_with_defaults: bool) -> Self {
         Self {
             name: name.to_string(),
-            priority: if name == DEFAULT_NETCLASS { i32::MAX } else { 0 },
+            priority: if name == DEFAULT_NETCLASS {
+                i32::MAX
+            } else {
+                0
+            },
             has_clearance: init_with_defaults,
             has_track_width: init_with_defaults,
             has_via_diameter: init_with_defaults,

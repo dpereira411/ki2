@@ -1,0 +1,1397 @@
+//! KiCad's schematic screen index ordering support.
+//!
+//! `EE_RTREE` uses the KiCad RTree implementation with three dimensions
+//! `(item type, x, y)`, eight maximum branches per node, and four minimum
+//! branches. Its iterator is depth-first in branch order. The order is an
+//! implementation detail, but KiCad's netlist exporter currently preserves it
+//! when collecting duplicate symbol units.
+
+use crate::model::{
+    LabelKind, LibDrawItem, MirrorAxis, Property, SchItem, Screen, ShapeKind, Symbol,
+};
+
+const MAX_BRANCHES: usize = 8;
+const MIN_BRANCHES: usize = 4;
+const IU_PER_MM: f64 = 1_000_000.0;
+// First two coordinate characters from KiCad's `newstroke_font` entries for
+// printable ASCII U+0020..U+007E, converted to glyph advance units.
+const STROKE_GLYPH_WIDTHS: [u8; 95] = [
+    16, 10, 16, 21, 20, 24, 26, 10, 14, 14, 16, 26, 10, 26, 10, 22, 20, 20, 20, 20, 20, 20, 20, 20,
+    20, 20, 10, 10, 26, 26, 26, 18, 27, 18, 21, 21, 21, 19, 18, 21, 22, 10, 16, 21, 17, 24, 22, 22,
+    21, 22, 21, 20, 16, 22, 18, 24, 20, 18, 20, 14, 14, 14, 12, 16, 8, 19, 19, 18, 19, 18, 12, 19,
+    19, 10, 10, 17, 11, 28, 19, 19, 19, 19, 13, 17, 12, 19, 16, 22, 17, 16, 17, 14, 20, 14, 15,
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Rect {
+    pub min: [i32; 3],
+    pub max: [i32; 3],
+}
+
+impl Rect {
+    fn combine(self, other: Self) -> Self {
+        Self {
+            min: std::array::from_fn(|axis| self.min[axis].min(other.min[axis])),
+            max: std::array::from_fn(|axis| self.max[axis].max(other.max[axis])),
+        }
+    }
+
+    fn spherical_volume(self) -> f64 {
+        let radius_squared = (0..3)
+            .map(|axis| {
+                let half_extent = (f64::from(self.max[axis]) - f64::from(self.min[axis])) * 0.5;
+                half_extent * half_extent
+            })
+            .sum::<f64>();
+        // KiCad stores the 3D unit-sphere volume in a `float` lookup table and
+        // promotes that rounded value to double for the volume calculation.
+        let radius = radius_squared.sqrt();
+        radius * radius * radius * f64::from(4.188790_f32)
+    }
+
+    fn overlaps(self, other: Self) -> bool {
+        (0..3).all(|axis| self.min[axis] <= other.max[axis] && other.min[axis] <= self.max[axis])
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Child {
+    Node(usize),
+    Data(usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Branch {
+    rect: Rect,
+    child: Child,
+}
+
+#[derive(Debug)]
+struct Node {
+    level: usize,
+    branches: Vec<Branch>,
+}
+
+/// A focused port of KiCad's insertion, removal, split, and iterator behavior.
+/// The caller supplies KiCad-coordinate rectangles and stable item indices.
+#[derive(Debug)]
+pub(crate) struct ScreenRTree {
+    nodes: Vec<Node>,
+    root: usize,
+}
+
+impl Default for ScreenRTree {
+    fn default() -> Self {
+        Self {
+            nodes: vec![Node {
+                level: 0,
+                branches: Vec::new(),
+            }],
+            root: 0,
+        }
+    }
+}
+
+impl ScreenRTree {
+    pub(crate) fn insert(&mut self, rect: Rect, data: usize) {
+        if let Some(new_node) = self.insert_at(
+            self.root,
+            Branch {
+                rect,
+                child: Child::Data(data),
+            },
+            0,
+        ) {
+            let old_root = self.root;
+            let root = self.new_node(self.nodes[old_root].level + 1);
+            let old_cover = self.cover(old_root);
+            let new_cover = self.cover(new_node);
+            self.nodes[root].branches.push(Branch {
+                rect: old_cover,
+                child: Child::Node(old_root),
+            });
+            self.nodes[root].branches.push(Branch {
+                rect: new_cover,
+                child: Child::Node(new_node),
+            });
+            self.root = root;
+        }
+    }
+
+    /// Remove an item by its indexed rectangle and data identity. Returns false
+    /// when KiCad's type-and-bounds search cannot find that item.
+    pub(crate) fn remove(&mut self, rect: Rect, data: usize) -> bool {
+        let mut orphaned = Vec::new();
+        if !self.remove_from(self.root, rect, data, &mut orphaned) {
+            return false;
+        }
+
+        // KiCad prepends each underfilled node to its reinsertion list, so
+        // ancestor nodes are reinserted before descendant nodes. Preserve each
+        // node's branch order while replaying that list.
+        for (level, branches) in orphaned {
+            for branch in branches {
+                if let Some(new_node) = self.insert_at(self.root, branch, level) {
+                    let old_root = self.root;
+                    let root = self.new_node(self.nodes[old_root].level + 1);
+                    let old_cover = self.cover(old_root);
+                    let new_cover = self.cover(new_node);
+                    self.nodes[root].branches.push(Branch {
+                        rect: old_cover,
+                        child: Child::Node(old_root),
+                    });
+                    self.nodes[root].branches.push(Branch {
+                        rect: new_cover,
+                        child: Child::Node(new_node),
+                    });
+                    self.root = root;
+                }
+            }
+        }
+
+        if self.nodes[self.root].level > 0 && self.nodes[self.root].branches.len() == 1 {
+            let Child::Node(child) = self.nodes[self.root].branches[0].child else {
+                unreachable!("an internal root points to child nodes")
+            };
+            self.root = child;
+        }
+        true
+    }
+
+    pub(crate) fn iter(&self) -> Vec<usize> {
+        let mut items = Vec::new();
+        self.walk(self.root, &mut items);
+        items
+    }
+
+    fn walk(&self, node: usize, items: &mut Vec<usize>) {
+        for branch in &self.nodes[node].branches {
+            match branch.child {
+                Child::Data(data) => items.push(data),
+                Child::Node(child) => self.walk(child, items),
+            }
+        }
+    }
+
+    fn new_node(&mut self, level: usize) -> usize {
+        let index = self.nodes.len();
+        self.nodes.push(Node {
+            level,
+            branches: Vec::with_capacity(MAX_BRANCHES),
+        });
+        index
+    }
+
+    fn cover(&self, node: usize) -> Rect {
+        let mut branches = self.nodes[node].branches.iter();
+        let Some(first) = branches.next() else {
+            return Rect {
+                min: [0; 3],
+                max: [0; 3],
+            };
+        };
+        branches.fold(first.rect, |rect, branch| rect.combine(branch.rect))
+    }
+
+    /// Returns the sibling node when the selected node split.
+    fn insert_at(&mut self, node: usize, branch: Branch, target_level: usize) -> Option<usize> {
+        if self.nodes[node].level > target_level {
+            let selected = self.pick_branch(node, branch.rect);
+            let Child::Node(child) = self.nodes[node].branches[selected].child else {
+                return None;
+            };
+            if let Some(sibling) = self.insert_at(child, branch, target_level) {
+                let old_cover = self.cover(child);
+                self.nodes[node].branches[selected].rect = old_cover;
+                let sibling_cover = self.cover(sibling);
+                self.add_branch(
+                    node,
+                    Branch {
+                        rect: sibling_cover,
+                        child: Child::Node(sibling),
+                    },
+                )
+            } else {
+                self.nodes[node].branches[selected].rect = self.nodes[node].branches[selected]
+                    .rect
+                    .combine(branch.rect);
+                None
+            }
+        } else if self.nodes[node].level == target_level {
+            self.add_branch(node, branch)
+        } else {
+            None
+        }
+    }
+
+    fn pick_branch(&self, node: usize, rect: Rect) -> usize {
+        let mut best_index = 0;
+        let mut best_growth = f64::INFINITY;
+        let mut best_area = f64::INFINITY;
+        for (index, branch) in self.nodes[node].branches.iter().enumerate() {
+            let area = branch.rect.spherical_volume();
+            let growth = branch.rect.combine(rect).spherical_volume() - area;
+            if growth < best_growth || (growth == best_growth && area < best_area) {
+                best_index = index;
+                best_growth = growth;
+                best_area = area;
+            }
+        }
+        best_index
+    }
+
+    /// Adds a branch, returning the sibling created by a split.
+    fn add_branch(&mut self, node: usize, branch: Branch) -> Option<usize> {
+        if self.nodes[node].branches.len() < MAX_BRANCHES {
+            self.nodes[node].branches.push(branch);
+            None
+        } else {
+            Some(self.split_node(node, branch))
+        }
+    }
+
+    fn split_node(&mut self, node: usize, extra: Branch) -> usize {
+        let level = self.nodes[node].level;
+        let mut branches = std::mem::take(&mut self.nodes[node].branches);
+        branches.push(extra);
+
+        let mut cover = branches[0].rect;
+        for branch in &branches[1..] {
+            cover = cover.combine(branch.rect);
+        }
+        let cover_area = cover.spherical_volume();
+        let areas = branches
+            .iter()
+            .map(|branch| branch.rect.spherical_volume())
+            .collect::<Vec<_>>();
+
+        let mut seed0 = 0;
+        let mut seed1 = 0;
+        let mut worst = -cover_area - 1.0;
+        for a in 0..branches.len() - 1 {
+            for b in a + 1..branches.len() {
+                let waste = branches[a]
+                    .rect
+                    .combine(branches[b].rect)
+                    .spherical_volume()
+                    - areas[a]
+                    - areas[b];
+                if waste >= worst {
+                    worst = waste;
+                    seed0 = a;
+                    seed1 = b;
+                }
+            }
+        }
+
+        let mut groups = [Vec::new(), Vec::new()];
+        let mut covers = [None, None];
+        let mut taken = vec![false; branches.len()];
+        let mut partition = vec![usize::MAX; branches.len()];
+        let classify = |index: usize,
+                        group: usize,
+                        groups: &mut [Vec<Branch>; 2],
+                        covers: &mut [Option<Rect>; 2],
+                        taken: &mut [bool],
+                        partition: &mut [usize]| {
+            let rect = branches[index].rect;
+            covers[group] = Some(covers[group].map_or(rect, |existing| existing.combine(rect)));
+            groups[group].push(branches[index]);
+            taken[index] = true;
+            partition[index] = group;
+        };
+        classify(
+            seed0,
+            0,
+            &mut groups,
+            &mut covers,
+            &mut taken,
+            &mut partition,
+        );
+        classify(
+            seed1,
+            1,
+            &mut groups,
+            &mut covers,
+            &mut taken,
+            &mut partition,
+        );
+
+        while groups[0].len() + groups[1].len() < branches.len()
+            && groups[0].len() < branches.len() - MIN_BRANCHES
+            && groups[1].len() < branches.len() - MIN_BRANCHES
+        {
+            let mut chosen = None;
+            let mut chosen_group = 0;
+            let mut biggest_diff = -1.0;
+            for index in 0..branches.len() {
+                if taken[index] {
+                    continue;
+                }
+                let rect = branches[index].rect;
+                let growth0 = covers[0]
+                    .expect("seeded group")
+                    .combine(rect)
+                    .spherical_volume()
+                    - covers[0].expect("seeded group").spherical_volume();
+                let growth1 = covers[1]
+                    .expect("seeded group")
+                    .combine(rect)
+                    .spherical_volume()
+                    - covers[1].expect("seeded group").spherical_volume();
+                let (group, diff) = if growth1 - growth0 >= 0.0 {
+                    (0, growth1 - growth0)
+                } else {
+                    (1, growth0 - growth1)
+                };
+                if diff > biggest_diff
+                    || (diff == biggest_diff && groups[group].len() < groups[chosen_group].len())
+                {
+                    chosen = Some(index);
+                    chosen_group = group;
+                    biggest_diff = diff;
+                }
+            }
+            classify(
+                chosen.expect("at least one unassigned branch"),
+                chosen_group,
+                &mut groups,
+                &mut covers,
+                &mut taken,
+                &mut partition,
+            );
+        }
+
+        if groups[0].len() + groups[1].len() < branches.len() {
+            let group = usize::from(groups[0].len() >= branches.len() - MIN_BRANCHES);
+            for index in 0..branches.len() {
+                if !taken[index] {
+                    classify(
+                        index,
+                        group,
+                        &mut groups,
+                        &mut covers,
+                        &mut taken,
+                        &mut partition,
+                    );
+                }
+            }
+        }
+
+        // KiCad's LoadNodes() iterates the original branch buffer and appends
+        // each branch to its selected partition. Classification order only
+        // determines membership; it does not determine the node's branch order.
+        let mut ordered_groups = [Vec::new(), Vec::new()];
+        for (index, branch) in branches.into_iter().enumerate() {
+            ordered_groups[partition[index]].push(branch);
+        }
+        self.nodes[node].branches = std::mem::take(&mut ordered_groups[0]);
+        let sibling = self.new_node(level);
+        self.nodes[sibling].branches = std::mem::take(&mut ordered_groups[1]);
+        sibling
+    }
+
+    fn remove_from(
+        &mut self,
+        node: usize,
+        rect: Rect,
+        data: usize,
+        orphaned: &mut Vec<(usize, Vec<Branch>)>,
+    ) -> bool {
+        if self.nodes[node].level == 0 {
+            let found = self.nodes[node].branches.iter().position(|branch| {
+                branch.rect.overlaps(rect) && matches!(branch.child, Child::Data(id) if id == data)
+            });
+            if let Some(index) = found {
+                self.nodes[node].branches.swap_remove(index);
+                return true;
+            }
+            return false;
+        }
+
+        for index in 0..self.nodes[node].branches.len() {
+            if !self.nodes[node].branches[index].rect.overlaps(rect) {
+                continue;
+            }
+            let Child::Node(child) = self.nodes[node].branches[index].child else {
+                continue;
+            };
+            if !self.remove_from(child, rect, data, orphaned) {
+                continue;
+            }
+
+            if self.nodes[child].branches.len() < MIN_BRANCHES {
+                let removed = self.nodes[node].branches.swap_remove(index);
+                let Child::Node(orphan) = removed.child else {
+                    unreachable!("internal branches point to nodes")
+                };
+                let level = self.nodes[orphan].level;
+                orphaned.insert(0, (level, self.nodes[orphan].branches.clone()));
+            } else {
+                self.nodes[node].branches[index].rect = self.cover(child);
+            }
+            return true;
+        }
+        false
+    }
+}
+
+/// Return screen symbol indices in the projected order of KiCad's initial
+/// screen index and `UpdateLocalLibSymbolLinks()` symbol reinsertion pass.
+/// Text extents for some schematic items are still approximations; this
+/// projection currently reproduces the upstream netlist order on three of the
+/// five fixtures that previously differed.
+pub(crate) fn symbol_iteration_order(screen: &Screen) -> Vec<usize> {
+    let mut tree = ScreenRTree::default();
+    // KiCad parses schematic symbols before linking their embedded library
+    // symbols. The initial screen index therefore contains the 400 mil dummy
+    // symbol body; UpdateLocalLibSymbolLinks removes each symbol using that
+    // original box and reinserts it after assigning the real library body.
+    let initial_rects = screen
+        .items
+        .iter()
+        .map(|item| indexed_item_rect(item, true))
+        .collect::<Vec<_>>();
+    let linked_rects = screen
+        .items
+        .iter()
+        .map(|item| indexed_item_rect(item, false))
+        .collect::<Vec<_>>();
+    for (index, rect) in initial_rects.iter().copied().enumerate() {
+        // KiCad calls UpdateLocalLibSymbolLinks before resolveGroups. Group
+        // objects are appended to the screen (and therefore the R-tree) only
+        // after every symbol has been removed and reinserted with its library
+        // geometry. Including them here can change R-tree splits and the final
+        // symbol traversal order even though groups are not symbols.
+        if !matches!(screen.items[index], SchItem::Group(_)) {
+            tree.insert(rect, index);
+        }
+    }
+
+    let initial_symbols = tree
+        .iter()
+        .into_iter()
+        .filter(|index| matches!(screen.items[*index], SchItem::Symbol(_)))
+        .collect::<Vec<_>>();
+    for index in initial_symbols {
+        tree.remove(initial_rects[index], index);
+        tree.insert(linked_rects[index], index);
+    }
+
+    for (index, rect) in linked_rects.iter().copied().enumerate() {
+        if matches!(screen.items[index], SchItem::Group(_)) {
+            tree.insert(rect, index);
+        }
+    }
+
+    tree.iter()
+        .into_iter()
+        .filter(|index| matches!(screen.items[*index], SchItem::Symbol(_)))
+        .collect()
+}
+
+fn indexed_item_rect(item: &SchItem, before_library_link: bool) -> Rect {
+    let (kind, bounds) = match item {
+        SchItem::Junction(value) => (
+            57,
+            // SCH_JUNCTION::GetEffectiveShape falls back to
+            // DEFAULT_JUNCTION_DIAM (36 mil) before the screen is attached to
+            // a schematic with project settings.
+            Some(Bounds::point(value.at).inflate(value.diameter.unwrap_or(0.9144) * 0.5)),
+        ),
+        SchItem::NoConnect(value) => {
+            // SCH_NO_CONNECT::GetBoundingBox uses integer `(pen + size) / 2`
+            // before EE_RTREE adds the full pen width once more.
+            let pen = ki_round(index_pen_width(item) * IU_PER_MM);
+            let size = ki_round(value.size * IU_PER_MM);
+            let delta = (pen + size) / 2;
+            (
+                58,
+                Some(Bounds::point(value.at).inflate(f64::from(delta) / IU_PER_MM)),
+            )
+        }
+        SchItem::BusEntry(value) => {
+            let end = [value.at[0] + value.size[1], value.at[1] + value.size[0]];
+            (
+                59,
+                Bounds::from_points([value.at, end])
+                    .map(|bounds| bounds.inflate(index_pen_width(item) * 0.5 + 1.0 / IU_PER_MM)),
+            )
+        }
+        SchItem::Wire(value) | SchItem::Bus(value) => (
+            61,
+            Bounds::from_points(value.points.iter().copied()).map(|mut bounds| {
+                bounds = bounds.inflate(index_pen_width(item) * 0.5);
+                // SCH_LINE::GetBoundingBox adds one IU to its right and bottom edges.
+                bounds.max_x += 1.0 / IU_PER_MM;
+                bounds.max_y += 1.0 / IU_PER_MM;
+                bounds
+            }),
+        ),
+        // The KiCad s-expression loader converts two-point polylines into
+        // SCH_LINE before appending them to the screen. Longer polylines stay
+        // SCH_SHAPE items.
+        SchItem::Polyline(value) if value.points.len() == 2 => (
+            61,
+            Bounds::from_points(value.points.iter().copied()).map(|mut bounds| {
+                bounds = bounds.inflate(line_pen_width(value.stroke.as_ref(), false) * 0.5);
+                // SCH_LINE::GetBoundingBox adds one IU to its right and bottom edges.
+                bounds.max_x += 1.0 / IU_PER_MM;
+                bounds.max_y += 1.0 / IU_PER_MM;
+                bounds
+            }),
+        ),
+        SchItem::Polyline(value) => (
+            51,
+            Bounds::from_points(value.points.iter().copied())
+                .map(|bounds| bounds.inflate(stroke_width(value.stroke.as_ref()) * 0.5)),
+        ),
+        SchItem::Label(value) => {
+            let kind = match value.kind {
+                LabelKind::Local | LabelKind::Directive => 65,
+                LabelKind::Global => 66,
+                LabelKind::Hierarchical => 67,
+            };
+            (kind, label_bounds(value))
+        }
+        SchItem::Text(value) => (
+            if matches!(value.kind, crate::model::TextKind::TextBox) {
+                54
+            } else {
+                53
+            },
+            text_bounds(
+                [value.at[0], value.at[1]],
+                &value.text,
+                value.effects.as_ref(),
+                value.visible,
+            )
+            .map(|bounds| rotate_box_corners(bounds, [value.at[0], value.at[1]], -value.at[2])),
+        ),
+        SchItem::TextBox(value) => (
+            54,
+            Bounds::from_points([value.at, value.end])
+                .map(|bounds| bounds.inflate(stroke_width(value.stroke.as_ref()) * 0.5)),
+        ),
+        SchItem::Table(value) => (63, table_bounds(value)),
+        SchItem::Image(value) => (62, Some(Bounds::point(value.at))),
+        SchItem::Shape(value) => {
+            let kind = if value.kind == ShapeKind::RuleArea {
+                68
+            } else {
+                51
+            };
+            (kind, shape_bounds(value.points.as_slice(), value.radius))
+        }
+        SchItem::Symbol(value) => (
+            70,
+            if before_library_link {
+                symbol_initial_bounds(value)
+            } else {
+                symbol_bounds(value)
+            },
+        ),
+        SchItem::Sheet(value) => (73, sheet_bounds(value)),
+        SchItem::Group(_) => (56, Some(Bounds::point([0.0, 0.0]))),
+    };
+
+    let bounds = bounds.unwrap_or_else(|| Bounds::point([0.0, 0.0]));
+    let (min_x, min_y, max_x, max_y) = bounds.integer_edges();
+    // EE_RTREE::insert inflates GetBoundingBox() by the item's full pen width.
+    // This is separate from the half-stroke already included in most shape
+    // bounding boxes and varies by item type (many items report zero).
+    let inflate = ki_round(index_pen_width(item) * IU_PER_MM);
+    Rect {
+        min: [kind, min_x - inflate, min_y - inflate],
+        max: [kind, max_x + inflate, max_y + inflate],
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Bounds {
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    max_y: f64,
+}
+
+impl Bounds {
+    fn point(point: [f64; 2]) -> Self {
+        Self {
+            min_x: point[0],
+            min_y: point[1],
+            max_x: point[0],
+            max_y: point[1],
+        }
+    }
+
+    fn from_points(points: impl IntoIterator<Item = [f64; 2]>) -> Option<Self> {
+        let mut points = points.into_iter();
+        let first = points.next()?;
+        let mut bounds = Self {
+            min_x: first[0],
+            min_y: first[1],
+            max_x: first[0],
+            max_y: first[1],
+        };
+        for point in points {
+            bounds.include(point);
+        }
+        Some(bounds)
+    }
+
+    fn include(&mut self, point: [f64; 2]) {
+        self.min_x = self.min_x.min(point[0]);
+        self.min_y = self.min_y.min(point[1]);
+        self.max_x = self.max_x.max(point[0]);
+        self.max_y = self.max_y.max(point[1]);
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.min_x = self.min_x.min(other.min_x);
+        self.min_y = self.min_y.min(other.min_y);
+        self.max_x = self.max_x.max(other.max_x);
+        self.max_y = self.max_y.max(other.max_y);
+    }
+
+    fn inflate(mut self, amount: f64) -> Self {
+        self.min_x -= amount;
+        self.min_y -= amount;
+        self.max_x += amount;
+        self.max_y += amount;
+        self
+    }
+
+    fn integer_edges(self) -> (i32, i32, i32, i32) {
+        (
+            (self.min_x * IU_PER_MM).round() as i32,
+            (self.min_y * IU_PER_MM).round() as i32,
+            (self.max_x * IU_PER_MM).round() as i32,
+            (self.max_y * IU_PER_MM).round() as i32,
+        )
+    }
+}
+
+fn integerized_bounds(bounds: Bounds) -> Bounds {
+    let (min_x, min_y, max_x, max_y) = bounds.integer_edges();
+    Bounds {
+        min_x: f64::from(min_x) / IU_PER_MM,
+        min_y: f64::from(min_y) / IU_PER_MM,
+        max_x: f64::from(max_x) / IU_PER_MM,
+        max_y: f64::from(max_y) / IU_PER_MM,
+    }
+}
+
+fn stroke_width(stroke: Option<&crate::model::Stroke>) -> f64 {
+    stroke
+        .and_then(|stroke| stroke.width)
+        .unwrap_or(0.0)
+        .max(0.0)
+}
+
+fn index_pen_width(item: &SchItem) -> f64 {
+    match item {
+        SchItem::Junction(_)
+        | SchItem::Table(_)
+        | SchItem::Image(_)
+        | SchItem::Symbol(_)
+        | SchItem::Group(_) => match item {
+            SchItem::Table(value) => value.default_line_width.max(0.0),
+            _ => 0.0,
+        },
+        SchItem::Polyline(value) if value.points.len() == 2 => {
+            line_pen_width(value.stroke.as_ref(), false)
+        }
+        SchItem::Polyline(value) => stroke_width(value.stroke.as_ref()),
+        SchItem::TextBox(value) => stroke_width(value.stroke.as_ref()),
+        SchItem::Shape(value) => stroke_width(value.stroke.as_ref()),
+        SchItem::NoConnect(_) => 0.1524,
+        SchItem::BusEntry(value) => value
+            .stroke
+            .as_ref()
+            .and_then(|stroke| stroke.width)
+            .filter(|width| *width > 0.0)
+            .unwrap_or(0.1524),
+        SchItem::Wire(value) | SchItem::Bus(value) => {
+            line_pen_width(value.stroke.as_ref(), matches!(item, SchItem::Bus(_)))
+        }
+        SchItem::Label(value) => text_pen_width(value.effects.as_ref()),
+        SchItem::Text(value) => text_pen_width(value.effects.as_ref()),
+        SchItem::Sheet(value) => value.border_width.max(0.1524),
+    }
+}
+
+fn line_pen_width(stroke: Option<&crate::model::Stroke>, is_bus: bool) -> f64 {
+    stroke
+        .and_then(|stroke| stroke.width)
+        .filter(|width| *width > 0.0)
+        .unwrap_or(if is_bus { 0.3048 } else { 0.1524 })
+}
+
+fn text_pen_width(effects: Option<&crate::model::TextEffects>) -> f64 {
+    let size = effects
+        .and_then(|effects| effects.font_size)
+        .unwrap_or([1.27, 1.27]);
+    let requested = effects.and_then(|effects| effects.thickness).unwrap_or(0.0);
+    if requested > 1.0 / IU_PER_MM {
+        return requested;
+    }
+    let base = if effects.is_some_and(|effects| effects.bold) {
+        ki_round(size[0] * IU_PER_MM / 5.0)
+    } else {
+        ki_round(size[0] * IU_PER_MM / 8.0)
+    };
+    let max_width = ki_round(size[0].min(size[1]) * IU_PER_MM * 0.25);
+    f64::from(base.min(max_width).max(0)) / IU_PER_MM
+}
+
+fn label_bounds(label: &crate::model::Label) -> Option<Bounds> {
+    let text = text_bounds(label.at, &label.text, label.effects.as_ref(), label.visible)?;
+    let text_height = label
+        .effects
+        .as_ref()
+        .and_then(|effects| effects.font_size)
+        .unwrap_or([1.27, 1.27])[1];
+    let pen = text_pen_width(label.effects.as_ref());
+    let text_offset = text_height * 0.15;
+    let mut bounds = match label.kind {
+        LabelKind::Local => {
+            let shifted = Bounds {
+                min_x: text.min_x,
+                min_y: text.min_y - text_offset,
+                max_x: text.max_x,
+                max_y: text.max_y - text_offset,
+            }
+            .inflate(pen);
+            let angle = label.angle;
+            let rotate_corner = |point: [f64; 2]| {
+                let relative = [point[0] - label.at[0], point[1] - label.at[1]];
+                let rotated = rotate(relative, angle);
+                [label.at[0] + rotated[0], label.at[1] + rotated[1]]
+            };
+            let mut rotated = Bounds::from_points([
+                rotate_corner([shifted.min_x, shifted.min_y]),
+                rotate_corner([shifted.max_x, shifted.max_y]),
+            ])?;
+            rotated.merge(Bounds::point(label.at));
+            rotated
+        }
+        LabelKind::Hierarchical => {
+            let height = text_height + pen + text_offset;
+            let length = (text.max_x - text.min_x) + height;
+            let anchor = label.at;
+            let delta = match label.spin {
+                crate::model::LabelSpin::Left => [-length, height],
+                crate::model::LabelSpin::Up => [height, -length],
+                crate::model::LabelSpin::Right => [length, height],
+                crate::model::LabelSpin::Bottom => [height, length],
+            };
+            let dangling = 0.3048;
+            let origin = match label.spin {
+                crate::model::LabelSpin::Left => [anchor[0] + dangling, anchor[1] - height * 0.5],
+                crate::model::LabelSpin::Up => [anchor[0] - height * 0.5, anchor[1] + dangling],
+                crate::model::LabelSpin::Right => [anchor[0] - dangling, anchor[1] - height * 0.5],
+                crate::model::LabelSpin::Bottom => [anchor[0] - height * 0.5, anchor[1] - dangling],
+            };
+            Bounds::from_points([origin, [origin[0] + delta[0], origin[1] + delta[1]]])?
+        }
+        LabelKind::Global => {
+            let margin = text_height * 0.375;
+            let half_height = text_height * 0.5 + margin;
+            let x = (text.max_x - text.min_x) + 2.0 * margin + pen + 3.0 / IU_PER_MM;
+            let y = half_height + pen + 3.0 / IU_PER_MM;
+            let rotation = match label.spin {
+                crate::model::LabelSpin::Right => 0.0,
+                crate::model::LabelSpin::Up => 90.0,
+                crate::model::LabelSpin::Left => 180.0,
+                crate::model::LabelSpin::Bottom => 270.0,
+            };
+            transform_bounds(
+                Bounds {
+                    min_x: label.at[0] - x,
+                    min_y: label.at[1] - y,
+                    max_x: label.at[0],
+                    max_y: label.at[1] + y,
+                },
+                |point| {
+                    let relative = [point[0] - label.at[0], point[1] - label.at[1]];
+                    let rotated = rotate(relative, rotation);
+                    [label.at[0] + rotated[0], label.at[1] + rotated[1]]
+                },
+            )
+        }
+        LabelKind::Directive => {
+            let pin_length = label.pin_length.unwrap_or(2.54);
+            let symbol_size = 0.508;
+            Bounds::from_points([
+                [label.at[0] - symbol_size, label.at[1]],
+                [
+                    label.at[0] + symbol_size,
+                    label.at[1] + pin_length + symbol_size,
+                ],
+            ])?
+        }
+    };
+
+    if matches!(label.kind, LabelKind::Local | LabelKind::Global) {
+        let offset = text_offset + pen;
+        let delta = match label.spin {
+            crate::model::LabelSpin::Up | crate::model::LabelSpin::Bottom => [-offset, 0.0],
+            _ => [0.0, -offset],
+        };
+        for property in &label.properties {
+            if property.visible {
+                if let Some(field) = property_bounds(property) {
+                    bounds.merge(Bounds {
+                        min_x: field.min_x + delta[0],
+                        min_y: field.min_y + delta[1],
+                        max_x: field.max_x + delta[0],
+                        max_y: field.max_y + delta[1],
+                    });
+                }
+            }
+        }
+    }
+    Some(bounds)
+}
+
+fn shape_bounds(points: &[[f64; 2]], radius: Option<f64>) -> Option<Bounds> {
+    // SCH_SHAPE::GetBoundingBox is geometric; EE_RTREE applies the full pen
+    // width separately when it inserts the item.
+    let mut bounds = Bounds::from_points(points.iter().copied())?;
+    if let Some(radius) = radius {
+        let center = points.first().copied().unwrap_or([0.0, 0.0]);
+        bounds.merge(Bounds::from_points([
+            [center[0] - radius, center[1] - radius],
+            [center[0] + radius, center[1] + radius],
+        ])?);
+    }
+    Some(bounds)
+}
+
+fn text_bounds(
+    at: [f64; 2],
+    text: &str,
+    effects: Option<&crate::model::TextEffects>,
+    visible: bool,
+) -> Option<Bounds> {
+    if !visible {
+        return Some(Bounds::point(at));
+    }
+    let size = effects
+        .and_then(|effects| effects.font_size)
+        .unwrap_or([1.27, 1.27]);
+    let size_x = ki_round(size[0] * IU_PER_MM);
+    let size_y = ki_round(size[1] * IU_PER_MM);
+    let lines = if text.is_empty() {
+        Vec::new()
+    } else {
+        text.split('\n').collect::<Vec<_>>()
+    };
+    let text_width = lines
+        .iter()
+        .map(|line| stroke_text_width(line, size_x))
+        .max()
+        .unwrap_or(0);
+
+    // EDA_TEXT selects an automatic stroke width when thickness is unset or
+    // <= 1 IU, then FONT::StringBoundaryLimits inflates by 1.5 times that pen.
+    let requested_pen = effects.and_then(|effects| effects.thickness).unwrap_or(0.0);
+    let mut pen_width = if requested_pen <= 1.0 / IU_PER_MM {
+        let base = if effects.is_some_and(|effects| effects.bold) {
+            ki_round(f64::from(size_x) / 5.0)
+        } else {
+            ki_round(f64::from(size_x) / 8.0)
+        };
+        let max_width = ki_round(f64::from(size_x.min(size_y)) * 0.25);
+        base.min(max_width)
+    } else {
+        ki_round(requested_pen * IU_PER_MM)
+    };
+    if pen_width < 0 {
+        pen_width = 0;
+    }
+    let inflate = ki_round(f64::from(pen_width) * 1.5);
+    let width = text_width + 2 * inflate;
+    // EDA_TEXT::GetTextBox uses the first line's glyph height, then adds
+    // GetInterline() for each later line. The stroke font's default metrics
+    // use a 1.68 pitch adjusted by the legacy 0.9583 factor.
+    let glyph_extent_y = if lines.is_empty() { 0 } else { size_y };
+    let interline = if lines.len() > 1 {
+        ki_round(f64::from(size_y) * 1.68 * 0.9583 * f64::from((lines.len() - 1) as u32))
+    } else {
+        0
+    };
+    let line_extent_y = glyph_extent_y + 2 * inflate;
+    let fudge = ki_round(f64::from(line_extent_y) * 0.17);
+    let height = line_extent_y + interline + fudge;
+
+    let (left, right) = match effects.map(|effects| effects.h_justify).unwrap_or_default() {
+        crate::model::TextHJustify::Left => (0, width),
+        crate::model::TextHJustify::Right => (-width, 0),
+        // EDA_TEXT::GetTextBox positions centered text using integer division,
+        // not a half-IU floating offset. Keep the same quantization here: a
+        // one-IU edge difference can change R-tree split and traversal order.
+        crate::model::TextHJustify::Center => (-width / 2, width - width / 2),
+    };
+    let (top, bottom) = match effects.map(|effects| effects.v_justify).unwrap_or_default() {
+        crate::model::TextVJustify::Top => (-fudge, height - fudge),
+        crate::model::TextVJustify::Bottom => (-height + fudge, fudge),
+        crate::model::TextVJustify::Center => (-height / 2, height - height / 2),
+    };
+    let at_x = ki_round(at[0] * IU_PER_MM);
+    let at_y = ki_round(at[1] * IU_PER_MM);
+    Bounds::from_points([
+        [
+            f64::from(at_x + left) / IU_PER_MM,
+            f64::from(at_y + top) / IU_PER_MM,
+        ],
+        [
+            f64::from(at_x + right) / IU_PER_MM,
+            f64::from(at_y + bottom) / IU_PER_MM,
+        ],
+    ])
+}
+
+fn stroke_text_width(text: &str, size_x: i32) -> i32 {
+    let mut cursor_x = 0i32;
+    for character in text.chars() {
+        let codepoint = character as usize;
+        let index = if (32..=126).contains(&codepoint) {
+            codepoint - 32
+        } else {
+            ('?' as usize) - 32
+        };
+        let width = f64::from(STROKE_GLYPH_WIDTHS[index]) / 21.0;
+        cursor_x += ki_round(f64::from(size_x) * width);
+    }
+
+    // FONT::drawMarkup ends stroke-font text 0.2 em before the final cursor.
+    // An empty line has no glyph box before StringBoundaryLimits pen inflation.
+    if text.is_empty() {
+        0
+    } else {
+        (cursor_x - ki_round(f64::from(size_x) * 0.2)).abs()
+    }
+}
+
+fn ki_round(value: f64) -> i32 {
+    value.round() as i32
+}
+
+fn property_bounds(property: &Property) -> Option<Bounds> {
+    let at = property.at?;
+    property_bounds_at(property, at)
+}
+
+fn property_bounds_at(property: &Property, at: [f64; 2]) -> Option<Bounds> {
+    let bounds = text_bounds(at, &property.value, property.effects.as_ref(), true)?;
+    let angle = property.angle.unwrap_or(0.0);
+    let rotate_corner = |point: [f64; 2]| {
+        let relative = [point[0] - at[0], point[1] - at[1]];
+        // KiCad's RotatePoint uses screen coordinates: positive angles map
+        // (x, y) to (y, -x), opposite the Cartesian helper's sign.
+        let rotated = rotate(relative, -angle);
+        [at[0] + rotated[0], at[1] + rotated[1]]
+    };
+    // SCH_FIELD::GetBoundingBox rotates the text box's origin and end
+    // corners, then normalizes them. Keep that two-corner behavior instead of
+    // expanding all four corners as a continuous rotated rectangle.
+    Bounds::from_points([
+        rotate_corner([bounds.min_x, bounds.min_y]),
+        rotate_corner([bounds.max_x, bounds.max_y]),
+    ])
+}
+
+fn symbol_bounds(symbol: &Symbol) -> Option<Bounds> {
+    let symbol = symbol_with_file_field_values(symbol);
+    let mut bounds: Option<Bounds> = None;
+    let unit = symbol.unit.unwrap_or(1);
+    let body_style = symbol.body_style.unwrap_or(1);
+    if let Some(lib_symbol) = &symbol.lib_symbol {
+        for item in lib_symbol.units.iter().flat_map(|unit| &unit.draw_items) {
+            if item.is_private
+                || item.kind == "field"
+                || (item.unit_number > 0 && unit > 0 && item.unit_number != unit)
+                || (item.body_style > 0 && body_style > 0 && item.body_style != body_style)
+            {
+                continue;
+            }
+            if item.kind == "pin" && !item.visible {
+                continue;
+            }
+            if let Some(item_bounds) = lib_draw_bounds(item) {
+                // LIB_SYMBOL::GetBodyBoundingBox merges BOX2I results from each
+                // drawing item. Round each item's box to internal units before
+                // that union; retaining fractional millimeters across items can
+                // shift an edge when the final symbol box is converted later.
+                let item_bounds = integerized_bounds(item_bounds);
+                match &mut bounds {
+                    Some(bounds) => bounds.merge(item_bounds),
+                    None => bounds = Some(item_bounds),
+                }
+            }
+        }
+    }
+
+    symbol_bounds_from_body(&symbol, bounds.unwrap_or_else(|| Bounds::point([0.0, 0.0])))
+}
+
+fn symbol_initial_bounds(symbol: &Symbol) -> Option<Bounds> {
+    let symbol = symbol_with_file_field_values(symbol);
+    // LIB_SYMBOL::GetDummy() is documented upstream as a 400 mil square with
+    // the text "??". That text remains inside the square at its 150 mil size.
+    symbol_bounds_from_body(
+        &symbol,
+        Bounds {
+            min_x: -5.08,
+            min_y: -5.08,
+            max_x: 5.08,
+            max_y: 5.08,
+        },
+    )
+}
+
+fn symbol_with_file_field_values(symbol: &Symbol) -> Symbol {
+    let mut symbol = symbol.clone();
+    if let Some(base) = &symbol.occurrence_base {
+        // The screen R-tree is built during parsing, before the loader applies
+        // selected-sheet occurrence and variant state. Restore the captured
+        // load-time unit and field set so later occurrence-only changes cannot
+        // alter the geometry used to reproduce that original index.
+        symbol.unit = base.unit;
+        symbol.properties.clone_from(&base.properties);
+    }
+    for property in &mut symbol.properties {
+        if let Some(base_value) = property.base_value.as_ref() {
+            property.value.clone_from(base_value);
+        }
+    }
+    symbol
+}
+
+fn symbol_bounds_from_body(symbol: &Symbol, mut bounds: Bounds) -> Option<Bounds> {
+    bounds = transform_symbol_bounds(bounds, symbol);
+    bounds.min_x += symbol.at[0];
+    bounds.max_x += symbol.at[0];
+    bounds.min_y += symbol.at[1];
+    bounds.max_y += symbol.at[1];
+
+    for property in &symbol.properties {
+        if !property.visible {
+            continue;
+        }
+        if let Some(at) = property.at {
+            // SCH_FIELD::SetPosition stores the serialized sheet position in
+            // symbol-local coordinates by applying the inverse parent
+            // transform. GetBoundingBox then builds the text box there and
+            // applies the symbol transform to its two corners. Recreate that
+            // order explicitly; transforming a box built at the serialized
+            // sheet position applies the parent rotation to the wrong pivot.
+            let mut relative = [at[0] - symbol.at[0], at[1] - symbol.at[1]];
+            relative = rotate(relative, symbol.angle);
+            match symbol.mirror {
+                Some(MirrorAxis::X) => relative[1] = -relative[1],
+                Some(MirrorAxis::Y) => relative[0] = -relative[0],
+                None => {}
+            }
+            let local_at = [symbol.at[0] + relative[0], symbol.at[1] + relative[1]];
+            if let Some(local_field) = property_bounds_at(property, local_at) {
+                let field = transform_field_bounds(
+                    Bounds {
+                        min_x: local_field.min_x - symbol.at[0],
+                        min_y: local_field.min_y - symbol.at[1],
+                        max_x: local_field.max_x - symbol.at[0],
+                        max_y: local_field.max_y - symbol.at[1],
+                    },
+                    symbol,
+                );
+                bounds.merge(Bounds {
+                    min_x: field.min_x + symbol.at[0],
+                    min_y: field.min_y + symbol.at[1],
+                    max_x: field.max_x + symbol.at[0],
+                    max_y: field.max_y + symbol.at[1],
+                });
+            }
+        }
+    }
+    Some(bounds)
+}
+
+fn lib_draw_bounds(item: &LibDrawItem) -> Option<Bounds> {
+    let stroke = stroke_width(item.stroke.as_ref()) * 0.5;
+    match item.kind.as_str() {
+        "circle" => {
+            let center = item.at.or_else(|| item.points.first().copied())?;
+            let radius = item.radius.unwrap_or(0.0);
+            Bounds::from_points([
+                [center[0] - radius, center[1] - radius],
+                [center[0] + radius, center[1] + radius],
+            ])
+        }
+        // KiCad's SCH_SHAPE::GetBoundingBox returns geometric extents here;
+        // line width is not included in the box used by LIB_SYMBOL body bounds.
+        "rectangle" | "polyline" | "bezier" => Bounds::from_points(item.points.iter().copied()),
+        "arc" => Bounds::from_points(item.points.iter().copied()),
+        "pin" => {
+            let at = item.at?;
+            // Library pin coordinates and their serialized orientation use
+            // opposite Y directions; mirror the angle after parsing the
+            // coordinate so the pin line extends toward the symbol body.
+            let angle = -item.angle.unwrap_or(0.0).to_radians();
+            let length = item.length.unwrap_or(0.0);
+            let end = [at[0] + length * angle.cos(), at[1] + length * angle.sin()];
+            // LIB_SYMBOL::GetBodyBoundingBox asks for the pin box without names
+            // or numbers. PIN_LAYOUT_CACHE still includes the pin's graphic
+            // decoration at the pin endpoint and the dangling-marker circle at
+            // its root, then adds a one-IU safety border.
+            Bounds::from_points([at, end]).map(|mut bounds| {
+                if let Some(decoration) = pin_decoration_bounds(item, at, length, angle) {
+                    bounds.merge(decoration);
+                }
+                if !matches!(item.electrical_type.as_deref(), Some("no_connect" | "free")) {
+                    let radius = 0.381;
+                    bounds.merge(Bounds {
+                        min_x: at[0] - radius,
+                        min_y: at[1] - radius,
+                        max_x: at[0] + radius,
+                        max_y: at[1] + radius,
+                    });
+                }
+                bounds.inflate(1.0 / IU_PER_MM)
+            })
+        }
+        "text" | "text_box" => {
+            let at = item.at?;
+            text_bounds(
+                at,
+                item.text.as_deref().unwrap_or_default(),
+                item.effects.as_ref(),
+                item.visible,
+            )
+            .map(|bounds| bounds.inflate(stroke))
+        }
+        _ => Bounds::from_points(item.points.iter().copied()),
+    }
+}
+
+fn pin_decoration_bounds(
+    item: &LibDrawItem,
+    at: [f64; 2],
+    length: f64,
+    angle: f64,
+) -> Option<Bounds> {
+    let shape = item.graphic_shape.as_deref().unwrap_or("line");
+    let number_size = item
+        .number_effects
+        .as_ref()
+        .and_then(|effects| effects.font_size)
+        .map(|size| ki_round(size[1] * IU_PER_MM))
+        .unwrap_or_else(|| ki_round(1.27 * IU_PER_MM));
+    let name_size = item
+        .name_effects
+        .as_ref()
+        .and_then(|effects| effects.font_size)
+        .map(|size| ki_round(size[1] * IU_PER_MM))
+        .unwrap_or_else(|| ki_round(1.27 * IU_PER_MM));
+    // PIN_LAYOUT_CACHE uses GetNumberTextSize()/2 for external decorations and
+    // GetNameTextSize()/2 (falling back to the number size) for clock marks.
+    let external = f64::from(number_size / 2);
+    let internal = f64::from(if name_size != 0 {
+        name_size / 2
+    } else {
+        number_size / 2
+    });
+    let local_bounds = match shape {
+        "inverted" => Some(Bounds {
+            min_x: length - 2.0 * external,
+            min_y: -external,
+            max_x: length,
+            max_y: external,
+        }),
+        "clock" => Some(Bounds {
+            min_x: length,
+            min_y: -internal,
+            max_x: length + internal,
+            max_y: internal,
+        }),
+        "inverted_clock" => {
+            let mut bounds = Bounds {
+                min_x: length - 2.0 * external,
+                min_y: -external,
+                max_x: length,
+                max_y: external,
+            };
+            bounds.merge(Bounds {
+                min_x: length,
+                min_y: -internal,
+                max_x: length + internal,
+                max_y: internal,
+            });
+            Some(bounds)
+        }
+        "input_low" => Some(Bounds {
+            min_x: length - 2.0 * external,
+            min_y: -2.0 * external,
+            max_x: length,
+            max_y: 0.0,
+        }),
+        "clock_low" | "edge_clock_high" => {
+            let mut bounds = Bounds {
+                min_x: length - 2.0 * external,
+                min_y: -2.0 * external,
+                max_x: length,
+                max_y: 0.0,
+            };
+            bounds.merge(Bounds {
+                min_x: length,
+                min_y: -internal,
+                max_x: length + internal,
+                max_y: internal,
+            });
+            Some(bounds)
+        }
+        "non_logic" => Some(Bounds {
+            min_x: length - external,
+            min_y: -external,
+            max_x: length + external,
+            max_y: external,
+        }),
+        // OUTPUT_LOW is drawn by the pin painter but is intentionally omitted
+        // from PIN_LAYOUT_CACHE::getUntransformedDecorationBox().
+        "line" | "output_low" => None,
+        _ => None,
+    }?;
+
+    let transform = |point: [f64; 2]| {
+        let relative = [point[0] - length, point[1]];
+        let rotated = rotate(relative, angle.to_degrees());
+        [
+            at[0] + length * angle.cos() + rotated[0],
+            at[1] + length * angle.sin() + rotated[1],
+        ]
+    };
+    Bounds::from_points([
+        transform([local_bounds.min_x, local_bounds.min_y]),
+        transform([local_bounds.max_x, local_bounds.max_y]),
+    ])
+}
+
+fn transform_symbol_bounds(bounds: Bounds, symbol: &Symbol) -> Bounds {
+    transform_bounds(bounds, |mut point| {
+        match symbol.mirror {
+            Some(MirrorAxis::X) => point[1] = -point[1],
+            Some(MirrorAxis::Y) => point[0] = -point[0],
+            None => {}
+        }
+        rotate(point, -symbol.angle)
+    })
+}
+
+fn transform_field_bounds(bounds: Bounds, symbol: &Symbol) -> Bounds {
+    transform_symbol_bounds(bounds, symbol)
+}
+
+fn transform_bounds(bounds: Bounds, transform: impl Fn([f64; 2]) -> [f64; 2]) -> Bounds {
+    Bounds::from_points([
+        transform([bounds.min_x, bounds.min_y]),
+        transform([bounds.min_x, bounds.max_y]),
+        transform([bounds.max_x, bounds.min_y]),
+        transform([bounds.max_x, bounds.max_y]),
+    ])
+    .unwrap_or(bounds)
+}
+
+fn rotate_box_corners(bounds: Bounds, origin: [f64; 2], angle: f64) -> Bounds {
+    let rotate_corner = |point: [f64; 2]| {
+        let relative = [point[0] - origin[0], point[1] - origin[1]];
+        let rotated = rotate(relative, angle);
+        [origin[0] + rotated[0], origin[1] + rotated[1]]
+    };
+    Bounds::from_points([
+        rotate_corner([bounds.min_x, bounds.min_y]),
+        rotate_corner([bounds.max_x, bounds.max_y]),
+    ])
+    .unwrap_or(bounds)
+}
+
+fn rotate(point: [f64; 2], angle: f64) -> [f64; 2] {
+    let quarter_turn = angle.rem_euclid(360.0);
+    if quarter_turn == 0.0 {
+        return point;
+    }
+    if quarter_turn == 90.0 {
+        return [-point[1], point[0]];
+    }
+    if quarter_turn == 180.0 {
+        return [-point[0], -point[1]];
+    }
+    if quarter_turn == 270.0 {
+        return [point[1], -point[0]];
+    }
+
+    let (sin, cos) = angle.to_radians().sin_cos();
+    [
+        point[0] * cos - point[1] * sin,
+        point[0] * sin + point[1] * cos,
+    ]
+}
+
+fn sheet_bounds(sheet: &crate::model::Sheet) -> Option<Bounds> {
+    // SCH_SHEET::GetBodyBoundingBox uses the sheet border width when set,
+    // otherwise the schematic default line width (6 mil in the QA projects).
+    let line_width = if sheet.border_width > 0.0 {
+        sheet.border_width
+    } else {
+        0.1524
+    };
+    let mut bounds = Bounds::from_points([
+        sheet.at,
+        [sheet.at[0] + sheet.size[0], sheet.at[1] + sheet.size[1]],
+    ])?
+    .inflate(line_width * 0.5);
+    for property in &sheet.properties {
+        // SCH_SHEET::GetBoundingBox merges every sheet field, including hidden ones.
+        if let Some(field) = property_bounds(property) {
+            bounds.merge(field);
+        }
+    }
+    Some(bounds)
+}
+
+fn table_bounds(table: &crate::model::Table) -> Option<Bounds> {
+    let first = table.cells.first()?;
+    let last = table.cells.last()?;
+    let mut bounds = Bounds::from_points([first.at, first.end])?;
+    if let Some(last_bounds) = Bounds::from_points([last.at, last.end]) {
+        bounds.merge(last_bounds);
+    }
+    Some(bounds)
+}
+
+#[cfg(test)]
+mod table_bounds_tests {
+    use super::table_bounds;
+    use crate::model::{Table, TableCell};
+
+    #[test]
+    fn table_bounds_match_kicad_first_and_last_cell_union() {
+        let mut table = Table::new(0.1524);
+        let mut first = TableCell::new();
+        first.at = [0.0, 0.0];
+        first.end = [5.0, 5.0];
+        let mut interior = TableCell::new();
+        interior.at = [100.0, 100.0];
+        interior.end = [110.0, 110.0];
+        let mut last = TableCell::new();
+        last.at = [10.0, 0.0];
+        last.end = [15.0, 5.0];
+        table.cells = vec![first, interior, last];
+
+        let bounds = table_bounds(&table).expect("nonempty table bounds");
+        assert_eq!(bounds.min_x, 0.0);
+        assert_eq!(bounds.min_y, 0.0);
+        assert_eq!(bounds.max_x, 15.0);
+        assert_eq!(bounds.max_y, 5.0);
+    }
+}

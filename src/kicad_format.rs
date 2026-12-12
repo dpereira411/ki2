@@ -224,7 +224,13 @@ mod tests {
         let pretty = prettify(&raw, FormatMode::Normal);
         let lines: Vec<&str> = pretty.lines().collect();
         assert!(lines[1].starts_with("\t(members \"tok00\""), "{pretty}");
-        assert!(lines.iter().skip(2).any(|line| line.starts_with("\t\t\"tok")), "{pretty}");
+        assert!(
+            lines
+                .iter()
+                .skip(2)
+                .any(|line| line.starts_with("\t\t\"tok")),
+            "{pretty}"
+        );
         assert!(lines.iter().any(|line| *line == "\t)"), "{pretty}");
     }
 

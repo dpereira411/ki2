@@ -4,6 +4,12 @@ This file is the authoritative execution backlog for parity work in this reposit
 
 ## Resume here
 
+- [x] Bound `unescape_string_netname()` brace-decoding recursion at 64 nested groups to prevent
+  stack exhaustion and cap repeated nested rescanning on malformed project text.
+- [x] Correct `rectangle_intersects_polygon()` collinear segment handling with inclusive
+  on-segment checks, preventing disjoint collinear edges from being treated as intersections.
+- [x] Remove `_tail_of_attachment.txt`, an accidental conversation-capture artifact with no
+  project purpose.
 - [x] Make the historical hierarchy ERC check runnable against the upstream QA
   checkout, with a missing fixture reported explicitly.
 - [x] Reproduce the intermittent hierarchy ERC worker stack overflow and capture its stack.
@@ -26,7 +32,63 @@ This file is the authoritative execution backlog for parity work in this reposit
 - [x] Reproduce the 31-project KiCad XML comparison with a repository test tool.
 - [x] Compare nested bus-vector members for prefixed alias ERC.
 - [x] Match the library graphics comparison for legacy resistor copies.
-- [ ] Resolve remaining ERC differences on the QA corpus.
+- [ ] Resolve remaining ERC differences on the QA corpus. A QA-wide JSON rule/severity count
+  comparison on 2026-12-12 found that local footprint-filter mismatch findings were incorrectly
+  reported as footprint-link issues; KiCad's footprint_filter rule defaults to Ignore. The local
+  rule now has its own identity and honors that default plus project overrides. On video, this
+  removes 124 false footprint-filter findings (local count 1641 -> 1517). The filesystem-backed
+  footprint-link checker now matches KiCad on video exactly: both report 150 findings with the
+  same severity and message distribution. The local checker also now aggregates repeated
+  conflicts for the same pair of global power-pin names across sheet subgraphs, matching KiCad's
+  project-level global-name behavior. On video, multiple-net-name findings now match in count,
+  severity, and message (2 vs 2). The full video ERC count is local 1662 versus KiCad 1656.
+  Remaining count differences are 5 extra unconnected-wire endpoints (1005 vs 1000) and 1 extra
+  library-symbol issue (371 vs 370). UUID comparison identifies the unmatched local library issue
+  as `#FLG076` (`00000000-0000-0000-0000-00004174d9fb`) in `bus_pci.kicad_sch`; upstream contains
+  all other 370 local issue UUIDs. The source path is now traced: the S-expression parser calls
+  `SCH_SCREEN::Append` for every `(symbol)`, `Append` inserts the item into `EE_RTREE`, and
+  `UpdateLocalLibSymbolLinks()` collects symbols from `Items().OfType(SCH_SYMBOL_T)`, then removes,
+  links by the exact embedded key `video_schlib:PWR_FLAG`, and reinserts each one. The parent sheet
+  directly includes `bus_pci.kicad_sch`, and the root project has the matching instance path.
+  `ERC_TESTER` constructs `SCH_SCREENS` from the root sheet; `buildScreenList()` recursively visits
+  every child sheet item and only deduplicates repeated screen pointers, so the child screen is in
+  the checker set. No intentional screen/type filter explains the omission. `TestLibSymbolIssues()`
+  skips only when the live cached library-symbol reference is null; local ERC reports the instance
+  because its project symbol-library table has no `video_schlib` row. Runtime state for this symbol
+  remains unobserved (LLDB attach was denied by macOS); a launch-under-LLDB attempt also exited
+  before creating a process, so neither attempt yielded runtime state. Do not add a UUID-specific
+  suppression or claim a verified null link. The remaining check is whether the symbol unexpectedly
+  disappears from its R-tree or has a null live reference after `UpdateLocalLibSymbolLinks()`.
+  A fresh KiCad 10.0.0 CLI run on the current fixture again reports 1,656 total ERC violations and
+  370 library-symbol issues, with `#FLG076` still absent. The fixture's project files contain no
+  ERC exclusion, and the local parser has a cache copy for the instance.
+  Continue investigating
+  unconnected endpoints at marker/item identity level before adding suppression. A fresh KiCad
+  10.0.0 JSON report groups all endpoint markers under the root sheet, so its reported sheet path
+  cannot identify the source sheet; compare wire item geometry across the hierarchy instead. Source
+  tracing shows that KiCad recalculates dangling flags by scanning all screen items and their
+  children, and `SCH_LINE::UpdateDanglingState()` clears an endpoint only for a compatible item at
+  that exact position. The five candidate wire records are connectable and enter the connection
+  graph on the normal CLI recalculation path, so omission from `CONNECTION_SUBGRAPH::m_items` is
+  unlikely. The reduced local check instead infers dangling state from graph-owned point owners.
+  A coordinate scan against embedded symbol pins found exact pin matches at one end of each wire:
+  `(55.88,77.47)` on `BUSPCI-5V`, `(355.6,156.21)` on `RR8`, and `(71.12,199.39)`,
+  `(287.02,30.48)`, `(256.54,99.06)` on `SIM4X32`. Their other ends have no serialized point
+  owner, crossing wire, or junction.
+  Three of those other ends have labels 1.27 mm away along the wire, which does not match KiCad's
+  exact endpoint pass. The five local-only geometries are `bus_pci.kicad_sch`
+  `(34.29,77.47)-(55.88,77.47)` and
+  `(337.82,156.21)-(355.6,156.21)`, plus `rams.kicad_sch` `(71.12,199.39)-(60.96,199.39)`,
+  `(287.02,30.48)-(276.86,30.48)`, and `(256.54,99.06)-(271.78,99.06)`. These were rechecked
+  against KiCad JSON item positions and lengths after accounting for the report's 0.01-mm numeric
+  scale (`pos × 100`, description length × 100); neighboring wires with the same orientation and
+  length produce markers at their source starts, while the five listed candidates do not. This
+  confirms the count mismatch, but the missing owner item for each endpoint is still unresolved.
+  The live endpoint check previously counted the wire item being evaluated as its own owner,
+  unlike KiCad `SCH_LINE::UpdateDanglingState()`, which skips the current item before checking
+  endpoint types. The live scan now receives the wire-item handle and excludes that exact owner.
+  The focused live T-junction and same-name neighboring-wire unit tests pass; the full video ERC
+  fixture is still needed to confirm whether this resolves the five corpus differences.
 - [x] Format the `kicadsexpr`/`kicad` netlist through ported `XNODE::Format` and
   `KICAD_FORMAT::Prettify` (`src/kicad_format.rs`).
 - [x] Fill the export-tree content KiCad emits on `bus_entries` (shared by XML and
@@ -36,10 +98,231 @@ This file is the authoritative execution backlog for parity work in this reposit
 - [x] Preserve implicit bus-member subgraphs in the reduced net map with upstream
   `CONNECTION_SUBGRAPH::GetNetName()` empty names, so they consume net codes exactly like
   `generateBusAliasMembers()` and no longer shift later nets.
-- [ ] Resolve the remaining 11/31 full `kicadsexpr` netlist diffs (`compare_netlists.py --full kicadsexpr`):
-  sheet path ordering / sheet inclusion (`complex_hierarchy`, `test_global_promotion*`, `video`,
-  `weak_vector_bus_disambiguation`), multi-unit `tstamps` UUID order (`complex_hierarchy_shared`,
-  `test_multiunit_reannotate*`), and `hierarchical_component_classes`.
+- [ ] Resolve remaining strict netlist parity gaps. Latest full comparison: 31/31 projects match
+  KiCad XML net names and pin membership; 29/31 full `kicadsexpr` files are byte-identical.
+  `video` now matches byte-for-byte (34,327 lines), including net-code ordering. The six escaped
+  slash mismatches were caused by decoding net names in the XML text adapter shared with the
+  S-expression formatter, plus unescaped slash characters in generated pin-default names. XML
+  still decodes those names; S-expression output now preserves KiCad's `{slash}` representation.
+  The only remaining full-format diffs are multi-unit `tstamps` ordering in
+  `complex_hierarchy_shared` and `test_multiunit_reannotate_5`.
+  KiCad collects duplicate symbol units from `SCH_SCREEN::Items().OfType(SCH_SYMBOL_T)` and
+  retains that R-tree traversal order in `extra_units`; local export originally retained parser item
+  order. `SCH_SCREEN::UpdateLocalLibSymbolLinks()` also reads symbols in the initial R-tree order,
+  removes them one by one, and reinserts them after relinking. The Rust exporter now ports the
+  three-dimensional R-tree insertion, split, removal, and traversal behavior, projects screen-item
+  bounds from parsed geometry, and uses that walk to order duplicate units. KiCad's stroke-font
+  text metrics and per-item R-tree pen-width inflation are now ported; symbol-field and label bounds
+  also follow their upstream bounding-box paths more closely. The focused U1/U99 QA
+  regression passes, and full comparison improved from 26/31 to 29/31 byte-identical files; the
+  formerly divergent `test_multiunit_reannotate`, `_4`, and `_same_value` now match. The projected
+  screen-item bounds still differ from KiCad's exact item bounding boxes. On 2026-12-12, the initial
+  index was corrected to use KiCad's 400 mil dummy symbol body before library linking, then remove
+  each symbol with that original box and reinsert its linked geometry. This reduced the
+  `complex_hierarchy_shared` difference from three duplicate groups (24 changed lines) to one
+  duplicate group (16 changed lines, repeated at two occurrences). The R-tree delete path also now
+  follows KiCad's prepend-ordered orphan reinsertion and root-collapse timing, and coordinates use
+  full KiCad internal-unit precision. Full `kicadsexpr` comparison remains 29/31; the remaining
+  mismatches are that single group in `complex_hierarchy_shared` and the U2 group in
+  `test_multiunit_reannotate_5`. Next, refine the linked-symbol bounds for those fixtures, especially
+  Diagnostic update: for `test_multiunit_reannotate_5`, the captured 15-item Rust rectangles replay
+  to the same initial walk and every remove/reinsert stage in KiCad's C++ RTree as in Rust. This
+  rules out the local RTree algorithm for that capture; the remaining comparison is against the
+  actual KiCad item rectangles. `KI2_DUMP_SCREEN_RTREE=1` temporarily emits Rust rectangles and
+  stage walks. Remove that instrumentation after capturing comparable upstream rectangles.
+  the two-pin Unit 3 body and placed-field text boxes in `test_multiunit_reannotate_5`, then rerun
+  the full 31-project comparison. On 2026-12-12, after removing the temporary bounds dump test,
+  `multiunit_tstamps_match_kicad_order` passed and focused full-format comparisons reproduced exactly
+  four changed lines in `test_multiunit_reannotate_5` and the 16-line repeated-group diff in
+  `complex_hierarchy_shared`. The dump showed that the affected symbols mix explicit and
+  instance-resolved `LM2903` values and have both default and explicit field effects. Do not patch
+  ordering by fixture or UUID: compare KiCad's actual `SCH_FIELD::GetBoundingBox()` and linked symbol
+  rectangles against the projection first, then adjust the general bounds model and rerun both
+  fixtures. Follow-up source checks aligned text centering to `EDA_TEXT::GetTextBox` integer
+  division, added the one-IU border from `PIN_LAYOUT_CACHE::GetPinBoundingBox`, and corrected sheet
+  boxes to include the default border pen while excluding sheet pins (which `SCH_SHEET::GetBoundingBox`
+  does not merge). These source-based adjustments built successfully, but the focused comparisons
+  kept the exact same diffs. The loader also retains each symbol field's file value before applying
+  a sheet-path instance value, and the R-tree projection uses that file value: KiCad constructs the
+  screen R-tree before resolving path-specific display text. Later source checks corrected the
+  positive-angle convention for `SCH_FIELD::GetBoundingBox`, the schematic default junction
+  diameter (36 mil), and the integer no-connect radius `(pen + size) / 2`; the screen is attached to
+  `SCHEMATIC` while parsing, so its default pen settings apply. After all of these edits, the
+  focused multi-unit timestamp test passes, XML net names and pin membership match on 31/31
+  projects, and full `kicadsexpr` remains 29/31 with the same two timestamp-order diffs. The remaining
+  challenge is therefore an interaction among R-tree insertion bounds/order in these two projects,
+  rather than these individual text, pin, sheet, or instance-value details.
+
+  On 2026-12-12, free schematic text boxes were corrected to rotate by their stored angle using the
+  two-corner `RotatePoint` path in `SCH_TEXT::GetBoundingBox()`. This source-based bounds correction
+  builds and passes formatting checks, but the full `kicadsexpr` comparison remains 29/31 with the
+  same two timestamp-order diffs. XML net names and pin membership still match 31/31 projects.
+
+  A temporary C++ probe using KiCad's `RTree` header and the current Rust projection's exact
+  per-item rectangles reproduces the Rust initial and linked symbol walks on
+  `test_multiunit_reannotate_5`; this confirms the current discrepancy is in projected item
+  bounds, not the R-tree walk for those rectangles. Source review also found that empty text has no
+  glyph box before `FONT::StringBoundaryLimits()` pen inflation, so the projection no longer adds a
+  synthetic 0.2 em width to blank fields. That correction builds, but leaves the same U2 ordering
+  diff. Latest full comparisons remain XML 31/31 and `kicadsexpr` 29/31. Next compare the
+  `SCH_SYMBOL::GetBoundingBox()` body and visible field bounds for the four U2 placements directly
+  against their projected rectangles, then repeat for the shared-sheet resistor group.
+
+  Follow-up source review found that `LIB_SYMBOL::GetBodyBoundingBox()` merges each graphic item's
+  `GetBoundingBox()`, and `SCH_SHAPE::getBoundingBox()` does not include stroke width. The projected
+  symbol-body bounds had incorrectly inflated library circles, polylines, arcs, and rectangles by
+  half their stroke. This has been corrected as a general source-backed bounds fix. The focused
+  `test_multiunit_reannotate_5` and `complex_hierarchy_shared` exports still show the same respective
+  timestamp-order differences, so the shape margin was not the deciding rectangle for either walk.
+  The linked symbol's `SCH_PIN` box path was checked through the end of
+  `PIN_LAYOUT_CACHE::GetPinBoundingBox()`: the pin pen contributes zero, but KiCad still adds one IU
+  of safety margin. That margin remains in the projection. Build and touched-file rustfmt checks
+  pass; the full XML comparison remains 31/31, and full `kicadsexpr` remains 29/31. Next inspect
+  per-field `GetTextBox()` dimensions and the relink/update sequence against the projection before
+  changing R-tree ordering again.
+
+  The schematic parser source showed a further screen-index distinction: `parseSchPolyLine()` turns
+  every two-point polyline into `SCH_LINE`, while longer polylines remain `SCH_SHAPE`. The Rust
+  projection now gives two-point polylines the line type, default line pen, and line bounding-box
+  edge treatment. This changes the `test_multiunit_reannotate_5` local timestamp sequence (from
+  four changed lines to six) but still does not match KiCad; `complex_hierarchy_shared` remains at
+  the same 16-line diff. Full `kicadsexpr` remains 29/31, while XML name/pin comparison remains
+  31/31. Keep this parser-derived conversion and continue tracing the exact item set and bounding
+  boxes used by KiCad's `SCH_SCREEN` index. The one-IU pin margin was briefly removed after an
+  incomplete source read, then restored after checking the full cache function; the current code
+  retains KiCad's safety margin. All 95 ASCII advance widths in the Rust stroke-font table were
+  compared against KiCad's `newstroke_font.cpp` entries; every width matches. Empty text now also
+  omits the synthetic glyph height: KiCad's markup walker leaves an empty box and
+  `StringBoundaryLimits()` adds only pen inflation. This correction builds and passes touched-file
+  rustfmt checks, but the two focused ordering diffs remain unchanged. The full XML comparison is
+  still 31/31 and full `kicadsexpr` is 29/31. The remaining text check should focus on the complete
+  integer `EDA_TEXT::GetTextBox()` and `SCH_FIELD::GetBoundingBox()` transformation path, rather than
+  glyph advance data.
+
+  Latest full validation on 2026-12-12 rebuilt `ki2` and reran both corpus comparisons:
+  XML net names/pin membership remain 31/31, and full `kicadsexpr` remains 29/31 with the same
+  timestamp-only order differences in `complex_hierarchy_shared` and
+  `test_multiunit_reannotate_5`. A source recheck of `RotatePoint` confirms its positive-angle
+  mapping `(x, y) -> (y, -x)` matches the Rust property and symbol rotations, so that sign
+  convention is ruled out as the remaining cause. The last bounds adjustments did not change
+  either order. A further check of `FONT::StringBoundaryLimits()` and
+  `STROKE_FONT::GetTextAsGlyphs()` confirms the box is built from the glyph cursor advances, then
+  inflated by the text pen; it does not merge per-stroke glyph extents. The current width table and
+  cursor calculation follow that path, so glyph overhang is also ruled out. Next compare KiCad's
+  actual linked symbol and field rectangles with the Rust projected rectangles for the specific
+  duplicate-unit groups; continue to avoid fixture-specific order overrides.
+
+  The R-tree projection now also follows KiCad's object-lifecycle order for groups: it inserts
+  parsed schematic items, relinks and reinserts symbols, then inserts groups as
+  `resolveGroups()` does. This general correction builds and passes touched-file formatting, but
+  focused comparisons of the two remaining fixtures are unchanged; neither fixture contains group
+  objects, so this could not explain their ordering differences. Continue with the group-free
+  screens' exact linked-symbol bodies and field boxes. A full rerun after this change confirms no
+  corpus regression: XML remains 31/31 and `kicadsexpr` remains 29/31, with the same two timestamp
+  ordering differences. The projection now also restores the loader-captured symbol unit and field
+  set before deriving R-tree rectangles, so selected-occurrence or variant updates after parsing do
+  not mutate the simulated load-time index. This builds and formats cleanly; the two focused orders
+  and full-corpus totals are unchanged, as the remaining QA fixtures do not use those state changes
+  to explain their mismatch.
+
+  A source recheck of `parseSchField()` and `SCH_FIELD::GetBoundingBox()` found that serialized
+  field positions are inverse-transformed into symbol-local coordinates on load, then the text box
+  is transformed back with the symbol. The R-tree projection now follows that order for symbol
+  fields. The project builds, but the full `kicadsexpr` corpus remains 29/31: the known shared-sheet
+  timestamp diff changed from 16 to 24 lines, while `test_multiunit_reannotate_5` remains at six.
+  This confirms the projection still disagrees with one or more exact boxes; retain the general
+  source-derived transform and compare its integer local/world field corners and linked body bounds
+  directly before further changes. Do not tune per fixture or UUID.
+
+  Quarter-turn rotations now use exact axis swaps/sign changes instead of floating-point trigonometry,
+  matching KiCad's integer `TRANSFORM` matrices for symbols and the 0/90-degree field angles in
+  these fixtures. Focused comparisons remain unchanged (24 differing lines in
+  `complex_hierarchy_shared`, six in `test_multiunit_reannotate_5`), so floating-point rotation
+  noise is ruled out. Build and formatting pass. Continue by comparing the linked library body and
+  field rectangle edges, including each intermediate integer rounding point.
+
+  A temporary angle-sign change for library pins was based on stale geometry artifacts and a
+  misread of KiCad's pin orientation. The current source shows that the parser flips pin Y
+  coordinates, while `parseSymbolPin()` maps serialized 90/270 degrees to internal PIN_UP/PIN_DOWN.
+  For Unit 3, the pin roots lie at y = +/-7.62 mm and both pin lines extend inward. The positive
+  angle experiment instead projected endpoints 3.81 mm outward, as confirmed by a fresh Rust
+  rectangle trace. That experiment is reverted; the projection retains the negated angle. The
+  current linked U2 Unit 3 rectangle is x=154.939999..158.972250 mm, y=83.819999..99.060001 mm,
+  including R-tree pen inflation. The focused comparisons after the revert reproduce the same six
+  differing lines for `test_multiunit_reannotate_5` and 24 for `complex_hierarchy_shared`. The pin
+  angle is therefore restored to the pre-experiment behavior and does not account for the order
+  gaps. Continue comparing current field/body rectangles; treat the older `/private/tmp` rectangle
+  dumps as exploratory approximations, not KiCad's authoritative boxes.
+
+  A direct replay of the current projected screen rectangles through KiCad's `RTree` header exposed
+  a split-order bug: partition membership was correct, but Rust appended branches in classification
+  order while KiCad's `LoadNodes()` restores their original branch order. Rust now records each
+  branch's partition and rebuilds the two split nodes in input order. For the shared child screen,
+  Rust and the KiCad header now produce identical item traversal after every initial insertion and
+  every symbol relink, using the same projected rectangles. This reduced the focused
+  `complex_hierarchy_shared` full-format diff from 24 to 8 lines; the remaining difference is one
+  resistor duplicate group, repeated in its two sheet occurrences. `test_multiunit_reannotate_5`
+  remains at six lines, with its U2 duplicate group. Full comparison remains 29/31; XML net names
+  and pin membership remain 31/31. `cargo fmt --check`, `cargo build --offline --locked --bin ki2`,
+  and `git diff --check` pass. The R-tree walk is now ruled out for the shared child given these
+  projected boxes; continue by comparing the linked symbol rectangles against KiCad's exact
+  `GetBoundingBox()` results, especially the remaining resistor and U2 fields/bodies. Avoid
+  fixture- or UUID-specific ordering overrides.
+
+  A differential sweep replayed KiCad's upstream R-tree against the saved current shared-sheet
+  rectangles. Perturbing any one edge of any initial or linked item rectangle by ±1, 2, 3, 4, 5,
+  8, 10, 16, 32, 64, 100, or 1000 IU never produced the required resistor order; perturbing any
+  pair of linked edges on the three affected resistors by up to 10 IU also did not. This makes a
+  single-edge rounding fix unlikely and shifts the next check to aggregate symbol boxes, especially
+  whether our projected library item set and integer union match `LIB_SYMBOL::GetBodyBoundingBox()`
+  before `SCH_SYMBOL::doGetBoundingBox()` merges fields. The upstream `EE_RTREE::insert()` path
+  applies `GetPenWidth()` to the completed box; `SCH_ITEM`'s default is zero and `SCH_SYMBOL` does
+  not override it, so symbol-level pen inflation is not missing from the projection. A second sweep
+  perturbed every pair of initial/linked edges across all 35 symbol rectangles by ±1 IU and still
+  found no traversal matching the upstream timestamp order. Parser source also confirms schematic
+  items are appended in file order before `UpdateLocalLibSymbolLinks()`, matching the projected
+  insertion lifecycle. The next useful evidence must compare the exact upstream per-symbol boxes or
+  item inventory against the projection; further arbitrary small-edge tuning is not supported.
+
+  A source audit found one general body-box mismatch: KiCad's `LIB_SYMBOL::GetBodyBoundingBox()`
+  unions integer `BOX2I` results per library drawing item, while the projection had kept fractional
+  millimeters through that union. `symbol_bounds()` now rounds each library item box to IU before
+  merging, matching the upstream aggregation order. `cargo fmt --all -- --check` and
+  `cargo build --offline --locked --bin ki2` pass. Focused full-format comparisons remain unchanged
+  at 8 differing lines for `complex_hierarchy_shared` and 6 for `test_multiunit_reannotate_5`, so
+  this semantic correction does not explain the residual groups. The full 31-project
+  `kicadsexpr` comparison after the correction remains 29/31, with no new mismatch. An attempt to
+  inspect actual installed-KiCad `SCH_SYMBOL::doGetBoundingBox()` returns under LLDB was denied by
+  macOS (`attach failed (Not allowed to attach to process)`); the executable is hardened and runtime
+  boxes were not observed. Continue seeking exact geometry evidence without assuming the source
+  correction resolves the known order gaps.
+
+  A pin-box audit found another upstream contribution missed by the projection. Parsed library
+  `SCH_PIN` objects default to dangling, and `PIN_LAYOUT_CACHE::GetPinBoundingBox()` merges the
+  15 mil dangling-marker circle at the root before its one-IU safety inflation. The projected
+  library pin box now includes that circle except for no-connect/free pins, whose upstream
+  `IsDangling()` is false. The build and formatting check pass. Focused comparisons remain at 8 and
+  6 differing lines respectively; a full 31-project `kicadsexpr` comparison remains 29/31 with no
+  new differences. The marker contribution is source-backed but does not explain the two remaining
+  traversal orders. Continue auditing exact box inputs and do not infer a fix from these changes.
+
+  A fresh source check against the local KiCad checkout verified that `TEXT_ATTRIBUTES` defaults
+  both horizontal and vertical alignment to center, matching `parse_eda_text()` and
+  `TextEffects::default()`; omitted field effects are not the cause of the U2 ordering mismatch.
+  `EDA_TEXT::GetTextBox()` does apply italic-aware font extents and an italic alignment offset, but
+  the affected U2 properties in `test_multiunit_reannotate_5` are not italic. Re-running the
+  focused full-format comparison on the current worktree confirms the same six `tstamps` lines
+  differ. The exact linked-symbol or field rectangles remain unobserved, so continue with direct
+  per-symbol geometry evidence rather than changing the default alignment or adding ordering
+  exceptions.
+
+  The screen-index pin projection now includes the source-defined graphical decoration boxes for
+  inverted, clock, active-low, and non-logic pins, in addition to the pin line and dangling marker.
+  This follows `PIN_LAYOUT_CACHE::getUntransformedDecorationBox()` and its fallback sizes from the
+  pin name and number text sizes. `cargo build --offline --locked --bin ki2` succeeds. The complete
+  `kicadsexpr` corpus remains 29/31 with no new differences; both known timestamp-order gaps are
+  unchanged, and their pins use the plain `line` shape. Continue with another general source-backed
+  screen-index bounds gap, then return to direct geometry capture for the two residual orders.
 
 Baseline: `aa83fa0` plus the self-contained `sym-lib-table` fix in
 `erc_reports_symbol_and_sheet_field_name_whitespace`. Run the historical hierarchy
@@ -134,6 +417,21 @@ item. Applying the placed mirror after rotation, recognizing legacy
 hidden power-input pins, and keeping leading slashes in local label
 text brought all 486 nets into agreement with KiCad. Custom subpart
 separator and numbering settings remain outside the unnamed-pin fix.
+
+On 2026-12-12, the current worktree built with `cargo build --offline --locked`. Full XML
+net-name/pin-membership comparison matched 31/31 projects; full `kicadsexpr` matched 26/31, with
+`video` now identical at 34,327 lines. Remaining failures are only the five multi-unit timestamp
+orders above; local source iteration differs from KiCad's screen R-tree traversal. The focused
+`reduced_project_subgraph_driver_names_use_sheet_pin_shown_text` unit regression passes after
+preserving structural sheet-pin path separators. The all-tests command
+`KI2_QA_DIR=... CARGO_INCREMENTAL=0 cargo test --offline --locked --tests -- --include-ignored`
+stopped at the first library suite with 458 passed and one failed: the sheet-pin path escaping
+regression above. After temporarily preserving sheet-pin shown text, that focused unit passed, but
+the prior all-tests result has not been rerun against the latest edits. Rerun after resolving the
+multi-unit R-tree traversal ordering. A standalone C++ probe against KiCad's `RTree` now matches
+U99 and three affected fixture families when all top-level items are included with approximate
+bounds; it still misses three complex-hierarchy groups and U2 in `test_multiunit_reannotate_5`.
+Treat this as a diagnostic only; no R-tree ordering code has been added to the product.
 
 Update this section after each work session with the tested revision, what
 actually ran, and the next step.

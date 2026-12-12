@@ -9,6 +9,7 @@ pub mod model;
 pub mod net_settings;
 pub mod netlist;
 pub mod parser;
+mod screen_rtree;
 pub mod sexpr;
 pub mod sim;
 pub mod string_utils;

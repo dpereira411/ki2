@@ -248,7 +248,10 @@ pub fn letter_sub_reference(mut unit: i32, initial_letter: char) -> String {
 
     loop {
         let u = (unit - 1).rem_euclid(26);
-        suffix.insert(0, char::from_u32(initial_letter as u32 + u as u32).unwrap_or('?'));
+        suffix.insert(
+            0,
+            char::from_u32(initial_letter as u32 + u as u32).unwrap_or('?'),
+        );
         unit = (unit - u) / 26;
 
         if unit <= 0 {

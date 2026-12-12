@@ -7,9 +7,9 @@ use std::process::Command;
 
 use crate::connectivity::{
     ReducedProjectNetGraph, collect_reduced_project_net_graph, project_symbol_pin_at,
-    resolve_reduced_net_name_at,
-    resolve_reduced_net_name_for_symbol_pin, resolve_reduced_netclass_at,
-    resolve_reduced_project_driver_name_at, resolve_reduced_project_driver_name_for_label,
+    resolve_reduced_net_name_at, resolve_reduced_net_name_for_symbol_pin,
+    resolve_reduced_netclass_at, resolve_reduced_project_driver_name_at,
+    resolve_reduced_project_driver_name_for_label,
     resolve_reduced_project_driver_name_for_sheet_pin,
     resolve_reduced_project_driver_name_for_symbol_pin, resolve_reduced_project_net_at,
     resolve_reduced_project_net_for_label, resolve_reduced_project_net_for_sheet_pin,
@@ -18,8 +18,8 @@ use crate::connectivity::{
 use crate::diagnostic::Diagnostic;
 use crate::error::Error;
 use crate::model::{
-    EmbeddedFile, EmbeddedFileType, ItemVariant, Property, PropertyKind, SchItem,
-    Schematic, SimLibrarySource, Symbol,
+    EmbeddedFile, EmbeddedFileType, ItemVariant, Property, PropertyKind, SchItem, Schematic,
+    SimLibrarySource, Symbol,
 };
 use crate::parser::parse_schematic_file;
 use crate::sim::{
@@ -1304,9 +1304,39 @@ impl SchematicLoader {
         parent_symbol_path: &str,
         out: &mut Vec<LoadedSheetPath>,
     ) {
-        let mut pending = vec![(parent_path.to_path_buf(), parent_symbol_path.to_string())];
+        let mut pending = vec![(
+            parent_path.to_path_buf(),
+            parent_symbol_path.to_string(),
+            None,
+        )];
 
-        while let Some((parent_path, parent_symbol_path)) = pending.pop() {
+        // Upstream parity: `SCH_SHEET_LIST::BuildSheetList()` recursion order driven by
+        // `SCH_SCREEN::GetSheets()`. Emit each child in the same pre-order walk so the cached
+        // page-number seeding below sees the same hierarchy order as KiCad.
+        while let Some((parent_path, parent_symbol_path, loaded_path)) = pending.pop() {
+            if let Some(loaded_path) = loaded_path {
+                out.push(loaded_path);
+            }
+
+            let sheet_positions = self
+                .loaded_by_canonical
+                .get(&parent_path)
+                .and_then(|index| self.schematics.get(*index))
+                .map(|schematic| {
+                    schematic
+                        .screen
+                        .items
+                        .iter()
+                        .filter_map(|item| match item {
+                            SchItem::Sheet(sheet) => {
+                                sheet.uuid.clone().map(|uuid| (uuid, sheet.at))
+                            }
+                            _ => None,
+                        })
+                        .collect::<HashMap<_, _>>()
+                })
+                .unwrap_or_default();
+
             let mut children = Vec::new();
 
             for link in self
@@ -1330,13 +1360,24 @@ impl SchematicLoader {
                     sheet_number: 0,
                     sheet_count: 0,
                 };
+                let position = sheet_positions
+                    .get(sheet_uuid)
+                    .copied()
+                    .unwrap_or([0.0, 0.0]);
 
-                out.push(loaded_path.clone());
-                children.push((child_path, child_symbol_path, loaded_path));
+                children.push((child_path, child_symbol_path, loaded_path, position));
             }
 
-            for (child_path, child_symbol_path, _) in children.into_iter().rev() {
-                pending.push((child_path, child_symbol_path));
+            // upstream: SCH_SCREEN::GetSheets() deterministic sort by position then UUID
+            children.sort_by(|a, b| {
+                a.3[0]
+                    .total_cmp(&b.3[0])
+                    .then_with(|| a.3[1].total_cmp(&b.3[1]))
+                    .then_with(|| a.2.sheet_uuid.cmp(&b.2.sheet_uuid))
+            });
+
+            for (child_path, child_symbol_path, loaded_path, _) in children.into_iter().rev() {
+                pending.push((child_path, child_symbol_path, Some(loaded_path)));
             }
         }
     }
@@ -1391,7 +1432,11 @@ impl SchematicLoader {
                 };
 
                 if let Some(reference) = instance.reference.as_ref() {
-                    symbol.set_field_text(PropertyKind::SymbolReference, reference.clone());
+                    set_symbol_instance_field_text(
+                        symbol,
+                        PropertyKind::SymbolReference,
+                        reference.clone(),
+                    );
                 }
 
                 if let Some(unit) = instance.unit {
@@ -1399,11 +1444,19 @@ impl SchematicLoader {
                 }
 
                 if let Some(value) = instance.value.as_ref() {
-                    symbol.set_field_text(PropertyKind::SymbolValue, value.clone());
+                    set_symbol_instance_field_text(
+                        symbol,
+                        PropertyKind::SymbolValue,
+                        value.clone(),
+                    );
                 }
 
                 if let Some(footprint) = instance.footprint.as_ref() {
-                    symbol.set_field_text(PropertyKind::SymbolFootprint, footprint.clone());
+                    set_symbol_instance_field_text(
+                        symbol,
+                        PropertyKind::SymbolFootprint,
+                        footprint.clone(),
+                    );
                 }
 
                 let mut local_instance = crate::model::SymbolLocalInstance {
@@ -2750,6 +2803,20 @@ fn apply_selected_symbol_instance(
             apply_symbol_variant_state(symbol, variant);
         }
     }
+}
+
+fn set_symbol_instance_field_text(symbol: &mut Symbol, kind: PropertyKind, value: String) {
+    let property = symbol
+        .properties
+        .iter_mut()
+        .find(|property| property.kind == kind)
+        .expect("placed symbols start with mandatory fields");
+    if property.base_value.is_none() {
+        // Keep the text stored on the placed symbol. KiCad builds the screen
+        // R-tree before resolving a sheet-path instance's displayed value.
+        property.base_value = Some(property.value.clone());
+    }
+    symbol.set_field_text(kind, value);
 }
 
 // Upstream parity: local helper for the symbol subset of occurrence-variant application. This is
@@ -6434,24 +6501,24 @@ fn shown_global_label_text_with_graph(
 }
 
 fn all_sheet_page_numbers_empty(sheet_paths: &[LoadedSheetPath]) -> bool {
-    sheet_paths
-        .iter()
-        .filter(|path| !path.instance_path.is_empty())
-        .all(|path| {
-            path.page
-                .as_deref()
-                .is_none_or(|page| page.trim().is_empty())
-        })
+    sheet_paths.iter().all(|path| {
+        path.page
+            .as_deref()
+            .is_none_or(|page| page.trim().is_empty())
+    })
 }
 
+// upstream: SCH_SHEET_LIST::SetInitialPageNumbers
+// parity_status: same
+// local_kind: upstream-native
+// divergence: uses a slice instead of the live `SCH_SHEET_LIST`
+// local_only_reason: none
+// replaced_by: none
+// remove_when: the hierarchy exposes a live `SCH_SHEET_LIST`
 fn set_initial_page_numbers(sheet_paths: &mut [LoadedSheetPath]) {
     let mut page_number = 1;
 
     for sheet_path in sheet_paths.iter_mut() {
-        if sheet_path.instance_path.is_empty() {
-            continue;
-        }
-
         sheet_path.page = Some(page_number.to_string());
         page_number += 1;
     }

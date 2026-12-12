@@ -245,7 +245,8 @@ fn erc_worker_stack_size(target_bytes: usize) -> usize {
                 let hard_limit = hard_limit as usize;
 
                 if hard_limit <= CONSTRAINED_HOST_THRESHOLD_BYTES {
-                    return target_bytes.min(hard_limit.saturating_sub(CONSTRAINED_HOST_HEADROOM_BYTES));
+                    return target_bytes
+                        .min(hard_limit.saturating_sub(CONSTRAINED_HOST_HEADROOM_BYTES));
                 }
 
                 return target_bytes;
