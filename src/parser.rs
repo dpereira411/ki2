@@ -1464,7 +1464,7 @@ impl KiCadSchematicParser {
             .map(|property| property.value.clone())
             .filter(|value| !value.is_empty());
         for unit in &mut symbol.units {
-            unit.draw_items.sort();
+            unit.draw_items.sort_by(LibDrawItem::cmp_kicad_draw_order);
             unit.draw_item_kinds = unit
                 .draw_items
                 .iter()
@@ -6620,7 +6620,7 @@ impl KiCadSchematicParser {
             .map(|property| property.value.clone())
             .filter(|value| !value.is_empty());
         for unit in &mut flattened.units {
-            unit.draw_items.sort();
+            unit.draw_items.sort_by(LibDrawItem::cmp_kicad_draw_order);
             unit.draw_item_kinds = unit
                 .draw_items
                 .iter()
