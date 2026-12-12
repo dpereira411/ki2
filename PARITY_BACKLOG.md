@@ -614,10 +614,19 @@ Simulation:
 
 ## Active Queue
 
-Work from top to bottom unless direct upstream comparison reveals a real prerequisite.
+Use the graph decision snapshot below to choose between the graph and independent work. Graph parity
+is the first architectural dependency, but it does not reserve every work session while its native
+owner evidence is unavailable. Do not repeat a source/fixture/tooling attempt unless it has a new
+upstream branch, discriminating observation, or materially narrower evidence route.
 
 1. Connection-graph parity
-   - move from reduced snapshot helpers toward fuller live graph ownership
+   - keep one bounded Gate 1 unit active only when it can close a source-mapped branch, distinguish
+     the local identity model, or improve the route to native owner evidence
+   - after a unit that cannot change the evidence state, pause graph expansion and take the highest
+     priority independent task below; reopen graph work immediately on a trigger in the decision
+     snapshot
+   - once Gate 1 passes, prioritize Gate 2 directly; do not interpose unrelated multi-feature work
+   - move from reduced snapshot helpers toward fuller live graph ownership only at the named gates
    - the owner must cover exercised connection points, connected subgraphs, driver selection,
      item-to-subgraph lookup, resolved net names, and exporter-visible net ownership
    - once a shared graph owner exists for an exercised fact, move callers onto it instead of
@@ -732,10 +741,12 @@ this fallback neither silently drops it nor lets new consumers deepen the transi
   evidence unavailable here, so do not describe Gate 1 as something Rust tests alone can finish.
   Do not start a broad `CONNECTION_SUBGRAPH` port before the identity/adjacency gate; doing both at
   once would make mismatches harder to localize and could cement the wrong owner.
-- **While Gate 1 is open:** continue branch-complete owner work and native differential fixtures.
-  Independent parser/library/report work is reasonable when it neither adds a consumer of reduced
-  graph facts nor delays the next Gate 1 comparison. Do not spend a long interval on unrelated work
-  while the cache's item identity and adjacency remain unproven.
+- **While Gate 1 is open:** continue source-mapped owner work only when the next branch or fixture
+  can narrow a named identity/adjacency question. Use native differential fixtures when a runnable
+  native observer exists; do not schedule Rust-only fixture work as a substitute for unavailable
+  owner evidence. Independent parser/library/report work is the default after a graph unit fails to
+  change the evidence state, provided it adds no consumer of reduced graph facts. Recheck graph
+  priority on every pull-forward trigger and whenever an evidence route changes.
 - **At Gate 1:** if cache membership and adjacency match KiCad on focused differential fixtures,
   start Gate 2 immediately. If they do not, keep graph work active only on the specific upstream
   branch, identity, or geometry gap exposed by the fixture. Record the missing upstream owner and
