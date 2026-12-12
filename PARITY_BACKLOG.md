@@ -682,9 +682,21 @@ follows KiCad's symbol reinsertion and group append sequence. The final filters 
 translations: label overlap models `SCH_LINE::HitTest(point, -1)`'s integer-IU tolerance; junction
 midpoints model `IsPointOnSegment()` with integer-IU cross/dot checks; and `GetBus()` uses a
 pen-aware `HitTest()` tolerance. Non-line item rectangles can still alter R-tree split and
-first-match order; effective live pen widths and native line objects remain unverified. Adjacency
-uses local stable identity ordering rather than KiCad pointer ordering. These concrete gaps keep
-Gate 1 open despite the focused edge-branch regressions.
+first-match order; effective live pen widths and native line objects remain unverified. The
+no-connect index rectangle now models the parser-time `GetPenWidth() == 1 IU` result and has a
+focused bounds regression; this closes that one known bounds mismatch, not the broader non-line
+ordering gap. Adjacency uses local stable identity ordering rather than KiCad pointer ordering.
+These concrete gaps keep Gate 1 open despite the focused edge-branch regressions.
+
+Latest bounded check (2026-12-12): `cargo fmt --check`, the focused
+`no_connect_index_bounds_use_parser_time_one_iu_pen_width` unit test, and `git diff --check` pass.
+This is useful owner work with low blast radius and does not change the cutover decision. Keep the
+current balance: finish Gate 1 while the R-tree identity/ordering evidence is active; do not begin
+the broad `CONNECTION_SUBGRAPH` consumer cutover until the cache is compared item-by-item against
+KiCad. If upcoming checks cannot establish exact cache identity/adjacency or native ordering, pause
+feature expansion and revise the owner at the Gate 1 redesign point. Reassess after each gate, and
+allow independent backlog work between checks when it does not add another graph owner or block an
+active parity requirement.
 
 ### Port sequence and acceptance gates
 
