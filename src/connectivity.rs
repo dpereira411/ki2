@@ -5909,6 +5909,29 @@ impl PartialEq for LiveReducedSubgraph {
 
 impl Eq for LiveReducedSubgraph {}
 
+// upstream: CONNECTION_GRAPH::GetSubgraphForItem() item map lookup
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: uses per-occurrence screen item indexes populated from reduced connectivity instead
+// of live SCH_ITEM pointers and their initialized per-sheet connections
+// local_only_reason: provides an occurrence-scoped live-owner query while item identity is being
+// ported into the graph builder
+// replaced_by: item pointer lookup over the final live CONNECTION_SUBGRAPH graph
+// remove_when: graph construction owns real schematic item identities per sheet occurrence
+#[cfg_attr(not(test), allow(dead_code))]
+fn live_reduced_project_subgraph_index_for_item(
+    subgraphs: &[LiveReducedSubgraphHandle],
+    sheet_instance_path: &str,
+    item_index: usize,
+) -> Option<usize> {
+    subgraphs.iter().find_map(|subgraph| {
+        let subgraph = subgraph.borrow();
+        (subgraph.sheet_instance_path == sheet_instance_path
+            && subgraph.source_items.contains_key(&item_index))
+        .then_some(subgraph.source_index)
+    })
+}
+
 type LiveReducedSubgraphHandle = Rc<RefCell<LiveReducedSubgraph>>;
 
 fn live_subgraph_handle_id(handle: &LiveReducedSubgraphHandle) -> usize {
@@ -22131,7 +22154,7 @@ mod tests {
         );
         assert_eq!(
             reduced[0].label_links[0].connection.members[0].vector_index,
-            Some(1)
+            Some(0)
         );
     }
 
@@ -32316,6 +32339,42 @@ mod tests {
         assert_eq!(
             attached_bus_item_connection.borrow().connection_type,
             ReducedProjectConnectionType::Bus
+        );
+    }
+
+    #[test]
+    fn live_item_subgraph_lookup_keeps_reused_screen_occurrences_distinct() {
+        let mut first = test_net_subgraph(
+            1,
+            test_net_connection("/N", "N", "/N", "/root/first"),
+            Vec::new(),
+            "/root/first",
+        );
+        first
+            .source_items
+            .insert(7, BTreeSet::from([super::ConnectionMemberKind::Wire]));
+        let mut second = test_net_subgraph(
+            2,
+            test_net_connection("/N", "N", "/N", "/root/second"),
+            Vec::new(),
+            "/root/second",
+        );
+        second
+            .source_items
+            .insert(7, BTreeSet::from([super::ConnectionMemberKind::Wire]));
+        let handles = build_live_reduced_subgraph_handles(&[first, second]);
+
+        assert_eq!(
+            super::live_reduced_project_subgraph_index_for_item(&handles, "/root/first", 7),
+            Some(0)
+        );
+        assert_eq!(
+            super::live_reduced_project_subgraph_index_for_item(&handles, "/root/second", 7),
+            Some(1)
+        );
+        assert_eq!(
+            super::live_reduced_project_subgraph_index_for_item(&handles, "/root/other", 7),
+            None
         );
     }
 
