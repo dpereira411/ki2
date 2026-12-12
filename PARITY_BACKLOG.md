@@ -671,14 +671,17 @@ per-item connection objects and their reset/dirty lifecycle. Pin-name projection
 per-occurrence unit and selected pin alternate's electrical type; exact reference/value fallback
 behavior and broader alternate cases still need coverage. The reduced base-pin initializer now
 leaves ordinary/local-power names unset and seeds global-power names; the separate driver fallback
-remains transitional. Candidate collection now builds a `ScreenItemIndex` once per occurrence and
-uses typed point queries for labels, junctions, and bus discovery, replacing repeated whole-screen
-scans. Its rectangles still come from the reduced `indexed_item_rect()` projection and its final
-filter is still a local translation: label overlap now models `SCH_LINE::HitTest(point, -1)`'s
-integer-IU tolerance, while junction and bus membership use reduced segment predicates instead of
-KiCad's actual `GetBusesAndWires()`, `GetBus()`, and line objects. Adjacency uses local stable
-identity ordering rather than KiCad pointer ordering. These concrete gaps keep Gate 1 open despite
-the focused edge-branch regressions.
+remains transitional. Candidate collection now builds a `ScreenItemIndex` once per schematic screen
+and reuses it across sheet occurrences, while keeping each occurrence's connected-item cache
+separate. Typed point queries for labels, junctions, and bus discovery replace repeated whole-screen
+scans. Two-point graphic polylines now participate in label-overlap counting and adjacency, while
+remaining outside connectable-item order, matching their distinct role in KiCad's `SCH_LINE_T`
+query and `IsConnectable()` paths. The index rectangles still come from the reduced
+`indexed_item_rect()` projection and its final filter is still a local translation: label overlap
+models `SCH_LINE::HitTest(point, -1)`'s integer-IU tolerance, while junction and bus membership use
+reduced segment predicates instead of KiCad's actual `GetBusesAndWires()`, `GetBus()`, and line
+objects. Adjacency uses local stable identity ordering rather than KiCad pointer ordering. These
+concrete gaps keep Gate 1 open despite the focused edge-branch regressions.
 
 ### Port sequence and acceptance gates
 
