@@ -17,8 +17,9 @@ This file is the authoritative execution backlog for parity work in this reposit
   matching ERC totals or exported net membership is not a pass.
 - [x] Sort parsed library pins by source-mapped `SCH_PIN::compare()` fields and model existing
   serialized child-pin order before appending missing library pins. Regressions cover comparator
-  ordering, symbol-wide ordinals, and a placed pin order that differs from library order. This is
-  still a projection: native child-pointer ordering and duplicate-number binding remain Gate 1 gaps.
+  ordering, symbol-wide ordinals, a placed pin order that differs from library order, and reuse of
+  a leftover serialized child for a missing library pin. This is still a projection: native
+  child-pointer ordering and duplicate-number binding remain Gate 1 gaps.
 - [x] Match `SCH_CONNECTION::IsBusLabel()` vector/group syntax parsing instead of treating every
   bracket or brace as bus syntax; malformed text and plain bus-alias names do not take the
   bus-label syntax path.
@@ -634,13 +635,12 @@ the broad `CONNECTION_SUBGRAPH` port queued directly behind that proof, rather t
 optional future cleanup. This limits near-term churn while ensuring the highest redesign risks are
 resolved before more consumers rely on the reduced graph.
 
-**Current next step:** the cache still stores adjacency by local identity sets, while KiCad inserts
-into `ConnectedItems()` in comparator order and suppresses comparator-equal items. Implement and
-review that collection behavior as one bounded Gate 1 unit, using the upstream comparator and
-equality routines as the source of truth. This is worth doing now because ordering and duplicate
-handling can change later owner mutations even when final netlists happen to agree. Do not treat
-that source-mapped port or Rust-only tests as native differential proof. Keep direct native
-comparison as the Gate 1 acceptance check and the cache transitional until it is available.
+**Current next step:** finish the source-mapped placed-pin sequence, including `UpdatePins()`'s
+reuse of unmatched serialized child records, and keep native pointer-order differences explicit.
+Then port adjacency ordering and comparator-equality suppression as a separate unit. These details
+can affect later owner mutations even when final netlists agree. Treat source-mapped code and Rust
+tests as local parity work, not native differential proof; keep the cache transitional until direct
+native item-level comparison confirms identity, membership, and order.
 
 This is also the stop-loss for native-tooling risk: do not spend an open-ended interval installing
 the full KiCad build dependency stack. First identify a minimal diagnostic target, the missing
