@@ -5861,6 +5861,14 @@ fn live_subgraph_export_nodes(
 }
 
 impl PartialEq for LiveReducedSubgraph {
+    // upstream: none
+    // parity_status: local-only
+    // local_kind: local-only-permanent
+    // divergence: this compares Rust owner state for graph deduplication/tests, not a KiCad
+    //   routine
+    // local_only_reason: shared live handles need value equality for deterministic projection
+    // replaced_by: none
+    // remove_when: none
     fn eq(&self, other: &Self) -> bool {
         self.driver_connection == other.driver_connection
             && live_reduced_subgraph_driver_priority(self)
@@ -5876,6 +5884,14 @@ impl PartialEq for LiveReducedSubgraph {
             && live_reduced_subgraph_extra_projection_eq(self, other)
             && live_base_pin_handles_to_snapshots(&self.base_pins)
                 == live_base_pin_handles_to_snapshots(&other.base_pins)
+            && self
+                .base_pins
+                .iter()
+                .map(|pin| pin.borrow().export_nodes.clone())
+                .eq(other
+                    .base_pins
+                    .iter()
+                    .map(|pin| pin.borrow().export_nodes.clone()))
             && self.label_links == other.label_links
             && self.no_connect_points == other.no_connect_points
             && self.hier_sheet_pins == other.hier_sheet_pins
@@ -20068,6 +20084,37 @@ mod tests {
         assert_eq!(entries[0].name, "/LIVE");
         assert_eq!(entries[0].base_pins[0].connection.name, "/LIVE");
         assert_eq!(entries[0].nodes[0].reference, "U1");
+    }
+
+    #[test]
+    fn live_subgraph_equality_includes_pin_owned_export_nodes() {
+        let connection = test_net_connection("/NET", "NET", "/NET", "");
+        let mut subgraph = test_net_subgraph(1, connection.clone(), Vec::new(), "");
+        let mut pin = test_base_pin("", "PIN", PointKey(1, 2), "1", "input", connection);
+        pin.reference = Some("U1".to_string());
+        subgraph.base_pins.push(pin);
+        subgraph.nodes.push(super::ReducedNetNode {
+            reference: "U1".to_string(),
+            pin: "1".to_string(),
+            pinfunction: Some("PIN".to_string()),
+            pintype: "input".to_string(),
+        });
+
+        let left = test_graph_with_live_subgraphs(vec![subgraph.clone()]);
+        let right = test_graph_with_live_subgraphs(vec![subgraph]);
+        assert_eq!(
+            *left.live_subgraphs[0].borrow(),
+            *right.live_subgraphs[0].borrow()
+        );
+
+        left.live_subgraphs[0].borrow().base_pins[0]
+            .borrow_mut()
+            .export_nodes
+            .clear();
+        assert_ne!(
+            *left.live_subgraphs[0].borrow(),
+            *right.live_subgraphs[0].borrow()
+        );
     }
 
     #[test]
