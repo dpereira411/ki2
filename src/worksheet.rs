@@ -82,8 +82,9 @@ const REDUCED_DEFAULT_DRAWING_SHEET: &str = r#"(kicad_wks
   (line (name "") (start 26 8.5) (end 26 2)))"#;
 
 // Upstream parity: reduced local analogue for KiCad's built-in default worksheet load path. This
-// is not 1:1 because the local tree still parses only the exercised text-bearing worksheet slice,
-// but it now also applies KiCad's first-page/subsequent-page gating before returning text items.
+// is not 1:1 because the local tree still bypasses the full `DS_DATA_MODEL` / `DS_DRAW_ITEM_LIST`
+// path and parses only the exercised text-bearing worksheet slice, but it now also applies
+// KiCad's first-page/subsequent-page gating before returning reduced text items.
 pub fn default_reduced_worksheet_text_items(
     current_virtual_page_number: Option<usize>,
     paper: Option<&Paper>,
@@ -97,9 +98,10 @@ pub fn default_reduced_worksheet_text_items(
 }
 
 // Upstream parity: reduced local analogue for the worksheet text-item load path feeding
-// `DS_DRAW_ITEM_TEXT` generation. This is not a full 1:1 worksheet parser because the local model
-// only returns filtered `tbtext` items, but it now keeps the exercised repeat/increment/page
-// option behavior before ERC/text-variable consumers see those items.
+// `DS_DRAW_ITEM_TEXT` generation. This is not a full 1:1 worksheet parser because upstream parses
+// full worksheet graphics into `DS_DATA_ITEM*` and later materializes `DS_DRAW_ITEM_LIST`, while
+// the local model only returns filtered `tbtext` items. It now keeps the exercised
+// repeat/increment/page-option behavior before ERC/text-variable consumers see those items.
 pub fn parse_reduced_worksheet_text_items(
     path: &Path,
     raw: &str,
@@ -173,11 +175,12 @@ impl ReducedWorksheetParser {
     }
 
     // Upstream parity: reduced local analogue for the `DRAWING_SHEET_PARSER::Parse()` text-item
-    // slice that ERC `TestTextVars()` needs. This is not a 1:1 worksheet parser because the local
-    // tree currently skips non-text drawing-sheet items and most text styling branches, but it now
-    // also preserves the exercised `tbtext` repeat/increment, page-option, and reduced
-    // page-environment behavior instead of collapsing every text item to one copy. Fuller styling
-    // semantics are still unported.
+    // slice that ERC `TestTextVars()` needs. This is not a 1:1 worksheet parser because upstream
+    // owns `setup`, line/rect/polygon/bitmap items, and later draw-item materialization on a full
+    // worksheet model, while the local tree currently keeps only the exercised `setup` + `tbtext`
+    // subset. It now preserves the exercised `tbtext` repeat/increment, page-option, and reduced
+    // page-environment behavior instead of collapsing every text item to one copy. Non-`tbtext`
+    // items and fuller worksheet object ownership are still unported.
     fn parse(&mut self) -> Result<Vec<ParsedWorksheetTextItem>, Error> {
         self.need_left()?;
         let head = self.need_atom("kicad_wks or drawing_sheet")?;
@@ -205,11 +208,12 @@ impl ReducedWorksheetParser {
         Ok(items)
     }
 
-    // Upstream parity: reduced local analogue for the `tbtext` branch in
-    // `DRAWING_SHEET_PARSER::parseGraphic()`. This is not a 1:1 branch yet because the local
-    // carrier only preserves text position plus the exercised repeat/increment controls, while
-    // upstream also owns page-option, style, justification, and formatting state on worksheet
-    // text items.
+    // Upstream parity: reduced local analogue for `DRAWING_SHEET_PARSER::parseText()` as reached
+    // from the `tbtext` branch in `Parse()`. This is not a 1:1 branch yet because the local
+    // carrier preserves only text position, page option, and the exercised repeat/increment
+    // controls, while upstream also owns comment/name metadata, bounding-box limits, font face,
+    // size, color, line width, justification, rotation, and the later draw-item object state on
+    // worksheet text items.
     fn parse_tbtext(&mut self) -> Result<Vec<ParsedWorksheetTextItem>, Error> {
         let raw_text = self.need_symbol_number_or_quoted("text")?;
         let mut item = WorksheetTextTemplate {
@@ -601,9 +605,10 @@ fn convert_legacy_drawing_sheet_text(text: &str) -> String {
     out
 }
 
-// Upstream parity: reduced local analogue for `DS_DRAW_ITEM_LIST::BuildDrawItemsList()` page-one
-// gating before worksheet text reaches ERC/text-variable consumers. It still only covers the
-// reduced worksheet text carrier, not the full drawing-sheet draw-item list.
+// Upstream parity: reduced local analogue for the page-option gating inside
+// `DS_DRAW_ITEM_LIST::BuildDrawItemsList()` before worksheet text reaches ERC/text-variable
+// consumers. It still only covers the reduced worksheet text carrier, not the full drawing-sheet
+// draw-item list or `SyncDrawItems()` object flow.
 fn include_on_page(
     option: WorksheetPageOption,
     current_virtual_page_number: Option<usize>,

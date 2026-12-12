@@ -573,7 +573,13 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
 
     let content = match format {
         NetlistOutputFormat::Xml => render_reduced_xml_netlist(&project),
-        NetlistOutputFormat::Kicad => render_reduced_kicad_netlist(&project),
+        NetlistOutputFormat::Kicad => match render_reduced_kicad_netlist(&project) {
+            Ok(content) => content,
+            Err(error) => {
+                eprintln!("failed to render netlist: {error}");
+                return 1;
+            }
+        },
     };
 
     if let Err(err) = fs::write(&output_path, content) {

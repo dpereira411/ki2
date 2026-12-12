@@ -1,0 +1,4 @@
+interface:
+  display_name: "KiCad Parity Guard"
+  short_description: "Enforce upstream parity workflow"
+  default_prompt: "Use $kicad-parity-guard to audit local routines against upstream KiCad and update only parity documentation or backlog state."

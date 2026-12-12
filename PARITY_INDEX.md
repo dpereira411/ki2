@@ -1,0 +1,337 @@
+# Parity Index
+
+This file is the central routine ledger that complements inline function comments.
+
+It is intentionally lighter than a full routine-by-routine narrative. The goal is to give humans
+and agents one place to record parity status, evidence, and blockers in a consistent shape.
+
+## Record Shape
+
+Use this shape when adding or updating entries:
+
+```text
+- upstream: CONNECTION_GRAPH::Recalculate
+  local: recompute_connection_graph
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - tests/test_name.rs::connection_graph_reused_sheet_case
+  blocker: missing live subgraph mutation ownership
+  replaced_by: CONNECTION_GRAPH-backed live subgraph owner
+  remove_when: local graph cache is fed by live `SCH_CONNECTION` / `CONNECTION_SUBGRAPH` objects
+  notes: driver ranking still uses reduced snapshot ordering
+```
+
+Allowed `status` values:
+- `same`
+- `partial`
+- `blocked`
+- `local-only`
+
+Allowed `local_kind` values:
+- `upstream-native`
+- `local-only-transitional`
+- `local-only-permanent`
+
+## Minimum Rules
+
+- Every materially touched nontrivial function should still carry an inline comment.
+- Use this index for the higher-level ledger, not as a replacement for inline comments.
+- If a routine is `blocked`, record the concrete unblock path.
+- If a function is `local-only`, explain why it exists and whether it is transitional.
+- If a function is `local-only-transitional`, record either `replaced_by` or `remove_when`.
+- Older functions without parity headers are legacy debt; when they are materially touched, add the
+  header as part of the same work unit.
+
+## Initial Anchors
+
+- upstream: parser-only routine map
+  local: parser-only routines in `src/parser.rs` and supporting parser files
+  status: same
+  local_kind: upstream-native
+  evidence:
+    - parser-only routine work marked effectively exhausted in `PARITY_BACKLOG.md`
+  blocker: none
+  notes: remaining gap is narrow final diagnostic wording polish
+
+- upstream: connection-graph owning routines
+  local: reduced and evolving connectivity ownership in `src/connectivity.rs`
+  status: partial
+  local_kind: local-only-transitional
+  evidence:
+    - current shared reduced connectivity carrier noted in `PARITY_BACKLOG.md`
+  blocker: fuller live `SCH_CONNECTION` / `CONNECTION_SUBGRAPH` analogue still missing
+  notes: treat reduced snapshot helpers as scaffolding, not destination architecture
+
+## Active Subsystem Audit
+
+- upstream: CONNECTION_GRAPH::GetNetMap / GetSubgraphForItem / FindSubgraphByName family
+  local: `src/connectivity.rs` shared graph-owner entrypoints
+  status: partial
+  local_kind: local-only-transitional
+  evidence:
+    - `collect_reduced_project_net_graph_from_inputs`
+    - `collect_reduced_project_net_map`
+    - `collect_reduced_project_subgraphs`
+    - subgraph lookup helpers in `src/connectivity.rs`
+  blocker: still reduced graph ownership; no full live `CONNECTION_SUBGRAPH` analogue
+  notes: this owner boundary is comparatively well-commented already and should remain the primary
+    integration point for ERC/export work; sampled comments were rechecked against upstream
+    `CONNECTION_GRAPH::Recalculate()`, `updateItemConnectivity()`, `ResolveDrivers()`, and
+    `GetSubgraphForItem()` and now explicitly call out the missing live subgraph and dirty/recache
+    lifecycle
+
+- upstream: ERC_TESTER top-level runner / CONNECTION_GRAPH::RunERC exercised slice
+  local: `src/erc.rs::run`
+  status: partial
+  local_kind: local-only-transitional
+  evidence:
+    - inline parity comment present
+  blocker: broader unported `ERC_TESTER` surface and missing full graph/marker ownership
+  notes: top-level ERC entrypoint is documented, but header coverage below it is uneven
+
+- upstream: ERC_TESTER::TestPinToPin
+  local: `src/erc.rs::check_pin_to_pin`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - inline parity comment present
+  blocker: fuller graph-owned pin context, marker ranking, and broader ERC settings surface
+  notes: active-queue relevant and already documented; use this as the comment standard for nearby
+    ERC checks
+
+- upstream: CONNECTION_GRAPH::ercCheckLabels
+  local: `src/erc.rs::check_label_connectivity`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - inline parity comment present
+  blocker: fuller live bus-neighbor ownership and dangling-label state
+  notes: graph-backed label ownership is documented here and should absorb future label-related ERC
+    work instead of spawning parallel scans
+
+- upstream: CONNECTION_GRAPH::ercCheckMultipleDrivers
+  local: `src/erc.rs::check_driver_conflicts`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - inline parity comment present
+  blocker: fuller bus/power subgraph coverage and exact marker attachment
+  notes: documented and aligned with the current graph-owned direction
+
+- upstream: assorted exercised `ERC_TESTER` leaf checks
+  local: multiple public checks in `src/erc.rs`
+  status: partial
+  local_kind: mixed
+  evidence:
+    - sampled checks such as `check_duplicate_sheet_names`, `check_missing_units`, and
+      `check_missing_netclasses` already carry inline parity comments
+  blocker: header coverage is not yet systematic across all public/local helpers in `src/erc.rs`
+  notes: audit result is not "ERC lacks comments"; the real gap is uneven coverage and no compact
+    ledger of which remaining ERC helpers are still undocumented debt
+
+- upstream: NETLIST_EXPORTER_XML::makeDesignHeader / makeNets / makeRoot exercised slice
+  local: `src/netlist.rs` exported XML/netlist entrypoints
+  status: partial
+  local_kind: mixed
+  evidence:
+    - `collect_xml_design`, `collect_xml_nets`, `render_reduced_xml_netlist`, and
+      `render_reduced_kicad_netlist` carry inline parity comments
+  blocker: fuller exporter base, schema fidelity, and non-XML parity remain missing
+  notes: top export boundaries are documented, but helper coverage is still uneven and should be
+    tightened when touched
+
+- upstream: active-subsystem legacy documentation debt
+  local: parity-relevant helpers in `src/erc.rs` and `src/netlist.rs` without standardized headers
+  status: local-only
+  local_kind: local-only-transitional
+  evidence:
+    - repo-wide search found almost no standardized `upstream:` / `parity_status:` headers in the
+      active files
+  blocker: legacy functions predate the current header policy
+  notes: apply touch-it-document-it policy on every materially touched routine; do not stop to
+    retrofit the entire file in one sweep
+
+- upstream: `CONNECTION_GRAPH::updateItemConnectivity()`, `SCH_CONNECTION::Clone()`,
+    and `NETLIST_EXPORTER_XML::makeListOfNets()`
+  local: sheet component construction, live driver ownership, and XML net projection
+  status: partial
+  local_kind: mixed
+  evidence:
+    - `tests/compare_netlists.py` matches all 31 QA projects by XML net name and
+      reference/pin membership against KiCad 10
+    - individual regressions cover original names and pin membership on reused sheets,
+      legacy hidden power, stacked no-connects, and overlapping bus-entry geometry
+  blocker: richer placed-item identity and full export metadata parity remain open
+
+## Loader / Hierarchy Audit
+
+- upstream: schematic/project cross-file load boundary
+  local: `src/loader.rs::load_schematic_tree`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - inline parity comment present
+    - loader sequence explicitly owns file load, hierarchy expansion, instance refresh, page state,
+      intersheet-ref recompute, and current-screen reference refresh
+  blocker: still reduced controller/settings model rather than KiCad's full controller object graph
+  notes: this is the main loader owner boundary and is already documented at the right level
+
+- upstream: hierarchy expansion / path construction
+  local: `SchematicLoader::{load_hierarchy, load_child_sheet, build_sheet_list_sorted_by_page_numbers, update_sheet_instance_data}`
+  status: partial
+  local_kind: mixed
+  evidence:
+    - key owning routines already carry parity comments
+  blocker: reduced `LoadedSheetPath` model still stands in for richer live sheet-path objects
+  notes: core hierarchy ownership is comparatively well-documented; remaining drift is more about
+    model richness than missing mapping comments
+
+- upstream: occurrence and current-sheet refresh flow
+  local: `set_current_sheet_path`, `set_current_variant`, `update_symbol_instance_data`,
+    `update_all_screen_references`, `refresh_live_symbol_occurrence_state`,
+    `refresh_live_sheet_variant_state`
+  status: partial
+  local_kind: mixed
+  evidence:
+    - key current-sheet / variant / instance refresh routines already carry parity comments
+  blocker: richer occurrence state and fuller current-sheet display semantics remain missing
+  notes: this ownership boundary is critical for future graph/ERC/export correctness and should
+    stay loader-owned rather than leaking into downstream consumers
+
+- upstream: `SCHEMATIC::RecomputeIntersheetRefs()` and
+    `SCH_SHEET_PATH::UpdateAllScreenReferences()`
+  local: `recompute_intersheet_refs`, `build_intersheet_ref_maps`,
+    `refresh_current_sheet_intersheet_refs`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - inline parity comments present on the main loader-side routines
+  blocker: broader settings gate and fuller text-variable / drawing-sheet display semantics
+  notes: page-ref map ownership is clearly documented and remains loader-owned; keep future text
+    work from re-deriving this state inside ERC/export
+
+- upstream: drawing-sheet source and shown-text path
+  local: `current_drawing_sheet_source`, `current_drawing_sheet_text_items`,
+    `current_drawing_sheet_shown_text_items`
+  status: partial
+  local_kind: local-only-transitional
+  evidence:
+    - inline parity comments present on both `LoadResult` and `SchematicProject` wrappers
+  blocker: no full worksheet object model or non-`tbtext` draw-item path yet
+  notes: this is the main loader-side transitional carrier risk; it is honest scaffolding today,
+    but should not harden into final architecture
+
+- upstream: reduced typed settings ownership
+  local: `LoadedProjectSettings`, `ActiveSchematicSettings`, companion project/local loaders
+  status: partial
+  local_kind: local-only-transitional
+  evidence:
+    - inline parity comments present on typed settings carriers and load helpers
+  blocker: broader KiCad project/settings surface and worksheet/page-layout ownership remain absent
+  notes: current typed settings carrier is useful and fairly well-documented, but it should remain
+    visibly transitional rather than becoming a silent replacement for fuller settings ownership
+
+- upstream: loader / hierarchy legacy documentation debt
+  local: public traversal helpers and smaller wrappers in `src/loader.rs` and `src/core.rs`
+  status: local-only
+  local_kind: local-only-transitional
+  evidence:
+    - many ownership-critical routines are documented, but smaller public helpers such as path
+      traversal accessors and some wrapper methods still lack standardized parity headers
+  blocker: legacy helpers predate the current header policy
+  notes: lower risk than ERC/export because the main owning routines are already documented; still
+    apply touch-it-document-it as these helpers are touched
+
+## Parser Audit
+
+- upstream: top-level parser entry boundary
+  local: `src/parser.rs::parse_schematic_file`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - lexer-error location helper is documented just below the entrypoint
+  blocker: the entrypoint itself and the main parser owner routines still do not use the current
+    standardized header shape
+  notes: parser work may be functionally exhausted, but documentation format is not yet systematic
+
+- upstream: `ParseSchematic()` / top-level body dispatch
+  local: `KiCadSchematicParser::{parse_schematic, parse_schematic_body}`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - inline parity comments now present on both owner routines
+    - sampled against upstream `SCH_IO_KICAD_SEXPR_PARSER::ParseSchematic()`
+  blocker: remaining divergence is the missing controller/copyable-only path and narrower
+    diagnostic/rendering exactness, not absent owner mapping comments
+  notes: top-level parser control-flow ownership is now documented at the right boundary
+
+- upstream: major schematic owner routines
+  local: `parse_sch_text`, `parse_schematic_symbol`, `parse_sch_sheet`
+  status: partial
+  local_kind: mixed
+  evidence:
+    - inline parity comments now present on all three owner routines
+    - `parse_schematic_symbol` comment was tightened after upstream verification to note that
+      KiCad still mutates live value/footprint fields while walking nested `instances`
+  blocker: parser-time instance mutation timing still diverges in `parse_schematic_symbol`, and
+    broader parser helper coverage remains uneven
+  notes: major parser owners are now documented; remaining parser debt sits mostly in helper and
+    support routines rather than the main parse-time constructors
+
+- upstream: parser primitives / diagnostic helpers
+  local: token readers, KIID readers, expectation/unexpected/error helpers, and related parser
+    utilities near the bottom of `src/parser.rs`
+  status: partial
+  local_kind: mixed
+  evidence:
+    - parser audit search found very few standardized headers in the primitive/helper region
+  blocker: legacy helper comments were never normalized after parser parity work moved on
+  notes: these helpers are lower immediate risk than the top owners, but they represent most of the
+    remaining parser documentation debt
+
+- upstream: parser-only support files
+  local: `src/token.rs`, `src/diagnostic.rs`, parser-related support in `src/model.rs`
+  status: partial
+  local_kind: mixed
+  evidence:
+    - sparse parity comments exist, for example lexer error rendering and selected model helpers
+  blocker: coverage is selective rather than systematic across the parser-only boundary
+  notes: this supports the current repo claim that parser behavior is largely done while still
+    leaving documentation debt for future touch-it-document-it cleanup
+
+- upstream: parser legacy documentation debt
+  local: core parser owners and helpers lacking standardized parity headers
+  status: local-only
+  local_kind: local-only-transitional
+  evidence:
+    - repo-wide parser audit found owner coverage is improved, but helper coverage still lags
+  blocker: parser parity work predated the current documentation discipline
+  notes: do not launch a repo-wide parser comment retrofit now; apply touch-it-document-it when
+    parser regressions or unblock work require revisiting these routines
+
+## Worksheet / Drawing-Sheet Audit
+
+- upstream: built-in worksheet load path and worksheet text-item parsing
+  local: `src/worksheet.rs::{default_reduced_worksheet_text_items, parse_reduced_worksheet_text_items, ReducedWorksheetParser::parse, ReducedWorksheetParser::parse_tbtext}`
+  status: partial
+  local_kind: local-only-transitional
+  evidence:
+    - inline parity comments now present on the reduced worksheet entrypoints
+    - sampled against upstream `DRAWING_SHEET_PARSER::Parse()` and `parseText()`
+  blocker: local ownership still bypasses the full `DS_DATA_MODEL` / `DS_DRAW_ITEM_LIST` path and
+    keeps only the exercised reduced `tbtext` slice
+  notes: comments now explicitly record that non-`tbtext` items, richer styling state, and the
+    fuller draw-item object flow are still absent
+
+- upstream: `DS_DRAW_ITEM_LIST::BuildDrawItemsList()` feeding `ERC_TESTER::TestTextVars()`
+  local: `src/loader.rs::current_drawing_sheet_text_items`
+  status: partial
+  local_kind: local-only-transitional
+  evidence:
+    - inline parity comment present on the loader-side worksheet text accessor
+    - sampled against upstream drawing-sheet draw-item build and ERC text-var walk
+  blocker: no full worksheet draw-item owner exists locally; ERC still consumes reduced text items
+    rather than real draw-item objects
+  notes: this is honest transitional scaffolding and should remain loader-owned instead of growing
+    into a parallel worksheet architecture

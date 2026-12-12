@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::env;
 use std::fs;
@@ -5,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::connectivity::{
-    ReducedProjectNetGraph, collect_reduced_project_net_graph, resolve_reduced_net_name_at,
+    ReducedProjectNetGraph, collect_reduced_project_net_graph, project_symbol_pin_at,
+    resolve_reduced_net_name_at,
     resolve_reduced_net_name_for_symbol_pin, resolve_reduced_netclass_at,
     resolve_reduced_project_driver_name_at, resolve_reduced_project_driver_name_for_label,
     resolve_reduced_project_driver_name_for_sheet_pin,
@@ -16,7 +18,7 @@ use crate::connectivity::{
 use crate::diagnostic::Diagnostic;
 use crate::error::Error;
 use crate::model::{
-    EmbeddedFile, EmbeddedFileType, ItemVariant, MirrorAxis, Property, PropertyKind, SchItem,
+    EmbeddedFile, EmbeddedFileType, ItemVariant, Property, PropertyKind, SchItem,
     Schematic, SimLibrarySource, Symbol,
 };
 use crate::parser::parse_schematic_file;
@@ -2328,6 +2330,16 @@ impl SchematicLoader {
                         continue;
                     };
 
+                    // Symbol instance paths in newer files include the root UUID.
+                    // The loaded root occurrence uses an empty path.
+                    if sheet_path.instance_path.is_empty() {
+                        for instance in &mut symbol.instances {
+                            if instance.path == sheet_path.symbol_path {
+                                instance.path.clear();
+                            }
+                        }
+                    }
+
                     let Some(instance) = symbol
                         .instances
                         .iter()
@@ -4175,7 +4187,7 @@ fn compare_page_numbers(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-fn canonical_text_var_name(property: &Property) -> String {
+pub(crate) fn canonical_text_var_name(property: &Property) -> String {
     if property.kind.is_mandatory() {
         property.kind.canonical_key().to_ascii_uppercase()
     } else {
@@ -4526,28 +4538,6 @@ fn parse_symbol_pin_text_var(field_name: &str) -> Option<(SymbolPinTextVarKind, 
         },
         pin_number,
     ))
-}
-
-fn rotate_symbol_pin_point(point: [f64; 2], angle_degrees: f64) -> [f64; 2] {
-    let radians = angle_degrees.to_radians();
-    let (sin, cos) = radians.sin_cos();
-    [
-        (point[0] * cos) - (point[1] * sin),
-        (point[0] * sin) + (point[1] * cos),
-    ]
-}
-
-fn project_symbol_pin_at(symbol: &Symbol, local_at: [f64; 2]) -> [f64; 2] {
-    let mut mirrored = local_at;
-
-    match symbol.mirror {
-        Some(MirrorAxis::X) => mirrored[1] = -mirrored[1],
-        Some(MirrorAxis::Y) => mirrored[0] = -mirrored[0],
-        None => {}
-    }
-
-    let rotated = rotate_symbol_pin_point(mirrored, symbol.angle);
-    [symbol.at[0] + rotated[0], symbol.at[1] + rotated[1]]
 }
 
 fn resolved_symbol_pin_name(
@@ -5795,7 +5785,7 @@ pub(crate) fn shown_sheet_pin_text(
 // sheet net-name and graph-driver callers on the same shown-text owner instead of falling back to
 // raw sheet-pin names when the child sheet is available. Remaining divergence is fuller live sheet
 // object ownership.
-fn reduced_shown_sheet_pin_text(
+pub(crate) fn reduced_shown_sheet_pin_text(
     schematics: &[Schematic],
     sheet_paths: &[LoadedSheetPath],
     parent_sheet_path: &LoadedSheetPath,
@@ -6034,8 +6024,9 @@ pub(crate) fn build_intersheet_ref_maps(
 ) {
     let mut page_refs_map: HashMap<String, BTreeSet<usize>> = HashMap::new();
     let mut virtual_page_to_sheet_page = HashMap::new();
-    let reduced_graph =
-        collect_reduced_project_net_graph(schematics, sheet_paths, project, current_variant, false);
+    // Literal labels can be grouped without running the connectivity graph.
+    // Reuse a single graph for labels whose variables may query connectivity.
+    let reduced_graph = OnceCell::new();
 
     for sheet_path in sheet_paths {
         virtual_page_to_sheet_page.insert(
@@ -6056,15 +6047,28 @@ pub(crate) fn build_intersheet_ref_maps(
         for item in &schematic.screen.items {
             if let SchItem::Label(label) = item {
                 if label.kind == crate::model::LabelKind::Global {
-                    let shown_text = shown_global_label_text_with_graph(
-                        schematics,
-                        sheet_paths,
-                        sheet_path,
-                        project,
-                        current_variant,
-                        Some(&reduced_graph),
-                        label,
-                    );
+                    let shown_text = if label.text.contains("${") {
+                        let graph = reduced_graph.get_or_init(|| {
+                            collect_reduced_project_net_graph(
+                                schematics,
+                                sheet_paths,
+                                project,
+                                current_variant,
+                                false,
+                            )
+                        });
+                        shown_global_label_text_with_graph(
+                            schematics,
+                            sheet_paths,
+                            sheet_path,
+                            project,
+                            current_variant,
+                            Some(graph),
+                            label,
+                        )
+                    } else {
+                        label.text.clone()
+                    };
                     page_refs_map
                         .entry(shown_text)
                         .or_default()

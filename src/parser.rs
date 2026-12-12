@@ -492,6 +492,13 @@ impl KiCadSchematicParser {
         }
     }
 
+    // Upstream parity: local owner for `SCH_IO_KICAD_SEXPR_PARSER::ParseSchematic()`. This is not
+    // a 1:1 KiCad routine because the Rust tree enters from an already-read token stream and does
+    // not model `aIsCopyableOnly`, screen/controller objects, or the same parser object
+    // lifetime. It does preserve the same top-level ordering shape for header/version handling,
+    // root-UUID fill-in, body dispatch, parser-side final fixups, group resolution, and
+    // end-of-file validation. Remaining divergence is the missing controller/copyable-only path
+    // and narrower diagnostic/rendering exactness.
     fn parse_schematic(mut self) -> Result<Schematic, Error> {
         self.need_left()?;
         if self.need_unquoted_symbol_atom("kicad_sch")? != "kicad_sch" {
@@ -631,9 +638,7 @@ impl KiCadSchematicParser {
                     self.screen.lib_symbols.push(symbol);
                 }
                 _ => {
-                    return Err(
-                        self.expecting("version, generator, generator_version, or symbol")
-                    );
+                    return Err(self.expecting("version, generator, generator_version, or symbol"));
                 }
             }
         }
@@ -2112,7 +2117,9 @@ impl KiCadSchematicParser {
                 ))
             }
         };
-        let electrical_type = if matches!(
+        let electrical_type = if electrical_type_token == "unconnected" {
+            "no_connect".to_string()
+        } else if matches!(
             electrical_type_token.as_str(),
             "input"
                 | "output"
@@ -2126,7 +2133,6 @@ impl KiCadSchematicParser {
                 | "open_emitter"
                 | "free"
                 | "no_connect"
-                | "unconnected"
         ) {
             electrical_type_token
         } else {
@@ -2323,7 +2329,9 @@ impl KiCadSchematicParser {
                             ))
                         }
                     };
-                    let alt_type = if matches!(
+                    let alt_type = if alt_type_token == "unconnected" {
+                        "no_connect".to_string()
+                    } else if matches!(
                         alt_type_token.as_str(),
                         "input"
                             | "output"
@@ -2337,7 +2345,6 @@ impl KiCadSchematicParser {
                             | "open_emitter"
                             | "free"
                             | "no_connect"
-                            | "unconnected"
                     ) {
                         alt_type_token
                     } else {
@@ -3847,11 +3854,12 @@ impl KiCadSchematicParser {
         Ok(shape)
     }
 
-    // Upstream parity: local owner for KiCad's `parseSchematicSymbol()`. This routine is now close
-    // to upstream on control flow and child ownership; remaining divergence is narrower loader-side
-    // occurrence/state refresh, not parser-time local-instance application. Modern nested
-    // `instances` therefore store `value` / `footprint` payloads without mutating the live symbol
-    // fields during parse.
+    // Upstream parity: local owner for KiCad's `parseSchematicSymbol()`. This routine is close to
+    // upstream on broad child ownership and branch shape, but it is not 1:1 yet: upstream still
+    // mutates the live value/footprint fields while walking nested `instances`, whereas the Rust
+    // tree preserves that payload on local instances and relies on later loader-side selected
+    // occurrence refresh to apply live field state. Remaining divergence is therefore still partly
+    // parser-time instance mutation timing, not only later loader-side occurrence refresh.
     fn parse_schematic_symbol(&mut self) -> Result<Symbol, Error> {
         let _ = self.need_unquoted_symbol_atom("symbol")?;
         let mut symbol = Symbol::new();
@@ -4429,6 +4437,13 @@ impl KiCadSchematicParser {
         Ok(symbol)
     }
 
+    // Upstream parity: local owner for KiCad's `parseSheet()`. This routine is not a 1:1 C++
+    // boundary because the Rust tree keeps sheet-field accumulation and later loaded-sheet-path
+    // propagation on local carriers, but it preserves the same broad parse-time ownership for
+    // sheet geometry, mandatory-field parsing, pin construction, and nested `instances` payload
+    // collection. Remaining divergence is mainly in later loader-side page/occurrence handling and
+    // the reduced local representation behind that path, not the basic parse-time sheet
+    // construction flow.
     fn parse_sch_sheet(&mut self) -> Result<Sheet, Error> {
         let _ = self.need_unquoted_symbol_atom("sheet")?;
         let mut sheet = Sheet::new();

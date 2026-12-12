@@ -19,6 +19,7 @@ use crate::loader::{
 };
 use crate::model::{LabelKind, LibSymbol, Property, PropertyKind, SchItem};
 use crate::parser::load_flattened_symbol_library_symbol;
+use crate::symbol_library::{ProjectSymbolLibraries, SymbolLibraryLocation};
 use std::collections::{BTreeMap, BTreeSet};
 
 // Upstream parity: local entrypoint for the implemented `ERC_TESTER` slice. This is not a 1:1
@@ -409,10 +410,10 @@ fn apply_configured_rule_severity(
             configured_rule_severity(project, "same_local_global_label", Some(Severity::Warning))
         }
         "erc-lib-symbol-mismatch" => {
-            configured_rule_severity(project, "lib_symbol_mismatch", Some(Severity::Error))
+            configured_rule_severity(project, "lib_symbol_mismatch", Some(Severity::Warning))
         }
         "erc-lib-symbol-issues" => {
-            configured_rule_severity(project, "lib_symbol_issues", Some(Severity::Error))
+            configured_rule_severity(project, "lib_symbol_issues", Some(Severity::Warning))
         }
         "erc-ground-pin-not-ground" => {
             configured_rule_severity(project, "ground_pin_not_ground", Some(Severity::Warning))
@@ -512,13 +513,14 @@ fn reduced_preferred_missing_driver_pin<'a>(
         })
         .or_else(|| pins.iter().find(|pin| is_driven_pin_type(pin.pin_type)));
 
+    let is_non_power_input = |pin: &&ReducedErcPinContext| {
+        is_driven_pin_type(pin.pin_type)
+            && !(pin.pin_type == ReducedPinType::PowerIn && (pin.is_power_symbol || !pin.visible))
+    };
     pins.iter()
-        .filter(|pin| is_driven_pin_type(pin.pin_type) && !pin.is_power_symbol)
+        .filter(is_non_power_input)
         .find(|pin| pin.visible)
-        .or_else(|| {
-            pins.iter()
-                .find(|pin| is_driven_pin_type(pin.pin_type) && !pin.is_power_symbol)
-        })
+        .or_else(|| pins.iter().find(is_non_power_input))
         .or(needs_driver)
 }
 
@@ -781,31 +783,6 @@ fn lib_symbol_has_nonjumper_duplicate_pins(lib_symbol: &LibSymbol) -> bool {
     false
 }
 
-// Upstream parity: reduced local analogue for `LIB_SYMBOL::Compare(..., ERC)` normalization on
-// exercised symbol-library ERC compares. This is not a 1:1 KiCad compare because the Rust tree
-// still falls back to structural equality after normalizing the legacy/default fields KiCad does
-// not treat as ERC-visible here, but it keeps current mismatch checks off obviously parser-local
-// noise such as legacy `"~"` pin names and absent-vs-false embedded-font flags.
-fn erc_compare_normalized_lib_symbol(mut lib_symbol: LibSymbol) -> LibSymbol {
-    lib_symbol.embedded_fonts = lib_symbol.embedded_fonts.filter(|embedded| *embedded);
-
-    for property in &mut lib_symbol.properties {
-        if let Some(effects) = property.effects.as_mut() {
-            effects.hidden = false;
-        }
-    }
-
-    for unit in &mut lib_symbol.units {
-        for draw_item in &mut unit.draw_items {
-            if draw_item.kind == "pin" && draw_item.name.as_deref() == Some("~") {
-                draw_item.name = Some(String::new());
-            }
-        }
-    }
-
-    lib_symbol
-}
-
 fn erc_compare_f64_bits(value: f64) -> u64 {
     if value == 0.0 {
         0.0f64.to_bits()
@@ -821,22 +798,34 @@ fn erc_compare_f64_bits(value: f64) -> u64 {
 // scaffolding while preserving the exercised ERC-visible symbol shape, draw items, and property
 // values.
 fn erc_lib_symbols_match(lhs: &LibSymbol, rhs: &LibSymbol) -> bool {
-    let lhs = erc_compare_normalized_lib_symbol(lhs.clone());
-    let rhs = erc_compare_normalized_lib_symbol(rhs.clone());
-
     let property_signature = |property: &Property| {
         format!(
-            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            "{:?}|{:?}|{:?}|{:?}|{:?}",
             property.key,
             property.value,
             property.kind,
             property.is_private,
-            property.at.map(|at| [erc_compare_f64_bits(at[0]), erc_compare_f64_bits(at[1])]),
-            property.angle.map(erc_compare_f64_bits),
-            property.visible,
+            property
+                .at
+                .map(|at| [erc_compare_f64_bits(at[0]), erc_compare_f64_bits(at[1])]),
         )
     };
     let draw_item_signature = |draw_item: &crate::model::LibDrawItem| {
+        let position = draw_item
+            .at
+            .map(|at| [erc_compare_f64_bits(at[0]), erc_compare_f64_bits(at[1])]);
+        if draw_item.kind == "pin" {
+            // LIB_SYMBOL::Compare identifies pins by number, unit and body style,
+            // then calls the base SCH_ITEM comparison for position and privacy.
+            return format!(
+                "pin|{:?}|{:?}|{:?}|{:?}|{:?}",
+                draw_item.number,
+                draw_item.unit_number,
+                draw_item.body_style,
+                position,
+                draw_item.is_private,
+            );
+        }
         format!(
             "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
             draw_item.kind,
@@ -844,18 +833,24 @@ fn erc_lib_symbols_match(lhs: &LibSymbol, rhs: &LibSymbol) -> bool {
             draw_item.unit_number,
             draw_item.body_style,
             draw_item.visible,
-            draw_item.at.map(|at| [erc_compare_f64_bits(at[0]), erc_compare_f64_bits(at[1])]),
+            position,
             draw_item.angle.map(erc_compare_f64_bits),
             draw_item
                 .points
                 .iter()
-                .map(|point| [erc_compare_f64_bits(point[0]), erc_compare_f64_bits(point[1])])
+                .map(|point| [
+                    erc_compare_f64_bits(point[0]),
+                    erc_compare_f64_bits(point[1])
+                ])
                 .collect::<Vec<_>>(),
-            draw_item.end.map(|end| [erc_compare_f64_bits(end[0]), erc_compare_f64_bits(end[1])]),
-            draw_item.radius.map(erc_compare_f64_bits),
             draw_item
-                .arc_center
-                .map(|center| [erc_compare_f64_bits(center[0]), erc_compare_f64_bits(center[1])]),
+                .end
+                .map(|end| [erc_compare_f64_bits(end[0]), erc_compare_f64_bits(end[1])]),
+            draw_item.radius.map(erc_compare_f64_bits),
+            draw_item.arc_center.map(|center| [
+                erc_compare_f64_bits(center[0]),
+                erc_compare_f64_bits(center[1])
+            ]),
             draw_item.arc_start_angle.map(erc_compare_f64_bits),
             draw_item.arc_end_angle.map(erc_compare_f64_bits),
             draw_item.length.map(erc_compare_f64_bits),
@@ -865,8 +860,11 @@ fn erc_lib_symbols_match(lhs: &LibSymbol, rhs: &LibSymbol) -> bool {
             draw_item.electrical_type,
             draw_item.graphic_shape,
             draw_item.alternates,
-            draw_item.stroke,
-            draw_item.fill,
+            draw_item
+                .stroke
+                .as_ref()
+                .map(|stroke| (stroke.width.map(erc_compare_f64_bits), &stroke.style)),
+            draw_item.fill.as_ref().map(|fill| &fill.fill_type),
         )
     };
 
@@ -878,13 +876,8 @@ fn erc_lib_symbols_match(lhs: &LibSymbol, rhs: &LibSymbol) -> bool {
         && lhs.body_styles_specified == rhs.body_styles_specified
         && lhs.body_style_names == rhs.body_style_names
         && lhs.has_demorgan == rhs.has_demorgan
-        && lhs.pin_name_offset.map(erc_compare_f64_bits) == rhs.pin_name_offset.map(erc_compare_f64_bits)
-        && lhs.show_pin_names == rhs.show_pin_names
-        && lhs.show_pin_numbers == rhs.show_pin_numbers
-        && lhs.excluded_from_sim == rhs.excluded_from_sim
-        && lhs.in_bom == rhs.in_bom
-        && lhs.on_board == rhs.on_board
-        && lhs.in_pos_files == rhs.in_pos_files
+        && lhs.pin_name_offset.map(erc_compare_f64_bits)
+            == rhs.pin_name_offset.map(erc_compare_f64_bits)
         && lhs.duplicate_pin_numbers_are_jumpers == rhs.duplicate_pin_numbers_are_jumpers
         && lhs.jumper_pin_groups == rhs.jumper_pin_groups
         && lhs.keywords == rhs.keywords
@@ -899,62 +892,34 @@ fn erc_lib_symbols_match(lhs: &LibSymbol, rhs: &LibSymbol) -> bool {
             .map(property_signature)
             .eq(rhs.properties.iter().map(property_signature))
         && lhs.units.len() == rhs.units.len()
-        && lhs.units.iter().zip(&rhs.units).all(|(lhs_unit, rhs_unit)| {
-            lhs_unit.name == rhs_unit.name
-                && lhs_unit.unit_number == rhs_unit.unit_number
-                && lhs_unit.body_style == rhs_unit.body_style
-                && lhs_unit.unit_name == rhs_unit.unit_name
-                && lhs_unit.draw_item_kinds == rhs_unit.draw_item_kinds
-                && lhs_unit.draw_items.len() == rhs_unit.draw_items.len()
-                && lhs_unit
-                    .draw_items
-                    .iter()
-                    .map(draw_item_signature)
-                    .eq(rhs_unit.draw_items.iter().map(draw_item_signature))
-        })
+        && lhs
+            .units
+            .iter()
+            .zip(&rhs.units)
+            .all(|(lhs_unit, rhs_unit)| {
+                lhs_unit.name == rhs_unit.name
+                    && lhs_unit.unit_number == rhs_unit.unit_number
+                    && lhs_unit.body_style == rhs_unit.body_style
+                    && lhs_unit.unit_name == rhs_unit.unit_name
+                    && lhs_unit.draw_item_kinds == rhs_unit.draw_item_kinds
+                    && lhs_unit.draw_items.len() == rhs_unit.draw_items.len()
+                    && lhs_unit
+                        .draw_items
+                        .iter()
+                        .map(draw_item_signature)
+                        .eq(rhs_unit.draw_items.iter().map(draw_item_signature))
+            })
 }
 
-// upstream: PROJECT_SCH::SymbolLibAdapter / LIBRARY_MANAGER lookup stack or none
-// parity_status: blocked
-// local_kind: local-only-transitional
-// divergence: the Rust tree still lacks KiCad's typed symbol-library table and adapter path, so
-// this helper only probes the exercised filesystem locations needed by current ERC parity tests
-// local_only_reason: keeps ERC on parser-owned library symbol loading instead of adding an ERC
-// parser while the real symbol-library subsystem is still unported
-// replaced_by: typed symbol-library table / project source layer
-// remove_when: project/library-owned symbol lookup exists
-fn resolve_reduced_symbol_library_path(
-    project: &SchematicProject,
-    lib_nickname: &str,
-) -> Option<std::path::PathBuf> {
-    let mut candidates = Vec::new();
-    let file_name = format!("{lib_nickname}.kicad_sym");
-
-    if let Some(parent) = project.root_path.parent() {
-        candidates.push(parent.join(&file_name));
-        candidates.push(parent.join("symbols").join(&file_name));
-    }
-
-    if let Some(symbol_dir) = std::env::var_os("KICAD_SYMBOL_DIR") {
-        candidates.push(std::path::PathBuf::from(symbol_dir).join(&file_name));
-    }
-
-    candidates.push(
-        std::path::PathBuf::from("/Applications/KiCad/KiCad.app/Contents/SharedSupport/symbols")
-            .join(&file_name),
-    );
-
-    candidates.into_iter().find(|candidate| candidate.is_file())
-}
 
 // Upstream parity: reduced local analogue for the `ERCE_LIB_SYMBOL_MISMATCH` branch inside
 // `ERC_TESTER::TestLibSymbolIssues()`. This is not a 1:1 KiCad library-marker pass because the
 // Rust tree still lacks the full symbol-library subsystem, adapter lookup path, and live marker
 // objects, but it now compares schematic lib-symbol copies against parser-loaded library symbols
 // on the same screen-owned branch shape instead of leaving the exercised mismatch unimplemented.
-// Remaining divergence is the unported library-missing / symbol-missing issue markers plus the
-// still-reduced library path resolver.
+// Library lookup and symbol comparison still cover a subset of KiCad's library stack.
 pub fn check_lib_symbol_mismatches(project: &SchematicProject) -> Vec<Diagnostic> {
+    let libraries = ProjectSymbolLibraries::load(&project.root_path);
     let mut diagnostics = Vec::new();
     let mut library_cache =
         BTreeMap::<std::path::PathBuf, BTreeMap<String, Option<LibSymbol>>>::new();
@@ -977,7 +942,7 @@ pub fn check_lib_symbol_mismatches(project: &SchematicProject) -> Vec<Diagnostic
                 continue;
             }
 
-            let Some(library_path) = resolve_reduced_symbol_library_path(project, lib_nickname)
+            let SymbolLibraryLocation::Available(library_path) = libraries.resolve(lib_nickname)
             else {
                 continue;
             };
@@ -1004,7 +969,7 @@ pub fn check_lib_symbol_mismatches(project: &SchematicProject) -> Vec<Diagnostic
                     .unwrap_or(symbol.lib_id.as_str());
 
                 diagnostics.push(Diagnostic {
-                    severity: Severity::Error,
+                    severity: Severity::Warning,
                     code: "erc-lib-symbol-mismatch",
                     kind: crate::diagnostic::DiagnosticKind::Validation,
                     message: format!(
@@ -1025,12 +990,12 @@ pub fn check_lib_symbol_mismatches(project: &SchematicProject) -> Vec<Diagnostic
 // upstream: ERC_TESTER::TestLibSymbolIssues
 // parity_status: partial
 // local_kind: local-only-transitional
-// divergence: still uses the reduced symbol-library resolver and does not yet emit the upstream
-// "library was not found at URI/path" branch
+// divergence: resolves project rows and local library files but lacks KiCad's full adapter stack.
 // local_only_reason: the Rust tree still lacks KiCad's full symbol-library table and adapter stack
 // replaced_by: upstream-shaped symbol-library-table ownership feeding ERC library checks
 // remove_when: library resolution and URI-backed symbol loading move onto the upstream-shaped owner
 pub fn check_lib_symbol_issues(project: &SchematicProject) -> Vec<Diagnostic> {
+    let libraries = ProjectSymbolLibraries::load(&project.root_path);
     let mut diagnostics = Vec::new();
     let mut library_cache =
         BTreeMap::<std::path::PathBuf, BTreeMap<String, Option<LibSymbol>>>::new();
@@ -1045,47 +1010,37 @@ pub fn check_lib_symbol_issues(project: &SchematicProject) -> Vec<Diagnostic> {
                 continue;
             };
 
-            let Some(library_path) = resolve_reduced_symbol_library_path(project, lib_nickname)
-            else {
-                diagnostics.push(Diagnostic {
-                    severity: Severity::Error,
-                    code: "erc-lib-symbol-issues",
-                    kind: crate::diagnostic::DiagnosticKind::Validation,
-                    message: format!(
-                        "The current configuration does not include the symbol library '{lib_nickname}'"
-                    ),
-                    path: Some(schematic.path.clone()),
-                    span: None,
-                    line: None,
-                    column: None,
-                });
-                continue;
+            let message = match libraries.resolve(lib_nickname) {
+                SymbolLibraryLocation::Unconfigured => format!(
+                    "The current configuration does not include the symbol library '{lib_nickname}'"
+                ),
+                SymbolLibraryLocation::Missing(uri) => format!(
+                    "The symbol library '{lib_nickname}' was not found at '{}'",
+                    uri.display()
+                ),
+                SymbolLibraryLocation::Available(library_path) => {
+                    let cache_entry = library_cache.entry(library_path.clone()).or_default();
+                    let loaded = cache_entry.entry(item_name.to_owned()).or_insert_with(|| {
+                        load_flattened_symbol_library_symbol(&library_path, lib_nickname, item_name)
+                            .ok()
+                            .flatten()
+                    });
+                    if loaded.is_some() {
+                        continue;
+                    }
+                    format!("Symbol '{item_name}' not found in symbol library '{lib_nickname}'")
+                }
             };
-
-            let cache_entry = library_cache.entry(library_path.clone()).or_default();
-
-            if !cache_entry.contains_key(item_name) {
-                let loaded =
-                    load_flattened_symbol_library_symbol(&library_path, lib_nickname, item_name)
-                        .ok()
-                        .flatten();
-                cache_entry.insert(item_name.to_string(), loaded);
-            }
-
-            if cache_entry.get(item_name).and_then(|symbol| symbol.as_ref()).is_none() {
-                diagnostics.push(Diagnostic {
-                    severity: Severity::Error,
-                    code: "erc-lib-symbol-issues",
-                    kind: crate::diagnostic::DiagnosticKind::Validation,
-                    message: format!(
-                        "Symbol '{item_name}' not found in symbol library '{lib_nickname}'"
-                    ),
-                    path: Some(schematic.path.clone()),
-                    span: None,
-                    line: None,
-                    column: None,
-                });
-            }
+            diagnostics.push(Diagnostic {
+                severity: Severity::Warning,
+                code: "erc-lib-symbol-issues",
+                kind: crate::diagnostic::DiagnosticKind::Validation,
+                message,
+                path: Some(schematic.path.clone()),
+                span: None,
+                line: None,
+                column: None,
+            });
         }
     }
 
@@ -2375,6 +2330,18 @@ pub fn check_pin_to_pin(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
 
     for net in collect_reduced_project_net_map(project, false) {
+        // KiCad omits pin-driven nets whose only references are unannotated.
+        // The graph retains those pins for point and occurrence queries.
+        if net.nodes.is_empty()
+            && net.base_pins.iter().all(|pin| {
+                pin.reference
+                    .as_deref()
+                    .is_some_and(|reference| reference.ends_with('?'))
+            })
+        {
+            continue;
+        }
+
         struct PinMismatch {
             lhs: usize,
             rhs: usize,
@@ -2519,7 +2486,7 @@ pub fn check_pin_to_pin(project: &SchematicProject) -> Vec<Diagnostic> {
         }
 
         if let Some(pin) = preferred_missing_driver {
-            let article = if pin.pin_type == ReducedPinType::PowerIn {
+            let article = if is_power_net {
                 "Input Power pin not driven by any Output Power pins"
             } else {
                 "Input pin not driven by any Output pins"
@@ -2527,7 +2494,7 @@ pub fn check_pin_to_pin(project: &SchematicProject) -> Vec<Diagnostic> {
 
             diagnostics.push(Diagnostic {
                 severity: Severity::Warning,
-                code: if pin.pin_type == ReducedPinType::PowerIn {
+                code: if is_power_net {
                     "erc-power-pin-not-driven"
                 } else {
                     "erc-pin-not-driven"
@@ -3478,14 +3445,9 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires upstream KiCad QA fixtures"]
     fn pin_to_pin_skips_reused_screen_power_output_conflicts_in_dynamic_power_fixture() {
-        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-            "../ki/tests/fixtures/erc_upstream_qa/projects/ERC_dynamic_power_symbol_test.kicad_sch",
-        );
-
-        if !path.exists() {
-            return;
-        }
+        let path = crate::test_support::upstream_fixture("ERC_dynamic_power_symbol_test.kicad_sch");
 
         let loaded = load_schematic_tree(&path).expect("load tree");
         let project = SchematicProject::from_load_result(loaded);
@@ -3500,10 +3462,9 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires upstream KiCad QA fixtures"]
     fn label_connectivity_skips_single_pin_warning_when_driver_conflict_exists() {
-        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-            "../ki/tests/fixtures/erc_upstream_qa/projects/erc_test_dynamic_power_symbol_subsheet.kicad_sch",
-        );
+        let path = crate::test_support::upstream_fixture("erc_test_dynamic_power_symbol_subsheet.kicad_sch");
 
         let loaded = load_schematic_tree(&path).expect("load tree");
         let project = SchematicProject::from_load_result(loaded);

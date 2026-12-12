@@ -1,3 +1,5 @@
+mod support;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -381,10 +383,10 @@ fn cli_netlist_defaults_to_kicad_output() {
     assert!(stdout.contains(report_path.to_str().expect("report path")));
 
     let report = fs::read_to_string(&report_path).expect("read netlist");
-    assert!(report.contains("<export version=\"E\">"), "{report}");
-    assert!(report.contains("<groups>"), "{report}");
-    assert!(report.contains("<variants>"), "{report}");
-    assert!(report.contains("<libraries>"), "{report}");
+    assert!(report.contains("(export (version \"E\")"), "{report}");
+    assert!(report.contains("(groups"), "{report}");
+    assert!(report.contains("(variants"), "{report}");
+    assert!(report.contains("(libraries"), "{report}");
 
     let _ = fs::remove_file(path);
     let _ = fs::remove_file(report_path);
@@ -453,7 +455,7 @@ fn cli_netlist_accepts_kicad_format_aliases() {
     let xml_report = fs::read_to_string(&xml_path).expect("read xml alias netlist");
     let net_report = fs::read_to_string(&net_path).expect("read kicad alias netlist");
     assert!(xml_report.contains("<design>"), "{xml_report}");
-    assert!(net_report.contains("<groups>"), "{net_report}");
+    assert!(net_report.contains("(groups"), "{net_report}");
 
     let _ = fs::remove_file(path);
     let _ = fs::remove_file(xml_path);
@@ -2244,27 +2246,27 @@ fn cli_netlist_supports_reduced_kicad_format() {
         String::from_utf8_lossy(&output.stderr)
     );
     let report = fs::read_to_string(&report_path).expect("read netlist");
-    let components = report.find("<components>").expect("components");
-    let groups = report.find("<groups>").expect("groups");
-    let variants = report.find("<variants>").expect("variants");
-    let libparts = report.find("<libparts>").expect("libparts");
-    let libraries = report.find("<libraries>").expect("libraries");
+    let components = report.find("(components").expect("components");
+    let groups = report.find("(groups").expect("groups");
+    let variants = report.find("(variants").expect("variants");
+    let libparts = report.find("(libparts").expect("libparts");
+    let libraries = report.find("(libraries").expect("libraries");
     assert!(
         components < groups && groups < variants && variants < libparts && libparts < libraries,
         "{report}"
     );
     assert!(
         report.contains(
-            "<group name=\"DesignBlock\" uuid=\"74000000-0000-0000-0000-000000000020\" lib_id=\"\">"
+            "(group (name \"DesignBlock\") (uuid \"74000000-0000-0000-0000-000000000020\") (lib_id \"\")"
         ),
         "{report}"
     );
     assert!(
-        report.contains("<member uuid=\"73000000-0000-0000-0000-000000000010\" />"),
+        report.contains("(member (uuid \"73000000-0000-0000-0000-000000000010\"))"),
         "{report}"
     );
     assert!(
-        report.contains("<variant name=\"ALT\" description=\"Alt build\" />"),
+        report.contains("(variant (name \"ALT\") (description \"Alt build\"))"),
         "{report}"
     );
 
@@ -3084,14 +3086,9 @@ fn erc_reports_connected_driver_conflicts() {
 }
 
 #[test]
+#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_dynamic_power_reused_screen_keeps_upstream_driver_occurrence() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-        "../ki/tests/fixtures/erc_upstream_qa/projects/ERC_dynamic_power_symbol_test.kicad_sch",
-    );
-
-    if !path.exists() {
-        return;
-    }
+    let path = support::upstream_fixture("ERC_dynamic_power_symbol_test.kicad_sch");
 
     let loaded = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(loaded);
@@ -6237,9 +6234,9 @@ fn erc_reports_conflicting_pin_types_on_same_net() {
 }
 
 #[test]
+#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_reports_reused_screen_pin_conflicts_in_issue10926_fixture() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../ki/tests/fixtures/erc_upstream_qa/projects/issue10926_1.kicad_sch");
+    let path = support::upstream_fixture("issue10926_1.kicad_sch");
 
     let load = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(load);
@@ -6294,9 +6291,9 @@ fn erc_reports_reused_screen_pin_conflicts_in_issue10926_fixture() {
 }
 
 #[test]
+#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_reports_root_sheet_hier_label_and_driver_gaps_in_issue10926_child_fixture() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../ki/tests/fixtures/erc_upstream_qa/projects/issue10926_1_subsheet_1.kicad_sch");
+    let path = support::upstream_fixture("issue10926_1_subsheet_1.kicad_sch");
 
     let load = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(load);
@@ -6342,9 +6339,9 @@ fn erc_reports_root_sheet_hier_label_and_driver_gaps_in_issue10926_child_fixture
 }
 
 #[test]
+#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_reports_dangling_symbol_pins_in_issue11926_fixture() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../ki/tests/fixtures/erc_upstream_qa/projects/issue11926.kicad_sch");
+    let path = support::upstream_fixture("issue11926.kicad_sch");
 
     let load = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(load);
@@ -6365,10 +6362,9 @@ fn erc_reports_dangling_symbol_pins_in_issue11926_fixture() {
 }
 
 #[test]
+#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_reports_dangling_global_label_on_no_connect_line_fixture() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-        "../ki/tests/fixtures/erc_upstream_qa/projects/NoConnectOnLineWithGlobalLabel.kicad_sch",
-    );
+    let path = support::upstream_fixture("NoConnectOnLineWithGlobalLabel.kicad_sch");
 
     let load = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(load);
@@ -6383,9 +6379,9 @@ fn erc_reports_dangling_global_label_on_no_connect_line_fixture() {
 }
 
 #[test]
+#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_routes_unconnected_bus_entries_to_dangling_wire_checks() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../ki/tests/fixtures/erc_upstream_qa/projects/unconnected_bus_entry_qa.kicad_sch");
+    let path = support::upstream_fixture("unconnected_bus_entry_qa.kicad_sch");
 
     let load = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(load);
@@ -6416,9 +6412,9 @@ fn erc_routes_unconnected_bus_entries_to_dangling_wire_checks() {
 }
 
 #[test]
+#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_ignores_hidden_intersheet_ref_label_properties_in_label_fixture() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../ki/tests/fixtures/erc_upstream_qa/projects/erc_label_test.kicad_sch");
+    let path = support::upstream_fixture("erc_label_test.kicad_sch");
 
     let load = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(load);
@@ -6433,9 +6429,9 @@ fn erc_ignores_hidden_intersheet_ref_label_properties_in_label_fixture() {
 }
 
 #[test]
+#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_ignores_visible_intersheet_ref_label_properties_in_issue7203_fixture() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../ki/tests/fixtures/erc_upstream_qa/projects/issue7203.kicad_sch");
+    let path = support::upstream_fixture("issue7203.kicad_sch");
 
     let load = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(load);
@@ -6450,9 +6446,9 @@ fn erc_ignores_visible_intersheet_ref_label_properties_in_issue7203_fixture() {
 }
 
 #[test]
+#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_reports_hidden_unconnected_pins_in_issue6588_fixture() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../ki/tests/fixtures/erc_upstream_qa/projects/issue6588.kicad_sch");
+    let path = support::upstream_fixture("issue6588.kicad_sch");
 
     let load = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(load);
@@ -6479,9 +6475,9 @@ fn erc_reports_hidden_unconnected_pins_in_issue6588_fixture() {
 }
 
 #[test]
+#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_ignores_false_bus_entry_and_no_connect_warnings_in_issue12814_usage_fixture() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../ki/tests/fixtures/erc_upstream_qa/projects/issue12814_2.kicad_sch");
+    let path = support::upstream_fixture("issue12814_2.kicad_sch");
 
     let load = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(load);
@@ -6539,9 +6535,93 @@ fn erc_ignores_false_bus_entry_and_no_connect_warnings_in_issue12814_usage_fixtu
 }
 
 #[test]
+#[ignore = "requires upstream KiCad QA fixtures"]
+fn erc_ignores_false_bus_conflicts_in_issue18119_fixture() {
+    let path = support::upstream_fixture("issue18119/issue18119.kicad_sch");
+
+    let load = load_schematic_tree(&path).expect("load tree");
+    let project = SchematicProject::from_load_result(load);
+    let diagnostics = erc::run(&project);
+
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "erc-bus-entry-conflict"),
+        "{diagnostics:#?}"
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "erc-bus-to-bus-conflict"),
+        "{diagnostics:#?}"
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "erc-isolated-pin-label"),
+        "{diagnostics:#?}"
+    );
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "erc-multiple-net-names")
+            .count(),
+        2,
+        "{diagnostics:#?}"
+    );
+}
+
+#[test]
+#[ignore = "requires upstream KiCad QA fixtures"]
+fn erc_ignores_false_bus_conflicts_in_issue18299_fixture() {
+    let path = support::upstream_fixture("issue18299/issue18299.kicad_sch");
+
+    let load = load_schematic_tree(&path).expect("load tree");
+    let project = SchematicProject::from_load_result(load);
+    let diagnostics = erc::run(&project);
+
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "erc-bus-entry-conflict"),
+        "{diagnostics:#?}"
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "erc-bus-to-bus-conflict"),
+        "{diagnostics:#?}"
+    );
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "erc-label-dangling")
+            .count(),
+        4,
+        "{diagnostics:#?}"
+    );
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "erc-pin-not-connected")
+            .count(),
+        1,
+        "{diagnostics:#?}"
+    );
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "erc-unconnected-wire-endpoint")
+            .count(),
+        1,
+        "{diagnostics:#?}"
+    );
+}
+
+#[test]
+#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_ignores_false_no_connect_warnings_in_issue13212_fixture() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../ki/tests/fixtures/erc_upstream_qa/projects/issue13212.kicad_sch");
+    let path = support::upstream_fixture("issue13212.kicad_sch");
 
     let load = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(load);
@@ -6564,9 +6644,9 @@ fn erc_ignores_false_no_connect_warnings_in_issue13212_fixture() {
 }
 
 #[test]
+#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_ignores_false_bus_entry_warnings_in_issue12814_drive_fixture() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../ki/tests/fixtures/erc_upstream_qa/projects/issue12814_1.kicad_sch");
+    let path = support::upstream_fixture("issue12814_1.kicad_sch");
 
     let load = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(load);
@@ -6589,7 +6669,7 @@ fn erc_ignores_false_bus_entry_warnings_in_issue12814_drive_fixture() {
     assert_eq!(
         diagnostics
             .iter()
-            .filter(|diagnostic| diagnostic.code == "erc-pin-not-driven")
+            .filter(|diagnostic| diagnostic.code == "erc-power-pin-not-driven")
             .count(),
         1,
         "{diagnostics:#?}"
@@ -8977,7 +9057,7 @@ fn current_variant_recomputes_intersheet_refs_for_variant_description() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[1,2]");
+    assert_eq!(child_property.value, "[1,3]");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_path);
@@ -11002,7 +11082,7 @@ fn project_settings_format_current_sheet_intersheet_refs() {
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("root intersheet refs");
 
-    assert_eq!(root_property.value, "@1..2!");
+    assert_eq!(root_property.value, "@1..3!");
     assert!(root_property.visible);
     assert_ne!(root_property.at, Some(root_global.at));
 
@@ -11119,7 +11199,7 @@ fn intersheet_refs_group_global_labels_by_shown_sheet_text() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[1]");
+    assert_eq!(child_property.value, "[2]");
 
     assert!(loaded.set_current_sheet_path(&child_b_instance_path));
     let child = loaded
@@ -11141,7 +11221,7 @@ fn intersheet_refs_group_global_labels_by_shown_sheet_text() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[2]");
+    assert_eq!(child_property.value, "[3]");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_path);
@@ -11266,7 +11346,7 @@ fn intersheet_refs_group_global_labels_by_cross_referenced_symbol_field() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[1]");
+    assert_eq!(child_property.value, "[2]");
 
     assert!(loaded.set_current_sheet_path(&child_b_instance_path));
     let child = loaded
@@ -11288,7 +11368,7 @@ fn intersheet_refs_group_global_labels_by_cross_referenced_symbol_field() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[2]");
+    assert_eq!(child_property.value, "[3]");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_path);
@@ -11556,7 +11636,7 @@ fn intersheet_refs_group_global_labels_by_net_name() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[1]");
+    assert_eq!(child_property.value, "[2]");
 
     assert!(loaded.set_current_sheet_path(&child_b_instance_path));
     let child = loaded
@@ -11582,7 +11662,7 @@ fn intersheet_refs_group_global_labels_by_net_name() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[2]");
+    assert_eq!(child_property.value, "[3]");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_path);
@@ -11848,7 +11928,7 @@ fn intersheet_refs_group_global_labels_by_net_class() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[1]");
+    assert_eq!(child_property.value, "[2]");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_path);
@@ -11960,7 +12040,7 @@ fn intersheet_refs_group_global_labels_by_driver_label_net_class() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[1]");
+    assert_eq!(child_property.value, "[2]");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_path);
@@ -12456,7 +12536,7 @@ fn intersheet_refs_group_global_labels_by_project_name() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[1,2]");
+    assert_eq!(child_property.value, "[2,3]");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_path);
@@ -12554,7 +12634,7 @@ fn intersheet_refs_group_global_labels_by_project_text_variable() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[1,2]");
+    assert_eq!(child_property.value, "[2,3]");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_path);
@@ -12664,7 +12744,7 @@ fn intersheet_refs_group_global_labels_by_current_date() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[1,2]");
+    assert_eq!(child_property.value, "[2,3]");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_path);
@@ -12766,7 +12846,7 @@ fn intersheet_refs_group_global_labels_by_vcs_hash() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[1,2]");
+    assert_eq!(child_property.value, "[2,3]");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_path);
@@ -12868,7 +12948,7 @@ fn intersheet_refs_group_global_labels_by_vcs_short_hash() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[1,2]");
+    assert_eq!(child_property.value, "[2,3]");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_path);
@@ -12991,7 +13071,7 @@ fn intersheet_refs_group_global_labels_by_filename() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[1]");
+    assert_eq!(child_property.value, "[2]");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_a_path);
@@ -13121,7 +13201,7 @@ fn intersheet_refs_group_global_labels_by_filepath() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[2]");
+    assert_eq!(child_property.value, "[3]");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_a_path);
@@ -13223,7 +13303,7 @@ fn intersheet_refs_group_global_labels_by_connection_type() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[1,2]");
+    assert_eq!(child_property.value, "[2,3]");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_path);

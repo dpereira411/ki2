@@ -753,11 +753,16 @@ pub fn collect_xml_nets(project: &SchematicProject, for_board: bool) -> Vec<Netl
             });
             nodes.dedup_by(|lhs, rhs| lhs.reference == rhs.reference && lhs.pin == rhs.pin);
 
-            let all_net_pins_stacked = !net.base_pins.is_empty()
-                && net
-                    .base_pins
-                    .iter()
-                    .all(|base_pin| base_pin.key == net.base_pins[0].key);
+            let all_net_pins_stacked = net.base_pins.first().is_some_and(|first| {
+                net.base_pins.iter().all(|base_pin| {
+                    base_pin.key == first.key
+                        || (first.key.symbol_uuid.is_some()
+                            && base_pin.key.symbol_uuid == first.key.symbol_uuid
+                            && base_pin.key.sheet_instance_path == first.key.sheet_instance_path
+                            && base_pin.key.at == first.key.at
+                            && base_pin.key.name == first.key.name)
+                })
+            });
 
             if net.has_no_connect && (nodes.len() == 1 || all_net_pins_stacked) {
                 for node in &mut nodes {
@@ -1258,6 +1263,9 @@ fn escape_xml(text: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        .replace('\r', "&#13;")
+        .replace('\n', "&#10;")
+        .replace('\t', "&#9;")
 }
 
 fn current_iso8601_datetime() -> String {
@@ -1461,12 +1469,54 @@ pub fn render_reduced_xml_netlist(project: &SchematicProject) -> String {
     render_reduced_netlist(project, false)
 }
 
-// Upstream parity: reduced local analogue for `NETLIST_EXPORTER_XML::makeRoot()` with
-// `GNL_OPT_KICAD`. This is not a 1:1 KiCad serializer because the Rust tree still lacks the full
-// exporter base and custom KiCad formatter, but it preserves the owning root-section order and the
-// extra `groups` / top-level `variants` sections used by KiCad's native netlist flavor.
-pub fn render_reduced_kicad_netlist(project: &SchematicProject) -> String {
-    render_reduced_netlist(project, true)
+// NETLIST_EXPORTER_KICAD formats the board-oriented export tree through XNODE.
+// Share the existing projection while the exporters still build XML directly.
+pub fn render_reduced_kicad_netlist(
+    project: &SchematicProject,
+) -> Result<String, roxmltree::Error> {
+    let xml = render_reduced_netlist(project, true);
+    let document = roxmltree::Document::parse(&xml)?;
+    let mut output = String::new();
+    format_kicad_node(document.root_element(), 0, &mut output);
+    output.push('\n');
+    Ok(output)
+}
+
+fn format_kicad_node(node: roxmltree::Node<'_, '_>, depth: usize, output: &mut String) {
+    fn quoted(text: &str, output: &mut String) {
+        output.push('"');
+        for ch in text.chars() {
+            match ch {
+                '\n' => output.push_str("\\n"),
+                '\r' => output.push_str("\\r"),
+                '\\' => output.push_str("\\\\"),
+                '"' => output.push_str("\\\""),
+                _ => output.push(ch),
+            }
+        }
+        output.push('"');
+    }
+
+    output.push('(');
+    output.push_str(node.tag_name().name());
+    for attribute in node.attributes() {
+        output.push_str(" (");
+        output.push_str(attribute.name());
+        output.push(' ');
+        quoted(attribute.value(), output);
+        output.push(')');
+    }
+    if node.children().any(|child| child.is_element()) {
+        for child in node.children().filter(|child| child.is_element()) {
+            output.push('\n');
+            output.push_str(&"  ".repeat(depth + 1));
+            format_kicad_node(child, depth + 1, output);
+        }
+    } else if let Some(text) = node.text() {
+        output.push(' ');
+        quoted(text, output);
+    }
+    output.push(')');
 }
 
 fn render_reduced_netlist(project: &SchematicProject, include_kicad_sections: bool) -> String {
