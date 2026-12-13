@@ -254,7 +254,9 @@ This file is the authoritative execution backlog for parity work in this reposit
   field names (`drawing.field_names`) are loaded from the project file and match upstream.
   Remaining BOM divergences: built-in `--preset` names render empty output locally to match
   upstream 10.0.0's dangling-pointer lookup in `JobExportBom`; global app-settings template
-  field names are not merged (project list only); `--sort-field Value` diverges only inside
+  field names now merge in the settings loader (project precedence, unconditional PARAM_LAMBDA
+  tail; verified byte-identical wildcard BOMs with/without `KICAD_CONFIG_HOME` globals and with
+  project-overridden names); `--sort-field Value` diverges only inside
   `ValueStringCompare` equivalence classes
   (`22uF`/`22uH`, both 22e-6 after `ApplyModifier`): upstream `cmp()` falls back to first-reference
   order only on exact string equality, so modifier-equivalent rows are ordered solely by

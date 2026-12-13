@@ -1116,13 +1116,16 @@ fn bom_model_field_names(project: &SchematicProject) -> Vec<String> {
     names.extend(user_fields);
 
     // upstream: JobExportBom template-field AddColumn pass (names not already
-    //   present as user fields; AddColumn dedups against every earlier column)
+    //   present as user fields; AddColumn dedups against every earlier column);
+    //   the settings carrier already contains the resolved project+global list
+    //   (SCHEMATIC_SETTINGS loader merge in loader.rs)
     // parity_status: partial
     // local_kind: upstream-native
-    // divergence: global app-settings templates are not merged
+    // divergence: template visible/url flags are not carried locally; BOM column
+    //   presence does not read them upstream either
     // local_only_reason: none
     // replaced_by: none
-    // remove_when: app-settings templates gain a local carrier
+    // remove_when: none
     let template_names = project
         .project
         .as_ref()

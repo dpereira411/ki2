@@ -297,6 +297,176 @@ impl Default for LoadedIntersheetRefsSettings {
     }
 }
 
+// upstream: PATHS::CalculateUserSettingsPath + EESCHEMA_SETTINGS drawing.field_names
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: version segment is the port target's "10.0" (upstream embeds its build
+//   version); only the eeschema.json carrier is read, not the full app-settings stack
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn global_eeschema_settings_path() -> Option<PathBuf> {
+    let base = match std::env::var_os("KICAD_CONFIG_HOME") {
+        Some(value) if !value.is_empty() => PathBuf::from(value),
+        _ => {
+            if cfg!(target_os = "macos") {
+                let home = std::env::var_os("HOME")?;
+                PathBuf::from(home).join("Library/Preferences/kicad")
+            } else if cfg!(windows) {
+                let appdata = std::env::var_os("APPDATA")?;
+                PathBuf::from(appdata).join("kicad")
+            } else {
+                let config_home = std::env::var_os("XDG_CONFIG_HOME")
+                    .filter(|value| !value.is_empty())
+                    .map(PathBuf::from)
+                    .or_else(|| {
+                        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
+                    })?;
+                config_home.join("kicad")
+            }
+        }
+    };
+    Some(base.join("10.0").join("eeschema.json"))
+}
+
+// upstream: TEMPLATES::AddTemplateFieldNames / TEMPLATE_FIELDNAME::Parse over the
+//   serialized "(templatefields (field (name ...) ...) ...)" global setting
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: extracts (name ...) atoms only (visible/url flags dropped, see the
+//   loader header); malformed tails are skipped leniently instead of aborting the
+//   parse at the first IO_ERROR like upstream
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn parse_global_template_field_names(serialized: &str) -> Vec<String> {
+    let chars: Vec<char> = serialized.chars().collect();
+    let mut names = Vec::new();
+    let mut index = 0usize;
+    let read_atom = |chars: &Vec<char>, index: &mut usize| -> Option<String> {
+        while *index < chars.len() && chars[*index].is_whitespace() {
+            *index += 1;
+        }
+        match chars.get(*index) {
+            Some('"') => {
+                *index += 1;
+                let mut out = String::new();
+                while *index < chars.len() {
+                    let ch = chars[*index];
+                    *index += 1;
+                    match ch {
+                        '"' => return Some(out),
+                        '\\' => {
+                            if *index < chars.len() {
+                                out.push(chars[*index]);
+                                *index += 1;
+                            }
+                        }
+                        other => out.push(other),
+                    }
+                }
+                None
+            }
+            Some(_) => {
+                let start = *index;
+                while *index < chars.len()
+                    && !chars[*index].is_whitespace()
+                    && chars[*index] != '('
+                    && chars[*index] != ')'
+                {
+                    *index += 1;
+                }
+                if *index == start {
+                    None
+                } else {
+                    Some(chars[start..*index].iter().collect())
+                }
+            }
+            None => None,
+        }
+    };
+    while index < chars.len() {
+        if chars[index] == '(' {
+            // look for a "(field" head followed by "(name <atom>)"
+            let mut probe = index + 1;
+            while probe < chars.len() && chars[probe].is_whitespace() {
+                probe += 1;
+            }
+            let head_start = probe;
+            while probe < chars.len()
+                && !chars[probe].is_whitespace()
+                && chars[probe] != '('
+                && chars[probe] != ')'
+            {
+                probe += 1;
+            }
+            if chars[head_start..probe].iter().collect::<String>() == "field" {
+                index = probe;
+                while index < chars.len() && chars[index] != ')' {
+                    if chars[index] == '(' {
+                        let mut inner = index + 1;
+                        while inner < chars.len() && chars[inner].is_whitespace() {
+                            inner += 1;
+                        }
+                        let inner_start = inner;
+                        while inner < chars.len()
+                            && !chars[inner].is_whitespace()
+                            && chars[inner] != '('
+                            && chars[inner] != ')'
+                        {
+                            inner += 1;
+                        }
+                        if chars[inner_start..inner].iter().collect::<String>() == "name" {
+                            index = inner;
+                            if let Some(name) = read_atom(&chars, &mut index) {
+                                if !name.is_empty() {
+                                    names.push(name);
+                                }
+                            }
+                            break;
+                        }
+                    }
+                    index += 1;
+                }
+                continue;
+            }
+        }
+        index += 1;
+    }
+    names
+}
+
+// upstream: SCHEMATIC_SETTINGS drawing.field_names PARAM_LAMBDA global tail
+//   (GetAppSettings<EESCHEMA_SETTINGS> drawing.field_names via
+//   TEMPLATES::AddTemplateFieldNames with aGlobal=true)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: missing/unreadable global settings yield no templates, matching
+//   upstream's empty default wxString
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn global_template_field_names() -> Vec<String> {
+    let Some(path) = global_eeschema_settings_path() else {
+        return Vec::new();
+    };
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(json) = serde_json::from_str::<Value>(&raw) else {
+        return Vec::new();
+    };
+    let Some(serialized) = json
+        .get("drawing")
+        .and_then(Value::as_object)
+        .and_then(|drawing| drawing.get("field_names"))
+        .and_then(Value::as_str)
+    else {
+        return Vec::new();
+    };
+    parse_global_template_field_names(serialized)
+}
+
 impl LoadedProjectSettings {
     pub fn meta_version(&self) -> Option<i32> {
         self.json
@@ -397,20 +567,23 @@ impl LoadedProjectSettings {
             // remove_when: none
             // upstream: SCHEMATIC_SETTINGS drawing.field_names PARAM_LAMBDA loader
             //   (TEMPLATE_FIELDNAME entries; mandatory names rejected, duplicates
-            //   overwritten in place by AddTemplateFieldName)
+            //   overwritten in place by AddTemplateFieldName) followed by the global
+            //   app-settings merge (TEMPLATES::resolveTemplates: project entries
+            //   first, then globals not overridden by name; unconditional because
+            //   the lambda also fires with its {} default when the key is absent)
             // parity_status: partial
             // local_kind: upstream-native
-            // divergence: global app-settings templates are not merged (no local
-            //   app-settings carrier); only the project list is read
+            // divergence: template entries carry names only locally; the upstream
+            //   visible/url flags are not retained (no local consumer reads them)
             // local_only_reason: none
             // replaced_by: none
             // remove_when: none
             if let Some(drawing) = schematic_json.get("drawing").and_then(Value::as_object) {
+                const MANDATORY: [&str; 5] =
+                    ["Reference", "Value", "Footprint", "Datasheet", "Description"];
                 if let Some(field_names) =
                     drawing.get("field_names").and_then(Value::as_array)
                 {
-                    const MANDATORY: [&str; 5] =
-                        ["Reference", "Value", "Footprint", "Datasheet", "Description"];
                     for entry in field_names {
                         let Some(entry) = entry.as_object() else {
                             continue;
@@ -566,6 +739,22 @@ impl LoadedProjectSettings {
                     schematic
                         .variant_descriptions
                         .insert(name.to_string(), description.to_string());
+                }
+            }
+        }
+
+        // upstream: drawing.field_names PARAM_LAMBDA global tail — the setter also
+        //   fires with the {} default when the project key is absent, so the global
+        //   merge is unconditional (verified against kicad-cli)
+        {
+            const MANDATORY: [&str; 5] =
+                ["Reference", "Value", "Footprint", "Datasheet", "Description"];
+            for name in global_template_field_names() {
+                if MANDATORY.contains(&name.as_str()) {
+                    continue;
+                }
+                if !schematic.template_field_names.contains(&name) {
+                    schematic.template_field_names.push(name);
                 }
             }
         }

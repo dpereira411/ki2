@@ -34747,3 +34747,98 @@ fn erc_lib_symbol_shape_compare_uses_upstream_iu_epsilon() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_bom_wildcard_merges_global_app_settings_template_fields() {
+    // upstream: SCHEMATIC_SETTINGS drawing.field_names PARAM_LAMBDA merges global
+    // app-settings templates (TEMPLATES::resolveTemplates: project entries first,
+    // then globals not overridden by name). Verified against kicad-cli with
+    // KICAD_CONFIG_HOME pointing at a synthetic eeschema.json.
+    let dir = env::temp_dir().join(format!(
+        "ki2_bom_global_template_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let cfg_dir = dir.join("cfg").join("10.0");
+    fs::create_dir_all(&cfg_dir).expect("mkdir config");
+    fs::write(
+        cfg_dir.join("eeschema.json"),
+        r#"{"drawing": {"field_names": "(templatefields (field (name \"GTPL\") visible) (field (name \"G2\") visible url) (field (name \"Reference\") visible))"}}"#,
+    )
+    .expect("write global settings");
+    let sch_path = dir.join("var.kicad_sch");
+    let output_path = dir.join("out.csv");
+    fs::write(
+        &sch_path,
+        r#"(kicad_sch
+  (version 20230121)
+  (generator "eeschema")
+  (uuid "11111111-1111-1111-1111-111111111111")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "~" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1))))))))
+  (symbol
+    (lib_id "Device:R")
+    (uuid "22222222-2222-2222-2222-222222222222")
+    (at 20 50 0)
+    (property "Reference" "R1" (at 20 48 0) (effects (font (size 1 1))))
+    (property "Value" "10k" (at 20 52 0) (effects (font (size 1 1))))
+    (property "Tolerance" "1%" (at 20 54 0) (effects (font (size 1 1)))))
+  (sheet_instances
+    (path "/" (page "1"))))"#,
+    )
+    .expect("write schematic");
+    fs::write(
+        dir.join("var.kicad_pro"),
+        r#"{
+  "meta": {"version": 1},
+  "schematic": {
+    "drawing": {
+      "field_names": [
+        {"name": "GTPL", "visible": true, "url": false},
+        {"name": "PTPL", "visible": true, "url": false},
+        {"name": "Value", "visible": true, "url": false}
+      ]
+    }
+  }
+}"#,
+    )
+    .expect("write project");
+
+    let output = Command::new(ki2_binary())
+        .env("KICAD_CONFIG_HOME", dir.join("cfg"))
+        .args([
+            "bom",
+            sch_path.to_str().expect("path string"),
+            "--fields",
+            "Reference,*",
+            "--output",
+            output_path.to_str().expect("output string"),
+        ])
+        .output()
+        .expect("run ki2 bom with global templates");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = fs::read_to_string(&output_path).expect("read wildcard bom");
+    let header = report.lines().next().expect("bom header");
+    // Project GTPL overrides the global GTPL (single entry, project position);
+    // the mandatory global "Reference" is rejected; G2 appends after PTPL.
+    assert_eq!(
+        header,
+        "\"Reference\",\"Value\",\"Footprint\",\"Datasheet\",\"Description\",\"${QUANTITY}\",\"${ITEM_NUMBER}\",\"${DNP}\",\"${EXCLUDE_FROM_BOM}\",\"${EXCLUDE_FROM_BOARD}\",\"${EXCLUDE_FROM_SIM}\",\"Tolerance\",\"GTPL\",\"PTPL\",\"G2\""
+    );
+    assert!(report.contains("\"R1\""), "{report}");
+
+    let _ = fs::remove_dir_all(&dir);
+}

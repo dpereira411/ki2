@@ -197,8 +197,8 @@ Allowed `local_kind` values:
     - `tests/validate.rs::cli_bom_exclude_dnp_drops_dnp_rows`
     - byte-identical `kicad-cli sch export bom` output on `video` and `bus_connection`
       for default/group-by/format-preset/filter options
-  blocker: global app-settings template field names are not merged (project `drawing.field_names`
-    only; schematic-settings presets are loaded). Built-in
+  blocker: template visible/url flags are not carried locally (BOM column presence does not read
+    them upstream either; global app-settings templates now merge in the loader). Built-in
     `--preset` names intentionally render empty to match upstream 10.0.0's dangling-pointer
     preset lookup; `ValueStringCompare` modifier-equivalence classes (e.g. `22uF`/`22uH`) diverge
     under `--sort-field Value` because upstream orders them only by `std::sort` instability over
