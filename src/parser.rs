@@ -5886,6 +5886,14 @@ impl KiCadSchematicParser {
             let _ = self.need_unquoted_symbol_atom("path")?;
             let raw_path = self.need_symbol_atom("symbol")?;
             let normalized_path = kiid_path_as_string(&raw_path);
+            // divergence: upstream stores KIID_PATH( FromUTF8() ) verbatim; the
+            //   local root-prefix normalization below makes legacy short-form
+            //   instance paths match the loader's full sheet-path+UUID search
+            //   where upstream's search misses them on files without a root
+            //   UUID token (e.g. QA `noconnects`). Restoring verbatim storage
+            //   regresses legacy unit/reference application on
+            //   `complex_hierarchy` (missing-unit and different-unit-net
+            //   false positives), so the normalization is kept for now.
             let path = if let Some(root_uuid) = self.root_uuid.as_ref() {
                 let prefix = format!("/{root_uuid}");
 
