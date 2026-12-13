@@ -43137,7 +43137,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires upstream KiCad QA fixtures"]
     fn dynamic_power_hierarchy_preserves_text_driver_names_after_propagation() {
         let root_path =
             crate::test_support::upstream_fixture("ERC_dynamic_power_symbol_test.kicad_sch");
@@ -43171,7 +43170,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires upstream KiCad QA fixtures"]
     fn dynamic_power_live_hierarchy_preserves_text_driver_names_after_propagation() {
         let root_path =
             crate::test_support::upstream_fixture("ERC_dynamic_power_symbol_test.kicad_sch");
@@ -49006,7 +49004,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires upstream KiCad QA fixtures"]
     fn dynamic_power_fixture_child_hier_labels_resolve_param_per_instance() {
         let root_path =
             crate::test_support::upstream_fixture("ERC_dynamic_power_symbol_test.kicad_sch");
@@ -49066,7 +49063,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires upstream KiCad QA fixtures"]
     fn dynamic_power_fixture_child_local_power_value_uses_sheet_number_text() {
         let root_path =
             crate::test_support::upstream_fixture("ERC_dynamic_power_symbol_test.kicad_sch");
@@ -49126,7 +49122,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires upstream KiCad QA fixtures"]
     fn issue12814_usage_fixture_has_no_plain_pin_not_connected_candidates() {
         let path = crate::test_support::upstream_fixture("issue12814_2.kicad_sch");
         let loaded = load_schematic_tree(&path).expect("load tree");
@@ -49141,7 +49136,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires upstream KiCad QA fixtures"]
     fn issue12814_drive_fixture_has_no_plain_pin_not_connected_candidates() {
         let path = crate::test_support::upstream_fixture("issue12814_1.kicad_sch");
         let loaded = load_schematic_tree(&path).expect("load tree");
@@ -49156,7 +49150,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires upstream KiCad QA fixtures"]
     fn issue12814_drive_fixture_has_no_bus_to_bus_conflicts() {
         let path = crate::test_support::upstream_fixture("issue12814_1.kicad_sch");
         let loaded = load_schematic_tree(&path).expect("load tree");

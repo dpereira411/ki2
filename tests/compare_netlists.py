@@ -87,7 +87,11 @@ def compare_project(project, ki2, kicad_cli, timeout):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("qa_dir", type=Path, help="KiCad qa/data/eeschema directory")
+    parser.add_argument(
+        "qa_dir", nargs="?", type=Path,
+        default=Path(__file__).resolve().parent / "upstream/kicad/qa/data/eeschema",
+        help="override the bundled KiCad schematic fixture directory",
+    )
     parser.add_argument("--ki2", default="target/debug/ki2")
     parser.add_argument("--kicad-cli", default="kicad-cli")
     parser.add_argument("--timeout", type=float, default=60, help="seconds per export")

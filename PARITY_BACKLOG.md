@@ -1214,6 +1214,11 @@ Export:
 
 ## Testing Strategy
 
+The KiCad schematic QA sources and fixtures now live under `tests/upstream/kicad/`.
+`cargo test` runs the fixture-only Rust cases from that snapshot. The remaining
+opt-in cases require the installed KiCad symbol libraries. Historical commands
+below using `KI2_QA_DIR` describe runs before the fixtures were bundled.
+
 Required layers:
 - direct tests for parity-relevant leaf/helpers where isolation is honest
 - branch-oriented tests for important owning routines

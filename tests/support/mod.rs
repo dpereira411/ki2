@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
 pub(crate) fn upstream_fixture(relative_path: &str) -> PathBuf {
-    let qa_dir = std::env::var_os("KI2_QA_DIR").expect("set KI2_QA_DIR to KiCad qa/data/eeschema");
-    let fixture = PathBuf::from(qa_dir).join(relative_path);
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/upstream/kicad/qa/data/eeschema")
+        .join(relative_path);
     assert!(
         fixture.is_file(),
         "missing QA fixture: {}",

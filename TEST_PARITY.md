@@ -1,5 +1,10 @@
 # Upstream test parity
 
+The upstream schematic test sources, fixtures, and expected outputs are bundled under
+`tests/upstream/kicad/`. See its `PROVENANCE.md` for the upstream revision. Paths in
+this inventory are relative to that snapshot. Rust equivalents run against the bundled
+fixtures. The copied C++ and Python cases retain the original upstream assertions.
+
 Record the KiCad revision, upstream file and case, local test, and assertion coverage.
 Mark cases as equivalent, partial, missing, blocked, or out of scope. Use pending review
 until the assertions have been compared. A shared fixture establishes input provenance.

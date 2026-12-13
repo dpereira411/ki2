@@ -3274,7 +3274,6 @@ fn erc_reports_connected_driver_conflicts() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_dynamic_power_reused_screen_keeps_upstream_driver_occurrence() {
     let path = support::upstream_fixture("ERC_dynamic_power_symbol_test.kicad_sch");
 
@@ -6482,7 +6481,6 @@ fn erc_reports_conflicting_pin_types_on_same_net() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_reports_reused_screen_pin_conflicts_in_issue10926_fixture() {
     let path = support::upstream_fixture("issue10926_1.kicad_sch");
 
@@ -6539,7 +6537,6 @@ fn erc_reports_reused_screen_pin_conflicts_in_issue10926_fixture() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_reports_root_sheet_hier_label_and_driver_gaps_in_issue10926_child_fixture() {
     let path = support::upstream_fixture("issue10926_1_subsheet_1.kicad_sch");
 
@@ -6587,7 +6584,6 @@ fn erc_reports_root_sheet_hier_label_and_driver_gaps_in_issue10926_child_fixture
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_reports_dangling_symbol_pins_in_issue11926_fixture() {
     let path = support::upstream_fixture("issue11926.kicad_sch");
 
@@ -6610,7 +6606,6 @@ fn erc_reports_dangling_symbol_pins_in_issue11926_fixture() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_reports_dangling_global_label_on_no_connect_line_fixture() {
     let path = support::upstream_fixture("NoConnectOnLineWithGlobalLabel.kicad_sch");
 
@@ -6627,7 +6622,6 @@ fn erc_reports_dangling_global_label_on_no_connect_line_fixture() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_routes_unconnected_bus_entries_to_dangling_wire_checks() {
     let path = support::upstream_fixture("unconnected_bus_entry_qa.kicad_sch");
 
@@ -6660,7 +6654,6 @@ fn erc_routes_unconnected_bus_entries_to_dangling_wire_checks() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_ignores_hidden_intersheet_ref_label_properties_in_label_fixture() {
     let path = support::upstream_fixture("erc_label_test.kicad_sch");
 
@@ -6677,7 +6670,6 @@ fn erc_ignores_hidden_intersheet_ref_label_properties_in_label_fixture() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_ignores_visible_intersheet_ref_label_properties_in_issue7203_fixture() {
     let path = support::upstream_fixture("issue7203.kicad_sch");
 
@@ -6694,7 +6686,6 @@ fn erc_ignores_visible_intersheet_ref_label_properties_in_issue7203_fixture() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_reports_hidden_unconnected_pins_in_issue6588_fixture() {
     let path = support::upstream_fixture("issue6588.kicad_sch");
 
@@ -6723,7 +6714,6 @@ fn erc_reports_hidden_unconnected_pins_in_issue6588_fixture() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_ignores_false_bus_entry_and_no_connect_warnings_in_issue12814_usage_fixture() {
     let path = support::upstream_fixture("issue12814_2.kicad_sch");
 
@@ -6783,7 +6773,6 @@ fn erc_ignores_false_bus_entry_and_no_connect_warnings_in_issue12814_usage_fixtu
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_ignores_false_bus_conflicts_in_issue18119_fixture() {
     let path = support::upstream_fixture("issue18119/issue18119.kicad_sch");
 
@@ -6820,7 +6809,6 @@ fn erc_ignores_false_bus_conflicts_in_issue18119_fixture() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_ignores_false_bus_conflicts_in_issue18299_fixture() {
     let path = support::upstream_fixture("issue18299/issue18299.kicad_sch");
 
@@ -6867,7 +6855,6 @@ fn erc_ignores_false_bus_conflicts_in_issue18299_fixture() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_ignores_false_no_connect_warnings_in_issue13212_fixture() {
     let path = support::upstream_fixture("issue13212.kicad_sch");
 
@@ -6892,7 +6879,6 @@ fn erc_ignores_false_no_connect_warnings_in_issue13212_fixture() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn erc_ignores_false_bus_entry_warnings_in_issue12814_drive_fixture() {
     let path = support::upstream_fixture("issue12814_1.kicad_sch");
 

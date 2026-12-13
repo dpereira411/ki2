@@ -5,7 +5,6 @@ use ki2::loader::load_schematic_tree;
 use ki2::netlist::collect_xml_design;
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn netlist_design_keeps_root_sheet_before_page_sorted_children() {
     let path = support::upstream_fixture("netlists/complex_hierarchy/complex_hierarchy.kicad_sch");
     let loaded = load_schematic_tree(&path).expect("load upstream complex hierarchy");

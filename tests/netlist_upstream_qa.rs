@@ -63,7 +63,6 @@ fn net_pins(project: &SchematicProject) -> Vec<(String, Vec<(String, String)>)> 
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn bus_connection_matches_upstream_net_names_and_pin_membership() {
     let project = qa_project("netlists/bus_connection/bus_connection.kicad_sch");
     let actual = net_pins(&project);
@@ -84,7 +83,6 @@ fn bus_connection_matches_upstream_net_names_and_pin_membership() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn reordered_group_bus_preserves_pin_membership() {
     let project = qa_project("netlists/group_bus_matching/group_bus_matching.kicad_sch");
     let expected = [
@@ -107,7 +105,6 @@ fn reordered_group_bus_preserves_pin_membership() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn bus_entries_keep_overlapping_wire_nets_separate() {
     let project = qa_project("netlists/bus_entries/bus_entries.kicad_sch");
     let expected = [
@@ -131,7 +128,6 @@ fn bus_entries_keep_overlapping_wire_nets_separate() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn unequal_descending_vectors_preserve_pin_membership() {
     let project = qa_project(
         "netlists/weak_vector_bus_disambiguation/weak_vector_bus_disambiguation.kicad_sch",
@@ -156,7 +152,6 @@ fn unequal_descending_vectors_preserve_pin_membership() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn legacy_hidden_power_inputs_require_power_drivers() {
     let project = qa_project("netlists/legacy_power/legacy_power.kicad_sch");
     let findings = check_pin_to_pin(&project);
@@ -170,7 +165,6 @@ fn legacy_hidden_power_inputs_require_power_drivers() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn hierarchical_no_connect_keeps_root_reference_and_stacked_annotations() {
     let project = qa_project("netlists/test_hier_no_connect/test_hier_no_connect.kicad_sch");
     let nets = collect_xml_nets(&project, false);
@@ -204,7 +198,6 @@ fn hierarchical_no_connect_keeps_root_reference_and_stacked_annotations() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn unannotated_nodes_on_named_nets_survive_xml_export() {
     let project = qa_project("netlists/issue16915/issue16915.kicad_sch");
     let nets = collect_xml_nets(&project, false);
@@ -224,7 +217,6 @@ fn unannotated_nodes_on_named_nets_survive_xml_export() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn prefixed_alias_members_do_not_trigger_bus_entry_erc() {
     let project = qa_project("netlists/prefix_bus_alias/prefix_bus_alias.kicad_sch");
     let findings = run(&project);
@@ -232,7 +224,6 @@ fn prefixed_alias_members_do_not_trigger_bus_entry_erc() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn duplicate_placed_unit_references_keep_distinct_pin_nets() {
     let project =
         qa_project("netlists/test_multiunit_reannotate_5/test_multiunit_reannotate_5.kicad_sch");
@@ -249,7 +240,6 @@ fn duplicate_placed_unit_references_keep_distinct_pin_nets() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn dynamic_power_names_resolve_per_sheet_instance() {
     let project = qa_project("ERC_dynamic_power_symbol_test.kicad_sch");
     let expected = [
@@ -270,7 +260,7 @@ fn dynamic_power_names_resolve_per_sheet_instance() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures and the KiCad power symbol library"]
+#[ignore = "requires the installed KiCad power symbol library"]
 fn dynamic_power_erc_matches_kicad_findings() {
     let project = qa_project("ERC_dynamic_power_symbol_test.kicad_sch");
     let diagnostics = run(&project);
@@ -312,7 +302,6 @@ fn dynamic_power_erc_matches_kicad_findings() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn unnamed_pin_nets_match_kicad_unit_and_pad_suffixes() {
     let project = qa_project("netlists/component_classes/component_classes.kicad_sch");
     // KiCad 10 XML export. Number-only pin names omit the unit suffix.
@@ -333,7 +322,6 @@ fn unnamed_pin_nets_match_kicad_unit_and_pad_suffixes() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn multiunit_tstamps_match_kicad_order() {
     let project =
         qa_project("netlists/test_multiunit_reannotate/test_multiunit_reannotate.kicad_sch");
@@ -365,7 +353,6 @@ fn multiunit_tstamps_match_kicad_order() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn project_subpart_settings_match_kicad_multiunit_pin_net_names() {
     let (project, temporary_dir) = qa_project_with_numeric_subpart_suffix(
         "netlists/test_multiunit_reannotate_5/test_multiunit_reannotate_5.kicad_sch",
@@ -401,7 +388,6 @@ fn project_subpart_settings_match_kicad_multiunit_pin_net_names() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn video_tree_loads_all_screens_for_validation() {
     let path = support::upstream_fixture("netlists/video/video.kicad_sch");
     let loaded = load_schematic_tree(&path).expect("load the video hierarchy");
@@ -409,7 +395,6 @@ fn video_tree_loads_all_screens_for_validation() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn video_exports_legacy_power_and_mirrored_pin_nets() {
     // The test harness provides a smaller stack than the main CLI thread.
     let nets = std::thread::Builder::new()

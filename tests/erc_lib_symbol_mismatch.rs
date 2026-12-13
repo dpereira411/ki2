@@ -7,7 +7,7 @@ fn ki2_binary() -> &'static str {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures and the KiCad Device symbol library"]
+#[ignore = "requires the installed KiCad Device symbol library"]
 fn cli_erc_accepts_legacy_resistor_graphics() {
     let path = support::upstream_fixture("netlists/bus_entries/bus_entries.kicad_sch");
     let report_path = std::env::temp_dir().join(format!("ki2-erc-{}.json", uuid::Uuid::new_v4()));
@@ -26,7 +26,7 @@ fn cli_erc_accepts_legacy_resistor_graphics() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures and the KiCad power symbol library"]
+#[ignore = "requires the installed KiCad power symbol library"]
 fn cli_erc_reports_top_level_hier_gnd_library_mismatches() {
     let path =
         support::upstream_fixture("netlists/top_level_hier_pins/top_level_hier_pins.kicad_sch");
@@ -81,7 +81,6 @@ fn cli_erc_reports_top_level_hier_gnd_library_mismatches() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn cli_erc_reports_missing_configured_library_file() {
     let path = support::upstream_fixture("legacy_hierarchy/legacy_hierarchy.kicad_sch");
     let library_path = path
@@ -122,7 +121,6 @@ fn cli_erc_reports_missing_configured_library_file() {
 }
 
 #[test]
-#[ignore = "requires upstream KiCad QA fixtures"]
 fn cli_erc_reports_missing_symbol_in_existing_library() {
     let path = support::upstream_fixture("issue17771/issue1771.kicad_sch");
     let report_path = std::env::temp_dir().join(format!("ki2-erc-{}.json", uuid::Uuid::new_v4()));

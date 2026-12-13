@@ -3812,7 +3812,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires upstream KiCad QA fixtures"]
     fn pin_to_pin_skips_reused_screen_power_output_conflicts_in_dynamic_power_fixture() {
         let path = crate::test_support::upstream_fixture("ERC_dynamic_power_symbol_test.kicad_sch");
 
@@ -3829,7 +3828,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires upstream KiCad QA fixtures"]
     fn label_connectivity_skips_single_pin_warning_when_driver_conflict_exists() {
         let path = crate::test_support::upstream_fixture(
             "erc_test_dynamic_power_symbol_subsheet.kicad_sch",
