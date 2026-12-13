@@ -452,6 +452,20 @@ This file is the authoritative execution backlog for parity work in this reposit
   therefore keeps the (y,x,serialized) order; reproducing the pair needs
   full marker-position threading plus upstream creation-order tree
   insertion (Gate 1 class).
+  Second traversal attempt (2026-12-13, after threading): marker positions
+  now threaded through label-connectivity (label `at`/uuid), multiple-driver
+  conflicts (secondary driver identity `at`), and footprint-link issues
+  (symbol position, upstream `symbol->GetPosition()`), and the simulated
+  traversal re-measured with inserts sorted into upstream RunErc phases
+  (RunERC → TestPinToPin → TestLibSymbolIssues → TestFootprintLinkIssues).
+  Ranks barely moved (lib 99, dangling partner 327; standalone would give
+  118 vs 117), so the divergence is ki2's simulated tree *shape* for this
+  screen (insertion/split history), not marker omission or creation order.
+  Threading kept: standalone bus_pci footprint-link (20) and pin_not_driven
+  (8) now match native exactly (previously +1 each); full video is 1655 vs
+  native 1656 (lib 369, footprint 149, endpoints 1001 — the same swapped
+  pair at (302.26,217.17) now also drops that symbol's footprint marker,
+  whose position collides with the kept endpoint partner).
   Continue investigating
   unconnected endpoints at marker/item identity level before adding suppression. A fresh KiCad
   10.0.0 JSON report groups all endpoint markers under the root sheet, so its reported sheet path

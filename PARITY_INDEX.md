@@ -170,9 +170,11 @@ Allowed `local_kind` values:
     Same-position equivalence needs serialized-string/occurrence identity ki2 lacks.
     The upstream iterator is ported (`screen_rtree.rs::overlapping_upstream`, validated
     against DFS on a synthetic split tree) but driving the filter from ki2's simulated
-    traversal inverts the bus_pci pairs (lib rank 103 before dangling endpoint rank 302,
-    opposite to native): the simulation omits markers from checks without local positions
-    and inserts in ki2 check order, not upstream RunERC creation order.
+    traversal inverts the bus_pci pairs (lib rank 99 before dangling endpoint rank 327,
+    opposite to native) even with all position-carrying markers threaded (label
+    connectivity, multiple-driver conflicts, footprint links) and inserts sorted into
+    upstream RunErc phases: the simulated tree shape itself diverges for this screen
+    (Gate 1 class). Threading alone fixed standalone footprint-link/pin_not_driven counts.
   notes: only diagnostics carrying marker position/identity participate; squared lengths use
     wrapping i32 dot product mirroring VECTOR2<int> operator* overflow
 

@@ -514,11 +514,13 @@ fn apply_marker_equivalence_filter(
         }
         // Upstream insertion order is report-side R-tree OfType traversal
         // over the post-ERC tree (marker inserts included). Ki2's simulated
-        // traversal on bus_pci places the #FLG076 lib marker (rank 103)
-        // before its dangling-endpoint collision partner (rank 302),
-        // opposite to the native LLDB capture, so the simulated tree shape
-        // diverges for this screen; (y, x, serialized) order matches the
-        // measured standalone pairs. See PARITY_BACKLOG.md FLG076 entry.
+        // traversal on bus_pci places the #FLG076 lib marker (rank 99, with
+        // all position-carrying markers inserted in RunErc phase order)
+        // before its dangling-endpoint partner (rank 327), opposite to the
+        // native LLDB capture: the simulated tree shape diverges from
+        // upstream's post-ERC tree for this screen (Gate 1 class).
+        // (y, x, serialized) order matches the measured standalone pairs.
+        // See PARITY_BACKLOG.md FLG076 entry.
         let mut order: Vec<usize> = indexes.clone();
         order.sort_by(|a, b| {
             let da = &diagnostics[*a];
@@ -2392,8 +2394,8 @@ pub fn check_label_connectivity(project: &SchematicProject) -> Vec<Diagnostic> {
             span: None,
             line: None,
             column: None,
-            marker_position_iu: None,
-            marker_identity: None,
+            marker_position_iu: Some(marker_iu_from_point_key(event.at)),
+            marker_identity: Some(event.identity),
         });
     }
 
@@ -2958,8 +2960,14 @@ pub fn check_driver_conflicts(project: &SchematicProject) -> Vec<Diagnostic> {
             span: None,
             line: None,
             column: None,
-            marker_position_iu: None,
-            marker_identity: None,
+            marker_position_iu: conflict
+                .secondary_at
+                .map(marker_iu_from_point_key),
+            marker_identity: if conflict.secondary_identity.is_empty() {
+                None
+            } else {
+                Some(conflict.secondary_identity.clone())
+            },
         });
     }
 
@@ -3497,8 +3505,13 @@ pub fn check_footprint_link_issues(project: &SchematicProject) -> Vec<Diagnostic
                 span: None,
                 line: None,
                 column: None,
-                marker_position_iu: None,
-                marker_identity: None,
+                marker_position_iu: Some(marker_iu(symbol.at)),
+                marker_identity: Some(
+                    symbol
+                        .uuid
+                        .clone()
+                        .unwrap_or_else(|| symbol.lib_id.clone()),
+                ),
             });
         }
     }

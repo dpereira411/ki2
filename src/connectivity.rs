@@ -16518,6 +16518,8 @@ pub(crate) struct ReducedProjectDriverConflict {
     pub(crate) primary_global_power_pin: bool,
     pub(crate) secondary_global_power_pin: bool,
     pub(crate) diagnostic_path: Option<std::path::PathBuf>,
+    pub(crate) secondary_at: Option<PointKey>,
+    pub(crate) secondary_identity: String,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -16563,6 +16565,8 @@ pub(crate) enum ReducedProjectLabelConnectivityDiagnosticKind {
 pub(crate) struct ReducedProjectLabelConnectivityDiagnostic {
     pub(crate) kind: ReducedProjectLabelConnectivityDiagnosticKind,
     pub(crate) diagnostic_path: std::path::PathBuf,
+    pub(crate) at: PointKey,
+    pub(crate) identity: String,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -17455,6 +17459,8 @@ pub(crate) fn reduced_project_subgraph_driver_conflict(
             None => None,
         };
 
+    let (secondary_at, secondary_identity) =
+        reduced_project_driver_identity_at_and_identity(secondary_driver.identity.as_ref());
     Some(ReducedProjectDriverConflict {
         primary_name: reduced_project_strong_driver_name(primary_driver).to_string(),
         secondary_name: reduced_project_strong_driver_name(secondary_driver).to_string(),
@@ -17468,6 +17474,8 @@ pub(crate) fn reduced_project_subgraph_driver_conflict(
         ),
         diagnostic_path: driver_identity_schematic_path(primary_driver)
             .or_else(|| driver_identity_schematic_path(secondary_driver)),
+        secondary_at,
+        secondary_identity,
     })
 }
 
@@ -17554,10 +17562,12 @@ fn live_reduced_subgraph_driver_conflict(
             None => None,
         };
 
+    let secondary_snapshot = secondary_driver.borrow().snapshot();
+    let (secondary_at, secondary_identity) =
+        reduced_project_driver_identity_at_and_identity(secondary_snapshot.identity.as_ref());
     Some(ReducedProjectDriverConflict {
         primary_name,
-        secondary_name: reduced_project_strong_driver_name(&secondary_driver.borrow().snapshot())
-            .to_string(),
+        secondary_name: reduced_project_strong_driver_name(&secondary_snapshot).to_string(),
         primary_global_power_pin: reduced_project_driver_is_global_power_pin(
             primary_driver.borrow().kind(),
             primary_driver.borrow().priority(),
@@ -17568,6 +17578,8 @@ fn live_reduced_subgraph_driver_conflict(
         ),
         diagnostic_path: driver_identity_schematic_path(&primary_driver)
             .or_else(|| driver_identity_schematic_path(&secondary_driver)),
+        secondary_at,
+        secondary_identity,
     })
 }
 
@@ -17577,6 +17589,59 @@ fn reduced_project_driver_is_global_power_pin(
 ) -> bool {
     kind == ReducedProjectDriverKind::PowerPin
         && priority == reduced_global_power_pin_driver_priority()
+}
+
+// upstream: CONNECTION_GRAPH::ercCheckMultipleDrivers marker position
+//   (secondary driver's GetPosition())
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: position comes from the reduced driver identity snapshot
+//   instead of the live SCH_ITEM pointer
+fn reduced_project_driver_identity_at_and_identity(
+    identity: Option<&ReducedProjectDriverIdentity>,
+) -> (Option<PointKey>, String) {
+    match identity {
+        Some(ReducedProjectDriverIdentity::Label {
+            schematic_path, at, ..
+        }) => (
+            Some(*at),
+            format!("driver-label:{}:{at:?}", schematic_path.display()),
+        ),
+        Some(ReducedProjectDriverIdentity::LabelOccurrence {
+            schematic_path,
+            sheet_instance_path,
+            at,
+            ..
+        }) => (
+            Some(*at),
+            format!(
+                "driver-label-occ:{}:{sheet_instance_path}:{at:?}",
+                schematic_path.display()
+            ),
+        ),
+        Some(ReducedProjectDriverIdentity::SheetPin {
+            schematic_path, at, ..
+        }) => (
+            Some(*at),
+            format!("driver-sheetpin:{}:{at:?}", schematic_path.display()),
+        ),
+        Some(ReducedProjectDriverIdentity::SymbolPin {
+            schematic_path,
+            sheet_instance_path,
+            symbol_uuid,
+            at,
+            pin_number,
+        }) => (
+            Some(*at),
+            format!(
+                "driver-pin:{}:{sheet_instance_path}:{}:{}:{at:?}",
+                schematic_path.display(),
+                symbol_uuid.clone().unwrap_or_default(),
+                pin_number.clone().unwrap_or_default()
+            ),
+        ),
+        None => (None, String::new()),
+    }
 }
 
 // upstream: CONNECTION_SUBGRAPH::ResolveDrivers chosen-driver fallback or none
@@ -18098,6 +18163,13 @@ pub(crate) fn reduced_project_label_connectivity_diagnostics(
                 diagnostics.push(ReducedProjectLabelConnectivityDiagnostic {
                     kind: ReducedProjectLabelConnectivityDiagnosticKind::NotConnected,
                     diagnostic_path: label_subgraph.diagnostic_path.clone(),
+                    at: label.at,
+                    identity: format!(
+                        "label:{}:{}:{:?}",
+                        label.schematic_path.display(),
+                        label.label_uuid.clone().unwrap_or_default(),
+                        label.kind
+                    ),
                 });
                 continue;
             }
@@ -18110,6 +18182,13 @@ pub(crate) fn reduced_project_label_connectivity_diagnostics(
                 diagnostics.push(ReducedProjectLabelConnectivityDiagnostic {
                     kind: ReducedProjectLabelConnectivityDiagnosticKind::SinglePin,
                     diagnostic_path: label_subgraph.diagnostic_path.clone(),
+                    at: label.at,
+                    identity: format!(
+                        "label:{}:{}:{:?}",
+                        label.schematic_path.display(),
+                        label.label_uuid.clone().unwrap_or_default(),
+                        label.kind
+                    ),
                 });
             }
         }
