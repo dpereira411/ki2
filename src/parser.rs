@@ -348,7 +348,10 @@ pub fn load_flattened_symbol_library_symbol(
 // divergence: arc angle mapping follows MapAnglesV6 but angles are stored as degrees;
 //   stroke style maps legacy SOLID to the local Solid style; invisible texts are dropped
 //   (upstream carries them as unnamed SCH_FIELDs, which the sexpr writer drops on save —
-//   reload rejects (property "" ...), verified against kicad-cli)
+//   reload rejects (property "" ...), verified against kicad-cli). Unit bucketing clones
+//   unit-0/bodyStyle-0 common items into every materialized unit, while the sexpr parser
+//   keeps a separate common bucket, so multi-unit legacy symbols compare unequal on
+//   bucket structure alone (upstream LIB_SYMBOL compares flat drawing lists)
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -485,11 +488,22 @@ fn legacy_overbar(text: String) -> String {
 }
 
 fn legacy_fill_type(token: char) -> Option<crate::model::FillType> {
+    // upstream: FILL_T::FILLED_SHAPE saves as sexpr (fill (type outline));
+    //   FILLED_WITH_BG_BODYCOLOR saves as (type background)
     match token {
         'N' => Some(crate::model::FillType::None),
         'f' => Some(crate::model::FillType::Background),
-        'F' => Some(crate::model::FillType::Color),
+        'F' => Some(crate::model::FillType::Outline),
         _ => None,
+    }
+}
+
+fn legacy_neg_mm(mils: i64) -> f64 {
+    let value = legacy_mils_to_mm(mils);
+    if value == 0.0 {
+        0.0
+    } else {
+        -value
     }
 }
 
@@ -826,7 +840,7 @@ fn parse_legacy_field(symbol: &mut LibSymbol, line: &str) -> Option<()> {
         }
     }
 
-    let at = [legacy_mils_to_mm(x), -legacy_mils_to_mm(y)];
+    let at = [legacy_mils_to_mm(x), legacy_neg_mm(y)];
 
     if let Some(kind) = kind {
         let property = symbol
@@ -892,8 +906,8 @@ fn parse_legacy_draw_entry(cursor: &mut LegacyCursor) -> Option<LegacyDrawResult
             let body_style = cursor.parse_int()? as i32;
             let thickness = cursor.parse_int()?;
             let mut item = LibDrawItem::new("rectangle", unit, body_style);
-            item.points = vec![[legacy_mils_to_mm(x1), -legacy_mils_to_mm(y1)]];
-            item.end = Some([legacy_mils_to_mm(x2), -legacy_mils_to_mm(y2)]);
+            item.points = vec![[legacy_mils_to_mm(x1), legacy_neg_mm(y1)]];
+            item.end = Some([legacy_mils_to_mm(x2), legacy_neg_mm(y2)]);
             item.radius = None;
             item.stroke = Some(legacy_stroke(thickness));
             if !cursor.at_eol() {
@@ -910,7 +924,7 @@ fn parse_legacy_draw_entry(cursor: &mut LegacyCursor) -> Option<LegacyDrawResult
             let body_style = cursor.parse_int()? as i32;
             let thickness = cursor.parse_int()?;
             let mut item = LibDrawItem::new("circle", unit, body_style);
-            item.points = vec![[legacy_mils_to_mm(cx), -legacy_mils_to_mm(cy)]];
+            item.points = vec![[legacy_mils_to_mm(cx), legacy_neg_mm(cy)]];
             item.radius = Some(legacy_mils_to_mm(radius));
             item.stroke = Some(legacy_stroke(thickness));
             if !cursor.at_eol() {
@@ -928,7 +942,7 @@ fn parse_legacy_draw_entry(cursor: &mut LegacyCursor) -> Option<LegacyDrawResult
             let unit = cursor.parse_int()? as i32;
             let body_style = cursor.parse_int()? as i32;
             let thickness = cursor.parse_int()?;
-            let center = [legacy_mils_to_mm(cx), -legacy_mils_to_mm(cy)];
+            let center = [legacy_mils_to_mm(cx), legacy_neg_mm(cy)];
             let radius = legacy_mils_to_mm(radius_mils);
             let mut fill = None;
             let mut explicit_ends = None;
@@ -941,8 +955,8 @@ fn parse_legacy_draw_entry(cursor: &mut LegacyCursor) -> Option<LegacyDrawResult
                 let ex = cursor.parse_int()?;
                 let ey = cursor.parse_int()?;
                 explicit_ends = Some((
-                    [legacy_mils_to_mm(sx), -legacy_mils_to_mm(sy)],
-                    [legacy_mils_to_mm(ex), -legacy_mils_to_mm(ey)],
+                    [legacy_mils_to_mm(sx), legacy_neg_mm(sy)],
+                    [legacy_mils_to_mm(ex), legacy_neg_mm(ey)],
                 ));
             }
             angle1 = ((angle1 % 3600) + 3600) % 3600;
@@ -987,7 +1001,7 @@ fn parse_legacy_draw_entry(cursor: &mut LegacyCursor) -> Option<LegacyDrawResult
             for _ in 0..count {
                 let x = cursor.parse_int()?;
                 let y = cursor.parse_int()?;
-                points.push([legacy_mils_to_mm(x), -legacy_mils_to_mm(y)]);
+                points.push([legacy_mils_to_mm(x), legacy_neg_mm(y)]);
             }
             let mut item = LibDrawItem::new("polyline", unit, body_style);
             item.points = points;
@@ -1010,7 +1024,7 @@ fn parse_legacy_draw_entry(cursor: &mut LegacyCursor) -> Option<LegacyDrawResult
             for _ in 0..4 {
                 let x = cursor.parse_int()?;
                 let y = cursor.parse_int()?;
-                points.push([legacy_mils_to_mm(x), -legacy_mils_to_mm(y)]);
+                points.push([legacy_mils_to_mm(x), legacy_neg_mm(y)]);
             }
             let mut item = LibDrawItem::new("bezier", unit, body_style);
             item.points = points;
@@ -1145,7 +1159,7 @@ fn parse_legacy_pin(cursor: &mut LegacyCursor) -> Option<LibDrawItem> {
     };
 
     let mut item = LibDrawItem::new("pin", unit, body_style);
-    item.at = Some([legacy_mils_to_mm(x), -legacy_mils_to_mm(y)]);
+    item.at = Some([legacy_mils_to_mm(x), legacy_neg_mm(y)]);
     item.angle = Some(angle);
     item.length = Some(legacy_mils_to_mm(length));
     item.name = Some(legacy_overbar(name_token));
@@ -1229,7 +1243,7 @@ fn parse_legacy_text(cursor: &mut LegacyCursor) -> Option<LegacyDrawResult> {
     }
 
     let mut item = LibDrawItem::new("text", unit, body_style);
-    item.at = Some([legacy_mils_to_mm(x), -legacy_mils_to_mm(y)]);
+    item.at = Some([legacy_mils_to_mm(x), legacy_neg_mm(y)]);
     item.angle = Some(angle_tenths as f64 / 10.0);
     item.text = Some(text);
     item.effects = Some(effects);

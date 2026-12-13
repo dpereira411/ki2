@@ -34331,3 +34331,48 @@ fn erc_legacy_lib_symbol_mismatch_classifies_like_upstream() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn legacy_lib_filled_shape_maps_to_outline_fill() {
+    let path = temp_schematic(
+        "legacy_fill",
+        "(kicad_sch (version 20230121) (generator \"eeschema\"))",
+    );
+    let lib_path = path.with_extension("lib");
+    fs::write(
+        &lib_path,
+        concat!(
+            "EESchema-LIBRARY Version 2.4\n",
+            "#encoding utf-8\n",
+            "#\n# R\n#\n",
+            "DEF R R 0 0 N Y 1 F N\n",
+            "F0 \"R\" 80 0 50 V V C CNN\n",
+            "F1 \"R\" 0 0 50 V V C CNN\n",
+            "F2 \"\" -70 0 30 V V C CNN\n",
+            "F3 \"\" 0 0 30 H V C CNN\n",
+            "DRAW\n",
+            "S -40 -100 40 100 0 1 10 F\n",
+            "X ~ 1 0 150 50 D 60 60 1 1 P\n",
+            "ENDDRAW\n",
+            "ENDDEF\n",
+            "#\n#End Library\n",
+        ),
+    )
+    .expect("write legacy lib");
+    let loaded = ki2::parser::load_flattened_symbol_library_symbol(&lib_path, "testlib", "R")
+        .expect("load legacy symbol")
+        .expect("legacy symbol present");
+    let rect = loaded
+        .units
+        .iter()
+        .flat_map(|unit| unit.draw_items.iter())
+        .find(|item| item.kind == "rectangle")
+        .expect("rectangle item");
+    // upstream: FILL_T::FILLED_SHAPE saves as sexpr (fill (type outline))
+    assert_eq!(
+        rect.fill.as_ref().map(|fill| fill.fill_type.clone()),
+        Some(ki2::model::FillType::Outline)
+    );
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(lib_path);
+}
