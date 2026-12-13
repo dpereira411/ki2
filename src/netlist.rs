@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::connectivity::collect_reduced_project_net_map;
@@ -962,10 +962,12 @@ pub fn collect_xml_nets(project: &SchematicProject, for_board: bool) -> Vec<Netl
 // upstream: NETLIST_EXPORTER_XML::makeListOfNets() GNL_OPT_BOM pin-node filter
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: upstream filters each owning SCH_PIN/sheet occurrence before
-//   deduplication and stacked-pin expansion; the reduced net map expands
-//   stacked pins first, so exclusion is applied per expanded member number of
-//   the excluded base pin (identity still comes from the base pin owner)
+// divergence: upstream filters each owning SCH_PIN/sheet occurrence during
+//   subgraph traversal, before deduplication and stacked-pin expansion; the
+//   reduced net map has already expanded stacked pins into export nodes, so
+//   exclusion is decided by each node's owning base pin (sheet occurrence +
+//   symbol identity) and applied before dedup/emission, matching upstream's
+//   outcome and ordering relative to the remaining exporter steps
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -978,37 +980,31 @@ pub fn collect_xml_nets_for_bom(
     let mut nets = collect_reduced_project_net_map(project, for_board)
         .into_iter()
         .map(|net| {
-            let excluded_nodes: Vec<(String, String)> = if for_bom {
-                // Upstream filters the owning SCH_PIN (and its sheet occurrence)
-                // before stacked-pin expansion; the reduced net map has already
-                // expanded stacked numbers into nodes, so expand each excluded
-                // base pin's number here and match the member numbers.
-                net.base_pins
-                    .iter()
-                    .filter(|base_pin| base_pin_excluded_from_bom(project, base_pin))
-                    .flat_map(|base_pin| {
-                        let reference = base_pin.reference.clone()?;
-                        let number = base_pin.number.clone()?;
-                        let (expanded, _) =
-                            crate::string_utils::expand_stacked_pin_notation(&number);
-                        Some(
-                            expanded
-                                .into_iter()
-                                .map(move |pin| (reference.clone(), pin)),
-                        )
-                    })
-                    .flatten()
-                    .collect()
-            } else {
-                Vec::new()
-            };
+            // Exclude by owning base pin identity (sheet occurrence + symbol),
+            // mirroring upstream's per-SCH_PIN ResolveExcludedFromBOM filter:
+            // every expanded stacked member of an excluded pin is dropped
+            // together with its owner, before dedup/emission below.
+            let excluded_owner_keys: BTreeSet<crate::connectivity::ReducedNetBasePinKey> =
+                if for_bom {
+                    net.base_pins
+                        .iter()
+                        .filter(|base_pin| base_pin_excluded_from_bom(project, base_pin))
+                        .map(|base_pin| base_pin.key.clone())
+                        .collect()
+                } else {
+                    BTreeSet::new()
+                };
             let mut nodes = net
                 .nodes
                 .into_iter()
                 .filter(|node| {
-                    !excluded_nodes
-                        .iter()
-                        .any(|(reference, pin)| reference == &node.reference && pin == &node.pin)
+                    if excluded_owner_keys.is_empty() {
+                        return true;
+                    }
+                    match crate::connectivity::reduced_export_node_owner(node, &net.base_pins) {
+                        Some(owner) => !excluded_owner_keys.contains(&owner.key),
+                        None => true,
+                    }
                 })
                 .map(|node| NetlistNode {
                     reference: node.reference,
@@ -1840,8 +1836,9 @@ pub fn render_reduced_xml_netlist(project: &SchematicProject) -> String {
 // parity_status: partial
 // local_kind: upstream-native
 // divergence: component and pin-node BOM filtering follow makeSymbols() and
-//   makeListOfNets(); pin filtering matches nodes to excluded base pins by
-//   reference+number after stacked-pin expansion
+//   makeListOfNets(); pin exclusion is decided by each node's owning base pin
+//   (sheet occurrence + symbol identity) before dedup/emission, matching
+//   upstream's per-SCH_PIN filter outcome
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none

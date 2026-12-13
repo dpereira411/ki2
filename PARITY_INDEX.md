@@ -212,9 +212,10 @@ Allowed `local_kind` values:
     - `tests/validate.rs::cli_python_bom_filters_excluded_stacked_pin_nodes`
     - parsed components/nets match `kicad-cli sch export python-bom` on `bus_connection`,
       `video`, and synthetic excluded/stacked-pin fixtures
-  blocker: upstream filters each owning pin/sheet occurrence before stacked-pin expansion;
-    the local exporter expands excluded base-pin member numbers after the reduced net map
-    flattened them, so identity matches but operation order differs
+  blocker: upstream filters each owning pin/sheet occurrence during subgraph traversal
+    before stacked-pin expansion; the local exporter decides exclusion by each expanded
+    node's owning base pin before dedup/emission (same outcome and ordering relative to the
+    remaining exporter steps, but the reduced net map flattened stacked pins first)
 
 - upstream: NETLIST_EXPORTER_XML::makeDesignHeader / makeNets / makeRoot exercised slice
   local: `src/netlist.rs` exported XML/netlist entrypoints

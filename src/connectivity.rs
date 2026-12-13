@@ -10808,7 +10808,16 @@ fn collect_reduced_project_net_map_from_subgraphs(
 
 // A duplicate pin number on the same placed symbol can compete for one export
 // node. Separate occurrences can legitimately share the reference and pad text.
-fn reduced_export_node_owner<'a>(
+// upstream: CONNECTION_SUBGRAPH item ownership underlying makeListOfNets() pin
+//   collection (each expanded node belongs to one owning SCH_PIN)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: owner is matched by reference + pin number text instead of a live
+//   SCH_PIN pointer kept beside each expanded node
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn reduced_export_node_owner<'a>(
     node: &ReducedNetNode,
     base_pins: &'a [ReducedProjectBasePin],
 ) -> Option<&'a ReducedProjectBasePin> {

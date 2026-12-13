@@ -912,8 +912,7 @@ fn run_bom_command(args: Vec<String>) -> i32 {
 // parity_status: partial
 // local_kind: upstream-native
 // divergence: renders through the reduced XML netlist path with BOM component
-//   and pin-node filtering (makeListOfNets matches excluded base pins by
-//   expanded member number)
+//   and pin-node filtering decided by each node's owning base pin
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none

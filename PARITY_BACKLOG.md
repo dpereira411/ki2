@@ -231,9 +231,11 @@ This file is the authoritative execution backlog for parity work in this reposit
   netlist export with `GNL_OPT_BOM` component and pin-node filtering). Parsed components and
   nets match upstream `kicad-cli sch export python-bom` on `bus_connection`, `video`, and
   synthetic excluded-symbol fixtures (including stacked-pin nodes). This marks the command as
-  landed, not full pin-node parity: upstream filters each owning pin/sheet occurrence before
-  stacked-pin expansion, while the local exporter matches expanded member numbers of excluded
-  base pins after the reduced net map has flattened them (see `PARITY_INDEX.md`).
+  landed, not full pin-node parity: upstream filters each owning pin/sheet occurrence during
+  subgraph traversal before stacked-pin expansion, while the local exporter decides exclusion
+  by each expanded node's owning base pin (sheet occurrence + symbol identity) before
+  dedup/emission — same outcome and ordering relative to the remaining exporter steps, but
+  the reduced net map has already flattened stacked pins (see `PARITY_INDEX.md`).
 - [x] Add the compatibility-lane `ki2 bom` command (`JobExportBom` default-preset slice in
   `src/bom.rs`, built on the hierarchy/occurrence field owners): default CSV, `--group-by`,
   `--exclude-dnp`, generated/attribute fields, wildcard and `__`-hidden fields, format
