@@ -172,7 +172,12 @@ This file is the authoritative execution backlog for parity work in this reposit
   gated against the survivor parent partition with DSU fallback per
   sheet. Full suite (incl. segmented differential, issue18119/18299
   ERC, video PCRD) and 31/31 corpus in both formats pass with the
-  skip active. Native adjacency capture status:
+  skip active. Gate audit: test_hier_renaming sheets now genuinely
+  adopt (merged-back layered groups pass the survivor-merged DSU
+  constituent gate); video bus_pci/pal-ntsc still fail the level-C
+  gate (junction singleton layered components do not map to a
+  survivor) and keep the DSU + downstream-absorption fallback.
+  Native adjacency capture status:
   EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints).
   AddConnectionTo capture works only with a hit limit (unbounded hits hang under
   LLDB Python callbacks); on the jumper fixture it shows exactly one pin-pin

@@ -9787,34 +9787,55 @@ fn cache_derived_connection_components(
             // absorbed) groups stay layered. Gate then compares against
             // the adapter survivor parent partition instead of DSU splits.
             let mut merged_any_absorption = false;
-            let layered: BTreeMap<(ConnectionItemIdentity, bool), ConnectionComponent> =
-                if merged_on_variable_name {
-                    layered
-                } else {
-                    let absorbed_by_code: BTreeMap<i32, i32> = merged
-                        .iter()
-                        .filter_map(|sg| sg.absorbed_by.map(|root| (sg.code, root)))
-                        .collect();
-                    let resolve_root = |mut code: i32| {
-                        while let Some(parent) = absorbed_by_code.get(&code).copied() {
-                            code = parent;
-                        }
-                        code
-                    };
-                    let survivor_by_identity: BTreeMap<ConnectionItemIdentity, i32> = merged
+            let (survivor_by_identity, absorbed_survivors): (
+                BTreeMap<ConnectionItemIdentity, i32>,
+                BTreeSet<i32>,
+            ) = if merged_on_variable_name {
+                (BTreeMap::new(), BTreeSet::new())
+            } else {
+                let absorbed_by_code: BTreeMap<i32, i32> = merged
+                    .iter()
+                    .filter_map(|sg| sg.absorbed_by.map(|root| (sg.code, root)))
+                    .collect();
+                let resolve_root = |mut code: i32| {
+                    while let Some(parent) = absorbed_by_code.get(&code).copied() {
+                        code = parent;
+                    }
+                    code
+                };
+                (
+                    merged
                         .iter()
                         .flat_map(|sg| {
                             let root = resolve_root(sg.code);
                             sg.items.iter().map(move |item| (*item, root))
                         })
-                        .collect();
-                    let absorbed_survivors: BTreeSet<i32> = merged
+                        .collect(),
+                    merged
                         .iter()
                         .filter(|sg| sg.absorbed)
                         .map(|sg| resolve_root(sg.code))
-                        .collect();
+                        .collect(),
+                )
+            };
+            let layered: BTreeMap<(ConnectionItemIdentity, usize), ConnectionComponent> =
+                if merged_on_variable_name {
+                    layered
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, ((identity, _layer), component))| {
+                            ((identity, index), component)
+                        })
+                        .collect()
+                } else {
                     if absorbed_survivors.is_empty() {
                         layered
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, ((identity, _layer), component))| {
+                                ((identity, index), component)
+                            })
+                            .collect()
                     } else {
                         let mut merged_layered: BTreeMap<
                             (i32, usize),
@@ -9824,9 +9845,25 @@ fn cache_derived_connection_components(
                             BTreeMap::new();
                         let mut fallback_index = 0usize;
                         for (root_node, component) in layered {
-                            let survivor = component.members.iter().find_map(|m| {
-                                survivor_by_identity.get(&m.source_item).copied()
-                            });
+                            // Bus-layer components carry bus-entry copies
+                            // from many survivor groups; determine the
+                            // survivor from substantive members first.
+                            let survivor = component
+                                .members
+                                .iter()
+                                .filter(|m| {
+                                    !matches!(
+                                        m.kind,
+                                        ConnectionMemberKind::BusEntry
+                                            | ConnectionMemberKind::Junction
+                                    )
+                                })
+                                .find_map(|m| survivor_by_identity.get(&m.source_item).copied())
+                                .or_else(|| {
+                                    component.members.iter().find_map(|m| {
+                                        survivor_by_identity.get(&m.source_item).copied()
+                                    })
+                                });
                             let key = match survivor {
                                 Some(code) if absorbed_survivors.contains(&code) => {
                                     *survivor_component_counts.entry(code).or_insert(0) += 1;
@@ -9878,7 +9915,7 @@ fn cache_derived_connection_components(
                                             .unwrap_or(ConnectionItemIdentity::ScreenItem {
                                                 screen_item_index: 0,
                                             }),
-                                        index % 2 == 1,
+                                        index,
                                     ),
                                     component,
                                 )
@@ -9908,16 +9945,55 @@ fn cache_derived_connection_components(
                 })
                 .filter(|g: &BTreeSet<usize>| !g.is_empty())
                 .collect();
-            let survivor_groups: BTreeSet<BTreeSet<usize>> = merged_groups
-                .iter()
-                .filter(|g| !g.is_empty())
-                .cloned()
-                .collect();
-            let expected_groups: &BTreeSet<BTreeSet<usize>> = if merged_any_absorption {
-                &survivor_groups
+            // Expected: DSU constituents merged per absorbed survivor
+            // (bus constituents legitimately carry bus-entry parents
+            // that also appear in wire constituents).
+            let expected_merged: BTreeSet<BTreeSet<usize>> = if merged_any_absorption {
+                let mut by_survivor: BTreeMap<i32, BTreeSet<usize>> = BTreeMap::new();
+                let mut sets: BTreeSet<BTreeSet<usize>> = BTreeSet::new();
+                for comp in dsu_components {
+                    let parents: BTreeSet<usize> = comp
+                        .source_items
+                        .keys()
+                        .copied()
+                        .filter(|parent| universe.contains(parent))
+                        .collect();
+                    if parents.is_empty() {
+                        continue;
+                    }
+                    let survivor = comp
+                        .members
+                        .iter()
+                        .filter(|m| {
+                            !matches!(
+                                m.kind,
+                                ConnectionMemberKind::BusEntry
+                                    | ConnectionMemberKind::Junction
+                            )
+                        })
+                        .find_map(|m| survivor_by_identity.get(&m.source_item).copied())
+                        .or_else(|| {
+                            comp.members
+                                .iter()
+                                .find_map(|m| survivor_by_identity.get(&m.source_item).copied())
+                        });
+                    match survivor {
+                        Some(code) if absorbed_survivors.contains(&code) => {
+                            by_survivor.entry(code).or_default().extend(parents);
+                        }
+                        _ => {
+                            sets.insert(parents);
+                        }
+                    }
+                }
+                sets.extend(by_survivor.into_values());
+                sets
             } else {
-                &constituent_groups
+                constituent_groups.clone()
             };
+            let expected_groups: &BTreeSet<BTreeSet<usize>> = &expected_merged;
+            if schematic.path.to_string_lossy().contains("LED_matrix") {
+            }
             if layered_groups != *expected_groups {
                 return None;
             }
@@ -11427,7 +11503,9 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                         }
                         (derived, Some(merged))
                     }
-                    None => (dsu_components, None),
+                    None => {
+                        (dsu_components, None)
+                    }
                 }
             }
             None => (dsu_components, None),
