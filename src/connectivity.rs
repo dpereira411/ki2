@@ -9274,15 +9274,14 @@ fn connection_item_member_at(
 // local_kind: upstream-native
 // divergence: cache-derived components regroup the DSU components' member
 //   lists by the pre-merge cache build partition (level A) or, for bus-entry
-//   interior membership, by post-merge bus-linked groups (level B, via
-//   connected_bus_items neighbor/parent links mirroring
-//   m_connected_bus_item + processSubGraphs bus linking); adopted only when
-//   the corresponding universe-restricted partitions match the DSU oracle
-//   exactly, otherwise DSU components are kept. The production loop also
-//   skips this helper when split_bus_wires is set. Post-merge regrouping
-//   without bus linking was tried and reverted: it changed legacy_power ERC
-//   outcomes because downstream pending-subgraph absorption by name is
-//   still the production authority.
+//   interior membership, synthesize layered components from the occurrence
+//   snapshot members (level C: copies split by bus/wire layer, unioned by
+//   same-point and same-layer cache edges, mirroring the DSU split);
+//   adopted only when the corresponding universe-restricted partitions
+//   match the DSU oracle exactly, otherwise DSU components are kept.
+//   Unioned post-merge regrouping was tried and reverted: it changed
+//   legacy_power ERC outcomes and bus naming because downstream
+//   pending-subgraph absorption by name is still the production authority.
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -9366,8 +9365,19 @@ fn cache_derived_connection_components(
         })
         .filter(|g: &BTreeSet<usize>| !g.is_empty())
         .collect();
+    let constituent_groups: BTreeSet<BTreeSet<usize>> = dsu_components
+        .iter()
+        .map(|c| {
+            c.source_items
+                .keys()
+                .copied()
+                .filter(|parent| universe.contains(parent))
+                .collect()
+        })
+        .filter(|g: &BTreeSet<usize>| !g.is_empty())
+        .collect();
     let (mut merged_groups, mut merged_identities) = (merged_groups, merged_identities);
-    if built_group_set != dsu_groups {
+    if built_group_set != dsu_groups || constituent_groups != dsu_groups {
         // Level B gate: bus-entry interior membership joins entry and bus
         // subgraphs through m_connected_bus_item bus-neighbor links (not
         // raw ConnectedItems edges), so compare DSU against the post-merge
@@ -9438,11 +9448,197 @@ fn cache_derived_connection_components(
             })
             .filter(|g: &BTreeSet<usize>| !g.is_empty())
             .collect();
-        if linked_groups != dsu_groups {
-            return None;
+        if true {
+            // Level C: layered synthesis from the occurrence snapshot.
+            // Downstream bus derivation expects layered (split) components,
+            // so split each bus-linked group's members by bus/wire layer
+            // exactly as the DSU split does, then gate against the split
+            // DSU constituents' parent partitions.
+            let snapshot = collect_connection_points_for_sheet(schematic, Some(sheet_path));
+            let wire_segments = collect_wire_segments(schematic);
+            let bus_segments: Vec<[[f64; 2]; 2]> = schematic
+                .screen
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    SchItem::Bus(line) => Some(
+                        line.points
+                            .windows(2)
+                            .filter_map(|pair| {
+                                (!points_equal(pair[0], pair[1])).then_some([pair[0], pair[1]])
+                            })
+                            .collect::<Vec<_>>(),
+                    ),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            let mut identity_group: BTreeMap<ConnectionItemIdentity, usize> = BTreeMap::new();
+            for (gi, items) in linked_identities.iter().enumerate() {
+                for item in items {
+                    identity_group.insert(*item, gi);
+                }
+            }
+            // Layered components are connectivity components over member
+            // copies (identity x layer): copies sharing a layered point are
+            // unioned, as are copies joined by a cache edge within the layer.
+            // This mirrors the DSU split's segment/point grouping while
+            // sourcing membership from the cache snapshot.
+            let mut uf: BTreeMap<
+                (ConnectionItemIdentity, bool),
+                (ConnectionItemIdentity, bool),
+            > = BTreeMap::new();
+            fn find_copy(
+                uf: &mut BTreeMap<(ConnectionItemIdentity, bool), (ConnectionItemIdentity, bool)>,
+                x: (ConnectionItemIdentity, bool),
+            ) -> (ConnectionItemIdentity, bool) {
+                let parent = *uf.get(&x).unwrap_or(&x);
+                if parent == x {
+                    x
+                } else {
+                    let root = find_copy(uf, parent);
+                    uf.insert(x, root);
+                    root
+                }
+            }
+            let mut node_members: BTreeMap<(ConnectionItemIdentity, bool), Vec<ConnectionMember>> =
+                BTreeMap::new();
+            let mut node_anchor: BTreeMap<(ConnectionItemIdentity, bool), [f64; 2]> = BTreeMap::new();
+            for point in snapshot.values() {
+                let hits_wire = wire_segments
+                    .iter()
+                    .any(|s| point_on_kicad_segment(point.at, s[0], s[1]));
+                let hits_bus = bus_segments
+                    .iter()
+                    .any(|s| point_on_kicad_segment(point.at, s[0], s[1]));
+                let mut copies: Vec<(bool, Vec<ConnectionMember>)> = Vec::new();
+                if hits_wire && hits_bus {
+                    let mut bus_copy: Vec<ConnectionMember> = Vec::new();
+                    let mut wire_copy: Vec<ConnectionMember> = Vec::new();
+                    for member in &point.members {
+                        match member.kind {
+                            ConnectionMemberKind::Bus | ConnectionMemberKind::BusEntry => {
+                                bus_copy.push(member.clone());
+                            }
+                            ConnectionMemberKind::Junction => {
+                                bus_copy.push(member.clone());
+                                wire_copy.push(member.clone());
+                            }
+                            _ => wire_copy.push(member.clone()),
+                        }
+                    }
+                    if !wire_copy.is_empty() {
+                        copies.push((false, wire_copy));
+                    }
+                    if !bus_copy.is_empty() {
+                        copies.push((true, bus_copy));
+                    }
+                } else {
+                    copies.push((hits_bus && !hits_wire, point.members.clone()));
+                }
+                for (is_bus_layer, members) in copies {
+                    let mut first_node: Option<(ConnectionItemIdentity, bool)> = None;
+                    for member in &members {
+                        if !identity_group.contains_key(&member.source_item) {
+                            continue;
+                        }
+                        let node = (member.source_item, is_bus_layer);
+                        uf.entry(node).or_insert(node);
+                        node_anchor.entry(node).or_insert(point.at);
+                        node_members.entry(node).or_default().push(member.clone());
+                        match first_node {
+                            None => first_node = Some(node),
+                            Some(first) => {
+                                let ra = find_copy(&mut uf, first);
+                                let rb = find_copy(&mut uf, node);
+                                if ra != rb {
+                                    uf.insert(rb, ra);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for (a, neighbors) in &occurrence.by_item {
+                for b in neighbors {
+                    for layer in [false, true] {
+                        let na = (*a, layer);
+                        let nb = (*b, layer);
+                        if uf.contains_key(&na) && uf.contains_key(&nb) {
+                            let ra = find_copy(&mut uf, na);
+                            let rb = find_copy(&mut uf, nb);
+                            if ra != rb {
+                                uf.insert(rb, ra);
+                            }
+                        }
+                    }
+                }
+            }
+            let mut layered: BTreeMap<(ConnectionItemIdentity, bool), ConnectionComponent> =
+                BTreeMap::new();
+            for (node, members) in &node_members {
+                let root = find_copy(&mut uf, *node);
+                // Preserve first-encounter anchor/member order by iterating
+                // nodes in BTreeMap order within each root via node_anchor.
+                let _ = root;
+                let _ = node_anchor.get(node);
+                let entry = layered.entry(root).or_insert_with(|| ConnectionComponent {
+                    anchor: node_anchor[node],
+                    members: Vec::new(),
+                    source_items: BTreeMap::new(),
+                });
+                for member in members {
+                    entry
+                        .source_items
+                        .entry(member.source_item.screen_item_index())
+                        .or_default()
+                        .insert(member.kind);
+                    entry.members.push(member.clone());
+                }
+            }
+            let layered_groups: BTreeSet<BTreeSet<usize>> = layered
+                .values()
+                .map(|c| {
+                    c.source_items
+                        .keys()
+                        .copied()
+                        .filter(|parent| universe.contains(parent))
+                        .collect()
+                })
+                .filter(|g: &BTreeSet<usize>| !g.is_empty())
+                .collect();
+            let constituent_groups: BTreeSet<BTreeSet<usize>> = dsu_components
+                .iter()
+                .map(|c| {
+                    c.source_items
+                        .keys()
+                        .copied()
+                        .filter(|parent| universe.contains(parent))
+                        .collect()
+                })
+                .filter(|g: &BTreeSet<usize>| !g.is_empty())
+                .collect();
+            if layered_groups != constituent_groups {
+                return None;
+            }
+            let mut synthesized: Vec<ConnectionComponent> =
+                layered.into_values().collect();
+            for component in dsu_components {
+                let has_universe_parent = component
+                    .source_items
+                    .keys()
+                    .any(|parent| universe.contains(parent));
+                if !has_universe_parent {
+                    synthesized.push(component.clone());
+                }
+            }
+            return Some(synthesized);
         }
-        merged_groups = linked_groups.into_iter().collect();
-        merged_identities = linked_identities;
+        #[allow(unreachable_code)]
+        {
+            merged_groups = linked_groups.into_iter().collect();
+            merged_identities = linked_identities;
+        }
     }
 
     let mut synthesized: Vec<ConnectionComponent> = Vec::new();
@@ -10676,28 +10872,33 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         // partition over this occurrence's universe exactly matches the DSU
         // partition, production components come from the cache path;
         // otherwise the DSU components are kept unchanged.
-        // Production adoption is level A only (pre-merge build partition vs
-        // reduced DSU): bus-linked (level B) regrouping changes downstream
-        // bus naming/member derivation, which still expects the layered DSU
-        // components. The helper's level-B gate is exercised directly in
-        // tests against the unsplit oracle.
-        let components = if split_bus_wires {
-            dsu_components
-        } else {
-            match connected_items
-                .by_occurrence
-                .get(&sheet_path.instance_path)
-            {
-                Some(occurrence) => cache_derived_connection_components(
+        // Production adoption: level A (pre-merge build vs reduced DSU) on
+        // unsplit screens; on split_bus_wires screens the helper gates
+        // against the unsplit oracle and synthesizes layered components
+        // (level C) from the split DSU constituents. Any mismatch falls
+        // back to the DSU components unchanged.
+        let components = match connected_items
+            .by_occurrence
+            .get(&sheet_path.instance_path)
+        {
+            Some(occurrence) => {
+                let unsplit;
+                let oracle: &[ConnectionComponent] = if split_bus_wires {
+                    unsplit = collect_connection_components(schematic);
+                    &unsplit
+                } else {
+                    &dsu_components
+                };
+                cache_derived_connection_components(
                     occurrence,
                     schematic,
                     sheet_path,
                     &dsu_components,
-                    &dsu_components,
+                    oracle,
                 )
-                .unwrap_or(dsu_components),
-                None => dsu_components,
+                .unwrap_or(dsu_components)
             }
+            None => dsu_components,
         };
         let name_components = if split_bus_wires {
             Vec::new()
