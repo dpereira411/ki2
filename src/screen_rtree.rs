@@ -7,7 +7,7 @@
 //! when collecting duplicate symbol units.
 
 use crate::model::{
-    LabelKind, LibDrawItem, MirrorAxis, Property, SchItem, Screen, ShapeKind, Symbol,
+    FillType, LabelKind, LibDrawItem, MirrorAxis, Property, SchItem, Screen, ShapeKind, Symbol,
 };
 
 const MAX_BRANCHES: usize = 8;
@@ -696,8 +696,13 @@ fn indexed_item_rect(item: &SchItem, before_library_link: bool) -> Rect {
             (
                 kind,
                 shape_bounds(
+                    value.kind,
                     value.points.as_slice(),
                     value.radius,
+                    value
+                        .fill
+                        .as_ref()
+                        .is_some_and(fill_contributes_to_arc_bounds),
                     stroke_width(value.stroke.as_ref()),
                 ),
             )
@@ -989,20 +994,356 @@ fn label_bounds(label: &crate::model::Label) -> Option<Bounds> {
 // upstream: SCH_SHAPE::GetBoundingBox() -> EDA_SHAPE::getBoundingBox()
 // parity_status: partial
 // local_kind: local-only-transitional
-// divergence: arc geometry and source integer coordinates remain reduced projections
+// divergence: integer points and upstream arc midpoint state are reconstructed from parsed values
 // local_only_reason: reconstructs parsed shape bounds before native screen ownership exists
 // replaced_by: native SCH_SHAPE bounds during screen indexing
 // remove_when: parsed shapes are indexed from native schematic objects
-fn shape_bounds(points: &[[f64; 2]], radius: Option<f64>, stroke_width: f64) -> Option<Bounds> {
-    let mut bounds = Bounds::from_points(points.iter().copied())?;
-    if let Some(radius) = radius {
-        let center = points.first().copied().unwrap_or([0.0, 0.0]);
-        bounds.merge(Bounds::from_points([
-            [center[0] - radius, center[1] - radius],
-            [center[0] + radius, center[1] + radius],
-        ])?);
+fn shape_bounds(
+    kind: ShapeKind,
+    points: &[[f64; 2]],
+    radius: Option<f64>,
+    filled: bool,
+    stroke_width: f64,
+) -> Option<Bounds> {
+    let mut bounds = match kind {
+        ShapeKind::Arc => arc_bounds_from_three_points(points, filled)
+            .or_else(|| Bounds::from_points(points.iter().copied()))?,
+        _ => Bounds::from_points(points.iter().copied())?,
+    };
+    if kind == ShapeKind::Circle {
+        if let Some(radius) = radius {
+            let center = points.first().copied().unwrap_or([0.0, 0.0]);
+            bounds.merge(Bounds::from_points([
+                [center[0] - radius, center[1] - radius],
+                [center[0] + radius, center[1] + radius],
+            ])?);
+        }
     }
     Some(bounds.inflate(shape_bbox_stroke_margin(stroke_width)))
+}
+
+// upstream: EDA_SHAPE::computeArcBBox() and EDA_SHAPE::SetArcGeometry()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: pre-20230122 parser center adjustment for three-point library arcs remains unported
+fn arc_bounds_from_three_points(points: &[[f64; 2]], filled: bool) -> Option<Bounds> {
+    if points.len() < 3 {
+        return None;
+    }
+    let start = point_to_iu(points[0]);
+    let mid = point_to_iu(points[1]);
+    let end = point_to_iu(points[2]);
+    let center = calc_arc_center_ius(start, mid, end);
+    Some(arc_bounds_ius(start, end, center, Some(mid), filled))
+}
+
+// upstream: parseSymbolArc() legacy angle normalization -> EDA_SHAPE::computeArcBBox()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: angles are derived from quantized endpoint geometry rather than parser EDA_ANGLE fields
+fn arc_bounds_from_center(points: &[[f64; 2]], center: [f64; 2], filled: bool) -> Option<Bounds> {
+    if points.len() < 2 {
+        return None;
+    }
+    let mut start = point_to_iu(points[0]);
+    let mut end = point_to_iu(points[1]);
+    let center = point_to_iu(center);
+    let start_angle = arc_angle(start, center);
+    let end_angle = arc_angle(end, center);
+    if normalized_end_angle(start_angle, end_angle) - start_angle > 180.0 {
+        std::mem::swap(&mut start, &mut end);
+    }
+    Some(arc_bounds_ius(start, end, center, None, filled))
+}
+
+// upstream: VECTOR2I construction from parsed schematic coordinates
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: parsed millimeters stand in for the parser's quantized native coordinates
+// local_only_reason: bounds projection consumes the shared millimeter model
+// replaced_by: native VECTOR2I coordinates on parsed schematic items
+// remove_when: screen indexing uses native schematic objects
+fn point_to_iu(point: [f64; 2]) -> [i32; 2] {
+    [
+        ki_round(point[0] * IU_PER_MM),
+        ki_round(point[1] * IU_PER_MM),
+    ]
+}
+
+// upstream: EDA_SHAPE::computeArcBBox()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: uses the local arc center and radius projection
+fn arc_bounds_ius(
+    start: [i32; 2],
+    end: [i32; 2],
+    center: [i32; 2],
+    mid: Option<[i32; 2]>,
+    filled: bool,
+) -> Bounds {
+    let start_angle = arc_angle(start, center);
+    let end_angle = arc_angle(end, center);
+    let sweep_end = normalized_end_angle(start_angle, end_angle);
+    let mut actual_start = start;
+    let mut actual_end = end;
+    let mut actual_start_angle = start_angle;
+    let mut actual_end_angle = sweep_end;
+
+    if let Some(mid) = mid {
+        if arc_midpoint_requires_swap(start, end, center, mid) {
+            actual_start = end;
+            actual_end = start;
+            actual_start_angle = end_angle;
+            actual_end_angle = normalized_end_angle(end_angle, start_angle);
+        }
+    }
+
+    let mut bounds = Bounds::from_points([
+        [
+            f64::from(actual_start[0]) / IU_PER_MM,
+            f64::from(actual_start[1]) / IU_PER_MM,
+        ],
+        [
+            f64::from(actual_end[0]) / IU_PER_MM,
+            f64::from(actual_end[1]) / IU_PER_MM,
+        ],
+    ])
+    .expect("arc endpoints are always present");
+    if filled {
+        bounds.include([
+            f64::from(center[0]) / IU_PER_MM,
+            f64::from(center[1]) / IU_PER_MM,
+        ]);
+    }
+
+    let mut radius =
+        f64::from(actual_start[0] - center[0]).hypot(f64::from(actual_start[1] - center[1]));
+    if radius > f64::from(i32::MAX) / 2.0 {
+        radius = f64::from(i32::MAX) / 2.0;
+    }
+    let radius = ki_round(radius).max(1);
+    for (angle, point) in [
+        (0.0, [center[0] + radius, center[1]]),
+        (90.0, [center[0], center[1] + radius]),
+        (180.0, [center[0] - radius, center[1]]),
+        (270.0, [center[0], center[1] - radius]),
+    ] {
+        if angle_strictly_inside(actual_start_angle, actual_end_angle, angle) {
+            bounds.include([
+                f64::from(point[0]) / IU_PER_MM,
+                f64::from(point[1]) / IU_PER_MM,
+            ]);
+        }
+    }
+    bounds
+}
+
+// upstream: EDA_SHAPE::CalcArcAngles()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: normalized floating degrees replace EDA_ANGLE storage
+fn arc_angle(point: [i32; 2], center: [i32; 2]) -> f64 {
+    f64::from(point[1] - center[1])
+        .atan2(f64::from(point[0] - center[0]))
+        .to_degrees()
+        .rem_euclid(360.0)
+}
+
+// upstream: EDA_SHAPE::CalcArcAngles() end-angle normalization
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none for normalized angle ordering
+fn normalized_end_angle(start: f64, mut end: f64) -> f64 {
+    if end == start {
+        return start + 360.0;
+    }
+    if end < start {
+        end += 360.0;
+    }
+    end
+}
+
+// upstream: EDA_SHAPE::IsAnyFill() and parsed FILL_T mapping
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none; `none` is the only no-fill model value
+fn fill_contributes_to_arc_bounds(fill: &crate::model::Fill) -> bool {
+    fill.fill_type != FillType::None
+}
+
+// upstream: EDA_SHAPE::GetArcMid() and SetArcGeometry() endpoint swap test
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: native arcs may retain cached midpoint data before this calculation
+fn arc_midpoint_requires_swap(
+    start: [i32; 2],
+    end: [i32; 2],
+    center: [i32; 2],
+    serialized_mid: [i32; 2],
+) -> bool {
+    let start_angle = arc_angle(start, center);
+    let mut end_angle = arc_angle(end, center);
+    if end_angle == start_angle {
+        end_angle += 360.0;
+    }
+    while end_angle < start_angle {
+        end_angle += 360.0;
+    }
+    let generated_mid = rotate_arc_iupoint_about(start, center, -(end_angle - start_angle) / 2.0);
+    let midpoint_distance = squared_distance(generated_mid, serialized_mid);
+    let center_distance = squared_distance(generated_mid, center);
+    midpoint_distance > center_distance
+}
+
+// upstream: VECTOR2D::SquaredEuclideanNorm() in EDA_SHAPE::SetArcGeometry()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: native double coordinates are represented as i32 IU inputs
+fn squared_distance(left: [i32; 2], right: [i32; 2]) -> f64 {
+    let dx = f64::from(left[0]) - f64::from(right[0]);
+    let dy = f64::from(left[1]) - f64::from(right[1]);
+    dx * dx + dy * dy
+}
+
+// upstream: kimath::RotatePoint(VECTOR2I&, VECTOR2I&, EDA_ANGLE)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: screen-index coordinates are bounded to the model's i32 IU range
+fn rotate_arc_iupoint_about(point: [i32; 2], center: [i32; 2], angle: f64) -> [i32; 2] {
+    let angle = angle.rem_euclid(360.0);
+    let offset = [point[0] - center[0], point[1] - center[1]];
+    let rotated = if angle == 0.0 {
+        offset
+    } else if angle == 90.0 {
+        [offset[1], -offset[0]]
+    } else if angle == 180.0 {
+        [-offset[0], -offset[1]]
+    } else if angle == 270.0 {
+        [-offset[1], offset[0]]
+    } else {
+        let radians = angle.to_radians();
+        let (sin, cos) = radians.sin_cos();
+        [
+            ki_round(f64::from(offset[1]) * sin + f64::from(offset[0]) * cos),
+            ki_round(f64::from(offset[1]) * cos - f64::from(offset[0]) * sin),
+        ]
+    };
+    [rotated[0] + center[0], rotated[1] + center[1]]
+}
+
+// upstream: EDA_SHAPE::computeArcBBox() cardinal-angle predicates
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none for normalized degrees
+fn angle_strictly_inside(start: f64, end: f64, candidate: f64) -> bool {
+    let candidate = if candidate < start {
+        candidate + 360.0
+    } else {
+        candidate
+    };
+    start < candidate && candidate < end
+}
+
+// upstream: kimath::CalcArcCenter(VECTOR2I, VECTOR2I, VECTOR2I)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: coordinate saturation uses Rust casts after the source-equivalent clamp
+fn calc_arc_center_ius(start: [i32; 2], mid: [i32; 2], end: [i32; 2]) -> [i32; 2] {
+    let start = [f64::from(start[0]), f64::from(start[1])];
+    let mid = [f64::from(mid[0]), f64::from(mid[1])];
+    let end = [f64::from(end[0]), f64::from(end[1])];
+    let center = calc_arc_center_float(start, mid, end);
+    center.map(|coordinate| {
+        ki_round(coordinate.clamp(f64::from(i32::MIN + 100), f64::from(i32::MAX - 100)))
+    })
+}
+
+// upstream: kimath::CalcArcCenter(VECTOR2D, VECTOR2D, VECTOR2D)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: uncertainty model still needs differential coverage on degenerate arcs
+fn calc_arc_center_float(start: [f64; 2], mid: [f64; 2], end: [f64; 2]) -> [f64; 2] {
+    let y21 = mid[1] - start[1];
+    let mut x21 = mid[0] - start[0];
+    let y32 = end[1] - mid[1];
+    let mut x32 = end[0] - mid[0];
+    if (x21 == 0.0 && y32 == 0.0) || (y21 == 0.0 && x32 == 0.0) {
+        return [(start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0];
+    }
+    if x21 == 0.0 {
+        x21 = f64::EPSILON;
+    }
+    if x32 == 0.0 {
+        x32 = -f64::EPSILON;
+    }
+    let mut a_slope = y21 / x21;
+    let mut b_slope = y32 / x32;
+    let da_slope = a_slope * (0.5 / y21).hypot(0.5 / x21);
+    let db_slope = b_slope * (0.5 / y32).hypot(0.5 / x32);
+    if a_slope == b_slope {
+        if start == end {
+            return [(start[0] + mid[0]) / 2.0, (start[1] + mid[1]) / 2.0];
+        }
+        a_slope += f64::EPSILON;
+        b_slope -= f64::EPSILON;
+    }
+    if a_slope == 0.0 {
+        a_slope = 1e-10;
+    }
+    if b_slope == 0.0 {
+        b_slope = 1e-10;
+    }
+
+    let ab_start_end_y = a_slope * b_slope * (start[1] - end[1]);
+    let dab_start_end_y = ab_start_end_y
+        * ((da_slope / a_slope).powi(2)
+            + (db_slope / b_slope).powi(2)
+            + (std::f64::consts::FRAC_1_SQRT_2 / (start[1] - end[1])).powi(2))
+        .sqrt();
+    let b_start_mid_x = b_slope * (start[0] + mid[0]);
+    let db_start_mid_x = b_start_mid_x
+        * ((db_slope / b_slope).powi(2)
+            + (std::f64::consts::FRAC_1_SQRT_2 / (start[0] + mid[0])).powi(2))
+        .sqrt();
+    let a_mid_end_x = a_slope * (mid[0] + end[0]);
+    let da_mid_end_x = a_mid_end_x
+        * ((da_slope / a_slope).powi(2)
+            + (std::f64::consts::FRAC_1_SQRT_2 / (mid[0] + end[0])).powi(2))
+        .sqrt();
+    let twice_diff = 2.0 * (b_slope - a_slope);
+    let dtwice_diff = 2.0 * (db_slope * db_slope + da_slope * da_slope).sqrt();
+    let numerator_x = ab_start_end_y + b_start_mid_x - a_mid_end_x;
+    let dnumerator_x =
+        (dab_start_end_y.powi(2) + db_start_mid_x.powi(2) + da_mid_end_x.powi(2)).sqrt();
+    let center_x = numerator_x / twice_diff;
+    let dcenter_x = center_x
+        * ((dnumerator_x / numerator_x).powi(2) + (dtwice_diff / twice_diff).powi(2)).sqrt();
+    let numerator_y = (start[0] + mid[0]) / 2.0 - center_x;
+    let dnumerator_y = (1.0 / 8.0 + dcenter_x * dcenter_x).sqrt();
+    let first_y = numerator_y / a_slope;
+    let dfirst_y =
+        first_y * ((dnumerator_y / numerator_y).powi(2) + (da_slope / a_slope).powi(2)).sqrt();
+    let center_y = first_y + (start[1] + mid[1]) / 2.0;
+    let dcenter_y = (dfirst_y * dfirst_y + 1.0 / 8.0).sqrt();
+    let rounded_100 = [
+        ((center_x + 50.0) / 100.0).floor() * 100.0,
+        ((center_y + 50.0) / 100.0).floor() * 100.0,
+    ];
+    let rounded_10 = [
+        ((center_x + 5.0) / 10.0).floor() * 10.0,
+        ((center_y + 5.0) / 10.0).floor() * 10.0,
+    ];
+    if (rounded_100[0] - center_x).abs() < dcenter_x
+        && (rounded_100[1] - center_y).abs() < dcenter_y
+    {
+        rounded_100
+    } else if (rounded_10[0] - center_x).abs() < dcenter_x
+        && (rounded_10[1] - center_y).abs() < dcenter_y
+    {
+        rounded_10
+    } else {
+        [center_x, center_y]
+    }
 }
 
 // upstream: EDA_SHAPE::getBoundingBox()
@@ -1294,7 +1635,8 @@ fn symbol_bounds_from_body(symbol: &Symbol, mut bounds: Bounds) -> Option<Bounds
 // upstream: LIB_SYMBOL::GetBodyBoundingBox() -> SCH_SHAPE::GetBoundingBox()
 // parity_status: partial
 // local_kind: local-only-transitional
-// divergence: arc geometry and text/font bounds remain reduced projections
+// divergence: old-version three-point arc normalization and text/font bounds remain reduced
+//   projections
 // local_only_reason: projects library drawing bounds into the parsed symbol body
 // replaced_by: native LIB_SYMBOL::GetBodyBoundingBox during screen indexing
 // remove_when: symbol bounds are indexed from native library symbol objects
@@ -1311,10 +1653,20 @@ fn lib_draw_bounds(item: &LibDrawItem) -> Option<Bounds> {
             ])
             .map(|bounds| bounds.inflate(shape_stroke))
         }
-        "rectangle" | "polyline" | "bezier" | "arc" => {
-            Bounds::from_points(item.points.iter().copied())
-                .map(|bounds| bounds.inflate(shape_stroke))
+        "arc" => {
+            let filled = item
+                .fill
+                .as_ref()
+                .is_some_and(fill_contributes_to_arc_bounds);
+            let bounds = item
+                .arc_center
+                .and_then(|center| arc_bounds_from_center(&item.points, center, filled))
+                .or_else(|| arc_bounds_from_three_points(&item.points, filled))
+                .or_else(|| Bounds::from_points(item.points.iter().copied()));
+            bounds.map(|bounds| bounds.inflate(shape_stroke))
         }
+        "rectangle" | "polyline" | "bezier" => Bounds::from_points(item.points.iter().copied())
+            .map(|bounds| bounds.inflate(shape_stroke)),
         "pin" => {
             let at = item.at?;
             // Library pin coordinates and their serialized orientation use
@@ -1694,10 +2046,12 @@ mod integer_transform_tests {
 
 #[cfg(test)]
 mod rtree_type_axis_tests {
-    use super::{indexed_item_rect, lib_draw_bounds, pin_decoration_bounds};
+    use super::{
+        arc_bounds_from_center, indexed_item_rect, lib_draw_bounds, pin_decoration_bounds,
+    };
     use crate::model::{
-        BusEntry, Group, Junction, Label, LabelKind, LibDrawItem, Line, LineKind, NoConnect,
-        SchItem, Shape, ShapeKind, Stroke,
+        BusEntry, Fill, FillType, Group, Junction, Label, LabelKind, LibDrawItem, Line, LineKind,
+        NoConnect, SchItem, Shape, ShapeKind, Stroke,
     };
 
     #[test]
@@ -1795,6 +2149,81 @@ mod rtree_type_axis_tests {
         let bounds = lib_draw_bounds(&shape).expect("library rectangle bounds");
 
         assert_eq!(bounds.integer_edges(), (-1, -1, 10_001, 10_001));
+    }
+
+    #[test]
+    fn schematic_arc_bounds_include_swept_cardinal_extrema() {
+        let mut shape = Shape::new(ShapeKind::Arc);
+        shape.points = vec![[0.9848, 0.1736], [-1.0, 0.0], [0.0, -1.0]];
+
+        let rect = indexed_item_rect(&SchItem::Shape(shape), false);
+
+        assert_eq!(rect.min, [50, -10_000, -10_000]);
+        assert_eq!(rect.max, [50, 9_848, 10_000]);
+    }
+
+    #[test]
+    fn schematic_arc_bounds_swap_endpoints_when_midpoint_is_on_complementary_sweep() {
+        let mut shape = Shape::new(ShapeKind::Arc);
+        shape.points = vec![[1.0, 0.0], [0.0, -1.0], [0.0, 1.0]];
+
+        let rect = indexed_item_rect(&SchItem::Shape(shape), false);
+
+        assert_eq!(rect.min, [50, -10_000, -10_000]);
+        assert_eq!(rect.max, [50, 10_000, 10_000]);
+    }
+
+    #[test]
+    fn filled_schematic_arc_bounds_include_center() {
+        let mut shape = Shape::new(ShapeKind::Arc);
+        shape.points = vec![[0.9848, 0.1736], [0.866, 0.5], [0.6428, 0.766]];
+        shape.has_fill = true;
+        shape.fill = Some(Fill {
+            fill_type: FillType::Background,
+            color: None,
+        });
+
+        let rect = indexed_item_rect(&SchItem::Shape(shape), false);
+
+        assert_eq!(rect.min, [50, 0, 0]);
+        assert_eq!(rect.max, [50, 9_848, 7_660]);
+    }
+
+    #[test]
+    fn legacy_library_arc_bounds_include_swept_cardinal_extrema() {
+        // The serialized legacy order describes a 260-degree sweep. The parser
+        // reverses it to the equivalent <=180-degree arc crossing angle zero.
+        let legacy_points = [[0.0, 1.0], [0.9848, -0.1736]];
+        let bounds = arc_bounds_from_center(&legacy_points, [0.0, 0.0], false)
+            .expect("legacy library arc bounds");
+
+        assert_eq!(bounds.integer_edges(), (0, -1_736, 10_000, 10_000));
+
+        let mut arc = LibDrawItem::new("arc", 1, 1);
+        arc.points = legacy_points.into();
+        arc.arc_center = Some([0.0, 0.0]);
+        let bounds = lib_draw_bounds(&arc).expect("library arc bounds");
+        assert_eq!(bounds.integer_edges(), (0, -1_736, 10_000, 10_000));
+
+        arc.points = vec![[0.9848, 0.1736], [-1.0, 0.0], [0.0, -1.0]];
+        arc.arc_center = None;
+        let bounds = lib_draw_bounds(&arc).expect("three-point library arc bounds");
+        assert_eq!(bounds.integer_edges(), (-10_000, -10_000, 9_848, 10_000));
+    }
+
+    #[test]
+    fn library_outline_fill_adds_arc_center() {
+        let mut arc = LibDrawItem::new("arc", 1, 1);
+        arc.points = vec![[0.6428, 0.766], [0.9848, 0.1736]];
+        arc.arc_center = Some([0.0, 0.0]);
+        arc.fill = Some(Fill {
+            fill_type: FillType::Outline,
+            color: None,
+        });
+
+        let bounds = lib_draw_bounds(&arc).expect("outline library arc bounds");
+
+        assert_eq!(bounds.integer_edges(), (0, 0, 9_848, 7_660));
     }
 
     #[test]

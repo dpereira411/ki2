@@ -81,7 +81,9 @@ Allowed `local_kind` values:
     box indexed before parser-side membership resolution; shown field names contribute to field
     bounds, generated names use the token-body display form, and shape boxes include the integer
     half-stroke from `EDA_SHAPE::getBoundingBox()` before `EE_RTREE` adds the full pen width;
-    resolved field text remains unmodeled
+    three-point and legacy-center arcs include the swept cardinal extrema from
+    `EDA_SHAPE::computeArcBBox()`; pre-20230122 library three-point arc center fixup and resolved
+    field text remain unmodeled
 
 - upstream: CONNECTION_GRAPH::GetNetMap / GetSubgraphForItem / FindSubgraphByName family
   local: `src/connectivity.rs` shared graph-owner entrypoints

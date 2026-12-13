@@ -280,7 +280,12 @@ This file is the authoritative execution backlog for parity work in this reposit
   `kicadsexpr` remains 29/31 with the same two timestamp-order groups, so this general geometry
   correction does not close either residual ordering difference. KiCad's pre-20230122
   `parseSymbolArc()` center adjustment for three-point library arcs remains unported; bounds use the
-  parsed geometry there and do not claim strict parity for that legacy version gate.
+  parsed geometry there and do not claim strict parity for that legacy version gate. On 2026-12-13,
+  the fixture-enabled Rust suite had one failure in
+  `dynamic_power_fixture_child_local_power_value_uses_sheet_number_text` (`REF` vs `REF2/REF3/REF4`);
+  it also fails in isolation. That test exercises loader text resolution, untouched by this arc
+  change; the other 1,120 fixture-enabled test cases pass when it is skipped. Track the loader
+  regression separately and do not count the complete opt-in suite as green.
   The linked symbol's `SCH_PIN` box path was checked through the end of
   `PIN_LAYOUT_CACHE::GetPinBoundingBox()`: the pin pen contributes zero, but KiCad still adds one IU
   of safety margin. That margin remains in the projection. Build and touched-file rustfmt checks
