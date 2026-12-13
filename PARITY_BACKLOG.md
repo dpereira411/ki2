@@ -210,8 +210,11 @@ This file is the authoritative execution backlog for parity work in this reposit
   `KICAD_FORMAT::Prettify` (`src/kicad_format.rs`).
 - [x] Add the compatibility-lane `ki2 python-bom` command (`JobExportPythonBom` slice: full XML
   netlist export with `GNL_OPT_BOM` component and pin-node filtering). Parsed components and
-  nets match upstream `kicad-cli sch export python-bom` on `bus_connection`, `video`, and a
-  synthetic excluded-symbol-on-net fixture.
+  nets match upstream `kicad-cli sch export python-bom` on `bus_connection`, `video`, and
+  synthetic excluded-symbol fixtures (including stacked-pin nodes). This marks the command as
+  landed, not full pin-node parity: upstream filters each owning pin/sheet occurrence before
+  stacked-pin expansion, while the local exporter matches expanded member numbers of excluded
+  base pins after the reduced net map has flattened them (see `PARITY_INDEX.md`).
 - [x] Add the compatibility-lane `ki2 bom` command (`JobExportBom` default-preset slice in
   `src/bom.rs`, built on the hierarchy/occurrence field owners): default CSV, `--group-by`,
   `--exclude-dnp`, generated/attribute fields, wildcard and `__`-hidden fields, format
@@ -811,6 +814,14 @@ item identity or `ConnectedItems()` order. Work the highest-priority independent
 provided it does not add a graph consumer or a second owner of connectivity facts. Reassess after at
 most two independent feature commits, and sooner on any trigger below. This is a bounded deferral,
 not a claim that the current cache or architecture is complete.
+
+**Reassessment (2026-12-13, after the BOM/python-bom commits):** the independent BOM lane
+(`ki2 bom`, `ki2 python-bom`, plus the stacked-pin BOM filter fix) landed above existing graph
+facts without adding a graph consumer; no dependency trigger fired (no occurrence-identity,
+membership, or absorption need arose). No new native-observer route appeared in the interim, so
+Gate 1 stays open and blocked on the same evidence (native `ConnectedItems()` adjacency/identity).
+The BOM work does not change the deferral decision; return to Gate 1 on the next trigger below,
+sooner if a ready native artifact or a materially narrower diagnostic becomes available.
 
 | Choice | Cost if taken now | Cost if delayed | Decision and guardrail |
 | --- | --- | --- | --- |

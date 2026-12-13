@@ -949,15 +949,16 @@ fn base_pin_excluded_from_bom(
 }
 
 pub fn collect_xml_nets(project: &SchematicProject, for_board: bool) -> Vec<NetlistNet> {
-    collect_xml_nets_for_bom(project, for_board, false)
+    collect_xml_nets_for_bom(project, for_board, false, false)
 }
 
 // upstream: NETLIST_EXPORTER_XML::makeListOfNets() GNL_OPT_BOM pin-node filter
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: nodes are matched to excluded base pins by reference+number after
-//   the reduced net map has expanded stacked pins, instead of filtering live
-//   SCH_PIN items during subgraph traversal
+// divergence: upstream filters each owning SCH_PIN/sheet occurrence before
+//   deduplication and stacked-pin expansion; the reduced net map expands
+//   stacked pins first, so exclusion is applied per expanded member number of
+//   the excluded base pin (identity still comes from the base pin owner)
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -965,20 +966,31 @@ pub fn collect_xml_nets_for_bom(
     project: &SchematicProject,
     for_board: bool,
     for_bom: bool,
+    preserve_netname_escapes: bool,
 ) -> Vec<NetlistNet> {
     let mut nets = collect_reduced_project_net_map(project, for_board)
         .into_iter()
         .map(|net| {
             let excluded_nodes: Vec<(String, String)> = if for_bom {
+                // Upstream filters the owning SCH_PIN (and its sheet occurrence)
+                // before stacked-pin expansion; the reduced net map has already
+                // expanded stacked numbers into nodes, so expand each excluded
+                // base pin's number here and match the member numbers.
                 net.base_pins
                     .iter()
                     .filter(|base_pin| base_pin_excluded_from_bom(project, base_pin))
-                    .filter_map(|base_pin| {
-                        Some((
-                            base_pin.reference.clone()?,
-                            base_pin.number.clone()?,
-                        ))
+                    .flat_map(|base_pin| {
+                        let reference = base_pin.reference.clone()?;
+                        let number = base_pin.number.clone()?;
+                        let (expanded, _) =
+                            crate::string_utils::expand_stacked_pin_notation(&number);
+                        Some(
+                            expanded
+                                .into_iter()
+                                .map(move |pin| (reference.clone(), pin)),
+                        )
                     })
+                    .flatten()
                     .collect()
             } else {
                 Vec::new()
@@ -1037,7 +1049,25 @@ pub fn collect_xml_nets_for_bom(
             (net.name, net.class, nodes)
         })
         .collect::<Vec<_>>();
-    nets.sort_by(|(lhs_name, _, _), (rhs_name, _, _)| str_num_cmp(lhs_name, rhs_name, false));
+    // upstream: makeListOfNets() unescapes net names before sorting for the
+    //   plain-XML branch and keeps the escaped form for GNL_OPT_KICAD
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: none for the sort key; node ordering still uses expanded pins
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    nets.sort_by(|(lhs_name, _, _), (rhs_name, _, _)| {
+        if preserve_netname_escapes {
+            str_num_cmp(lhs_name, rhs_name, false)
+        } else {
+            str_num_cmp(
+                &unescape_string_netname(lhs_name),
+                &unescape_string_netname(rhs_name),
+                false,
+            )
+        }
+    });
 
     // Codes are `i + 1` over every sorted net, so a net with no emitted node leaves a gap.
     nets.into_iter()
@@ -1922,6 +1952,42 @@ fn format_xnode(node: roxmltree::Node<'_, '_>, output: &mut String) {
     output.push_str(if has_next { ")\n" } else { ")" });
 }
 
+
+// upstream: wxXmlDocument::Save() empty-element rendering
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: hand-built XML text instead of a live XNODE tree; only the
+//   empty-element self-closing form is reproduced
+// local_only_reason: the reduced exporter still serializes as text
+// replaced_by: none
+// remove_when: the exporter builds a live XNODE tree shared by both formats
+fn xml_text_element(indent: &str, tag: &str, text: &str) -> String {
+    if text.is_empty() {
+        format!("{indent}<{tag}/>\n")
+    } else {
+        format!("{indent}<{tag}>{}</{tag}>\n", escape_xml(text))
+    }
+}
+
+// upstream: wxXmlDocument::Save() empty-element rendering for <field>
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: see xml_text_element
+// local_only_reason: see xml_text_element
+// replaced_by: none
+// remove_when: none
+fn xml_field_element(indent: &str, name: &str, value: &str) -> String {
+    if value.is_empty() {
+        format!("{indent}<field name=\"{}\"/>\n", escape_xml(name))
+    } else {
+        format!(
+            "{indent}<field name=\"{}\">{}</field>\n",
+            escape_xml(name),
+            escape_xml(value)
+        )
+    }
+}
+
 fn render_reduced_netlist(
     project: &SchematicProject,
     include_kicad_sections: bool,
@@ -1929,7 +1995,7 @@ fn render_reduced_netlist(
     for_bom: bool,
 ) -> String {
     let design = collect_xml_design(project);
-    let mut xml = String::from("<export version=\"E\">\n");
+    let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<export version=\"E\">\n");
     xml.push_str("  <design>\n");
     xml.push_str(&format!(
         "    <source>{}</source>\n",
@@ -1954,22 +2020,10 @@ fn render_reduced_netlist(
             escape_xml(&sheet.tstamps)
         ));
         xml.push_str("      <title_block>\n");
-        xml.push_str(&format!(
-            "        <title>{}</title>\n",
-            escape_xml(&sheet.title)
-        ));
-        xml.push_str(&format!(
-            "        <company>{}</company>\n",
-            escape_xml(&sheet.company)
-        ));
-        xml.push_str(&format!(
-            "        <rev>{}</rev>\n",
-            escape_xml(&sheet.revision)
-        ));
-        xml.push_str(&format!(
-            "        <date>{}</date>\n",
-            escape_xml(&sheet.date)
-        ));
+        xml.push_str(&xml_text_element("        ", "title", &sheet.title));
+        xml.push_str(&xml_text_element("        ", "company", &sheet.company));
+        xml.push_str(&xml_text_element("        ", "rev", &sheet.revision));
+        xml.push_str(&xml_text_element("        ", "date", &sheet.date));
         xml.push_str(&format!(
             "        <source>{}</source>\n",
             escape_xml(&sheet.source)
@@ -1977,7 +2031,7 @@ fn render_reduced_netlist(
 
         for (number, value) in sheet.comments {
             xml.push_str(&format!(
-                "        <comment number=\"{}\" value=\"{}\" />\n",
+                "        <comment number=\"{}\" value=\"{}\"/>\n",
                 number,
                 escape_xml(&value)
             ));
@@ -2027,11 +2081,7 @@ fn render_reduced_netlist(
             xml.push_str("      <fields>\n");
 
             for (name, value) in component.fields {
-                xml.push_str(&format!(
-                    "        <field name=\"{}\">{}</field>\n",
-                    escape_xml(&name),
-                    escape_xml(&value)
-                ));
+                xml.push_str(&xml_field_element("        ", &name, &value));
             }
 
             xml.push_str("      </fields>\n");
@@ -2046,16 +2096,16 @@ fn render_reduced_netlist(
             escape_xml(&component.libsource_description)
         ));
 
-        xml.push_str(" />\n");
+        xml.push_str("/>\n");
         for (name, value) in component.metadata_properties {
             match value {
                 Some(value) => xml.push_str(&format!(
-                    "      <property name=\"{}\" value=\"{}\" />\n",
+                    "      <property name=\"{}\" value=\"{}\"/>\n",
                     escape_xml(&name),
                     escape_xml(&value)
                 )),
                 None => xml.push_str(&format!(
-                    "      <property name=\"{}\" />\n",
+                    "      <property name=\"{}\"/>\n",
                     escape_xml(&name)
                 )),
             }
@@ -2072,7 +2122,7 @@ fn render_reduced_netlist(
 
                 for (name, value) in variant.properties {
                     xml.push_str(&format!(
-                        "          <property name=\"{}\" value=\"{}\" />\n",
+                        "          <property name=\"{}\" value=\"{}\"/>\n",
                         escape_xml(&name),
                         escape_xml(&value)
                     ));
@@ -2082,11 +2132,7 @@ fn render_reduced_netlist(
                     xml.push_str("          <fields>\n");
 
                     for (name, value) in variant.fields {
-                        xml.push_str(&format!(
-                            "            <field name=\"{}\">{}</field>\n",
-                            escape_xml(&name),
-                            escape_xml(&value)
-                        ));
+                        xml.push_str(&xml_field_element("            ", &name, &value));
                     }
 
                     xml.push_str("          </fields>\n");
@@ -2100,7 +2146,7 @@ fn render_reduced_netlist(
 
         for (name, value) in component.library_properties {
             xml.push_str(&format!(
-                "      <property name=\"{}\" value=\"{}\" />\n",
+                "      <property name=\"{}\" value=\"{}\"/>\n",
                 escape_xml(&name),
                 escape_xml(&value)
             ));
@@ -2129,7 +2175,7 @@ fn render_reduced_netlist(
         }
 
         xml.push_str(&format!(
-            "      <sheetpath names=\"{}\" tstamps=\"{}\" />\n",
+            "      <sheetpath names=\"{}\" tstamps=\"{}\"/>\n",
             escape_xml(&component.path_names),
             escape_xml(&component.path)
         ));
@@ -2173,7 +2219,7 @@ fn render_reduced_netlist(
 
                 for pin in unit.pins {
                     xml.push_str(&format!(
-                        "            <pin num=\"{}\" />\n",
+                        "            <pin num=\"{}\"/>\n",
                         escape_xml(&pin)
                     ));
                 }
@@ -2204,7 +2250,7 @@ fn render_reduced_netlist(
 
             for member in group.members {
                 xml.push_str(&format!(
-                    "        <member uuid=\"{}\" />\n",
+                    "        <member uuid=\"{}\"/>\n",
                     escape_xml(&member)
                 ));
             }
@@ -2229,7 +2275,7 @@ fn render_reduced_netlist(
                 ));
             }
 
-            xml.push_str(" />\n");
+            xml.push_str("/>\n");
         }
 
         xml.push_str("  </variants>\n");
@@ -2271,11 +2317,7 @@ fn render_reduced_netlist(
         xml.push_str("      <fields>\n");
 
         for (name, value) in libpart.fields {
-            xml.push_str(&format!(
-                "        <field name=\"{}\">{}</field>\n",
-                escape_xml(&name),
-                escape_xml(&value)
-            ));
+            xml.push_str(&xml_field_element("        ", &name, &value));
         }
 
         xml.push_str("      </fields>\n");
@@ -2285,7 +2327,7 @@ fn render_reduced_netlist(
 
             for pin in libpart.pins {
                 xml.push_str(&format!(
-                    "        <pin num=\"{}\" name=\"{}\" type=\"{}\" />\n",
+                    "        <pin num=\"{}\" name=\"{}\" type=\"{}\"/>\n",
                     escape_xml(&pin.number),
                     escape_xml(&pin.name),
                     escape_xml(&pin.electrical_type)
@@ -2299,23 +2341,27 @@ fn render_reduced_netlist(
     }
 
     xml.push_str("  </libparts>\n");
-    xml.push_str("  <libraries>\n");
-
-    for library in collect_xml_libraries(project) {
-        if let Some(uri) = library.uri {
+    let libraries: Vec<_> = collect_xml_libraries(project)
+        .into_iter()
+        .filter_map(|library| library.uri.map(|uri| (library.logical, uri)))
+        .collect();
+    if libraries.is_empty() {
+        xml.push_str("  <libraries/>\n");
+    } else {
+        xml.push_str("  <libraries>\n");
+        for (logical, uri) in libraries {
             xml.push_str(&format!(
                 "    <library logical=\"{}\">\n",
-                escape_xml(&library.logical)
+                escape_xml(&logical)
             ));
             xml.push_str(&format!("      <uri>{}</uri>\n", escape_xml(&uri)));
             xml.push_str("    </library>\n");
         }
+        xml.push_str("  </libraries>\n");
     }
-
-    xml.push_str("  </libraries>\n");
     xml.push_str("  <nets>\n");
 
-    for net in collect_xml_nets_for_bom(project, include_kicad_sections, for_bom) {
+    for net in collect_xml_nets_for_bom(project, include_kicad_sections, for_bom, preserve_netname_escapes) {
         let net_name = if preserve_netname_escapes {
             net.name.clone()
         } else {
@@ -2339,7 +2385,7 @@ fn render_reduced_netlist(
                 xml.push_str(&format!(" pinfunction=\"{}\"", escape_xml(&pinfunction)));
             }
 
-            xml.push_str(&format!(" pintype=\"{}\" />\n", escape_xml(&node.pintype)));
+            xml.push_str(&format!(" pintype=\"{}\"/>\n", escape_xml(&node.pintype)));
         }
 
         xml.push_str("    </net>\n");

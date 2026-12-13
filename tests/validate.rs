@@ -554,14 +554,14 @@ fn cli_netlist_applies_selected_variant() {
 
     let report = fs::read_to_string(&report_path).expect("read xml netlist");
     assert!(
-        report.contains("<property name=\"exclude_from_bom\" />"),
+        report.contains("<property name=\"exclude_from_bom\"/>"),
         "{report}"
     );
     assert!(
-        report.contains("<property name=\"exclude_from_board\" />"),
+        report.contains("<property name=\"exclude_from_board\"/>"),
         "{report}"
     );
-    assert!(report.contains("<property name=\"dnp\" />"), "{report}");
+    assert!(report.contains("<property name=\"dnp\"/>"), "{report}");
     assert!(
         report.contains("<field name=\"MPN\">ALT-MPN</field>"),
         "{report}"
@@ -883,7 +883,7 @@ fn cli_netlist_writes_reduced_xml_when_requested() {
     assert!(report.contains("<date>2026-04-07</date>"), "{report}");
     assert!(
         report.contains(&format!(
-            "<comment number=\"1\" value=\"Build {expected_project_name}\" />"
+            "<comment number=\"1\" value=\"Build {expected_project_name}\"/>"
         )),
         "{report}"
     );
@@ -918,7 +918,7 @@ fn cli_netlist_writes_reduced_xml_when_requested() {
         .find("<field name=\"Value\">R</field>")
         .expect("value field");
     let footprint_field = report
-        .find("<field name=\"Footprint\"></field>")
+        .find("<field name=\"Footprint\"/>")
         .expect("footprint field");
     assert!(
         reference_field < value_field && value_field < footprint_field,
@@ -926,11 +926,11 @@ fn cli_netlist_writes_reduced_xml_when_requested() {
     );
     assert!(report.contains("<pins>"), "{report}");
     assert!(
-        report.contains("<pin num=\"1\" name=\"~\" type=\"passive\" />"),
+        report.contains("<pin num=\"1\" name=\"~\" type=\"passive\"/>"),
         "{report}"
     );
     assert!(
-        report.contains("<pin num=\"2\" name=\"~\" type=\"passive\" />"),
+        report.contains("<pin num=\"2\" name=\"~\" type=\"passive\"/>"),
         "{report}"
     );
     assert!(
@@ -938,11 +938,11 @@ fn cli_netlist_writes_reduced_xml_when_requested() {
         "{report}"
     );
     assert!(
-        report.contains("<field name=\"Datasheet\"></field>"),
+        report.contains("<field name=\"Datasheet\"/>"),
         "{report}"
     );
     assert!(
-        report.contains("<field name=\"Description\"></field>"),
+        report.contains("<field name=\"Description\"/>"),
         "{report}"
     );
     assert!(report.contains("<nets>"), "{report}");
@@ -1100,10 +1100,10 @@ fn cli_netlist_sorts_libpart_pins_by_str_num_cmp() {
     assert!(output.status.success(), "netlist must succeed");
     let report = fs::read_to_string(&report_path).expect("read netlist");
     let pin_two = report
-        .find("<pin num=\"2\" name=\"P2\" type=\"passive\" />")
+        .find("<pin num=\"2\" name=\"P2\" type=\"passive\"/>")
         .expect("pin 2");
     let pin_ten = report
-        .find("<pin num=\"10\" name=\"P10\" type=\"passive\" />")
+        .find("<pin num=\"10\" name=\"P10\" type=\"passive\"/>")
         .expect("pin 10");
     assert!(pin_two < pin_ten, "{report}");
 
@@ -1617,11 +1617,11 @@ fn cli_netlist_expands_stacked_pin_notation() {
     let report = fs::read_to_string(&report_path).expect("read netlist");
 
     assert!(
-        report.contains("<pin num=\"1\" name=\"IO\" type=\"passive\" />"),
+        report.contains("<pin num=\"1\" name=\"IO\" type=\"passive\"/>"),
         "{report}"
     );
     assert!(
-        report.contains("<pin num=\"2\" name=\"IO\" type=\"passive\" />"),
+        report.contains("<pin num=\"2\" name=\"IO\" type=\"passive\"/>"),
         "{report}"
     );
     assert!(
@@ -1719,13 +1719,13 @@ fn cli_netlist_marks_stacked_no_connect_nodes() {
     let report = fs::read_to_string(&report_path).expect("read netlist");
     assert!(
         report.contains(
-            "<node ref=\"U1\" pin=\"1\" pinfunction=\"IN_1\" pintype=\"input+no_connect\" />"
+            "<node ref=\"U1\" pin=\"1\" pinfunction=\"IN_1\" pintype=\"input+no_connect\"/>"
         ),
         "{report}"
     );
     assert!(
         report.contains(
-            "<node ref=\"U1\" pin=\"2\" pinfunction=\"IN_2\" pintype=\"input+no_connect\" />"
+            "<node ref=\"U1\" pin=\"2\" pinfunction=\"IN_2\" pintype=\"input+no_connect\"/>"
         ),
         "{report}"
     );
@@ -1773,7 +1773,7 @@ fn cli_netlist_omits_pinfunction_for_single_unnamed_pins() {
     assert!(output.status.success(), "netlist must succeed");
     let report = fs::read_to_string(&report_path).expect("read netlist");
     assert!(
-        report.contains("<node ref=\"R1\" pin=\"1\" pintype=\"passive\" />"),
+        report.contains("<node ref=\"R1\" pin=\"1\" pintype=\"passive\"/>"),
         "{report}"
     );
     assert!(!report.contains("pinfunction=\"~\""), "{report}");
@@ -1898,43 +1898,43 @@ fn cli_netlist_exports_component_metadata_properties() {
     assert!(output.status.success(), "netlist must succeed");
     let report = fs::read_to_string(&report_path).expect("read netlist");
     assert!(
-        report.contains("<property name=\"exclude_from_bom\" />"),
+        report.contains("<property name=\"exclude_from_bom\"/>"),
         "{report}"
     );
     assert!(
-        report.contains("<property name=\"exclude_from_board\" />"),
+        report.contains("<property name=\"exclude_from_board\"/>"),
         "{report}"
     );
-    assert!(report.contains("<property name=\"dnp\" />"), "{report}");
+    assert!(report.contains("<property name=\"dnp\"/>"), "{report}");
     assert!(
-        report.contains("<property name=\"ki_keywords\" value=\"analog precision\" />"),
-        "{report}"
-    );
-    assert!(
-        report.contains("<property name=\"ki_fp_filters\" value=\"R_* 0603\" />"),
+        report.contains("<property name=\"ki_keywords\" value=\"analog precision\"/>"),
         "{report}"
     );
     assert!(
-        report.contains("<property name=\"MPN\" value=\"ABC123\" />"),
+        report.contains("<property name=\"ki_fp_filters\" value=\"R_* 0603\"/>"),
+        "{report}"
+    );
+    assert!(
+        report.contains("<property name=\"MPN\" value=\"ABC123\"/>"),
         "{report}"
     );
     let mpn = report
-        .find("<property name=\"MPN\" value=\"ABC123\" />")
+        .find("<property name=\"MPN\" value=\"ABC123\"/>")
         .expect("component user property");
     let exclude_from_bom = report
-        .find("<property name=\"exclude_from_bom\" />")
+        .find("<property name=\"exclude_from_bom\"/>")
         .expect("exclude_from_bom property");
     let exclude_from_board = report
-        .find("<property name=\"exclude_from_board\" />")
+        .find("<property name=\"exclude_from_board\"/>")
         .expect("exclude_from_board property");
     let dnp = report
-        .find("<property name=\"dnp\" />")
+        .find("<property name=\"dnp\"/>")
         .expect("dnp property");
     let ki_keywords = report
-        .find("<property name=\"ki_keywords\" value=\"analog precision\" />")
+        .find("<property name=\"ki_keywords\" value=\"analog precision\"/>")
         .expect("ki_keywords property");
     let ki_fp_filters = report
-        .find("<property name=\"ki_fp_filters\" value=\"R_* 0603\" />")
+        .find("<property name=\"ki_fp_filters\" value=\"R_* 0603\"/>")
         .expect("ki_fp_filters property");
     let duplicate_pin_numbers = report
         .find("<duplicate_pin_numbers_are_jumpers>1</duplicate_pin_numbers_are_jumpers>")
@@ -2021,7 +2021,7 @@ fn cli_netlist_skips_blank_footprint_filters() {
 
     let report = render_reduced_xml_netlist(&project);
     assert!(
-        report.contains("<property name=\"ki_fp_filters\" value=\"SOIC*\" />"),
+        report.contains("<property name=\"ki_fp_filters\" value=\"SOIC*\"/>"),
         "{report}"
     );
     assert!(!report.contains("value=\"SOIC* \""), "{report}");
@@ -2138,8 +2138,8 @@ fn cli_netlist_collapses_multi_unit_components() {
     // LIB_SYMBOL::GetUnitPinInfo names units with GetUnitDisplayName(), not sub-symbol names.
     assert!(report.contains("<unit name=\"A\">"), "{report}");
     assert!(report.contains("<unit name=\"B\">"), "{report}");
-    assert!(report.contains("<pin num=\"1\" />"), "{report}");
-    assert!(report.contains("<pin num=\"2\" />"), "{report}");
+    assert!(report.contains("<pin num=\"1\"/>"), "{report}");
+    assert!(report.contains("<pin num=\"2\"/>"), "{report}");
 
     let _ = fs::remove_file(path);
     let _ = fs::remove_file(report_path);
@@ -2227,19 +2227,19 @@ fn cli_netlist_exports_component_variant_diffs() {
     assert!(report.contains("<variants>"), "{report}");
     assert!(report.contains("<variant name=\"ALT\">"), "{report}");
     assert!(
-        report.contains("<property name=\"dnp\" value=\"1\" />"),
+        report.contains("<property name=\"dnp\" value=\"1\"/>"),
         "{report}"
     );
     assert!(
-        report.contains("<property name=\"exclude_from_bom\" value=\"1\" />"),
+        report.contains("<property name=\"exclude_from_bom\" value=\"1\"/>"),
         "{report}"
     );
     assert!(
-        report.contains("<property name=\"exclude_from_sim\" value=\"1\" />"),
+        report.contains("<property name=\"exclude_from_sim\" value=\"1\"/>"),
         "{report}"
     );
     assert!(
-        report.contains("<property name=\"exclude_from_pos_files\" value=\"1\" />"),
+        report.contains("<property name=\"exclude_from_pos_files\" value=\"1\"/>"),
         "{report}"
     );
     assert!(
@@ -2701,7 +2701,7 @@ fn cli_netlist_uses_human_readable_component_sheet_paths() {
     assert!(
         // PathHumanReadable() keeps the trailing separator; PathAsString() skips the root UUID.
         report.contains(
-            "<sheetpath names=\"/Child/\" tstamps=\"/73000000-0000-0000-0000-000000000010/\" />"
+            "<sheetpath names=\"/Child/\" tstamps=\"/73000000-0000-0000-0000-000000000010/\"/>"
         ),
         "{report}"
     );
@@ -2785,15 +2785,15 @@ fn cli_netlist_exports_parent_sheet_properties_on_components() {
 
     let report = fs::read_to_string(&report_path).expect("read netlist");
     assert!(
-        report.contains("<property name=\"Assembly\" value=\"MainBoard\" />"),
+        report.contains("<property name=\"Assembly\" value=\"MainBoard\"/>"),
         "{report}"
     );
     assert!(
-        report.contains("<property name=\"Sheetname\" value=\"Child\" />"),
+        report.contains("<property name=\"Sheetname\" value=\"Child\"/>"),
         "{report}"
     );
     assert!(
-        report.contains("<property name=\"Sheetfile\" value=\"child.kicad_sch\" />"),
+        report.contains("<property name=\"Sheetfile\" value=\"child.kicad_sch\"/>"),
         "{report}"
     );
 
@@ -2926,7 +2926,7 @@ fn cli_netlist_keeps_lowest_unit_empty_user_field() {
 
     assert!(output.status.success(), "netlist must succeed");
     let report = fs::read_to_string(&report_path).expect("read netlist");
-    assert!(report.contains("<field name=\"MPN\"></field>"), "{report}");
+    assert!(report.contains("<field name=\"MPN\"/>"), "{report}");
     assert!(!report.contains("SHOULD_NOT_WIN"), "{report}");
 
     let _ = fs::remove_file(path);
@@ -33870,4 +33870,111 @@ fn cli_bom_variant_excludes_variant_excluded_from_bom() {
     assert!(!report.contains("R1"), "{report}");
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cli_python_bom_filters_excluded_stacked_pin_nodes() {
+    let path = temp_schematic(
+        "cli_python_bom_stacked",
+        r#"(kicad_sch
+  (version 20230121)
+  (generator "eeschema")
+  (uuid "11111111-1111-1111-1111-111111111111")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "~" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1)))))))
+    (symbol "Device:U"
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "U" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "U_1_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "~" (effects (font (size 1 1))))
+          (number "[1,2]" (effects (font (size 1 1))))))))
+  (wire (pts (xy 20 50) (xy 60 50))
+    (stroke (width 0) (type default)))
+  (label "NETX" (at 40 50 0)
+    (effects (font (size 1 1))))
+  (symbol
+    (lib_id "Device:R")
+    (uuid "22222222-2222-2222-2222-222222222222")
+    (at 20 50 0)
+    (property "Reference" "R1" (at 20 48 0) (effects (font (size 1 1))))
+    (property "Value" "10k" (at 20 52 0) (effects (font (size 1 1)))))
+  (symbol
+    (lib_id "Device:U")
+    (uuid "33333333-3333-3333-3333-333333333333")
+    (at 60 50 0)
+    (in_bom no)
+    (property "Reference" "U1" (at 60 48 0) (effects (font (size 1 1))))
+    (property "Value" "IC" (at 60 52 0) (effects (font (size 1 1)))))
+  (sheet_instances
+    (path "/" (page "1"))))"#,
+    );
+    let output_path = path.with_extension("xml");
+    let output = Command::new(ki2_binary())
+        .args([
+            "python-bom",
+            path.to_str().expect("path string"),
+            "--output",
+            output_path.to_str().expect("output string"),
+        ])
+        .output()
+        .expect("run ki2 python-bom stacked");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = fs::read_to_string(&output_path).expect("read python-bom xml");
+    assert!(report.contains("<net code=\"1\" name=\"/NETX\""), "{report}");
+    assert!(!report.contains("ref=\"U1\""), "{report}");
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(output_path);
+}
+
+#[test]
+fn cli_bom_creates_missing_output_directory() {
+    let path = temp_schematic("cli_bom_nested_out", &bom_fixture());
+    let nested = env::temp_dir().join(format!(
+        "ki2_bom_nested_{}/sub/out.csv",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let output = Command::new(ki2_binary())
+        .args([
+            "bom",
+            path.to_str().expect("path string"),
+            "--output",
+            nested.to_str().expect("nested string"),
+        ])
+        .output()
+        .expect("run ki2 bom nested");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(nested.is_file());
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_dir_all(nested.parent().expect("parent").parent().expect("grandparent"));
+}
+
+#[test]
+fn cli_bom_help_succeeds() {
+    for command in ["bom", "python-bom", "netlist"] {
+        let output = Command::new(ki2_binary())
+            .args([command, "--help"])
+            .output()
+            .expect("run ki2 --help");
+        assert!(output.status.success(), "{command}: {}", String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("usage: ki2"));
+    }
 }

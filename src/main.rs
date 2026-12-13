@@ -136,34 +136,54 @@ impl ErcSeverityMask {
 // KiCad's full job/config layer, but it keeps the exercised validate and ERC paths on explicit
 // command-owned argument parsing instead of ad-hoc test helpers.
 fn print_usage_and_exit() -> ! {
-    eprintln!("usage: ki2 validate <path> [--tree]");
-    eprintln!(
-        "       ki2 erc <path> [--output <path>] [--format <report|json>] [--units <in|mm|mils>]"
-    );
-    eprintln!(
-        "               [--severity-all] [--severity-error] [--severity-warning] [--severity-exclusions]"
-    );
-    eprintln!("               [--exit-code-violations]");
-    eprintln!(
-        "       ki2 netlist <path> [--output <path>] [--format <kicad|kicadsexpr|xml|kicadxml>] [--variant <name>]"
-    );
-    eprintln!(
-        "       ki2 bom <path> [--output <path>] [--variant <name>]... [--preset <name>] [--format-preset <name>]"
-    );
-    eprintln!(
-        "               [--fields <list>] [--labels <list>] [--group-by <list>] [--sort-field <name>]"
-    );
-    eprintln!(
-        "               [--sort-field <name>] [--sort-asc] [--filter <text>] [--exclude-dnp]"
-    );
-    eprintln!(
-        "               [--field-delimiter <s>] [--string-delimiter <s>] [--ref-delimiter <s>]"
-    );
-    eprintln!(
-        "               [--ref-range-delimiter <s>] [--keep-tabs] [--keep-line-breaks]"
-    );
-    eprintln!("       ki2 python-bom <path> [--output <path>]");
+    eprint!("{}", usage_text());
     std::process::exit(2);
+}
+
+// upstream: CLI argparser --help handling (prints usage to stdout, exit 0)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: local usage text is the flat ki2 command summary, not KiCad's
+//   per-command argparse help
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn print_help_and_exit() -> ! {
+    print!("{}", usage_text());
+    std::process::exit(0);
+}
+
+fn usage_text() -> String {
+    concat!(
+        "usage: ki2 validate <path> [--tree]\n",
+        "       ki2 erc <path> [--output <path>] [--format <report|json>] [--units <in|mm|mils>]\n",
+        "               [--severity-all] [--severity-error] [--severity-warning] [--severity-exclusions]\n",
+        "               [--exit-code-violations]\n",
+        "       ki2 netlist <path> [--output <path>] [--format <kicad|kicadsexpr|xml|kicadxml>] [--variant <name>]\n",
+        "       ki2 bom <path> [--output <path>] [--variant <name>]... [--preset <name>] [--format-preset <name>]\n",
+        "               [--fields <list>] [--labels <list>] [--group-by <list>] [--sort-field <name>]\n",
+        "               [--sort-field <name>] [--sort-asc] [--filter <text>] [--exclude-dnp]\n",
+        "               [--field-delimiter <s>] [--string-delimiter <s>] [--ref-delimiter <s>]\n",
+        "               [--ref-range-delimiter <s>] [--keep-tabs] [--keep-line-breaks]\n",
+        "       ki2 python-bom <path> [--output <path>]\n",
+    )
+    .to_string()
+}
+
+// upstream: PATHS::EnsurePathExists( outPath, true ) in the BOM/netlist job handlers
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: creates only the immediate parent chain of the configured output
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn ensure_output_parent_dir(output_path: &Path) -> Result<(), std::io::Error> {
+    if let Some(parent) = output_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    Ok(())
 }
 
 // upstream: none
@@ -333,7 +353,9 @@ fn run_erc_command(args: Vec<String>) -> i32 {
     let mut args = args.into_iter();
 
     while let Some(arg) = args.next() {
-        if arg == "--output" {
+        if arg == "--help" || arg == "-h" {
+            print_help_and_exit();
+        } else if arg == "--output" {
             let Some(value) = args.next() else {
                 print_usage_and_exit();
             };
@@ -527,7 +549,9 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
     let mut args = args.into_iter();
 
     while let Some(arg) = args.next() {
-        if arg == "--output" {
+        if arg == "--help" || arg == "-h" {
+            print_help_and_exit();
+        } else if arg == "--output" {
             let Some(value) = args.next() else {
                 print_usage_and_exit();
             };
@@ -601,7 +625,7 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
         },
     };
 
-    if let Err(err) = fs::write(&output_path, content) {
+    if let Err(err) = ensure_output_parent_dir(&output_path).and_then(|()| fs::write(&output_path, content)) {
         eprintln!(
             "failed to write netlist '{}': {}",
             output_path.display(),
@@ -659,6 +683,7 @@ fn run_bom_command(args: Vec<String>) -> i32 {
     let mut peekable = args.peekable();
     while let Some(arg) = peekable.next() {
         match arg.as_str() {
+            "--help" | "-h" => print_help_and_exit(),
             "--output" | "-o" => output = Some(take_value(&mut peekable)),
             "--variant" => variants.push(take_value(&mut peekable)),
             "--preset" => preset_name = take_value(&mut peekable),
@@ -822,7 +847,7 @@ fn run_bom_command(args: Vec<String>) -> i32 {
         };
 
         let content = ki2::bom::render_bom(&project, &preset, &format);
-        if let Err(err) = fs::write(&output_path, content) {
+        if let Err(err) = ensure_output_parent_dir(&output_path).and_then(|()| fs::write(&output_path, content)) {
             eprintln!("failed to write bill of materials '{}': {}", output_path.display(), err);
             return 1;
         }
@@ -836,7 +861,8 @@ fn run_bom_command(args: Vec<String>) -> i32 {
 // parity_status: partial
 // local_kind: upstream-native
 // divergence: renders through the reduced XML netlist path with BOM component
-//   filtering; makeListOfNets pin-node BOM filtering is not applied yet
+//   and pin-node filtering (makeListOfNets matches excluded base pins by
+//   expanded member number)
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -847,6 +873,7 @@ fn run_python_bom_command(args: Vec<String>) -> i32 {
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--help" | "-h" => print_help_and_exit(),
             "--output" | "-o" => match args.next() {
                 Some(value) => output = Some(value),
                 None => print_usage_and_exit(),
@@ -897,7 +924,7 @@ fn run_python_bom_command(args: Vec<String>) -> i32 {
     }
 
     let content = ki2::netlist::render_reduced_python_bom_xml_netlist(&project);
-    if let Err(err) = fs::write(&output_path, content) {
+    if let Err(err) = ensure_output_parent_dir(&output_path).and_then(|()| fs::write(&output_path, content)) {
         eprintln!(
             "failed to write bill of materials '{}': {}",
             output_path.display(),
