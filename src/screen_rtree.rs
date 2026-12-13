@@ -485,10 +485,11 @@ impl ScreenItemIndex {
 }
 
 /// Return screen symbol indices in the projected order of KiCad's initial
-/// screen index and `UpdateLocalLibSymbolLinks()` symbol reinsertion pass.
-/// Text extents for some schematic items are still approximations; this
-/// projection currently reproduces the upstream netlist order on three of the
-/// five fixtures that previously differed.
+/// screen index and the two `UpdateLocalLibSymbolLinks()` reinsertion passes
+/// on the CLI load path (parser, then helper loader).
+/// Text extents for some schematic items are still approximations, so the
+/// projected order can still diverge from native `EE_RTREE` traversal on
+/// multi-unit `tstamps` ordering (see PARITY_BACKLOG.md).
 pub(crate) fn symbol_iteration_order(screen: &Screen) -> Vec<usize> {
     build_screen_rtree(screen)
         .iter()
@@ -524,14 +525,22 @@ fn build_screen_rtree(screen: &Screen) -> ScreenRTree {
         }
     }
 
-    let initial_symbols = tree
-        .iter()
-        .into_iter()
-        .filter(|index| matches!(screen.items[*index], SchItem::Symbol(_)))
-        .collect::<Vec<_>>();
-    for index in initial_symbols {
-        tree.remove(initial_rects[index], index);
-        tree.insert(linked_rects[index], index);
+    // Upstream runs this remove/reinsert pass twice on the CLI load path: once at the end of
+    // `SCH_IO_KICAD_SEXPR_PARSER::ParseSchematic()` and again in
+    // `EESCHEMA_HELPERS::LoadSchematic()`. Each pass replays symbol reinsertion in the tree's
+    // current traversal order, so the second pass starts from the first pass's reshaped tree.
+    let mut current_rects = initial_rects.clone();
+    for _ in 0..2 {
+        let symbols_now = tree
+            .iter()
+            .into_iter()
+            .filter(|index| matches!(screen.items[*index], SchItem::Symbol(_)))
+            .collect::<Vec<_>>();
+        for index in symbols_now {
+            tree.remove(current_rects[index], index);
+            tree.insert(linked_rects[index], index);
+            current_rects[index] = linked_rects[index];
+        }
     }
 
     for (index, rect) in linked_rects.iter().copied().enumerate() {

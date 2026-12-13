@@ -77,7 +77,11 @@ Allowed `local_kind` values:
     - strict `kicadsexpr` comparison on `complex_hierarchy_shared` and
       `test_multiunit_reannotate_5`
   blocker: linked symbol bounds still have reduced text/library geometry projections, and duplicate
-    unit traversal differs on two QA fixtures
+    unit traversal differs on two QA fixtures. The projection now replays both CLI-load
+    `UpdateLocalLibSymbolLinks()` passes (parser + helper loader); replaying the captured
+    rectangles through KiCad's C++ RTree still diverges, so the remaining gap is the projected
+    `SCH_FIELD`/linked-symbol rectangles. Unblock: native rectangle capture via a KiCad QA
+    harness (same blocker as Gate 1), then diff against the projection.
   notes: item-type coordinates now map to KiCad's `KICAD_T` values; group insertion uses the empty
     box indexed before parser-side membership resolution; shown field names contribute to field
     bounds, generated names use the token-body display form, and shape boxes include the integer

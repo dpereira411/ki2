@@ -247,6 +247,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   rules out the local RTree algorithm for that capture; the remaining comparison is against the
   actual KiCad item rectangles. `KI2_DUMP_SCREEN_RTREE=1` temporarily emits Rust rectangles and
   stage walks. Remove that instrumentation after capturing comparable upstream rectangles.
+  2026-12-13 update: the CLI load path runs `UpdateLocalLibSymbolLinks()` twice (parser
+  `ParseSchematic()` end, then `EESCHEMA_HELPERS::LoadSchematic()`), and the projection now
+  replays both passes. Replaying the captured rectangles through KiCad's C++ RTree with two
+  passes still leaves the U2 encounter order wrong (`cf05` before `e6c8`), so the remaining
+  divergence is in the projected rectangles themselves (most likely placed-field text boxes for
+  the LM2903 units), not the pass count or tree algorithm. Unblock path: capture native
+  `SCH_SYMBOL::GetBoundingBox()` rectangles for this fixture from a KiCad QA harness (same
+  native-artifact blocker as Gate 1) and diff them against the projection; do not tune by UUID.
   the two-pin Unit 3 body and placed-field text boxes in `test_multiunit_reannotate_5`, then rerun
   the full 31-project comparison. On 2026-12-12, after removing the temporary bounds dump test,
   `multiunit_tstamps_match_kicad_order` passed and focused full-format comparisons reproduced exactly
