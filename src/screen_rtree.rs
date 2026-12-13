@@ -1896,13 +1896,16 @@ fn pin_decoration_bounds(
 }
 
 fn transform_symbol_bounds(bounds: Bounds, symbol: &Symbol) -> Bounds {
+    // upstream: TRANSFORM::TransformCoordinate applies R(angle) after mirror
+    // (incremental composition new = old * temp); KiCad RotatePoint(+angle)
+    // matches the rotation matrix for quarter turns
     transform_bounds_ius(bounds, |mut point| {
         match symbol.mirror {
             Some(MirrorAxis::X) => point[1] = -point[1],
             Some(MirrorAxis::Y) => point[0] = -point[0],
             None => {}
         }
-        rotate_iupoint(point, -symbol.angle)
+        rotate_iupoint(point, symbol.angle)
     })
 }
 
