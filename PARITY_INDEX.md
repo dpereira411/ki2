@@ -206,6 +206,8 @@ Allowed `local_kind` values:
       reference/pin membership against KiCad 10
     - individual regressions cover original names and pin membership on reused sheets,
       legacy hidden power, stacked no-connects, and overlapping bus-entry geometry
+    - `updateItemConnectivity()` now matches `SCH_SCREEN::GetBus()`'s minimum 1-IU hit-test
+      accuracy for bus-entry association; the focused regression exercises the tolerance edge
   blocker: richer placed-item identity and full export metadata parity remain open
 
 ## Loader / Hierarchy Audit

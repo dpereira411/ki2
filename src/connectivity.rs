@@ -8323,10 +8323,10 @@ fn line_item_hit_test_at(item: &SchItem, at: [f64; 2]) -> bool {
 // upstream: SCH_LINE::HitTest( position, aAccuracy )
 // parity_status: partial
 // local_kind: local-only-transitional
-// divergence: uses reduced line widths and projected integer-IU segment distances instead of the
-// native line's effective pen width and integer endpoints
-// local_only_reason: models GetBus()'s default zero-accuracy pen-aware hit test while preserving
-// the label's separate -1 mode
+// divergence: projects line widths and integer-IU segment distances instead of native line state;
+//   `SCH_SCREEN::GetLine()` also raises zero search accuracy to 1 IU before this hit test
+// local_only_reason: models GetBus()'s default search and pen-aware hit test while preserving the
+// label's separate -1 mode
 // replaced_by: native SCH_LINE::HitTest on screen-owned candidates
 // remove_when: connected-item construction consumes native screen queries
 fn line_item_hit_test_with_accuracy(item: &SchItem, at: [f64; 2], accuracy: i32) -> bool {
@@ -8664,7 +8664,7 @@ fn update_item_connectivity(
             let Some(item) = schematic.screen.items.get(*index) else {
                 return false;
             };
-            matches!(item, SchItem::Bus(_)) && line_item_hit_test_with_accuracy(item, at, 0)
+            matches!(item, SchItem::Bus(_)) && line_item_hit_test_with_accuracy(item, at, 1)
         });
 
         for member in &members {
@@ -8675,7 +8675,7 @@ fn update_item_connectivity(
                 if let Some(bus_item) = point_line_candidates.iter().find_map(|item_index| {
                     let item = schematic.screen.items.get(*item_index)?;
                     match item {
-                        SchItem::Bus(_) if line_item_hit_test_with_accuracy(item, at, 0) => {
+                        SchItem::Bus(_) if line_item_hit_test_with_accuracy(item, at, 1) => {
                             Some(ConnectionItemIdentity::ScreenItem {
                                 screen_item_index: *item_index,
                             })
@@ -32934,7 +32934,7 @@ mod tests {
   (bus (pts (xy 0 130) (xy 10 130)))
   (bus_entry (at 0 130.1) (size 2.54 2.54))
   (bus (pts (xy 0 150) (xy 10 150)))
-  (bus_entry (at 0 150.1525) (size 2.54 2.54))
+  (bus_entry (at 0 150.1524005) (size 2.54 2.54))
   (wire (pts (xy 0 170) (xy 10 170)))
   (junction (at 0 170)))"#,
         )
@@ -33048,6 +33048,9 @@ mod tests {
         let boundary_bus_entry = super::ConnectionItemIdentity::ScreenItem {
             screen_item_index: 23,
         };
+        let boundary_bus = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 22,
+        };
         let endpoint_wire = super::ConnectionItemIdentity::ScreenItem {
             screen_item_index: 24,
         };
@@ -33104,11 +33107,9 @@ mod tests {
             connected.connected_bus_items[&tolerance_bus_entry],
             tolerance_bus
         );
-        assert!(
-            !connected
-                .connected_bus_items
-                .contains_key(&boundary_bus_entry),
-            "GetBus(point) uses default zero accuracy plus half the bus pen width"
+        assert_eq!(
+            connected.connected_bus_items[&boundary_bus_entry], boundary_bus,
+            "GetBus(point) raises its default zero accuracy to 1 IU before adding half the pen width"
         );
         assert!(connected.by_item[&endpoint_wire].contains(&endpoint_junction));
         assert!(connected.by_item[&endpoint_junction].contains(&endpoint_wire));

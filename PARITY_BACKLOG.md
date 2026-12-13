@@ -18,7 +18,11 @@ This file is the authoritative execution backlog for parity work in this reposit
   identity remain open. Keep the cache transitional. The native
   harness/build search is complete; do not repeat it or start a broad QA build without a concrete
   smaller target or ready artifact. Continue independent work only when it adds no graph consumer or
-  duplicate graph owner. Matching ERC totals or exported net membership is not a Gate 1 pass.
+  duplicate graph owner. A source comparison of the bus-entry branch found that `SCH_SCREEN::GetBus()`
+  raises default zero accuracy to 1 IU before `SCH_LINE::HitTest()` adds half the pen width; the
+  local cache now projects that minimum, with a regression at the 1-IU boundary. This closes that
+  source-mapped tolerance detail only. Matching ERC totals or exported net membership is not a Gate 1
+  pass; native child identity, adjacency vectors, and pointer order remain unobserved.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC
