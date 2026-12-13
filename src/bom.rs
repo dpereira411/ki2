@@ -788,9 +788,13 @@ fn rebuild_rows<'a>(
 // local_kind: upstream-native
 // divergence: sort-column values use the non-export GetValue() branch (first-ref
 //   value or INDETERMINATE_STATE); ValueStringCompare is ported in string_utils.
-//   Rows whose sort keys compare equal (e.g. "22uF" vs "22uH") keep stable local
-//   order, while upstream std::sort permutes equal keys from its pointer-sorted
-//   symbol list, so --sort-field Value output diverges on equal-value groups
+//   Keys equivalent under ValueStringCompare modifiers (e.g. "22uF" vs "22uH", both
+//   22e-6) are ordered upstream only by implementation-defined std::sort instability
+//   over data-model rows built in SCH_SHEET_PATH::GetSymbols EE_RTREE traversal
+//   order; the local stable sort keeps loader occurrence order instead, so
+//   --sort-field Value diverges inside such equivalence classes (video: the six
+//   22u rows). Unblock needs native EE_RTREE row order (Gate 1 class) plus the
+//   build's libc++ std::sort variant; do not emulate either blind.
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none

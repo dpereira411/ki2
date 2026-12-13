@@ -200,8 +200,9 @@ Allowed `local_kind` values:
   blocker: global app-settings template field names are not merged (project `drawing.field_names`
     only; schematic-settings presets are loaded). Built-in
     `--preset` names intentionally render empty to match upstream 10.0.0's dangling-pointer
-    preset lookup; equal-key `--sort-field Value` groups diverge because upstream `std::sort`
-    permutes equal keys from its pointer-sorted symbol list
+    preset lookup; `ValueStringCompare` modifier-equivalence classes (e.g. `22uF`/`22uH`) diverge
+    under `--sort-field Value` because upstream orders them only by `std::sort` instability over
+    EE_RTREE-traversal row order (Gate 1 class; see `PARITY_BACKLOG.md`)
 
 - upstream: EESCHEMA_JOBS_HANDLER::JobExportPythonBom (legacy python-bom XML)
   local: `src/netlist.rs::render_reduced_python_bom_xml_netlist`, `ki2 python-bom` in `src/main.rs`

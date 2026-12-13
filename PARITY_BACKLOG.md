@@ -255,9 +255,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   Remaining BOM divergences: built-in `--preset` names render empty output locally to match
   upstream 10.0.0's dangling-pointer lookup in `JobExportBom`; global app-settings template
   field names are not merged (project list only); `--sort-field Value` diverges only inside
-  equal-compare groups
-  (`22uF`/`22uH`) because upstream `std::sort` permutes equal keys from its pointer-sorted symbol
-  list while the local sort is stable; `--sort-asc` is a bare boolean flag upstream
+  `ValueStringCompare` equivalence classes
+  (`22uF`/`22uH`, both 22e-6 after `ApplyModifier`): upstream `cmp()` falls back to first-reference
+  order only on exact string equality, so modifier-equivalent rows are ordered solely by
+  implementation-defined `std::sort` instability over data-model rows built in
+  `SCH_SHEET_PATH::GetSymbols` EE_RTREE traversal order, while the local sort is stable over
+  loader occurrence order (video: only the six 22u rows differ, re-verified 2026-12-13).
+  Unblock: native EE_RTREE row order (Gate 1 class) plus the KiCad build's libc++ `std::sort`
+  variant — do not emulate either blind; `--sort-asc` is a bare boolean flag upstream
   (`--sort-asc=false` crashes with `bad_any_cast`, reproduced as exit 255).
 - [x] Fill the export-tree content KiCad emits on `bus_entries` (shared by XML and
   S-expression): `Sheetname`/`Sheetfile` component properties, `libsource` description,
