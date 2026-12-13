@@ -99,9 +99,15 @@ This file is the authoritative execution backlog for parity work in this reposit
   reverted again: it breaks 8 lib tests and drops the corpus to 11/31,
   because adapter short names do not match downstream full/shown driver
   naming (sheet prefixes, shown-text resolution) that pending-subgraph
-  construction and ERC rely on. Next step is adapter-driven naming that
-  preserves full/shown forms, or downstream derivation from adapter
-  chosen-driver identity with downstream name resolution.
+  construction and ERC rely on. Final resolution: post-merge regrouping
+  landed without name overrides — the actual legacy_power defect was the
+  loader's `FixLegacyPowerSymbolMismatches` not reaching the resolver's
+  instance overlay (fixed by syncing instance values), after which
+  adapter names match downstream derivations; a guard falls back to the
+  pre-merge partition when an absorption matched on an unresolved
+  `${...}` label name (adapter labels use raw text, downstream resolves
+  shown text per sheet pin). Downstream pending absorption still runs
+  afterwards and is a no-op for already-merged same-name groups.
   Production consumers still use reduced absorption until the native
   adjacency comparison passes. Native adjacency capture status:
   EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints).

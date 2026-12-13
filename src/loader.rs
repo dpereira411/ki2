@@ -2103,7 +2103,16 @@ impl SchematicLoader {
                     .iter()
                     .find(|property| property.kind == PropertyKind::SymbolValue)
                     .is_none_or(|property| property.value != pin_name);
-                symbol.set_field_text(PropertyKind::SymbolValue, pin_name);
+                symbol.set_field_text(PropertyKind::SymbolValue, pin_name.clone());
+                // Upstream runs this fixup after instance application, so
+                // the mutated field text is what shown-text reads return;
+                // the local resolver overlays instance values at read time,
+                // so sync the same mutation into instance records.
+                for instance in &mut symbol.instances {
+                    if instance.value.is_some() {
+                        instance.value = Some(pin_name.clone());
+                    }
+                }
                 migrated |= value_changed;
             }
 

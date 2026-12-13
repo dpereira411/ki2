@@ -9291,7 +9291,7 @@ fn cache_derived_connection_components(
     sheet_path: &crate::loader::LoadedSheetPath,
     dsu_components: &[ConnectionComponent],
     oracle_components: &[ConnectionComponent],
-) -> Option<Vec<ConnectionComponent>> {
+) -> Option<(Vec<ConnectionComponent>, Vec<MergeSubgraph>)> {
     let is_driver = |item: &ConnectionItemIdentity| {
         matches!(
             item,
@@ -9307,36 +9307,84 @@ fn cache_derived_connection_components(
             if matches!(schematic.screen.items.get(*screen_item_index), Some(SchItem::NoConnect(_))))
     };
     let built = build_item_subgraphs(occurrence, &is_driver, &is_no_connect);
-    // Synthesis uses the pre-merge build partition: downstream production
-    // absorption by name remains authoritative (post-merge regrouping here
-    // was verified to change ERC outcomes on legacy_power).
-    let _ = merge_inputs_from_cache(occurrence, &built, schematic, sheet_path);
+    let mut merged_adapter = merge_inputs_from_cache(occurrence, &built, schematic, sheet_path);
+    let _ = merge_subgraphs(&mut merged_adapter, &is_driver, &|_drivers, sg| sg.chosen_driver);
+    // Adapter label names are raw texts without shown-text variable
+    // resolution; an absorption matched on an unresolved "${...}" name
+    // would merge distinct sheet-pin instances downstream resolves apart
+    // (e.g. global labels "${NET_NAME}" on two sheet pins). In that case
+    // synthesis falls back to the pre-merge build partition and downstream
+    // absorption (with shown-text resolution) stays authoritative.
+    let merged_on_variable_name = {
+        let by_code: BTreeMap<i32, &MergeSubgraph> =
+            merged_adapter.iter().map(|sg| (sg.code, sg)).collect();
+        merged_adapter.iter().any(|sg| {
+            sg.absorbed
+                && sg.absorbed_by.is_some_and(|absorber_code| {
+                    let absorber = by_code[&absorber_code];
+                    sg.driver_connection.short_name.contains("${")
+                        || absorber
+                            .secondary_connections
+                            .iter()
+                            .any(|(_, c)| c.short_name.contains("${"))
+                })
+        })
+    };
 
     let universe: BTreeSet<usize> = occurrence
         .item_order
         .iter()
         .map(|id| id.screen_item_index())
         .collect();
-    let merged_groups: Vec<BTreeSet<usize>> = built
-        .iter()
-        .map(|sg| {
-            sg.items
+    let (mut merged_groups, mut merged_identities) = if merged_on_variable_name {
+        (
+            built
                 .iter()
-                .map(|id| id.screen_item_index())
-                .filter(|parent| universe.contains(parent))
-                .collect()
-        })
-        .filter(|g: &BTreeSet<usize>| !g.is_empty())
-        .collect();
-    let merged_identities: Vec<BTreeSet<ConnectionItemIdentity>> = built
-        .iter()
-        .map(|sg| sg.items.clone())
-        .filter(|items| {
-            items
+                .map(|sg| {
+                    sg.items
+                        .iter()
+                        .map(|id| id.screen_item_index())
+                        .filter(|parent| universe.contains(parent))
+                        .collect()
+                })
+                .filter(|g: &BTreeSet<usize>| !g.is_empty())
+                .collect::<Vec<_>>(),
+            built
                 .iter()
-                .any(|id| universe.contains(&id.screen_item_index()))
-        })
-        .collect();
+                .map(|sg| sg.items.clone())
+                .filter(|items| {
+                    items
+                        .iter()
+                        .any(|id| universe.contains(&id.screen_item_index()))
+                })
+                .collect::<Vec<_>>(),
+        )
+    } else {
+        (
+            merged_adapter
+                .iter()
+                .filter(|sg| !sg.absorbed)
+                .map(|sg| {
+                    sg.items
+                        .iter()
+                        .map(|id| id.screen_item_index())
+                        .filter(|parent| universe.contains(parent))
+                        .collect()
+                })
+                .filter(|g: &BTreeSet<usize>| !g.is_empty())
+                .collect::<Vec<_>>(),
+            merged_adapter
+                .iter()
+                .filter(|sg| !sg.absorbed)
+                .map(|sg| sg.items.clone())
+                .filter(|items| {
+                    items
+                        .iter()
+                        .any(|id| universe.contains(&id.screen_item_index()))
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
     // The gate oracle is the unsplit DSU partition: on split_bus_wires
     // screens the production DSU components are layered copies, while
     // synthesis below regroups those layered components by identity subset.
@@ -9632,7 +9680,7 @@ fn cache_derived_connection_components(
                     synthesized.push(component.clone());
                 }
             }
-            return Some(synthesized);
+            return Some((synthesized, merged_adapter));
         }
         #[allow(unreachable_code)]
         {
@@ -9691,7 +9739,7 @@ fn cache_derived_connection_components(
             synthesized.push(component.clone());
         }
     }
-    Some(synthesized)
+    Some((synthesized, merged_adapter))
 }
 
 // upstream: CONNECTION_GRAPH::updateItemConnectivity() and SCH_ITEM::ConnectedItems(sheet)
@@ -10877,7 +10925,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         // against the unsplit oracle and synthesizes layered components
         // (level C) from the split DSU constituents. Any mismatch falls
         // back to the DSU components unchanged.
-        let components = match connected_items
+        let (components, adapter_merged) = match connected_items
             .by_occurrence
             .get(&sheet_path.instance_path)
         {
@@ -10889,16 +10937,18 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 } else {
                     &dsu_components
                 };
-                cache_derived_connection_components(
+                match cache_derived_connection_components(
                     occurrence,
                     schematic,
                     sheet_path,
                     &dsu_components,
                     oracle,
-                )
-                .unwrap_or(dsu_components)
+                ) {
+                    Some((derived, merged)) => (derived, Some(merged)),
+                    None => (dsu_components, None),
+                }
             }
-            None => dsu_components,
+            None => (dsu_components, None),
         };
         let name_components = if split_bus_wires {
             Vec::new()
