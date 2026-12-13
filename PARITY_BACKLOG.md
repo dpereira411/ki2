@@ -111,8 +111,12 @@ This file is the authoritative execution backlog for parity work in this reposit
   `power_pin_not_driven` (and `different_unit_net` on `_5`) from one duplicated-placement pin
   (bisected to the first duplicate U2 unit-3 pin 8, which upstream does not flag);
   `complex_hierarchy` emits
-  `lib_symbol_issues` where upstream emits `lib_symbol_mismatch` (74, same count) plus
-  footprint-link count drift; `noconnects` misses one `wire_dangling` (legacy
+  `lib_symbol_issues` where upstream emits `lib_symbol_mismatch` (74, same count; local
+  loader is `.kicad_sym`-only while the fixture library is legacy `.lib`, so symbols report
+  not-found instead of compare-mismatch — unblock by porting the legacy lib parser
+  `SCH_IO_KICAD_LEGACY::parseLibSymbol`) plus footprint-link count drift (35 upstream
+  `NO_LIBRARY` vs 61 local not-found; `$(KISYSMOD)`/global-table resolution in the CLI
+  environment); `noconnects` misses one `wire_dangling` (legacy
   `IsAnnotated` instance-matching divergence documented on
   `live_reduced_subgraph_floating_wire`); `multinetclasses` has +1 `label_dangling` and +1
   `pin_not_connected`; `test_hier_renaming` retains +1 footprint-link. The earlier
