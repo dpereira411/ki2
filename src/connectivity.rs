@@ -51791,3 +51791,116 @@ impl PartialEq for LiveReducedLabelLink {
 }
 
 impl Eq for LiveReducedLabelLink {}
+
+
+
+#[cfg(test)]
+mod upstream_connectivity_algo_tests {
+    // Upstream: qa/tests/eeschema/test_connectivity_algo.cpp
+    // (BOOST_FIXTURE_TEST_CASE CheckNetCounts / Issue17771), bundled under
+    // tests/upstream/kicad/; see TEST_PARITY.md.
+    use std::collections::BTreeMap;
+
+    fn load_graph(fixture: &str) -> crate::connectivity::ReducedProjectNetGraph {
+        let path = std::path::Path::new(fixture);
+        let loaded = crate::loader::load_schematic_tree(path).expect("load fixture");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        project.reduced_project_net_graph(false)
+    }
+
+    #[test]
+    fn upstream_connectivity_algo_check_net_counts_issue18092() {
+        let graph = load_graph(
+            "tests/upstream/kicad/qa/data/eeschema/issue18092/issue18092.kicad_sch",
+        );
+        // Upstream asserts GetNetMap().size() == 1 for this fixture.
+        let named_codes: std::collections::BTreeSet<(usize, String)> = graph
+            .subgraphs
+            .iter()
+            .filter(|sg| !sg.name.is_empty())
+            .map(|sg| (sg.code, sg.name.clone()))
+            .collect();
+        assert_eq!(
+            named_codes.len(),
+            1,
+            "expected a single net identity, got {named_codes:?}"
+        );
+    }
+
+    // Upstream: qa/tests/eeschema/test_crossing_label.cpp
+    // (LabelDrivesCrossingWires): a label at a wire crossing with no
+    // junction drives both wires as one subgraph.
+    #[test]
+    fn upstream_crossing_label_drives_crossing_wires() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let path = env::temp_dir().join(format!(
+            "ki2_crossing_label_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            r#"(kicad_sch
+  (version 20260306)
+  (generator "ki2")
+  (paper "A4")
+  (wire (pts (xy -10 0) (xy 10 0)))
+  (wire (pts (xy 0 -10) (xy 0 10)))
+  (label "N" (at 0 0 0) (effects (font (size 1 1)))))"#,
+        )
+        .expect("write schematic");
+        let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let graph = project.reduced_project_net_graph(false);
+        let _ = std::fs::remove_file(&path);
+
+        let h_start = super::point_key([-10.0, 0.0]);
+        let v_start = super::point_key([0.0, -10.0]);
+        let owners: Vec<&crate::connectivity::ReducedProjectSubgraphEntry> = graph
+            .subgraphs
+            .iter()
+            .filter(|sg| sg.points.contains(&h_start) || sg.points.contains(&v_start))
+            .collect();
+        assert_eq!(owners.len(), 1, "crossing wires should share one subgraph: {owners:?}");
+        let sg = owners[0];
+        assert!(
+            sg.drivers.iter().any(|d| d.kind
+                == crate::connectivity::ReducedProjectDriverKind::Label
+                && d.connection.local_name == "N"),
+            "label N should drive the crossing subgraph: {:?}",
+            sg.drivers
+        );
+        assert_eq!(sg.name, "/N");
+    }
+
+    #[test]
+    fn upstream_connectivity_algo_issue17771_bus_implicit_hierarchy() {
+        let graph = load_graph(
+            "tests/upstream/kicad/qa/data/eeschema/issue17771/issue1771.kicad_sch",
+        );
+        // Upstream asserts TP101==TP401 and TP102==TP402 net codes
+        // (implicit bus member expansion across hierarchy, issue #17771).
+        let mut tp_codes: BTreeMap<String, usize> = BTreeMap::new();
+        for sg in &graph.subgraphs {
+            for bp in &sg.base_pins {
+                if let Some(reference) = &bp.reference {
+                    if ["TP101", "TP102", "TP401", "TP402"].contains(&reference.as_str()) {
+                        tp_codes.insert(reference.clone(), sg.code);
+                    }
+                }
+            }
+        }
+        assert_eq!(tp_codes.len(), 4, "missing test points: {tp_codes:?}");
+        assert_eq!(
+            tp_codes["TP101"], tp_codes["TP401"],
+            "TP101 and TP401 should be on the same net (m.X.Y.Z1)"
+        );
+        assert_eq!(
+            tp_codes["TP102"], tp_codes["TP402"],
+            "TP102 and TP402 should be on the same net (m.X.Y.Z2)"
+        );
+    }
+}
