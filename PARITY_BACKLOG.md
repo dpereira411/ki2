@@ -704,6 +704,38 @@ backlog work is complete. Do not make subgraph membership authoritative while th
 owner still has unresolved identity and adjacency semantics. This is a sequencing decision, not a
 cancelled feature or a calendar-based deferral.
 
+#### Allocation and no-surprise rule (2026-12-13)
+
+Treat this as a staged investment, not an all-or-nothing choice between “rewrite the graph now” and
+“leave it until later.” The reduced graph already serves ERC, net naming, and export, so a late
+identity or ownership correction could require coordinated rework. A broad rewrite without
+item-level evidence could also multiply risk by mixing adjacency, membership, and mutation failures.
+
+| Stage | Do now | Defer | Move forward when |
+| --- | --- | --- | --- |
+| Gate 1: connected-item ownership | One bounded, source-mapped branch/identity task that improves the cache model, fixture coverage, or route to direct comparison. Record the exact uncertainty left open. | Broad cache expansion and treating its adjacency as authoritative. | A repeatable owner-level comparison is available, a focused regression contradicts the model, or a real consumer/parity issue needs the missing fact. |
+| Gate 2: subgraph membership | Prepare the routine and fixture map so the next phase can start without rediscovery. | `buildItemSubGraphs()` / `AddItem()` cutover and consumer migration. | Gate 1 passes for occurrence-scoped identities and adjacency. Then start Gate 2 directly; do not insert unrelated multi-feature work. |
+| Gate 3: absorption and consumers | Keep current parity mismatches visible and map them to the owning routine. | `Absorb()` and broad ERC/export/netclass rewiring. | Gate 2 membership and connection-code assignment pass; pull a specific owner forward sooner only for a reproduced issue that depends on it. |
+
+**Stop rule:** with native adjacency still unavailable, do no more than one focused source/fixture
+unit before reassessing. Continue that unit only if it can change the local identity model, close a
+named upstream branch, or produce a concrete new evidence route. Otherwise switch to independent
+backlog work that adds no graph consumer or second owner of connectivity facts. This avoids spending
+unbounded effort on source review that cannot resolve the native-order question.
+
+**Deferral becomes unsafe** as soon as a planned change needs per-item membership, reused-sheet
+occurrence identity, absorption/driver survival, or item-owned netclass data; a focused comparison
+finds a mismatch; or another consumer would otherwise re-derive or persist one of those facts. At
+that point, pause the dependent consumer and pull forward only its graph prerequisite. Do not extend
+the reduced graph to get the feature out. If independent work remains independent and the next graph
+unit cannot reduce uncertainty, deferral is still acceptable; record the next trigger and revisit
+when a feature crosses this boundary or a new evidence route appears.
+
+This balance accepts some near-term throughput cost to keep identity risk visible, while avoiding a
+premature rewrite whose failures would conflate adjacency, membership, and mutation order. The
+project is not at a dead end: the fallback path is explicit, downstream gates are ordered, and each
+new dependency can pull its prerequisite forward before more consumers accumulate.
+
 - **Work now:** keep Gate 1 at the top of the graph queue. Each unit must close one named
   `updateItemConnectivity()` branch, distinguish a concrete identity/occurrence question, or
   produce a materially better route to native owner evidence. Include the relevant source routine,
