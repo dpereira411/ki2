@@ -27412,6 +27412,118 @@ mod tests {
     }
 
     #[test]
+    fn gate2_subgraph_membership_matches_dsu_grouping_on_jumper_fixture() {
+        // Differential harness (Gate 2 acceptance groundwork): membership from
+        // build_item_subgraphs over the ConnectedItems cache must partition
+        // screen items identically to the production DSU grouping
+        // (collect_connection_components) on this constructed fixture.
+        let path = env::temp_dir().join(format!(
+            "ki2_gate2_differential_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        fs::write(
+            &path,
+            r#"(kicad_sch
+  (version 20230121)
+  (generator "eeschema")
+  (uuid "11111111-1111-1111-1111-111111111111")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:JumperGroup"
+      (jumper_pin_groups ("1" "2"))
+      (property "Reference" "JP" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "JumperGroup" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "JumperGroup_1_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "A" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1)))))
+        (pin passive line (at 10 0 0) (length 2.54)
+          (name "B" (effects (font (size 1 1))))
+          (number "2" (effects (font (size 1 1))))))))
+  (symbol
+    (lib_id "Device:JumperGroup")
+    (at 0 0 0)
+    (unit 1)
+    (property "Reference" "JP1" (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "JumperGroup" (at 0 0 0) (effects (font (size 1 1)))))
+  (wire (pts (xy 0 0) (xy -10 0)))
+  (wire (pts (xy 10 0) (xy 20 0)))
+  (global_label "NET_A" (shape input) (at -10 0 0) (effects (font (size 1 1))))
+  (global_label "NET_B" (shape input) (at 20 0 0) (effects (font (size 1 1))))
+  (wire (pts (xy 40 40) (xy 50 40))))"#,
+        )
+        .expect("write schematic");
+
+        let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
+        let sheet_path = crate::loader::LoadedSheetPath {
+            schematic_path: path.clone(),
+            instance_path: "/root".to_string(),
+            symbol_path: "/root".to_string(),
+            sheet_uuid: None,
+            sheet_name: None,
+            page: Some("1".to_string()),
+            sheet_number: 1,
+            sheet_count: 1,
+        };
+        let schematics = std::slice::from_ref(&schematic);
+        let sheet_paths = std::slice::from_ref(&sheet_path);
+        let graph_inputs = super::ReducedProjectGraphInputs {
+            schematics,
+            sheet_paths,
+            project: None,
+            current_variant: None,
+        };
+        let screen_index =
+            crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
+        let occurrence =
+            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index);
+        let subgraphs = super::build_item_subgraphs(
+            &occurrence,
+            &|candidate| {
+                matches!(
+                    candidate,
+                    super::ConnectionItemIdentity::SymbolPin { .. }
+                )
+            },
+            &|_| false,
+        );
+
+        let dsu_components = super::collect_connection_components(&schematic);
+        let main_items: Vec<usize> = (0..schematic.screen.items.len()).collect();
+        let same_dsu = |a: usize, b: usize| {
+            dsu_components.iter().any(|component| {
+                component.source_items.contains_key(&a)
+                    && component.source_items.contains_key(&b)
+            })
+        };
+        let same_gate2 = |a: usize, b: usize| {
+            subgraphs.iter().any(|subgraph| {
+                let parents: BTreeSet<usize> = subgraph
+                    .items
+                    .iter()
+                    .map(|identity| identity.screen_item_index())
+                    .collect();
+                parents.contains(&a) && parents.contains(&b)
+            })
+        };
+        for &a in &main_items {
+            for &b in &main_items {
+                assert_eq!(
+                    same_dsu(a, b),
+                    same_gate2(a, b),
+                    "membership mismatch for screen items {a} and {b}"
+                );
+            }
+        }
+        assert_eq!(subgraphs.iter().map(|sg| sg.code).collect::<Vec<_>>(), vec![1, 2]);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
     fn reduced_dangling_wire_endpoints_treat_junction_endpoint_as_owner() {
         let path = env::temp_dir().join(format!(
             "ki2_connectivity_dangling_t_junction_reduced_{}.kicad_sch",
