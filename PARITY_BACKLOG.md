@@ -108,12 +108,16 @@ This file is the authoritative execution backlog for parity work in this reposit
   and the corpus drops to 30/31. The loader's
   `FixLegacyPowerSymbolMismatches` instance sync is retained as
   independently correct (it aligns cache/downstream derivations), and
-  the variable-name guard remains in the helper. Update: seed-only
-  adapter-chosen override landed (pending driver connections seed from
-  adapter chosen-driver identity with downstream names unchanged;
-  skipped when the adapter chosen name contains an unresolved variable),
-  with merge-time reselection inside `merge_inputs_from_cache` — full
-  suite and 31/31 corpus remain green with regrouping active.
+  the variable-name guard remains in the helper. Update: a third
+  regrouping attempt (post-merge synthesis + seed-only adapter
+  chosen-driver override + merge-time reselection inside
+  `merge_inputs_from_cache`) was also reverted: regrouped components
+  change downstream rename/absorption interactions (multi-pin power
+  identity resolves VCC instead of GND; dynamic-power text driver names
+  lose shown-text preservation; corpus drops to 30/31). The remaining
+  blocker is downstream pending-subgraph naming (weak-conflict rename +
+  member-based name resolution), which must be ported to upstream
+  driver-connection ownership before regrouping can land.
   Production consumers still use reduced absorption until the native
   adjacency comparison passes. Native adjacency capture status:
   EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints).
