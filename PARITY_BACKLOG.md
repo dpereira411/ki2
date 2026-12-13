@@ -81,6 +81,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   Post-merge regrouping was tried and reverted after it changed
   `legacy_power` ERC outcomes (3 → 2 power-pin-not-driven findings):
   downstream pending-subgraph absorption by name remains authoritative.
+  Retry after the ResolveDrivers port reproduced the same divergence with
+  a precise mechanism: adapter absorptions on `legacy_power` are clean
+  (+3.3V×2 and GND groups merge, hidden VCC pin stays separate), but with
+  merged components downstream re-derives driver names from members and
+  emits a spurious `erc-multiple-net-names` instead of the third
+  power-pin-not-driven finding. Next step for this cutover is driving
+  pending-subgraph driver connections from the adapter's chosen drivers
+  instead of re-deriving them from component members.
   Production consumers still use reduced absorption until the native
   adjacency comparison passes. Native adjacency capture status:
   EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints).
