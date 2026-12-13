@@ -171,6 +171,22 @@ Allowed `local_kind` values:
   notes: only diagnostics carrying marker position/identity participate; squared lengths use
     wrapping i32 dot product mirroring VECTOR2<int> operator* overflow
 
+- upstream: SCH_SYMBOL::UpdatePins() duplicate-number binding, altPinMap, body-style gate
+  local: `src/connectivity.rs::projected_symbol_pin_info_with_unit`
+  status: partial
+  local_kind: local-only-transitional
+  evidence:
+    - `src/connectivity.rs::tests::update_pins_alt_map_keeps_last_nonempty_alternate_and_body_style_gate`
+      (trailing duplicate with empty alternate does not clear the earlier ALT1; alternate order
+      swaps the winner; unspecified placed body style binds body-style-2 units)
+    - existing alternate selection coverage in the occurrence/name tests (`NC_ALT2` last-wins)
+  blocker: binding still uses serialized child order where upstream uses pointer-ordered
+    `std::set<SCH_PIN*>` (allocation order equals serialized order for fresh parses in probed
+    fixtures); the altPinDefs shape/type fallback needs placed-pin alternates maps, which the
+    local model does not retain
+  replaced_by: live SCH_SYMBOL::m_pins with SCH_PIN children
+  remove_when: cache pin identity and jumper resolution use live symbol pin pointers
+
 - upstream: ERC_TESTER::TestPinToPin
   local: `src/erc.rs::check_pin_to_pin`
   status: partial

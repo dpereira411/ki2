@@ -8744,7 +8744,8 @@ fn projected_symbol_pin_info_all_units(symbol: &Symbol) -> Vec<ProjectedSymbolPi
 // local_kind: local-only-transitional
 // divergence: reconstructs a projected m_pins sequence from serialized records and library pins;
 // the std::set<SCH_PIN*> binding order and resulting native child identities are not differential
-// verified
+// verified, and the altPinDefs shape/type fallback is unportable until placed pins retain
+// their alternates map
 // local_only_reason: supplies both selected-unit pins and all-unit jumper lookup to the cache
 // replaced_by: live SCH_PIN children owned by SCH_SYMBOL
 // remove_when: cache pin identity and jumper resolution use live symbol pin pointers
@@ -8756,11 +8757,14 @@ fn projected_symbol_pin_info_with_unit(
         return Vec::new();
     };
 
-    let body_style = symbol.body_style.unwrap_or(1);
+    // upstream: SCH_SYMBOL::UpdatePins() body-style gate skips a library pin
+    //   only when both the library pin and the placed symbol carry a nonzero
+    //   body style that differs (0 = unspecified on either side)
+    let body_style = symbol.body_style.unwrap_or(0);
     let mut library_pins = lib_symbol
         .units
         .iter()
-        .filter(|unit| unit.body_style == 0 || unit.body_style == body_style)
+        .filter(|unit| unit.body_style == 0 || body_style == 0 || unit.body_style == body_style)
         .flat_map(|unit| unit.draw_items.iter().filter(|item| item.kind == "pin"))
         .collect::<Vec<_>>();
     // LIB_SYMBOL::GetGraphicalPins() walks the library symbol's SCH_PIN_T list after
@@ -8817,6 +8821,16 @@ fn projected_symbol_pin_info_with_unit(
         .chain(appended_library_pin_indexes)
         .collect::<Vec<_>>();
 
+    // upstream: SCH_SYMBOL::UpdatePins() altPinMap construction over m_pins
+    let mut alt_pin_map = std::collections::BTreeMap::<String, String>::new();
+    for instance_pin in &symbol.pins {
+        if let Some(alternate) = instance_pin.alternate.as_deref() {
+            if !alternate.is_empty() {
+                alt_pin_map.insert(instance_pin.number.clone(), alternate.to_string());
+            }
+        }
+    }
+
     placed_library_pin_indexes
         .drain(..)
         .enumerate()
@@ -8828,14 +8842,14 @@ fn projected_symbol_pin_info_with_unit(
                 return None;
             }
 
-            let selected_alternate = symbol
-                .pins
-                .iter()
-                .rev()
-                .find(|instance_pin| {
-                    instance_pin.number == pin.number.as_deref().unwrap_or_default()
-                })
-                .and_then(|instance_pin| instance_pin.alternate.as_deref())
+            // upstream: SCH_SYMBOL::UpdatePins() altPinMap keeps the last
+            //   placed pin (in m_pins order) carrying a non-empty alternate
+            //   for each number; an empty alternate on a later duplicate does
+            //   not clear it. The shape/type fallback for alternates missing
+            //   from the library pin cannot be ported yet: placed pins do not
+            //   retain their alternates map locally.
+            let selected_alternate = alt_pin_map
+                .get(pin.number.as_deref().unwrap_or_default())
                 .and_then(|alternate| pin.alternates.get(alternate));
 
             Some(ProjectedSymbolPin {
@@ -35250,6 +35264,94 @@ mod tests {
             super::projected_pin_default_net_name(&inputs, &sheet_path, &symbol, &pin, &unit_pins,)
                 .as_deref(),
             Some("BASE_PWR")
+        );
+    }
+
+    // upstream: SCH_SYMBOL::UpdatePins() altPinMap (last non-empty alternate
+    //   per number in m_pins order wins; a trailing duplicate with no
+    //   alternate does not clear it) and its body-style gate (skipped when
+    //   either side is unspecified/0)
+    #[test]
+    fn update_pins_alt_map_keeps_last_nonempty_alternate_and_body_style_gate() {
+        let make_symbol = |placed_alternates: Vec<Option<&str>>| {
+            let mut symbol = crate::model::Symbol::new();
+            let mut lib_symbol = crate::model::LibSymbol::new("Test:Part".to_string());
+            let mut pin = crate::model::LibDrawItem::new("pin", 1, 1);
+            pin.number = Some("1".to_string());
+            pin.name = Some("BASE".to_string());
+            pin.electrical_type = Some("input".to_string());
+            pin.at = Some([0.0, 0.0]);
+            pin.alternates.insert(
+                "ALT1".to_string(),
+                crate::model::LibPinAlternate {
+                    name: "ALT1".to_string(),
+                    electrical_type: "no_connect".to_string(),
+                    graphic_shape: "line".to_string(),
+                },
+            );
+            pin.alternates.insert(
+                "ALT2".to_string(),
+                crate::model::LibPinAlternate {
+                    name: "ALT2".to_string(),
+                    electrical_type: "output".to_string(),
+                    graphic_shape: "line".to_string(),
+                },
+            );
+            lib_symbol.units[0].draw_items.push(pin);
+            symbol.lib_symbol = Some(lib_symbol);
+            symbol.pins = placed_alternates
+                .into_iter()
+                .map(|alternate| {
+                    let mut placed = crate::model::SymbolPin::new("1".to_string());
+                    placed.alternate = alternate.map(str::to_string);
+                    placed
+                })
+                .collect();
+            symbol
+        };
+
+        // Trailing duplicate without an alternate must not clear ALT1.
+        let symbol = make_symbol(vec![Some("ALT1"), None]);
+        let pins = super::projected_symbol_pin_info_all_units(&symbol);
+        let pin = pins
+            .iter()
+            .find(|pin| pin.number.as_deref() == Some("1"))
+            .expect("projected pin 1");
+        assert_eq!(pin.name.as_deref(), Some("ALT1"));
+        assert_eq!(pin.electrical_type.as_deref(), Some("no_connect"));
+
+        // Alternate order swaps the winner, matching m_pins iteration order.
+        let symbol = make_symbol(vec![Some("ALT2"), Some("ALT1")]);
+        let pins = super::projected_symbol_pin_info_all_units(&symbol);
+        let pin = pins
+            .iter()
+            .find(|pin| pin.number.as_deref() == Some("1"))
+            .expect("projected pin 1");
+        assert_eq!(pin.name.as_deref(), Some("ALT1"));
+
+        // Unspecified placed body style (0) disables the body-style gate:
+        // a body-style-2 library unit still binds.
+        let mut symbol = make_symbol(vec![Some("ALT1")]);
+        symbol.body_style = None;
+        let lib_symbol = symbol.lib_symbol.as_mut().expect("library symbol");
+        let mut demorgan_pin = crate::model::LibDrawItem::new("pin", 1, 2);
+        demorgan_pin.number = Some("2".to_string());
+        demorgan_pin.name = Some("DEMORGAN".to_string());
+        demorgan_pin.electrical_type = Some("input".to_string());
+        demorgan_pin.at = Some([5.0, 0.0]);
+        lib_symbol.units.push(crate::model::LibSymbolUnit {
+            name: "Part_1_2".to_string(),
+            unit_number: 1,
+            body_style: 2,
+            unit_name: None,
+            draw_item_kinds: Vec::new(),
+            draw_items: vec![demorgan_pin],
+        });
+        let pins = super::projected_symbol_pin_info_all_units(&symbol);
+        assert!(
+            pins.iter()
+                .any(|pin| pin.number.as_deref() == Some("2")),
+            "body-style-2 pin must bind when placed body style is unspecified: {pins:?}"
         );
     }
 

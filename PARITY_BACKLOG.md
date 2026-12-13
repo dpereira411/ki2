@@ -17,6 +17,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   groups: the DSU builder now selects first-by-number across all units (GetPin
   semantics) instead of unioning all selected-unit pins; unit-2 placement netlist
   matches upstream (regression `netlist_explicit_jumper_selects_first_pin_by_number`).
+  UpdatePins alt/body-style branches ported into the local projection
+  (`projected_symbol_pin_info_with_unit`): `altPinMap` keeps the last placed pin with a
+  non-empty alternate per number (a trailing empty-alt duplicate no longer clears it;
+  regression `update_pins_alt_map_keeps_last_nonempty_alternate_and_body_style_gate`), and
+  the body-style gate now matches upstream literally (skipped when either side is 0).
+  Remaining: pointer-ordered `std::set<SCH_PIN*>` binding vs serialized order (probes show
+  allocation order equals serialized order for fresh parses) and the altPinDefs shape/type
+  fallback (placed pins retain no alternates map locally).
   Native LLDB route is now viable via a re-signed kicad-cli copy (get-task-allowed):
   EE_RTREE rectangles for reannotate_5/complex_hierarchy_shared captured. The
   systematic 2787 IU deltas were implicit-field visibility: upstream SCH_FIELD ctor
