@@ -83,12 +83,18 @@ This file is the authoritative execution backlog for parity work in this reposit
   downstream pending-subgraph absorption by name remains authoritative.
   Retry after the ResolveDrivers port reproduced the same divergence with
   a precise mechanism: adapter absorptions on `legacy_power` are clean
-  (+3.3V×2 and GND groups merge, hidden VCC pin stays separate), but with
-  merged components downstream re-derives driver names from members and
-  emits a spurious `erc-multiple-net-names` instead of the third
-  power-pin-not-driven finding. Next step for this cutover is driving
-  pending-subgraph driver connections from the adapter's chosen drivers
-  instead of re-deriving them from component members.
+  (+3.3V×2 and GND groups merge, hidden VCC pin stays separate), and
+  adapter-driven pending driver names (including `local_name`, the field
+  `reduced_project_strong_driver_name` reads) clear the spurious
+  `erc-multiple-net-names`, but merged components still drop one
+  power-pin-not-driven finding (2 vs 3): ki2's `check_pin_to_pin` emits
+  missing-driver markers per subgraph, while upstream `TestPinToPin`
+  groups pins by net name across subgraphs and marks the first
+  non-power needing-driver pin (or the upgraded needsDriver pin) once per
+  name — coincidentally also 3 on this fixture (+3.3V, VCC, GND undriven).
+  Next step for this cutover is porting that per-name emission (and
+  adapter-driven pending driver connections) before re-enabling
+  post-merge regrouping.
   Production consumers still use reduced absorption until the native
   adjacency comparison passes. Native adjacency capture status:
   EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints).
