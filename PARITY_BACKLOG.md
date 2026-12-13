@@ -273,6 +273,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   the same 8-line `complex_hierarchy_shared` and 6-line `test_multiunit_reannotate_5` timestamp-order
   differences remain. This correction does not change the separate arc-geometry approximation or
   resolve those diffs, confirming that this margin was not the deciding rectangle for either walk.
+  The arc-box follow-up now ports `EDA_SHAPE::computeArcBBox()` and `SetArcGeometry()` for
+  three-point schematic and library arcs, including integer `CalcArcCenter()`, midpoint-driven end
+  swapping, swept cardinal extrema, filled-center inclusion, and the legacy library center/endpoints
+  representation. Thirteen focused R-tree regressions and the full test suite pass. XML remains 31/31;
+  `kicadsexpr` remains 29/31 with the same two timestamp-order groups, so this general geometry
+  correction does not close either residual ordering difference. KiCad's pre-20230122
+  `parseSymbolArc()` center adjustment for three-point library arcs remains unported; bounds use the
+  parsed geometry there and do not claim strict parity for that legacy version gate.
   The linked symbol's `SCH_PIN` box path was checked through the end of
   `PIN_LAYOUT_CACHE::GetPinBoundingBox()`: the pin pen contributes zero, but KiCad still adds one IU
   of safety margin. That margin remains in the projection. Build and touched-file rustfmt checks
@@ -1116,9 +1124,7 @@ without first identifying a smaller target and estimating its cost. The native h
 search is complete for this environment: no installed `qa_eeschema` binary or executable adjacency
 harness was found. Continue source-backed owner review plus Rust regressions, keeping Gate 1
 explicitly open; do not repeat the search without a new lead. A review of the KiCad source checkout
-found direct owner tests in
-`qa_eeschema` binary or existing executable adjacency harness. The source checkout does contain
-direct owner tests in `qa/tests/eeschema/test_update_items_connectivity.cpp` and
+found direct owner tests in `qa/tests/eeschema/test_update_items_connectivity.cpp` and
 `test_issue23058_jumper_pin_groups.cpp`, but those require the unavailable QA build. This is a
 bounded fallback, not permission to call output-level agreement direct owner proof or to leave the
 graph owner indefinitely deferred.
@@ -1127,34 +1133,39 @@ graph owner indefinitely deferred.
 
 | Work | Decision | Why / condition to change the decision |
 | --- | --- | --- |
-| Item identity, occurrence scoping, and `ConnectedItems(sheet)` branch semantics | Work now in bounded units | These decisions determine whether the cache can represent KiCad's actual owners; discovering a flaw after consumer migration creates broad rework. Continue source-mapped branch review and focused fixtures while seeking native evidence. |
+| Item identity, occurrence scoping, and `ConnectedItems(sheet)` branch semantics | Work now only where a unit closes a named source/fixture gap or changes the evidence route | These decisions determine whether the cache can represent KiCad's actual owners; discovering a flaw after consumer migration creates broad rework. Avoid repeating source review that cannot change the gate result. |
 | Native diagnostic access | Blocked for the current machine state; reopen only on a changed permission/tool/build route | Direct adjacency is unresolved high-risk evidence. LLDB was denied by macOS, and no installed QA binary or alternate harness was found. Avoid repeating the same attempts; any new path must name the target, dependencies, expected evidence, and effort first. |
-| `buildItemSubGraphs()` / `AddItem()` as authoritative and ERC/export cutover | Defer until Gate 1 passes; then proceed immediately | Porting now couples cache, identity, and membership failures and risks cementing a wrong owner. Pull the specific routine forward sooner only when a reproduced parity issue or planned feature depends on it; keep the scope to that dependency and preserve the gate. |
+| `buildItemSubGraphs()` / `AddItem()` as authoritative and ERC/export cutover | Defer until Gate 1 passes; then proceed immediately | Porting now couples cache, identity, and membership failures and risks cementing a wrong owner. Pull the specific routine forward sooner only when a reproduced parity issue or planned feature depends on it; do not call the result authoritative or migrate unrelated consumers until its gate passes. |
 | `Absorb()` and driver mutation sequence | Defer until Gate 2 membership passes | Its state transitions depend on correct per-item membership. Starting earlier obscures whether failures come from adjacency or absorption. |
 | Independent parser, library, loader, or report work | Continue between graph units when independent | This preserves project progress while native evidence is blocked. Do not add a new consumer or duplicate graph ownership on the reduced path. |
 
-**Near-term allocation:** keep Gate 1 active, but cap each graph work unit at one reviewable
-upstream branch cluster or one concrete diagnostic/fixture task. The next graph unit should audit
-the existing per-item cache builder against a named `updateItemConnectivity()` branch, record which
-owner identities and occurrence inputs that branch requires, and add or refine a focused Rust
-regression where local behavior is executable. Do not treat that regression as native adjacency
-proof. Finish the unit with an explicit result: branch matched by source and local evidence; exact
-unresolved native observation; or a source/model mismatch that needs correction.
+**Near-term allocation:** Gate 1 stays on the active return queue, but implementation is evidence-
+driven. Each graph work unit is limited to one reviewable upstream branch cluster, one concrete
+diagnostic/fixture task, or one source/model correction. The next useful unit should audit a named
+`updateItemConnectivity()` branch only if it can identify a missing local owner/branch, produce a
+focused regression, or make the native comparison task more concrete. Record the required owner
+identities and occurrence inputs. A Rust regression is local evidence, not native adjacency proof.
+End the unit with one explicit result: source/local branch agreement plus its remaining native gap;
+the exact unresolved observation and a viable next route; or a source/model mismatch to fix.
 
-If the unit cannot change the evidence state because native adjacency is unobservable, stop graph
+If the unit cannot change the evidence state because native adjacency is unobservable, pause graph
 implementation at that boundary and take an independent backlog item that adds no graph consumer or
-duplicate graph owner. Keep Gate 1 at the top of the return queue. Resume it immediately when a
-repeatable native diagnostic/build artifact becomes available, a focused comparison exposes a
-mismatch, or an active parity feature would otherwise depend on reduced graph facts. Do not spend
-another unit searching the same machine for `qa_eeschema`, LLDB access, or an existing harness; a
-new attempt needs a changed tool/permission/build route and a named expected artifact. Any proposed
-KiCad build or dependency installation must first state its narrow target, prerequisite list, and
-expected owner-level output so its cost can be compared with the value of the evidence.
+duplicate graph owner. Keep Gate 1 at the top of the return queue, but do not spend consecutive
+work units re-reading already-reviewed branches without a specific uncertainty to resolve. Reassess
+after every two independent feature commits, and sooner whenever a trigger below occurs. Resume
+graph work immediately when a repeatable native diagnostic/build artifact becomes available, a
+focused comparison exposes a mismatch, or an active parity feature would otherwise depend on
+reduced graph facts. Do not repeat searches on the same machine state for `qa_eeschema`, LLDB access,
+or an existing harness; a new attempt needs a changed tool/permission/build route and a named
+expected artifact. Any proposed KiCad build or dependency installation must first state its narrow
+target, prerequisite list, expected owner-level output, and a rough cost bound so its evidence value
+can be compared with independent feature work.
 
 This bounds the cost of deferral: the project can make independent progress, while identity,
 occurrence, and adjacency remain explicit prerequisites rather than assumptions that migrate into
-more consumers. Reassess graph priority at each completed work unit and whenever one of the reopen
-triggers above occurs.
+more consumers. The two-commit check is a scheduling limit, not a parity waiver: if the next planned
+feature crosses an unfinished graph boundary, pull its prerequisite forward before that feature.
+Reassess graph priority at each completed work unit and whenever one of the reopen triggers occurs.
 
 **Dead-end checks before each expansion:** confirm the next owner can represent distinct child pins
 and sheet occurrences; identify the upstream routine and state lifecycle being ported; name a focused
@@ -1170,9 +1181,9 @@ With the initial and alternate-path searches closed, use this allocation rule:
   unrelated multi-feature detour between gates.
 - If native observation is blocked or disproportionate, complete at most the bounded source/fixture
   unit described above, then work on independent backlog items that do not add graph consumers or
-  another owner of graph facts. Return to the graph at the next concrete evidence opportunity, and
-  pull it forward immediately if a reproduced parity gap or planned feature depends on the missing
-  owner.
+  another owner of graph facts. Recheck after at most two feature commits, return to graph work at
+  the next concrete evidence opportunity, and pull it forward immediately if a reproduced parity
+  gap or planned feature depends on the missing owner.
 - Do not broaden the cache or label it authoritative while evidence is unavailable. Source-mapped
   tests and CLI netlist/ERC agreement remain useful regression checks, but they are not a substitute
   for direct adjacency evidence.
@@ -1189,7 +1200,7 @@ decision.
 | Cache adjacency looks right in Rust fixtures but differs in KiCad branches or ordering-sensitive mutations | Source-mapped tests pass while direct owner data is unavailable; CLI netlists match only transitively | Keep Gate 1 open; compare adjacency sets first and investigate native order where it affects later state |
 | Building KiCad QA becomes a disproportionate prerequisite | Configure/build requires a large dependency set beyond the identified GLM/wxWidgets gap | Stop before a full environment investment; evaluate a minimal test target, a diagnostic in another existing native harness, or a reproducible external CI/build artifact |
 | More consumers make a later owner correction a coordinated rewrite | A planned task adds new point-scan ownership or a second source of graph facts | Pull forward only the required owner routine and dependency; do not extend reduced ownership |
-| Graph work starves independent project progress | A graph step is waiting on tooling or has no new source/fixture evidence | Work on independent parser/library/report items that do not add graph consumers, then return to the named Gate 1 unblock task |
+| Graph work starves independent project progress | A graph step is waiting on tooling or has no new source/fixture evidence | Pause graph implementation, complete independent parser/library/report items that do not add graph consumers, and check Gate 1 again after at most two feature commits |
 
 Revisit this balance when a concrete native build route appears and at every gate. If a repeatable
 native diagnostic becomes available, prioritize the focused Gate 1 comparison immediately. Until
@@ -1198,6 +1209,17 @@ open-ended effort searching for another native observation path. If the owner mo
 comparison, revise it before Gate 2. If it passes, move directly to membership and
 `AddItem()` semantics. At no point should matching final netlists, ERC totals, or Rust-only tests be
 used to claim direct owner parity.
+
+**Pull-forward / stop-and-replan triggers:** move the required graph gate ahead of unrelated work
+before adding a consumer that needs connected-item membership, occurrence identity, absorption,
+driver ownership, or graph-owned netclass facts; before expanding the reduced carrier to support
+another feature; or when a focused native/CLI differential reveals a graph-dependent mismatch.
+Pause implementation and replan the owner model if a required upstream item cannot be represented
+without collapsing child pins or sheet occurrences, if two local paths begin deriving the same
+graph fact, or if a gate fails twice for different unexplained reasons. Record the smallest missing
+owner/state and a fixture that distinguishes candidate models before adding more code. Continue
+independent work only while each change stays above existing graph facts and does not make the later
+owner replacement more coupled.
 
 ### Port sequence and acceptance gates
 
