@@ -9291,6 +9291,7 @@ fn cache_derived_connection_components(
     schematic: &Schematic,
     sheet_path: &crate::loader::LoadedSheetPath,
     dsu_components: &[ConnectionComponent],
+    oracle_components: &[ConnectionComponent],
 ) -> Option<Vec<ConnectionComponent>> {
     let is_driver = |item: &ConnectionItemIdentity| {
         matches!(
@@ -9337,7 +9338,10 @@ fn cache_derived_connection_components(
                 .any(|id| universe.contains(&id.screen_item_index()))
         })
         .collect();
-    let dsu_groups: BTreeSet<BTreeSet<usize>> = dsu_components
+    // The gate oracle is the unsplit DSU partition: on split_bus_wires
+    // screens the production DSU components are layered copies, while
+    // synthesis below regroups those layered components by identity subset.
+    let dsu_groups: BTreeSet<BTreeSet<usize>> = oracle_components
         .iter()
         .map(|c| {
             c.source_items
@@ -10672,6 +10676,11 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         // partition over this occurrence's universe exactly matches the DSU
         // partition, production components come from the cache path;
         // otherwise the DSU components are kept unchanged.
+        // Production adoption is level A only (pre-merge build partition vs
+        // reduced DSU): bus-linked (level B) regrouping changes downstream
+        // bus naming/member derivation, which still expects the layered DSU
+        // components. The helper's level-B gate is exercised directly in
+        // tests against the unsplit oracle.
         let components = if split_bus_wires {
             dsu_components
         } else {
@@ -10683,6 +10692,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     occurrence,
                     schematic,
                     sheet_path,
+                    &dsu_components,
                     &dsu_components,
                 )
                 .unwrap_or(dsu_components),
@@ -28784,6 +28794,7 @@ mod tests {
                 sch,
                 sheet_path,
                 &dsu_components,
+                &dsu_components,
             );
             assert!(
                 derived.is_some(),
@@ -28819,14 +28830,19 @@ mod tests {
         let screen_index = crate::screen_rtree::ScreenItemIndex::new(&sch.screen);
         let occurrence =
             super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index);
-        // Unsplit DSU components are the bus-linked oracle; the production
-        // loop only consults this helper when split_bus_wires is false.
+        // Production wiring shape: reduced DSU components (bus-entry
+        // segments excluded) as constituents, unsplit DSU components as
+        // the bus-linked gate oracle.
+        let (split_components, split_bus_wires) =
+            super::collect_reduced_graph_connection_components(sch);
+        assert!(!split_bus_wires, "fixture screen should not split bus wires");
         let dsu_components = super::collect_connection_components(sch);
         assert!(
             super::cache_derived_connection_components(
                 &occurrence,
                 sch,
                 sheet_path,
+                &split_components,
                 &dsu_components,
             )
             .is_some(),

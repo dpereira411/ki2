@@ -69,9 +69,12 @@ This file is the authoritative execution backlog for parity work in this reposit
   membership now also passes at the helper level: post-merge bus-linked
   groups (via `connected_bus_items` neighbor/parent links, mirroring
   `m_connected_bus_item` + `processSubGraphs` bus linking) equal the unsplit
-  DSU components on all `bus_connection` screens; the production loop still
-  falls back when `split_bus_wires` is set, pending downstream bus-item
-  derivation from cache members.
+  DSU components on all `bus_connection` screens. Production adoption of the
+  bus-linked partition was attempted and reverted: regrouping components by
+  bus-linked groups breaks downstream bus naming/member derivation
+  (6 netlist QA failures on bus fixtures), which still expects the layered
+  split/reduced DSU components; lifting the production fallback waits on
+  deriving downstream bus items from cache members.
   Post-merge regrouping was tried and reverted after it changed
   `legacy_power` ERC outcomes (3 → 2 power-pin-not-driven findings):
   downstream pending-subgraph absorption by name remains authoritative.
