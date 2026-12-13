@@ -1523,6 +1523,107 @@ fn add_connected_item(
     neighbors.insert(insertion_index, candidate);
 }
 
+// upstream: CONNECTION_GRAPH::buildItemSubGraphs() + CONNECTION_SUBGRAPH::AddItem()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: built over the projected ConnectedItems cache (Gate 1 identity/order
+//   still reduced); per-sheet connection-map iteration collapses to the single
+//   occurrence cache, and driver eligibility is supplied by the caller instead of
+//   SCH_CONNECTION::IsDriver() on live connections
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BuiltItemSubgraph {
+    pub(crate) code: i32,
+    pub(crate) items: std::collections::BTreeSet<ConnectionItemIdentity>,
+    pub(crate) drivers: Vec<ConnectionItemIdentity>,
+    pub(crate) has_no_connect: bool,
+}
+
+pub(crate) fn build_item_subgraphs(
+    occurrence: &ConnectedItemsForOccurrence,
+    is_driver: &dyn Fn(&ConnectionItemIdentity) -> bool,
+    is_no_connect_item: &dyn Fn(&ConnectionItemIdentity) -> bool,
+) -> Vec<BuiltItemSubgraph> {
+    let mut code_of: BTreeMap<ConnectionItemIdentity, i32> = BTreeMap::new();
+    let mut next_code: i32 = 1;
+    let mut subgraphs = Vec::new();
+
+    for item in &occurrence.item_order {
+        if code_of.contains_key(item) {
+            continue;
+        }
+        let code = next_code;
+        next_code += 1;
+        let mut subgraph = BuiltItemSubgraph {
+            code,
+            items: BTreeSet::new(),
+            drivers: Vec::new(),
+            has_no_connect: false,
+        };
+        let mut add_item = |subgraph: &mut BuiltItemSubgraph,
+                            code_of: &mut BTreeMap<ConnectionItemIdentity, i32>,
+                            candidate: ConnectionItemIdentity| {
+            code_of.insert(candidate, code);
+            subgraph.items.insert(candidate);
+            if is_driver(&candidate) && !subgraph.drivers.contains(&candidate) {
+                subgraph.drivers.push(candidate);
+            }
+        };
+        add_item(&mut subgraph, &mut code_of, *item);
+
+        // CONNECTIVITY_CANDIDATE flags, scoped to this subgraph build like upstream
+        let mut flagged: BTreeSet<ConnectionItemIdentity> = BTreeSet::new();
+        let mut memberlist: Vec<ConnectionItemIdentity> = Vec::new();
+        let mut get_items = |candidate: ConnectionItemIdentity,
+                             code_of: &BTreeMap<ConnectionItemIdentity, i32>,
+                             flagged: &mut BTreeSet<ConnectionItemIdentity>|
+         -> bool {
+            let unique = !flagged.contains(&candidate);
+            if !code_of.contains_key(&candidate) {
+                flagged.insert(candidate);
+            }
+            unique && !code_of.contains_key(&candidate)
+        };
+
+        if let Some(neighbors) = occurrence.by_item.get(item) {
+            for candidate in neighbors.clone() {
+                if get_items(candidate, &code_of, &mut flagged) {
+                    memberlist.push(candidate);
+                }
+            }
+        }
+
+        let mut index = 0;
+        while index < memberlist.len() {
+            let connected_item = memberlist[index];
+            index += 1;
+            if is_no_connect_item(&connected_item) {
+                subgraph.has_no_connect = true;
+            }
+            if code_of.contains_key(&connected_item) {
+                continue;
+            }
+            add_item(&mut subgraph, &mut code_of, connected_item);
+            if let Some(neighbors) = occurrence.by_item.get(&connected_item) {
+                for citem in neighbors.clone() {
+                    if flagged.contains(&citem) {
+                        continue;
+                    }
+                    if get_items(citem, &code_of, &mut flagged) {
+                        memberlist.push(citem);
+                    }
+                }
+            }
+        }
+
+        subgraphs.push(subgraph);
+    }
+
+    subgraphs
+}
+
 pub(crate) struct ReducedProjectGraphInputs<'a> {
     pub(crate) schematics: &'a [Schematic],
     pub(crate) sheet_paths: &'a [LoadedSheetPath],
@@ -26858,6 +26959,60 @@ mod tests {
         assert!(super::reduced_project_subgraph_floating_wire(&reduced[0]).is_none());
         let handles = build_live_reduced_subgraph_handles(&reduced);
         assert!(super::live_reduced_subgraph_floating_wire(&handles[0]).is_none());
+    }
+
+    #[test]
+    fn build_item_subgraphs_assigns_codes_in_encounter_order_over_explicit_adjacency() {
+        use std::collections::BTreeSet;
+        fn item(index: usize) -> super::ConnectionItemIdentity {
+            super::ConnectionItemIdentity::ScreenItem {
+                screen_item_index: index,
+            }
+        }
+        fn pin(index: usize, pin_index: usize) -> super::ConnectionItemIdentity {
+            super::ConnectionItemIdentity::SymbolPin {
+                screen_item_index: index,
+                pin_index,
+            }
+        }
+        let mut occurrence = super::ConnectedItemsForOccurrence::default();
+        // item_order follows CONNECTION_GRAPH::m_items insertion order
+        occurrence.item_order = vec![item(0), pin(1, 0), item(2), item(3), pin(4, 0)];
+        for (left, right) in [
+            (item(0), pin(1, 0)),
+            (pin(1, 0), item(0)),
+            (item(0), item(2)),
+            (item(2), item(0)),
+            (item(2), pin(1, 0)),
+            (pin(1, 0), item(2)),
+            (item(3), pin(4, 0)),
+            (pin(4, 0), item(3)),
+        ] {
+            occurrence
+                .by_item
+                .entry(left)
+                .or_default()
+                .push(right);
+        }
+
+        let subgraphs = super::build_item_subgraphs(
+            &occurrence,
+            &|candidate| *candidate == pin(1, 0),
+            &|candidate| *candidate == pin(4, 0),
+        );
+
+        assert_eq!(subgraphs.len(), 2);
+        assert_eq!(subgraphs[0].code, 1);
+        assert_eq!(
+            subgraphs[0].items,
+            BTreeSet::from([item(0), pin(1, 0), item(2)])
+        );
+        assert_eq!(subgraphs[0].drivers, vec![pin(1, 0)]);
+        assert!(!subgraphs[0].has_no_connect);
+        assert_eq!(subgraphs[1].code, 2);
+        assert_eq!(subgraphs[1].items, BTreeSet::from([item(3), pin(4, 0)]));
+        assert!(subgraphs[1].drivers.is_empty());
+        assert!(subgraphs[1].has_no_connect);
     }
 
     #[test]
