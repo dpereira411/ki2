@@ -178,7 +178,16 @@ This file is the authoritative execution backlog for parity work in this reposit
   bus-side copies at segment midpoints union along segment
   containment, mirroring DSU grouping, and survivor resolution
   prefers DSU constituents of absorbed survivors for
-  junction/bus-entry-only components).
+  junction/bus-entry-only components). Fallback audit across all
+  bundled fixtures (31 corpus projects + issue dirs): zero
+  occurrences take the DSU/helper-none/no-occurrence fallback and
+  zero take the variable-name fallback, so downstream absorption
+  currently never runs on bundled inputs; the fallbacks are
+  defensive only. Skipping weak-conflict rename for adopted sheets
+  was attempted and reverted: duplicate placed units rely on it to
+  suffix colliding auto-generated pin names
+  (`duplicate_placed_unit_references_keep_distinct_pin_nets`), and
+  the adapter merge does not replicate that rename step.
   Native adjacency capture status:
   EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints).
   AddConnectionTo capture works only with a hit limit (unbounded hits hang under
