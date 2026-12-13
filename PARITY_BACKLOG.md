@@ -183,11 +183,15 @@ This file is the authoritative execution backlog for parity work in this reposit
   occurrences take the DSU/helper-none/no-occurrence fallback and
   zero take the variable-name fallback, so downstream absorption
   currently never runs on bundled inputs; the fallbacks are
-  defensive only. Skipping weak-conflict rename for adopted sheets
-  was attempted and reverted: duplicate placed units rely on it to
-  suffix colliding auto-generated pin names
-  (`duplicate_placed_unit_references_keep_distinct_pin_nets`), and
-  the adapter merge does not replicate that rename step.
+  defensive only. Update: the processSubGraphs weak-rename loop
+  is now ported into the adapter merge (same-occurrence collisions
+  suffixed before absorption, reselection preserves the suffix for
+  an unchanged chosen driver, production pendings adopt it for PIN
+  drivers with base-pin reseeding), and downstream weak rename is
+  skipped for cache-adopted sheets — full suite (incl.
+  `duplicate_placed_unit_references_keep_distinct_pin_nets`) and
+  31/31 corpus pass. The earlier rename-skip revert predates the
+  adapter port and the base-pin reseeding it needs.
   Native adjacency capture status:
   EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints).
   AddConnectionTo capture works only with a hit limit (unbounded hits hang under

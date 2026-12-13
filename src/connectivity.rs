@@ -557,8 +557,12 @@ fn reduced_project_rename_weak_conflict_subgraphs(
     subgraphs: &mut [ReducedProjectSubgraphEntry],
     subgraphs_by_name: &mut BTreeMap<String, Vec<usize>>,
     subgraphs_by_sheet_and_name: &mut BTreeMap<(String, String), Vec<usize>>,
+    skip_sheets: &BTreeSet<String>,
 ) {
     for index in 0..subgraphs.len() {
+        if skip_sheets.contains(&subgraphs[index].sheet_instance_path) {
+            continue;
+        }
         if subgraphs[index]
             .drivers
             .iter()
@@ -2348,6 +2352,124 @@ pub(crate) fn merge_inputs_from_cache(
         })
         .collect();
     let mut merged: Vec<MergeSubgraph> = built_inputs;
+    // upstream: CONNECTION_GRAPH::processSubGraphs() weak-driver rename
+    // loop, which runs before the absorption loop: weakly driven
+    // subgraphs whose net name is not unique in the name map get a
+    // numeric suffix ("_1", "_2", ...), bus groups via their prefix.
+    // Full-name collision classes mirror reduced_driver_full_name
+    // prefixing (local/hier/sheet-pin/local-power names collide only
+    // within the same sheet prefix; global/power/pin names collide
+    // project-wide in short form). Downstream production rename stays
+    // as the project-wide finisher for cross-occurrence collisions.
+    let mut weak_renames: BTreeMap<i32, (ConnectionItemIdentity, String)> = BTreeMap::new();
+    {
+        fn rename_key(
+            sg: &MergeSubgraph,
+            prefix_class: bool,
+            short_name: &str,
+        ) -> String {
+            let _ = sg;
+            if prefix_class {
+                format!("P:{short_name}")
+            } else {
+                format!("N:{short_name}")
+            }
+        }
+        fn source_is_prefixed(
+            sg: &MergeSubgraph,
+            driver_priority: &dyn Fn(ConnectionItemIdentity) -> (bool, i32),
+        ) -> bool {
+            sg.chosen_driver
+                .is_some_and(|chosen| matches!(driver_priority(chosen).1, 2..=5))
+        }
+        let mut by_name: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (index, sg) in merged.iter().enumerate() {
+            let short = &sg.driver_connection.short_name;
+            if short.is_empty() {
+                continue;
+            }
+            let prefixed = source_is_prefixed(sg, &driver_priority);
+            by_name
+                .entry(rename_key(sg, prefixed, short))
+                .or_default()
+                .push(index);
+            if short.contains('[') && matches!(sg.driver_connection.type_code, 2 | 3) {
+                let prefix_only = format!("{}[]", short.split('[').next().unwrap_or(""));
+                by_name
+                    .entry(rename_key(sg, prefixed, &prefix_only))
+                    .or_default()
+                    .push(index);
+            }
+        }
+        for index in 0..merged.len() {
+            if merged[index].strong_driver {
+                continue;
+            }
+            let Some(chosen) = merged[index].chosen_driver else {
+                continue;
+            };
+            let short = merged[index].driver_connection.short_name.clone();
+            if short.is_empty() || short.contains("${") {
+                continue;
+            }
+            let prefixed = source_is_prefixed(&merged[index], &driver_priority);
+            let mut conflict_key = rename_key(&merged[index], prefixed, &short);
+            let mut conflict_count = by_name
+                .get(&conflict_key)
+                .map(|indexes| indexes.len())
+                .unwrap_or_default();
+            if conflict_count <= 1 && merged[index].driver_connection.type_code == 2 {
+                let prefix_only = format!("{}[]", short.split('[').next().unwrap_or(""));
+                let prefix_key = rename_key(&merged[index], prefixed, &prefix_only);
+                if let Some(indexes) = by_name.get(&prefix_key) {
+                    if indexes.len() > 1 {
+                        conflict_key = prefix_key;
+                        conflict_count = indexes.len();
+                    }
+                }
+            }
+            if conflict_count <= 1 {
+                continue;
+            }
+            let type_code = merged[index].driver_connection.type_code;
+            let mut suffix = 1usize;
+            let new_short = loop {
+                let candidate = if type_code == 3 {
+                    let prefix = short
+                        .split_once('{')
+                        .map(|(prefix, _)| prefix)
+                        .filter(|prefix| !prefix.is_empty())
+                        .unwrap_or("BUS");
+                    let old_name = short
+                        .split_once('{')
+                        .map(|(_, inner)| inner)
+                        .unwrap_or(short.as_str());
+                    format!("{prefix}_{suffix}{{{old_name}")
+                } else {
+                    format!("{short}_{suffix}")
+                };
+                suffix += 1;
+                let candidate_key = rename_key(&merged[index], prefixed, &candidate);
+                if !by_name.contains_key(&candidate_key) {
+                    break candidate;
+                }
+            };
+            if let Some(indexes) = by_name.get_mut(&conflict_key) {
+                indexes.retain(|candidate| *candidate != index);
+            }
+            let old_key = rename_key(&merged[index], prefixed, &short);
+            if old_key != conflict_key {
+                if let Some(indexes) = by_name.get_mut(&old_key) {
+                    indexes.retain(|candidate| *candidate != index);
+                }
+            }
+            merged[index].driver_connection.short_name = new_short.clone();
+            merged[index].driver_names.insert(chosen, new_short.clone());
+            weak_renames.insert(merged[index].code, (chosen, new_short.clone()));
+            let new_key = rename_key(&merged[index], prefixed, &new_short);
+            by_name.entry(new_key).or_default().push(index);
+        }
+    }
     let _ = merge_subgraphs(
         &mut merged,
         &|item| driver_priority(*item).0,
@@ -2363,6 +2485,20 @@ pub(crate) fn merge_inputs_from_cache(
         if let Some(chosen) = rank_chosen(&sg.drivers).0 {
             sg.chosen_driver = Some(chosen);
             sg.driver_connection = connection_for(occurrence, schematic, chosen);
+        }
+    }
+    // Reselection rebuilds the driver connection from the chosen driver,
+    // which would lose the weak-rename suffix when the chosen driver is
+    // unchanged; reapply it in that case.
+    for sg in merged.iter_mut() {
+        if sg.absorbed {
+            continue;
+        }
+        if let Some((renamed_chosen, new_short)) = weak_renames.get(&sg.code) {
+            if sg.chosen_driver == Some(*renamed_chosen) {
+                sg.driver_connection.short_name = new_short.clone();
+                sg.driver_names.insert(*renamed_chosen, new_short.clone());
+            }
         }
     }
     merged
@@ -11821,7 +11957,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 mapped_components.insert(component_index);
                 let connected_component = &components[component_index];
 
-                let strong_drivers = collect_reduced_strong_drivers(
+                let mut strong_drivers = collect_reduced_strong_drivers(
                     schematic,
                     &bus_aliases,
                     &sheet_path.schematic_path,
@@ -11975,7 +12111,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 );
                 bus_members.sort();
                 bus_members.dedup();
-                let driver_connection = build_pending_reduced_subgraph_driver_connection(
+                let mut driver_connection = build_pending_reduced_subgraph_driver_connection(
                     schematic,
                     &sheet_path.instance_path,
                     &entry.name,
@@ -11987,6 +12123,53 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     &hier_sheet_pins,
                     &hier_ports,
                 );
+                // Adapter weak-rename adoption (PIN drivers only): when
+                // the adapter merge suffixed this group's short name for
+                // a same-occurrence weak collision, adopt the renamed
+                // entry name on the pending driver connection and on the
+                // chosen strong driver snapshot, mirroring downstream
+                // weak-rename suffix application to name/local/full.
+                if entry.name.contains("${") == false {
+                    let seed_index = adapter_seed_index
+                        .or_else(|| (!strong_drivers.is_empty()).then_some(0));
+                    if let Some(seed) = seed_index {
+                        let is_pin_driver = strong_drivers
+                            .get(seed)
+                            .is_some_and(|d| d.kind == ReducedProjectDriverKind::Pin);
+                        if is_pin_driver {
+                            if let Some(sg) = adapter_merged.as_ref().and_then(|sgs| {
+                                sgs.iter().find(|sg| {
+                                    !sg.absorbed
+                                        && connected_component
+                                            .members
+                                            .iter()
+                                            .any(|m| sg.items.contains(&m.source_item))
+                                })
+                            }) {
+                                let adapter_short = sg.driver_connection.short_name.clone();
+                                let local = strong_drivers[seed].connection.local_name.clone();
+                                let renamed = adapter_short.strip_prefix(&local).is_some_and(|suffix| {
+                                    suffix.len() > 1
+                                        && suffix.starts_with('_')
+                                        && suffix[1..].bytes().all(|b| b.is_ascii_digit())
+                                });
+                                if renamed && entry.name == adapter_short {
+                                    driver_connection.name = entry.name.clone();
+                                    driver_connection.full_local_name = entry.name.clone();
+                                    strong_drivers[seed].connection.name = entry.name.clone();
+                                    strong_drivers[seed].connection.full_local_name =
+                                        entry.name.clone();
+                                    strong_drivers[seed].connection.local_name =
+                                        adapter_short.clone();
+                                    // Mirror downstream weak rename: reseed the
+                                    // base pin from the suffixed driver snapshot.
+                                    let seeded_driver = strong_drivers[seed].clone();
+                                    seed_project_pin_driver(&mut base_pins, &seeded_driver);
+                                }
+                            }
+                        }
+                    }
+                }
                 let chosen_driver_index =
                     adapter_seed_index.or_else(|| (!strong_drivers.is_empty()).then_some(0));
                 let pending_name = driver_connection.name.clone();
@@ -12476,6 +12659,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         &mut reduced_subgraphs,
         &mut subgraphs_by_name,
         &mut subgraphs_by_sheet_and_name,
+        &cache_adopted_sheets,
     );
     reduced_project_absorb_primary_same_name_subgraphs(
         &mut reduced_subgraphs,
@@ -51357,6 +51541,7 @@ mod tests {
             &mut subgraphs,
             &mut by_name,
             &mut by_sheet_and_name,
+            &std::collections::BTreeSet::new(),
         );
 
         assert_eq!(subgraphs[0].driver_connection.name, "/SIG_1");
@@ -51430,6 +51615,7 @@ mod tests {
             &mut subgraphs,
             &mut by_name,
             &mut by_sheet_and_name,
+            &std::collections::BTreeSet::new(),
         );
 
         assert_eq!(subgraphs[0].driver_connection.name, "/SIG_1");
@@ -51498,6 +51684,7 @@ mod tests {
             &mut subgraphs,
             &mut by_name,
             &mut by_sheet_and_name,
+            &std::collections::BTreeSet::new(),
         );
 
         assert_eq!(subgraphs[0].driver_connection.name, "BUS_1{A B}");
@@ -52604,6 +52791,44 @@ mod upstream_connectivity_algo_tests {
             "test1:b and test2:b should share a net code: {label_codes:?}"
         );
         assert!(label_codes.contains_key("test1:b"), "missing test1:b: {label_codes:?}");
+    }
+
+    // Upstream: CONNECTION_GRAPH::processSubGraphs() weak-driver rename
+    // loop, ported into merge_inputs_from_cache: duplicate weak pin
+    // default names within one sheet occurrence get numeric suffixes
+    // (first duplicate renamed, later one keeps the plain name).
+    #[test]
+    fn upstream_adapter_weak_rename_suffixes_duplicate_pin_names() {
+        let path = std::path::Path::new(
+            "tests/upstream/kicad/qa/data/eeschema/netlists/test_multiunit_reannotate_5/test_multiunit_reannotate_5.kicad_sch",
+        );
+        let loaded = crate::loader::load_schematic_tree(path).expect("load fixture");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let sch = &project.schematics[0];
+        let sheet_path = project
+            .sheet_paths
+            .iter()
+            .find(|p| p.schematic_path == sch.path)
+            .expect("root sheet path");
+        let inputs = super::ReducedProjectGraphInputs {
+            schematics: &project.schematics,
+            sheet_paths: &project.sheet_paths,
+            project: project.project.as_ref(),
+            current_variant: None,
+        };
+        let screen_index = crate::screen_rtree::ScreenItemIndex::new(&sch.screen);
+        let occurrence = super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index);
+        let built = super::build_item_subgraphs(&occurrence, &|_| true, &|_| false);
+        let merged = super::merge_inputs_from_cache(&occurrence, &built, sch, sheet_path);
+        let shorts: std::collections::BTreeSet<String> = merged
+            .iter()
+            .filter(|sg| !sg.absorbed && !sg.strong_driver)
+            .map(|sg| sg.driver_connection.short_name.clone())
+            .collect();
+        assert!(
+            shorts.contains("Net-(U2A-+)") && shorts.contains("Net-(U2A-+)_1"),
+            "duplicate weak pin names should be suffixed in adapter output: {shorts:?}"
+        );
     }
 
     #[test]
