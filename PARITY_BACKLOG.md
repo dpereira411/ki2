@@ -165,7 +165,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   residuals close: issue18119 J4 takes the GND code and issue18299
   test1:b/test2:b share one net code (regressions
   `upstream_issue18119_bus_hierarchy` and
-  `upstream_issue18299_bus_member_rename`). Native adjacency capture status:
+  `upstream_issue18299_bus_member_rename`). Update: downstream
+  same-name absorption is now skipped for cache-adopted sheets —
+  level-C synthesis merges layered components back per adapter
+  true-absorption survivor (bus-neighbor-linked groups stay layered),
+  gated against the survivor parent partition with DSU fallback per
+  sheet. Full suite (incl. segmented differential, issue18119/18299
+  ERC, video PCRD) and 31/31 corpus in both formats pass with the
+  skip active. Native adjacency capture status:
   EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints).
   AddConnectionTo capture works only with a hit limit (unbounded hits hang under
   LLDB Python callbacks); on the jumper fixture it shows exactly one pin-pin

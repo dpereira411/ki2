@@ -9780,6 +9780,112 @@ fn cache_derived_connection_components(
                     entry.members.push(member.clone());
                 }
             }
+            // True absorptions (survivor + absorbed_by) are single upstream
+            // subgraphs; layered synthesis above splits them by layer, so
+            // merge layered components back together per survivor when an
+            // absorption actually occurred. Bus-neighbor-linked (non-
+            // absorbed) groups stay layered. Gate then compares against
+            // the adapter survivor parent partition instead of DSU splits.
+            let mut merged_any_absorption = false;
+            let layered: BTreeMap<(ConnectionItemIdentity, bool), ConnectionComponent> =
+                if merged_on_variable_name {
+                    layered
+                } else {
+                    let absorbed_by_code: BTreeMap<i32, i32> = merged
+                        .iter()
+                        .filter_map(|sg| sg.absorbed_by.map(|root| (sg.code, root)))
+                        .collect();
+                    let resolve_root = |mut code: i32| {
+                        while let Some(parent) = absorbed_by_code.get(&code).copied() {
+                            code = parent;
+                        }
+                        code
+                    };
+                    let survivor_by_identity: BTreeMap<ConnectionItemIdentity, i32> = merged
+                        .iter()
+                        .flat_map(|sg| {
+                            let root = resolve_root(sg.code);
+                            sg.items.iter().map(move |item| (*item, root))
+                        })
+                        .collect();
+                    let absorbed_survivors: BTreeSet<i32> = merged
+                        .iter()
+                        .filter(|sg| sg.absorbed)
+                        .map(|sg| resolve_root(sg.code))
+                        .collect();
+                    if absorbed_survivors.is_empty() {
+                        layered
+                    } else {
+                        let mut merged_layered: BTreeMap<
+                            (i32, usize),
+                            ConnectionComponent,
+                        > = BTreeMap::new();
+                        let mut survivor_component_counts: BTreeMap<i32, usize> =
+                            BTreeMap::new();
+                        let mut fallback_index = 0usize;
+                        for (root_node, component) in layered {
+                            let survivor = component.members.iter().find_map(|m| {
+                                survivor_by_identity.get(&m.source_item).copied()
+                            });
+                            let key = match survivor {
+                                Some(code) if absorbed_survivors.contains(&code) => {
+                                    *survivor_component_counts.entry(code).or_insert(0) += 1;
+                                    (code, 0usize)
+                                }
+                                _ => {
+                                    fallback_index += 1;
+                                    (
+                                        i32::MIN + root_node.0.screen_item_index() as i32,
+                                        fallback_index,
+                                    )
+                                }
+                            };
+                            let entry =
+                                merged_layered.entry(key).or_insert_with(|| ConnectionComponent {
+                                    anchor: component.anchor,
+                                    members: Vec::new(),
+                                    source_items: BTreeMap::new(),
+                                });
+                            for (parent, kinds) in &component.source_items {
+                                entry
+                                    .source_items
+                                    .entry(*parent)
+                                    .or_default()
+                                    .extend(kinds.iter().copied());
+                            }
+                            for member in component.members {
+                                if !entry.members.iter().any(|existing| {
+                                    existing.source_item == member.source_item
+                                        && existing.kind == member.kind
+                                        && points_equal(existing.at, member.at)
+                                }) {
+                                    entry.members.push(member);
+                                }
+                            }
+                        }
+                        merged_any_absorption =
+                            survivor_component_counts.values().any(|count| *count > 1);
+                        merged_layered
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, (_, component))| {
+                                (
+                                    (
+                                        component
+                                            .members
+                                            .first()
+                                            .map(|m| m.source_item)
+                                            .unwrap_or(ConnectionItemIdentity::ScreenItem {
+                                                screen_item_index: 0,
+                                            }),
+                                        index % 2 == 1,
+                                    ),
+                                    component,
+                                )
+                            })
+                            .collect()
+                    }
+                };
             let layered_groups: BTreeSet<BTreeSet<usize>> = layered
                 .values()
                 .map(|c| {
@@ -9802,7 +9908,17 @@ fn cache_derived_connection_components(
                 })
                 .filter(|g: &BTreeSet<usize>| !g.is_empty())
                 .collect();
-            if layered_groups != constituent_groups {
+            let survivor_groups: BTreeSet<BTreeSet<usize>> = merged_groups
+                .iter()
+                .filter(|g| !g.is_empty())
+                .cloned()
+                .collect();
+            let expected_groups: &BTreeSet<BTreeSet<usize>> = if merged_any_absorption {
+                &survivor_groups
+            } else {
+                &constituent_groups
+            };
+            if layered_groups != *expected_groups {
                 return None;
             }
             let mut synthesized: Vec<ConnectionComponent> =
@@ -11201,6 +11317,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     let mut four_way_junction_points = Vec::new();
     let mut junction_endpoints = Vec::new();
     let mut connected_items = ConnectedItemsCache::default();
+    // Sheet occurrences whose components came from the adapter's
+    // post-merge partition (without the variable-name fallback):
+    // downstream same-name absorption is skipped for them.
+    let mut cache_adopted_sheets: BTreeSet<String> = BTreeSet::new();
     let mut screen_indexes = BTreeMap::new();
     let mut nets = BTreeMap::<
         String,
@@ -11301,7 +11421,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     &dsu_components,
                     oracle,
                 ) {
-                    Some((derived, merged, _variable_name_fallback)) => {
+                    Some((derived, merged, variable_name_fallback)) => {
+                        if !variable_name_fallback {
+                            cache_adopted_sheets.insert(sheet_path.instance_path.clone());
+                        }
                         (derived, Some(merged))
                     }
                     None => (dsu_components, None),
@@ -12167,7 +12290,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     );
     reduced_project_absorb_primary_same_name_subgraphs(
         &mut reduced_subgraphs,
-        &BTreeSet::new(),
+        &cache_adopted_sheets,
     );
     assign_reduced_connected_bus_subgraph_indexes(&mut reduced_subgraphs);
     subgraphs_by_sheet_and_name =
