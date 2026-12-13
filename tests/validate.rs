@@ -34376,3 +34376,74 @@ fn legacy_lib_filled_shape_maps_to_outline_fill() {
     let _ = fs::remove_file(path);
     let _ = fs::remove_file(lib_path);
 }
+
+#[test]
+fn legacy_lib_common_items_stay_in_first_unit_bucket() {
+    let path = temp_schematic(
+        "legacy_bucketing",
+        "(kicad_sch (version 20230121) (generator \"eeschema\"))",
+    );
+    let lib_path = path.with_extension("lib");
+    fs::write(
+        &lib_path,
+        concat!(
+            "EESchema-LIBRARY Version 2.4\n",
+            "#encoding utf-8\n",
+            "#\n# DUAL\n#\n",
+            "DEF DUAL U 0 20 Y Y 2 F N\n",
+            "F0 \"U\" -50 200 60 H V L CNN\n",
+            "F1 \"DUAL\" -50 -250 60 H V L CNN\n",
+            "F2 \"\" 0 0 60 H V C CNN\n",
+            "F3 \"\" 0 0 60 H V C CNN\n",
+            "DRAW\n",
+            "P 4 0 1 4 -200 200 200 0 -200 -200 -200 200 f\n",
+            "X V- 4 -100 -400 250 U 40 40 0 1 W\n",
+            "X V+ 8 -100 400 250 D 40 40 0 1 W\n",
+            "X ~ 1 500 0 300 L 40 40 1 1 O\n",
+            "X ~ 7 500 0 300 L 40 40 2 1 O\n",
+            "ENDDRAW\n",
+            "ENDDEF\n",
+            "#\n#End Library\n",
+        ),
+    )
+    .expect("write legacy lib");
+    let loaded = ki2::parser::load_flattened_symbol_library_symbol(&lib_path, "testlib", "DUAL")
+        .expect("load legacy symbol")
+        .expect("legacy symbol present");
+    let units: Vec<(String, i32, i32, Vec<String>)> = loaded
+        .units
+        .iter()
+        .map(|unit| {
+            (
+                unit.name.clone(),
+                unit.unit_number,
+                unit.body_style,
+                unit.draw_item_kinds.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        units,
+        vec![
+            (
+                "DUAL_1_1".to_string(),
+                1,
+                1,
+                vec![
+                    "polyline".to_string(),
+                    "pin".to_string(),
+                    "pin".to_string(),
+                    "pin".to_string(),
+                ]
+            ),
+            (
+                "DUAL_2_1".to_string(),
+                2,
+                1,
+                vec!["pin".to_string()]
+            ),
+        ]
+    );
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(lib_path);
+}

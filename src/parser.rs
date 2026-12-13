@@ -348,10 +348,9 @@ pub fn load_flattened_symbol_library_symbol(
 // divergence: arc angle mapping follows MapAnglesV6 but angles are stored as degrees;
 //   stroke style maps legacy SOLID to the local Solid style; invisible texts are dropped
 //   (upstream carries them as unnamed SCH_FIELDs, which the sexpr writer drops on save —
-//   reload rejects (property "" ...), verified against kicad-cli). Unit bucketing clones
-//   unit-0/bodyStyle-0 common items into every materialized unit, while the sexpr parser
-//   keeps a separate common bucket, so multi-unit legacy symbols compare unequal on
-//   bucket structure alone (upstream LIB_SYMBOL compares flat drawing lists)
+//   reload rejects (property "" ...), verified against kicad-cli). Unit bucketing mirrors
+//   the sexpr parser's ensure_unit_index materialization (common items land in bucket
+//   (1,1) via max(1) clamping, never cloned); upstream LIB_SYMBOL compares flat lists
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -708,25 +707,51 @@ fn parse_legacy_symbol_library(raw: &str) -> Option<Vec<LibSymbol>> {
         }
 
         symbol.has_demorgan = flat_items.iter().any(|item| item.body_style > 1);
-        let body_style_count = if symbol.has_demorgan { 2 } else { 1 };
 
+        // upstream: sexpr save writes common (unit/bodyStyle 0) items only into
+        //   the _0_1 sub-symbol; the local sexpr parser materializes that into
+        //   bucket (1,1) via ensure_unit_index (max(1) clamping) without cloning
+        //   into other units — mirror that single-assignment bucketing here
+        let materialized_unit_count = flat_items
+            .iter()
+            .map(|item| item.unit_number)
+            .max()
+            .unwrap_or(0)
+            .max(unit_count as i32);
+        let materialized_body_style_count = flat_items
+            .iter()
+            .map(|item| item.body_style)
+            .max()
+            .unwrap_or(0)
+            .max(1);
         let mut units: Vec<LibSymbolUnit> = Vec::new();
-        for unit in 1..=unit_count {
-            for body_style in 1..=body_style_count {
+        for unit in 1..=materialized_unit_count {
+            for body_style in 1..=materialized_body_style_count {
                 let mut items: Vec<LibDrawItem> = flat_items
                     .iter()
                     .filter(|item| {
-                        (item.unit_number == 0 || item.unit_number == unit as i32)
-                            && (item.body_style == 0 || item.body_style == body_style as i32)
+                        item.unit_number.max(1) == unit
+                            && item.body_style.max(1) == body_style
                     })
                     .cloned()
                     .collect();
                 items.sort_by(|left, right| left.cmp_kicad_draw_order(right));
                 let draw_item_kinds = items.iter().map(|item| item.kind.clone()).collect();
+                let name_unit = if items.iter().any(|item| item.unit_number == unit) {
+                    unit
+                } else {
+                    0
+                };
+                let name_body_style =
+                    if items.iter().any(|item| item.body_style == body_style) {
+                        body_style
+                    } else {
+                        0
+                    };
                 units.push(LibSymbolUnit {
-                    name: format!("{}_{}_{}", symbol.name, unit, body_style),
-                    unit_number: unit as i32,
-                    body_style: body_style as i32,
+                    name: format!("{}_{}_{}", symbol.name, name_unit, name_body_style),
+                    unit_number: unit,
+                    body_style,
                     unit_name: None,
                     draw_item_kinds,
                     draw_items: items,
