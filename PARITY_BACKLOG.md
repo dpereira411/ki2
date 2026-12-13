@@ -99,15 +99,19 @@ This file is the authoritative execution backlog for parity work in this reposit
   reverted again: it breaks 8 lib tests and drops the corpus to 11/31,
   because adapter short names do not match downstream full/shown driver
   naming (sheet prefixes, shown-text resolution) that pending-subgraph
-  construction and ERC rely on. Final resolution: post-merge regrouping
-  landed without name overrides — the actual legacy_power defect was the
-  loader's `FixLegacyPowerSymbolMismatches` not reaching the resolver's
-  instance overlay (fixed by syncing instance values), after which
-  adapter names match downstream derivations; a guard falls back to the
-  pre-merge partition when an absorption matched on an unresolved
-  `${...}` label name (adapter labels use raw text, downstream resolves
-  shown text per sheet pin). Downstream pending absorption still runs
-  afterwards and is a no-op for already-merged same-name groups.
+  construction and ERC rely on. Correction: the loader sync below is
+  retained, but post-merge regrouping itself was reverted again after a
+  third attempt (regrouping + seed-only adapter chosen-driver override with
+  merge-time reselection): regrouped components change downstream
+  absorption interactions (multi-pin power identity resolves VCC instead
+  of GND; dynamic-power text driver names lose shown-text preservation)
+  and the corpus drops to 30/31. The loader's
+  `FixLegacyPowerSymbolMismatches` instance sync is retained as
+  independently correct (it aligns cache/downstream derivations), and
+  the variable-name guard remains in the helper. Next step: derive
+  pending driver connections from adapter chosen-driver identity while
+  keeping downstream full/shown name derivation for that driver, then
+  re-enable regrouping.
   Production consumers still use reduced absorption until the native
   adjacency comparison passes. Native adjacency capture status:
   EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints).
