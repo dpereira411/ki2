@@ -345,8 +345,9 @@ pub fn load_flattened_symbol_library_symbol(
 //   eeschema/sch_io/kicad_legacy/sch_io_kicad_legacy_lib_cache.cpp
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: arc angle mapping follows MapAnglesV6 but angles are stored as degrees;
-//   stroke style maps legacy SOLID to the local Solid style; invisible texts are dropped
+// divergence: arcs convert to upstream save (start/mid/end) form via MapAnglesV6 +
+//   GetArcMid in IU-exact arithmetic (verified vs sym upgrade); stroke style maps legacy
+//   SOLID to the local Solid style; invisible texts are dropped
 //   (upstream carries them as unnamed SCH_FIELDs, which the sexpr writer drops on save —
 //   reload rejects (property "" ...), verified against kicad-cli). Unit bucketing mirrors
 //   the sexpr parser's ensure_unit_index materialization (common items land in bucket
@@ -448,6 +449,9 @@ impl LegacyCursor {
     }
 
     fn parse_quoted(&mut self) -> Option<String> {
+        // upstream: parseQuotedString() — the escape byte is dropped only
+        // when followed by '"' or '\\'; any other escaped char keeps the
+        // backslash (so \n stays two characters, not a newline)
         self.skip_ws();
         if self.chars.get(self.pos) != Some(&'"') {
             return None;
@@ -462,12 +466,10 @@ impl LegacyCursor {
                 '\\' => {
                     let escaped = *self.chars.get(self.pos)?;
                     self.pos += 1;
-                    match escaped {
-                        'n' => out.push('\n'),
-                        'r' => out.push('\r'),
-                        't' => out.push('\t'),
-                        other => out.push(other),
+                    if escaped != '"' && escaped != '\\' {
+                        out.push('\\');
                     }
+                    out.push(escaped);
                 }
                 other => out.push(other),
             }
@@ -1245,6 +1247,7 @@ fn parse_legacy_text(cursor: &mut LegacyCursor) -> Option<LegacyDrawResult> {
     let unit = cursor.parse_int()? as i32;
     let body_style = cursor.parse_int()? as i32;
 
+    cursor.skip_ws();
     let mut text = if cursor.chars.get(cursor.pos) == Some(&'"') {
         let quoted = cursor.parse_quoted()?;
         legacy_overbar(quoted)

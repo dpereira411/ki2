@@ -34506,3 +34506,49 @@ fn legacy_lib_arcs_match_upstream_converted_geometry() {
     let _ = fs::remove_file(path);
     let _ = fs::remove_file(lib_path);
 }
+
+#[test]
+fn legacy_lib_quoted_text_matches_upstream_parsing() {
+    let path = temp_schematic(
+        "legacy_quoted_text",
+        "(kicad_sch (version 20230121) (generator \"eeschema\"))",
+    );
+    let lib_path = path.with_extension("lib");
+    fs::write(
+        &lib_path,
+        concat!(
+            "EESchema-LIBRARY Version 2.4\n",
+            "#encoding utf-8\n",
+            "#\n# NOTED\n#\n",
+            "DEF NOTED U 0 0 N Y 1 F N\n",
+            "F0 \"U\" 0 200 50 H V C CNN\n",
+            "F1 \"NOTED\" 0 -200 50 H V C CNN\n",
+            "F2 \"\" 0 0 60 H V C CNN\n",
+            "F3 \"\" 0 0 60 H V C CNN\n",
+            "DRAW\n",
+            // upstream parseQuotedString: \" and \\ lose the backslash, \n
+            // keeps it; ConvertToNewOverbarNotation maps ~e to {e}
+            r#"T 900 100 100 50 0 0 1 "a\"b\\c\nd~e" Italic 1 L T"#,
+            "\n",
+            "X ~ 1 0 300 50 U 60 60 1 1 P\n",
+            "ENDDRAW\n",
+            "ENDDEF\n",
+            "#\n#End Library\n",
+        ),
+    )
+    .expect("write legacy lib");
+    let loaded = ki2::parser::load_flattened_symbol_library_symbol(&lib_path, "testlib", "NOTED")
+        .expect("load legacy symbol")
+        .expect("legacy symbol present");
+    let text_items: Vec<&ki2::model::LibDrawItem> = loaded
+        .units
+        .iter()
+        .flat_map(|unit| unit.draw_items.iter())
+        .filter(|item| item.kind == "text")
+        .collect();
+    assert_eq!(text_items.len(), 1);
+    // Same string upstream's sym upgrade writes for this line.
+    assert_eq!(text_items[0].text.as_deref(), Some("a\"b\\c\\nd~{e}"));
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(lib_path);
+}
