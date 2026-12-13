@@ -377,19 +377,17 @@ This file is the authoritative execution backlog for parity work in this reposit
   `SerializeToString`-compared during `visitMarkers` in the exact variant (only wire markers
   are), and `ERC_SETTINGS::GetSeverity(32)` is never queried inside provider frames there,
   while the moved variant queries it — the marker is not yielded by the report-side
-  `OfType(SCH_MARKER_T)` iteration at all. Upstream performs 14 `EE_RTREE::insert` calls
-  before report time on the minimal file (tree splits; ki2's probe tree had 6 items in a
-  single leaf and its exhaustive DFS found all markers in both variants): insert-hit
-  capture shows the symbol's four fields are inserted as separate tree items during parse
-  (ki2's `build_screen_rtree` inserts only top-level items, so its tree shape differs
-  despite identical symbol ordering on the tstamps fixtures). Reproducing therefore
-  requires field items in `build_screen_rtree` (with tstamps re-verification), ERC-time
-  marker inserts in upstream order, and the verbatim stack iterator for report iteration,
-  not rect accuracy alone. Root-tree dump at `visitMarkers` entry (exact variant) shows a
-  single leaf with 7 branches including both symbol-position markers (type 56, identical
-  rects), and the marker is never removed after `Append` in either variant; marker object
-  dumps show no excluded-flag byte difference in the first 512 bytes. The precise
-  iterator/set branch that drops it remains unidentified without DWARF. The five extra
+  `OfType(SCH_MARKER_T)` iteration at all. Root-tree-filtered insert capture (by tree
+  pointer) shows upstream performs 10 inserts on the root tree before report time (wire,
+  symbol, three relink reinsertions, five ERC markers — no field items; the other four
+  inserts are `SCH_SHEET` items on unrelated trees), and the root dump at `visitMarkers`
+  entry shows a single leaf with 7 branches including both symbol-position markers
+  (type 56, identical rects across variants); the marker is never removed after `Append`
+  in either variant, and marker object dumps show no excluded-flag byte difference in the
+  first 2048 bytes. Ki2's exhaustive DFS and a verbatim `FindNextData` port on the
+  ki2-shaped tree both find every marker in both variants, so the drop sits in
+  upstream's report-side iteration/set/visitor handling over a tree shape ki2 does not
+  reproduce post-ERC; the precise branch remains unidentified without DWARF. The five extra
   local wire endpoints are the same iteration-owner class (upstream omission at
   `ConnectedItems(sheet)`/`m_items` still not directly observed). Do not suppress by UUID; matching this requires reproducing native
   R-tree rects/order (see the `tstamps` blocker above).
