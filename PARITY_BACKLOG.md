@@ -1155,6 +1155,27 @@ order as well as output.
 
 ## Blockers
 
+Screen R-tree rectangle fidelity for `tstamps` ordering (parked 2026-12-13):
+- blocker:
+  - `complex_hierarchy_shared` still differs by 4 `kicadsexpr` lines (one adjacent
+    1371/136d `tstamps` swap at each of two occurrences; corpus otherwise 30/31). Closing
+    it requires exact native `EE_RTREE` rectangles for every item type on the shared
+    screen (labels, sheets, no-connects, symbols), which is screen-index fidelity in a
+    different context from the connection-graph gates below; per direction, this is
+    deferred rather than finished before moving on. Native capture evidence gathered
+    before parking identified three concrete local divergences (no-connect pen width is
+    the schematic default line width, not 1 IU; `SCH_SHEET::GetPenWidth()` returns a
+    tiny set border width instead of a 0.1524 mm floor; label/hier-label text offset
+    must use project `drawing.text_offset_ratio`, here 0.3 not the 0.15 default, and
+    hier-label spin must derive from angle+justify like `GetSpinStyle()`).
+- unblock path:
+  1. restore the parked WIP (`git stash list`, "parked screen-rtree rect unit":
+     pen-width fixes and `text_offset_ratio` plumbing through loader/`Screen`/
+     `label_bounds`; hier-label spin derivation not yet applied)
+  2. rerun the LLDB EE_RTREE capture diff (re-signed kicad-cli copy; insert call-site
+     rects + per-pointer object memory for UUID identity) against the local projection
+  3. fix remaining per-type bounds, rerun the 31-project `kicadsexpr` comparison to 31/31
+
 Netclass ownership in the live connection graph:
 - blocker:
   - exporter netclass projection still reads reduced `subgraph.netclasses` snapshots, which are
