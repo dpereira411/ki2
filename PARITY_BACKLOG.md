@@ -118,8 +118,9 @@ This file is the authoritative execution backlog for parity work in this reposit
   nonexistent library directory as NO_LIBRARY and de-duplicating reused-screen symbols by
   (schematic, symbol UUID, message); `noconnects` misses one `wire_dangling` (legacy
   `IsAnnotated` instance-matching divergence documented on
-  `live_reduced_subgraph_floating_wire`); `multinetclasses` has +1 `label_dangling` and +1
-  `pin_not_connected`; `test_hier_renaming` now matches fully. The earlier
+  `live_reduced_subgraph_floating_wire`); `multinetclasses` has +1 `pin_not_connected`
+  (R7 pin 1 on a rotated placement; label_dangling fixed by counting bus segments as label
+  connections in `label_is_dangling_on_component`); `test_hier_renaming` now matches fully. The earlier
   count comparison on 2026-12-12 found that local footprint-filter mismatch findings were incorrectly
   reported as footprint-link issues; KiCad's footprint_filter rule defaults to Ignore. The local
   rule now has its own identity and honors that default plus project overrides. On video, this

@@ -17136,6 +17136,15 @@ fn assign_reduced_connected_bus_subgraph_indexes(
     }
 }
 
+// upstream: SCH_TEXT::UpdateDanglingState() overlap test as applied by
+//   SCH_SCREEN::TestDanglingEnds()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: geometry point-on-segment checks over reduced segments instead
+//   of live item overlap queries; bus segments count as connections
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 fn label_is_dangling_on_component(
     schematic: &Schematic,
     connected_component: &ConnectionComponent,
@@ -17160,9 +17169,29 @@ fn label_is_dangling_on_component(
         return false;
     }
 
-    !collect_wire_segments(schematic)
+    // upstream: SCH_TEXT dangling state via overlap with any connected item;
+    //   bus lines count as connections just like wire lines
+    if collect_wire_segments(schematic)
         .iter()
         .any(|segment| point_on_kicad_segment(at, segment[0], segment[1]))
+    {
+        return false;
+    }
+
+    if schematic.screen.items.iter().any(|item| {
+        let points = match item {
+            SchItem::Wire(line) | SchItem::Bus(line) => &line.points,
+            SchItem::Polyline(line) => &line.points,
+            _ => return false,
+        };
+        points
+            .windows(2)
+            .any(|pair| point_on_kicad_segment(at, pair[0], pair[1]))
+    }) {
+        return false;
+    }
+
+    true
 }
 
 // Upstream parity: ERC_TESTER::TestLabelMultipleWires exercised wire-touch count branch.
