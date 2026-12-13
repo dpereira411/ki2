@@ -136,6 +136,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   A fresh KiCad 10.0.0 CLI run on the current fixture again reports 1,656 total ERC violations and
   370 library-symbol issues, with `#FLG076` still absent. The fixture's project files contain no
   ERC exclusion, and the local parser has a cache copy for the instance.
+  A focused 2026-12-13 rerun with `bus_pci.kicad_sch` as the CLI root keeps `#FLG076` absent from
+  native ERC (117 native library-issue markers versus 119 local); the full video run still has only
+  the one `#FLG076` extra locally. The standalone run also changes the `W3` marker because that
+  sheet is being treated as root, while the full hierarchy reports it on the correct occurrence.
+  This isolates `#FLG076` from parent-sheet traversal, but does not distinguish an absent R-tree
+  item from a null live library-symbol reference. Do not treat standalone totals as full-project
+  parity or add an item-specific suppression; the next useful evidence must expose that symbol's
+  native screen membership and `GetLibSymbolRef()` after `UpdateLocalLibSymbolLinks()`.
   Continue investigating
   unconnected endpoints at marker/item identity level before adding suppression. A fresh KiCad
   10.0.0 JSON report groups all endpoint markers under the root sheet, so its reported sheet path
