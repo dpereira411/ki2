@@ -9031,13 +9031,14 @@ fn update_item_connectivity(
         members.dedup_by_key(|member| member.source_item);
         let at = [f64::from_bits(key.0), f64::from_bits(key.1)];
         let point_line_candidates = screen_index.overlapping_at(60, at);
-        // upstream: SCH_LINE* busLine = screen->GetBus(point) uses the default
-        // zero accuracy, so SCH_LINE::HitTest adds only GetPenWidth()/2.
+        // upstream: SCH_LINE* busLine = screen->GetBus(point); GetBus forwards
+        // to SCH_SCREEN::GetLine, which floors accuracy to 1 before
+        // SCH_LINE::HitTest adds GetPenWidth()/2, so the threshold is pen/2 + 1.
         let bus_at_point = point_line_candidates.iter().any(|index| {
             let Some(item) = schematic.screen.items.get(*index) else {
                 return false;
             };
-            matches!(item, SchItem::Bus(_)) && line_item_hit_test_with_accuracy(item, at, 0)
+            matches!(item, SchItem::Bus(_)) && line_item_hit_test_with_accuracy(item, at, 1)
         });
 
         for member in &members {
@@ -9048,7 +9049,7 @@ fn update_item_connectivity(
                 if let Some(bus_item) = point_line_candidates.iter().find_map(|item_index| {
                     let item = schematic.screen.items.get(*item_index)?;
                     match item {
-                        SchItem::Bus(_) if line_item_hit_test_with_accuracy(item, at, 0) => {
+                        SchItem::Bus(_) if line_item_hit_test_with_accuracy(item, at, 1) => {
                             Some(ConnectionItemIdentity::ScreenItem {
                                 screen_item_index: *item_index,
                             })
@@ -9141,6 +9142,83 @@ fn update_item_connectivity(
                     add_connected_item(&mut cache, *right, *left);
                 }
             }
+        }
+    }
+
+    // upstream: SCH_LABEL_BASE::UpdateDanglingState() bus/wire segment branch,
+    //   reached from SCH_SCREEN::TestDanglingEnds() after
+    //   updateItemConnectivity() and before buildItemSubGraphs()
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: upstream iterates the by-type dangling-end list in R-tree
+    //   item order with single-segment SCH_LINE pairs; the local scan follows
+    //   screen-index order and tests every window of multi-point local lines.
+    //   The exact-position dangling test uses the occurrence point snapshot
+    //   instead of DANGLING_END_ITEM lists.
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    for (screen_item_index, item) in schematic.screen.items.iter().enumerate() {
+        let SchItem::Label(label) = item else {
+            continue;
+        };
+        let label_id = ConnectionItemIdentity::ScreenItem { screen_item_index };
+        let dangling = point_snapshot
+            .iter()
+            .find(|(key, _)| point_key_matches(**key, label.at))
+            .is_none_or(|(_, point)| {
+                !point.members.iter().any(|member| {
+                    member.source_item != label_id
+                        && matches!(
+                            member.kind,
+                            ConnectionMemberKind::SymbolPin
+                                | ConnectionMemberKind::SheetPin
+                                | ConnectionMemberKind::Label
+                                | ConnectionMemberKind::NoConnectMarker
+                        )
+                })
+            });
+        if !dangling {
+            continue;
+        }
+        let to_iu = |point: [f64; 2]| {
+            [
+                (point[0] * IU_PER_MM).round() as i64,
+                (point[1] * IU_PER_MM).round() as i64,
+            ]
+        };
+        let point_iu = to_iu(label.at);
+        let mut connected_line: Option<ConnectionItemIdentity> = None;
+        for want_bus in [true, false] {
+            for line_index in screen_index.item_order() {
+                let Some(line_item) = schematic.screen.items.get(line_index) else {
+                    continue;
+                };
+                let (line, is_bus) = match line_item {
+                    SchItem::Wire(line) => (line, false),
+                    SchItem::Bus(line) => (line, true),
+                    _ => continue,
+                };
+                if is_bus != want_bus {
+                    continue;
+                }
+                let hit = line.points.windows(2).any(|pair| {
+                    segment_hit_test_ius(point_iu, to_iu(pair[0]), to_iu(pair[1]), 1)
+                });
+                if hit {
+                    connected_line = Some(ConnectionItemIdentity::ScreenItem {
+                        screen_item_index: line_index,
+                    });
+                    break;
+                }
+            }
+            if connected_line.is_some() {
+                break;
+            }
+        }
+        if let Some(line_id) = connected_line {
+            add_connected_item(&mut cache, label_id, line_id);
+            add_connected_item(&mut cache, line_id, label_id);
         }
     }
 
@@ -27525,11 +27603,207 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
+    // upstream: CONNECTION_GRAPH::updateItemConnectivity() +
+    //   SCH_SCREEN::TestDanglingEnds() (SCH_LABEL_BASE::UpdateDanglingState
+    //   bus/wire segment branch) cache adjacency vs the production DSU
+    //   components on bundled upstream fixtures. Differential only: the DSU
+    //   path is the temporary oracle, not the Gate 1 acceptance evidence.
+    //   Bus-entry interior-on-bus membership is intentionally not compared:
+    //   upstream records it as m_connected_bus_item, not a ConnectedItems
+    //   edge, so raw cache components legitimately differ from DSU bus
+    //   groupings on bus_connection child sheets.
+    #[test]
+    fn connected_items_cache_matches_dsu_components_on_upstream_fixtures() {
+        use std::collections::{BTreeMap, BTreeSet};
+
+        fn find_root(
+            uf: &mut BTreeMap<super::ConnectionItemIdentity, super::ConnectionItemIdentity>,
+            x: super::ConnectionItemIdentity,
+        ) -> super::ConnectionItemIdentity {
+            let parent = *uf.get(&x).unwrap_or(&x);
+            if parent == x {
+                x
+            } else {
+                let root = find_root(uf, parent);
+                uf.insert(x, root);
+                root
+            }
+        }
+
+        for fixture in [
+            "tests/upstream/kicad/qa/data/eeschema/netlists/complex_hierarchy_shared/complex_hierarchy.kicad_sch",
+            "tests/upstream/kicad/qa/data/eeschema/netlists/test_multiunit_reannotate_5/test_multiunit_reannotate_5.kicad_sch",
+            "tests/upstream/kicad/qa/data/eeschema/netlists/bus_connection/bus_connection.kicad_sch",
+        ] {
+            let path = std::path::Path::new(fixture);
+            let loaded = crate::loader::load_schematic_tree(path)
+                .unwrap_or_else(|e| panic!("load {fixture}: {e}"));
+            let project = crate::core::SchematicProject::from_load_result(loaded);
+            let inputs = super::ReducedProjectGraphInputs {
+                schematics: &project.schematics,
+                sheet_paths: &project.sheet_paths,
+                project: project.project.as_ref(),
+                current_variant: None,
+            };
+            for sch in &project.schematics {
+                // bus_connection child sheets group bus entries through
+                // m_connected_bus_item + processSubGraphs bus links, which
+                // raw ConnectedItems components intentionally do not model.
+                if fixture.contains("bus_connection")
+                    && sch.path.file_name().is_some_and(|n| n != "bus_connection.kicad_sch")
+                {
+                    continue;
+                }
+                let sheet_path = project
+                    .sheet_paths
+                    .iter()
+                    .find(|p| p.schematic_path == sch.path)
+                    .expect("sheet path for schematic");
+                let screen_index = crate::screen_rtree::ScreenItemIndex::new(&sch.screen);
+                let occurrence =
+                    super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index);
+
+                let mut uf: BTreeMap<super::ConnectionItemIdentity, super::ConnectionItemIdentity> =
+                    BTreeMap::new();
+                for id in &occurrence.item_order {
+                    uf.entry(*id).or_insert(*id);
+                }
+                for (a, neighbors) in &occurrence.by_item {
+                    for b in neighbors {
+                        let ra = find_root(&mut uf, *a);
+                        let rb = find_root(&mut uf, *b);
+                        if ra != rb {
+                            uf.insert(rb, ra);
+                        }
+                    }
+                }
+                let mut cache_groups: Vec<BTreeSet<usize>> = Vec::new();
+                {
+                    let mut by_root: BTreeMap<
+                        super::ConnectionItemIdentity,
+                        BTreeSet<usize>,
+                    > = BTreeMap::new();
+                    for id in &occurrence.item_order {
+                        let root = find_root(&mut uf, *id);
+                        by_root
+                            .entry(root)
+                            .or_default()
+                            .insert(id.screen_item_index());
+                    }
+                    cache_groups = by_root.into_values().collect();
+                }
+                let dsu = super::collect_connection_components(sch);
+                let universe: BTreeSet<usize> = occurrence
+                    .item_order
+                    .iter()
+                    .map(|id| id.screen_item_index())
+                    .collect();
+                let uni: Vec<usize> = universe.iter().copied().collect();
+                for (i, &a) in uni.iter().enumerate() {
+                    // A parent (symbol/sheet) can appear in several identity
+                    // components via distinct pins; same-component means any
+                    // cache group containing both parents.
+                    let _ = i;
+                    for &b in &uni[i + 1..] {
+                        let same_cache =
+                            cache_groups.iter().any(|g| g.contains(&a) && g.contains(&b));
+                        let same_dsu = dsu.iter().any(|c| {
+                            c.source_items.contains_key(&a) && c.source_items.contains_key(&b)
+                        });
+                        assert_eq!(
+                            same_cache, same_dsu,
+                            "cache/DSU membership mismatch in {fixture} screen {} for items {a} and {b}",
+                            sch.path.display()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // upstream: SCH_LABEL_BASE::UpdateDanglingState() WIRE_END segment branch
+    //   (via SCH_SCREEN::TestDanglingEnds): a label anchored in a single
+    //   wire's interior gains bidirectional ConnectedItems edges to that wire,
+    //   even though the label-overlap branch in updateItemConnectivity
+    //   requires at least two overlapping lines.
+    #[test]
+    fn label_on_wire_interior_gains_connected_item_edges() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let path = env::temp_dir().join(format!(
+            "ki2_label_wire_interior_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        fs::write(
+            &path,
+            r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (paper "A4")
+  (lib_symbols)
+  (wire
+    (pts (xy 0 10) (xy 20 10))
+    (stroke (width 0) (type default))
+    (uuid "10000000-0000-0000-0000-000000000001"))
+  (label "NETX" (at 10 10 0)
+    (effects (font (size 1.524 1.524)) (justify left bottom))
+    (uuid "10000000-0000-0000-0000-000000000002"))
+  (sheet_instances (path "/" (page "1")))
+)
+"#,
+        )
+        .expect("write schematic");
+
+        let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
+        let sheet_path = crate::loader::LoadedSheetPath {
+            schematic_path: path.clone(),
+            instance_path: "/root".to_string(),
+            symbol_path: "/root".to_string(),
+            sheet_uuid: None,
+            sheet_name: None,
+            page: Some("1".to_string()),
+            sheet_number: 1,
+            sheet_count: 1,
+        };
+        let schematics = std::slice::from_ref(&schematic);
+        let sheet_paths = std::slice::from_ref(&sheet_path);
+        let graph_inputs = super::ReducedProjectGraphInputs {
+            schematics,
+            sheet_paths,
+            project: None,
+            current_variant: None,
+        };
+        let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
+        let occurrence =
+            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index);
+
+        let id_of = |want_label: bool| {
+            let index = schematic
+                .screen
+                .items
+                .iter()
+                .position(|item| matches!(item, crate::model::SchItem::Label(_)) == want_label)
+                .expect("fixture item");
+            super::ConnectionItemIdentity::ScreenItem {
+                screen_item_index: index,
+            }
+        };
+        let wire = id_of(false);
+        let label = id_of(true);
+        assert!(occurrence.by_item[&label].contains(&wire));
+        assert!(occurrence.by_item[&wire].contains(&label));
+
+        let _ = fs::remove_file(&path);
+    }
+
     // upstream: CONNECTION_GRAPH::updateItemConnectivity() bus pre-scan
     //   (SCH_LINE* busLine = screen->GetBus(point)) and the bus-entry
     //   connected-bus-item assignment that follows it
     #[test]
-    fn update_item_connectivity_bus_prescan_uses_getbus_zero_accuracy() {
+    fn update_item_connectivity_bus_prescan_uses_getbus_floored_accuracy() {
         use std::time::{SystemTime, UNIX_EPOCH};
 
         let path = env::temp_dir().join(format!(
@@ -27539,10 +27813,12 @@ mod tests {
                 .expect("clock")
                 .as_nanos()
         ));
-        // Bus pen is the 0.3048 mm default (3048 IU, half = 1524 IU). The first
-        // bus entry and junction sit 1525 IU from the bus line (one IU outside
-        // the zero-accuracy GetBus threshold); the second entry sits exactly
-        // 1524 IU away (on the threshold, inclusive in TestSegmentHit).
+        // Bus pen is the 0.3048 mm default (3048 IU, half = 1524 IU).
+        // SCH_SCREEN::GetLine floors the GetBus accuracy to 1, so the
+        // effective HitTest threshold is 1524 + 1 = 1525 IU. The first
+        // bus entry and junction sit 1526 IU from the bus line (one IU outside
+        // the GetBus threshold of pen/2 + 1); the second entry sits exactly
+        // 1525 IU away (on the threshold, inclusive in TestSegmentHit).
         fs::write(
             &path,
             r#"(kicad_sch
@@ -27555,14 +27831,14 @@ mod tests {
     (stroke (width 0) (type default))
     (uuid "10000000-0000-0000-0000-000000000001"))
   (bus_entry
-    (at 10 10.1525)
+    (at 10 10.1526)
     (size 0 1.27)
     (uuid "10000000-0000-0000-0000-000000000002"))
   (bus_entry
-    (at 15 10.1524)
+    (at 15 10.1525)
     (size 0 1.27)
     (uuid "10000000-0000-0000-0000-000000000003"))
-  (junction (at 10 10.1525) (diameter 1.016))
+  (junction (at 10 10.1526) (diameter 1.016))
   (sheet_instances (path "/" (page "1")))
 )
 "#,
@@ -27605,14 +27881,14 @@ mod tests {
                 screen_item_index: index,
             }
         };
-        let outside_entry = entry_at([10.0, 10.1525]);
-        let inside_entry = entry_at([15.0, 10.1524]);
+        let outside_entry = entry_at([10.0, 10.1526]);
+        let inside_entry = entry_at([15.0, 10.1525]);
         let junction_index = schematic
             .screen
             .items
             .iter()
             .position(|item| {
-                matches!(item, crate::model::SchItem::Junction(j) if j.at == [10.0, 10.1525])
+                matches!(item, crate::model::SchItem::Junction(j) if j.at == [10.0, 10.1526])
             })
             .expect("fixture junction");
         let junction = super::ConnectionItemIdentity::ScreenItem {
@@ -34370,7 +34646,12 @@ mod tests {
         assert!(connected.by_item[&overlap_wire_0].contains(&overlap_wire_1));
         assert!(connected.by_item[&overlap_wire_0].contains(&overlap_label));
         assert!(connected.by_item[&overlap_label].contains(&overlap_wire_1));
-        assert!(!connected.by_item[&single_wire].contains(&single_label));
+        // upstream: the <2 overlap branch in updateItemConnectivity does not
+        // assign the label through the connection map, but
+        // SCH_LABEL_BASE::UpdateDanglingState() then connects it to the
+        // single wire through whose interior its anchor lies.
+        assert!(connected.by_item[&single_wire].contains(&single_label));
+        assert!(connected.by_item[&single_label].contains(&single_wire));
         assert!(connected.by_item[&bus_entry].contains(&entry_wire));
         assert!(!connected.by_item[&bus_entry].contains(&entry_bus));
         assert_eq!(

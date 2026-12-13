@@ -895,12 +895,22 @@ groundwork only, not a passed item-cache gate, until the identities and adjacenc
 KiCad's cache on focused fixtures. A focused source-mapped propagation matrix now covers the
 `SCH_LINE`, `SCH_PIN`, `SCH_BUS_WIRE_ENTRY`, and default `SCH_ITEM` propagation branches; it is
 Rust-side branch coverage and does not replace execution of KiCad's owner or the direct Gate 1
-differential. The bus pre-scan in the same pass used `HitTest` accuracy 1 where upstream
-`GetBus(point)` uses the default zero accuracy (only `GetPenWidth()/2` added); both local
-sites now use accuracy 0, with a boundary regression at exactly `pen/2` vs `pen/2 + 1` IU
-(`update_item_connectivity_bus_prescan_uses_getbus_zero_accuracy`, verified to fail at
-accuracy 1). The parked `tstamps` screen-rectangle unit is recorded under Blockers;
-Gate 1/2 production cutover remains the active queue item.
+differential. The bus pre-scan in the same pass uses `GetBus(point)`, which forwards to
+`SCH_SCREEN::GetLine` and floors accuracy to 1 before `HitTest` adds `GetPenWidth()/2`
+(threshold `pen/2 + 1` IU, inclusive); boundary regression
+`update_item_connectivity_bus_prescan_uses_getbus_floored_accuracy` covers `pen/2 + 1`
+(connects) vs `pen/2 + 2` IU (does not). Correction to the earlier zero-accuracy reading:
+the signature default is 0 but `GetLine` floors it, so accuracy 1 at both local sites is
+upstream-correct. The same pass now also ports the
+`SCH_LABEL_BASE::UpdateDanglingState` bus/wire segment branch reached via
+`SCH_SCREEN::TestDanglingEnds` (label anchored in a wire/bus interior gains bidirectional
+ConnectedItems edges; `TestSegmentHit(..., accuracy=1)` on end pairs). A differential
+cache-vs-DSU harness on bundled fixtures shows 0 membership mismatches on
+`complex_hierarchy_shared` (all screens), `test_multiunit_reannotate_5`, and the
+`bus_connection` root sheet; remaining child-sheet differences there are bus-entry
+`m_connected_bus_item` + `processSubGraphs` bus-link membership, which raw ConnectedItems
+components intentionally do not model. The parked `tstamps` screen-rectangle unit is
+recorded under Blockers; Gate 1/2 production cutover remains the active queue item.
 
 Current cache boundary: `ReducedProjectNetGraph` stores the first per-occurrence adjacency pass,
 per-item connection types, projected default pin names, initialized global-power names, and the
