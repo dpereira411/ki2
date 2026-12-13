@@ -682,41 +682,46 @@ upstream branch, discriminating observation, or materially narrower evidence rou
 
 ## CONNECTION_SUBGRAPH migration
 
-### Current decision snapshot (2026-12-12)
+### Current decision snapshot (2026-12-13)
 
-**Keep a bounded graph workstream active now, and stage authority and consumer migration behind
-evidence.** Waiting until all other work is done risks finding occurrence, identity, or ownership
-flaws after more code depends on the reduced graph. Starting the full subgraph port now risks
-building membership and mutation behavior on a cache whose item identity, native ordering, and
-lifecycle have not been compared directly. The current evidence supports neither indefinite
-deferral nor an all-at-once cutover.
+**Recommendation: work on graph foundations now; schedule authoritative `CONNECTION_SUBGRAPH`
+construction as the next graph phase, immediately after Gate 1.** Do not wait until all unrelated
+backlog work is complete. Do not make subgraph membership authoritative while the connected-item
+owner still has unresolved identity and adjacency semantics. This is a sequencing decision, not a
+cancelled feature or a calendar-based deferral.
 
-- **Work now:** spend the next graph unit on one high-risk, source-mapped branch or a focused
-  diagnostic/fixture that can distinguish the local identity model from KiCad. Record the upstream
-  owner, expected observation, and what result changes the model. Reassess after that unit; do not
-  keep producing Rust-only fixtures that cannot narrow the unresolved native identity/order gap.
-  Keep the reduced graph transitional and do not add consumers or duplicate graph ownership.
-- **Defer:** authoritative `CONNECTION_SUBGRAPH` membership, `Absorb()` mutation order, and broad
-  ERC/export cutover until the preceding identity/membership gates have evidence. Defer another
-  native-tooling attempt unless its target, dependencies, expected owner-level evidence, and effort
-  are materially narrower than the failed QA build, or the machine/build conditions change.
-- **Dead-end signal:** one focused graph unit yields no new source-backed branch closure, no
-  discriminating fixture, and no narrower route to native owner evidence. Pause implementation
-  expansion at that point, record the exact missing proof and cheapest unblock route, and move to
-  independent backlog work. Reopen graph implementation when a trigger below occurs. Do not call
-  the gate passed or let exploratory work recur without a new lead.
-- **Pull forward:** resume the smallest relevant graph owner immediately when a reproducible
-  ERC/net-name/export mismatch depends on it, a planned feature would add another reduced-graph
-  consumer, a usable native comparison route appears, or focused evidence shows the current
-  identity model cannot represent KiCad's owners. Reassess after each bounded graph unit and each
-  gate; a failed check narrows or revises the owner before downstream work expands.
+- **Work now:** keep Gate 1 at the top of the graph queue. Each unit must close one named
+  `updateItemConnectivity()` branch, distinguish a concrete identity/occurrence question, or
+  produce a materially better route to native owner evidence. Include the relevant source routine,
+  an executable focused regression where possible, and an explicit statement of what remains
+  unproven. Rust-only tests and aggregate netlist/ERC agreement do not prove native adjacency.
+- **Start next:** as soon as Gate 1 has direct owner-level evidence for the exercised item identities
+  and adjacency, move directly to `buildItemSubGraphs()` and `CONNECTION_SUBGRAPH::AddItem()`. Do not
+  interpose unrelated multi-feature work between those gates. Make membership authoritative only
+  after occurrence-scoped membership and connection-code assignment compare against KiCad.
+- **Defer behind membership:** port `Absorb()` and driver mutation order after Gate 2, then migrate
+  graph-dependent ERC, net naming, netclass, and export consumers in dependency order. A reproduced
+  parity bug or planned feature that needs one of those facts pulls that specific owner forward;
+  scope the work to the dependency and preserve the remaining gates.
+- **Bound the current uncertainty work:** complete at most one focused source/fixture unit when no
+  native observer is available. If it cannot close a source-mapped branch, distinguish the local
+  model, or find a narrower evidence route, stop expanding graph implementation and take an
+  independent backlog item. Keep the unresolved owner question and cheapest unblock route here; do
+  not turn the stop into indefinite deferral.
+- **Reopen immediately on a trigger:** a usable native comparison route appears; focused evidence
+  contradicts the current identity model; a current parity issue depends on live membership,
+  absorption, or graph-owned netclass facts; or a planned feature would add another reduced-graph
+  owner/consumer. Reassess after each bounded graph unit, at every gate, and whenever a feature
+  crosses that ownership boundary.
 
-This balance accepts a small, explicit opportunity cost now to expose representational problems
-before they spread, while avoiding a large investment in an owner model that has not passed Gate 1.
-The risk of waiting is controlled by keeping the unresolved proof and pull-forward triggers visible,
-blocking new reduced-graph consumers, and revisiting at each graph unit and dependency change.
-Independent work is the right allocation while the native proof route is blocked; it must not make
-the eventual owner correction broader.
+The timing trade-off is explicit. Working on identity and adjacency now costs some independent
+feature throughput, but catches the hardest redesign risks before more code depends on them. Starting
+subgraph construction before that proof mixes identity, membership, and mutation failures and can
+spread a wrong owner into ERC/export. Deferring all graph work until the project is otherwise
+“finished” risks a late architectural rewrite. The controlled middle path is one evidence-seeking
+Gate 1 unit at a time, an immediate Gate 2 start when it passes, and independent work only when the
+next graph unit cannot reduce uncertainty. This keeps the feature on the active roadmap without
+pretending an unobservable native behavior has been proven.
 
 ### Decision: bound Gate 1 work; stage the broad cutover
 
