@@ -401,6 +401,15 @@ This file is the authoritative execution backlog for parity work in this reposit
   new differences. The marker contribution is source-backed but does not explain the two remaining
   traversal orders. Continue auditing exact box inputs and do not infer a fix from these changes.
 
+  On 2026-12-13, source comparison found `SCH_FIELD::GetBoundingBox()` measures
+  `EDA_TEXT::GetTextBox()` after `GetShownText(true)`, which adds the field name when `show_name` is
+  enabled. The R-tree projection now includes the canonical field key in that case, with a focused
+  bounds regression. The full Rust suite passes (483 unit and 586 validation tests); full QA netlist
+  comparisons remain 31/31 for XML names/pin membership and 29/31 byte-identical S-expression
+  files. The focused timestamp diffs remain exactly 8 and 6 lines, so this general field-bounds
+  correction does not explain them. Generated localized field names and resolved field text remain
+  reduced projections.
+
   Follow-up lifecycle review confirms this pin-box branch matches at index construction: schematic
   parsing calls `UpdateLocalLibSymbolLinks()` before `resolveGroups()`, `SCH_SYMBOL::SetLibSymbol()`
   invokes `UpdatePins()`, and placed pins begin dangling. `SCH_PIN::IsDangling()` then forces false

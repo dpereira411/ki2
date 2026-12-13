@@ -68,16 +68,18 @@ Allowed `local_kind` values:
 - upstream: `EE_RTREE::insert` and `SCH_IO_KICAD_SEXPR_PARSER::resolveGroups`
   local: `src/screen_rtree.rs::{indexed_item_rect,symbol_iteration_order}`
   status: partial
-  local_kind: upstream-native
+  local_kind: mixed
   evidence:
     - `src/screen_rtree.rs::rtree_type_axis_tests::indexed_type_axis_matches_kicad_item_types_and_group_append_box`
     - `src/screen_rtree.rs::rtree_type_axis_tests::pin_decoration_font_size_is_converted_from_internal_units_to_mm`
+    - `src/screen_rtree.rs::field_bounds_tests::shown_field_name_contributes_to_schematic_field_bounds`
     - strict `kicadsexpr` comparison on `complex_hierarchy_shared` and
       `test_multiunit_reannotate_5`
   blocker: linked symbol bounds still have reduced text/library geometry projections, and duplicate
     unit traversal differs on two QA fixtures
   notes: item-type coordinates now map to KiCad's `KICAD_T` values; group insertion uses the empty
-    box indexed before parser-side membership resolution
+    box indexed before parser-side membership resolution; shown field names contribute to field
+    bounds, while generated localized names and resolved text remain unmodeled
 
 - upstream: CONNECTION_GRAPH::GetNetMap / GetSubgraphForItem / FindSubgraphByName family
   local: `src/connectivity.rs` shared graph-owner entrypoints

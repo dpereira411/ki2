@@ -1105,8 +1105,21 @@ fn property_bounds(property: &Property) -> Option<Bounds> {
     property_bounds_at(property, at)
 }
 
+// upstream: SCH_FIELD::GetBoundingBox() -> EDA_TEXT::GetTextBox() -> GetShownText(true)
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: uses reduced text metrics and the property's canonical key; generated localized
+//   display names and live schematic/variant text resolution remain unmodeled
+// local_only_reason: projects the field rectangles used by the parsed-screen R-tree
+// replaced_by: native SCH_FIELD and EDA_TEXT bounds during screen indexing
+// remove_when: the local screen index uses live schematic field objects
 fn property_bounds_at(property: &Property, at: [f64; 2]) -> Option<Bounds> {
-    let bounds = text_bounds(at, &property.value, property.effects.as_ref(), true)?;
+    let text = if property.show_name {
+        format!("{}: {}", property.key, property.value)
+    } else {
+        property.value.clone()
+    };
+    let bounds = text_bounds(at, &text, property.effects.as_ref(), true)?;
     let angle = property.angle.unwrap_or(0.0);
     let rotate_corner = |point: [f64; 2]| rotate_iupoint_about(point, at, angle);
     // SCH_FIELD::GetBoundingBox rotates the text box's origin and end
@@ -1573,6 +1586,30 @@ mod table_bounds_tests {
         assert_eq!(bounds.min_y, 0.0);
         assert_eq!(bounds.max_x, 15.0);
         assert_eq!(bounds.max_y, 5.0);
+    }
+}
+
+#[cfg(test)]
+mod field_bounds_tests {
+    use super::{property_bounds_at, text_bounds};
+    use crate::model::{Property, PropertyKind, TextEffects};
+
+    #[test]
+    fn shown_field_name_contributes_to_schematic_field_bounds() {
+        let mut property = Property::new(PropertyKind::SymbolValue, String::new());
+        property.effects = Some(TextEffects::default());
+
+        let value_only = property_bounds_at(&property, [0.0, 0.0]).expect("value bounds");
+        property.show_name = true;
+        let shown = property_bounds_at(&property, [0.0, 0.0]).expect("shown field bounds");
+        let upstream_text = text_bounds([0.0, 0.0], "Value: ", property.effects.as_ref(), true)
+            .expect("shown field text bounds");
+
+        assert!(shown.max_x - shown.min_x > value_only.max_x - value_only.min_x);
+        assert_eq!(
+            shown.max_x - shown.min_x,
+            upstream_text.max_x - upstream_text.min_x
+        );
     }
 }
 
