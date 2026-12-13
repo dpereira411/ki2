@@ -5294,13 +5294,13 @@ fn erc_reports_missing_units_for_multiunit_symbols() {
     let project = SchematicProject::from_load_result(load);
     let diagnostics = erc::run(&project)
         .into_iter()
-        .filter(|diagnostic| diagnostic.code == "erc-missing-units")
+        .filter(|diagnostic| diagnostic.code == "erc-missing-unit")
         .collect::<Vec<_>>();
 
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(
         diagnostics[0].message,
-        "Missing symbol units for reference 'U1'"
+        "Symbol U1 has unplaced units [ B ]"
     );
 
     let _ = fs::remove_file(path);

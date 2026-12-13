@@ -15321,7 +15321,12 @@ pub(crate) fn reduced_project_subgraph_floating_wire(
 // parity_status: partial
 // local_kind: local-only-transitional
 // divergence: still checks reduced live item buckets instead of final `CONNECTION_SUBGRAPH::m_items`
-// and marker-owned floating-wire state
+//   and marker-owned floating-wire state. Also, upstream `m_driver` is null when the only
+//   candidate pin fails SCH_CONNECTION::IsDriver() (no instance record for
+//   SCH_SYMBOL::IsAnnotated()); the local parser root-prefixes legacy symbol-instance paths
+//   that upstream's UpdateSymbolInstanceData search misses on files without a root UUID
+//   (e.g. QA `noconnects`), so local pins count as annotated drivers there and no
+//   floating-wire marker is emitted where upstream emits one
 // local_only_reason: moves floating-wire classification onto the active live subgraph owner while
 // the final wire/no-connect item graph is still reduced
 // replaced_by: fuller live `CONNECTION_SUBGRAPH` / wire-item owner graph
@@ -15330,7 +15335,6 @@ fn live_reduced_subgraph_floating_wire(
     handle: &LiveReducedSubgraphHandle,
 ) -> Option<ReducedProjectFloatingWire> {
     let subgraph = handle.borrow();
-
     if live_reduced_subgraph_primary_driver(&subgraph).is_some()
         || subgraph.wire_items.is_empty()
         || !subgraph.base_pins.is_empty()

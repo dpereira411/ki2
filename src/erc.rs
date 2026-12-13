@@ -348,8 +348,17 @@ fn apply_configured_rule_severity(
         "erc-duplicate-sheet-name" => {
             configured_rule_severity(project, "duplicate_sheet_names", Some(Severity::Error))
         }
-        "erc-missing-units" => {
+        "erc-missing-unit" | "erc-missing-units" => {
             configured_rule_severity(project, "missing_unit", Some(Severity::Warning))
+        }
+        "erc-missing-input-pin" => {
+            configured_rule_severity(project, "missing_input_pin", Some(Severity::Warning))
+        }
+        "erc-missing-bidi-pin" => {
+            configured_rule_severity(project, "missing_bidi_pin", Some(Severity::Warning))
+        }
+        "erc-missing-power-pin" => {
+            configured_rule_severity(project, "missing_power_pin", Some(Severity::Error))
         }
         "erc-undefined-netclass" => {
             configured_rule_severity(project, "undefined_netclass", Some(Severity::Error))
@@ -637,6 +646,9 @@ struct SymbolOccurrence {
     footprint: String,
     unit: Option<i32>,
     lib_unit_count: Option<usize>,
+    /// (lib unit number, electrical type) for every graphical lib pin;
+    /// unit 0 pins are common to all units (LIB_SYMBOL::GetGraphicalPins).
+    lib_graphical_pins: Vec<(i32, String)>,
 }
 
 fn parse_text_assertion(text: &str) -> Option<(Severity, String)> {
@@ -726,6 +738,23 @@ fn collect_symbol_occurrences(project: &SchematicProject) -> Vec<SymbolOccurrenc
                     .collect::<std::collections::BTreeSet<_>>()
                     .len()
             });
+            let lib_graphical_pins: Vec<(i32, String)> = symbol
+                .lib_symbol
+                .as_ref()
+                .map(|lib_symbol| {
+                    lib_symbol
+                        .units
+                        .iter()
+                        .flat_map(|unit| unit.draw_items.iter())
+                        .filter(|item| item.kind == "pin")
+                        .filter_map(|item| {
+                            item.electrical_type
+                                .as_ref()
+                                .map(|kind| (item.unit_number, kind.clone()))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
 
             occurrences.push(SymbolOccurrence {
                 schematic_path: schematic.path.clone(),
@@ -733,6 +762,7 @@ fn collect_symbol_occurrences(project: &SchematicProject) -> Vec<SymbolOccurrenc
                 footprint,
                 unit: symbol.unit,
                 lib_unit_count,
+                lib_graphical_pins,
             });
         }
     }
@@ -1673,7 +1703,44 @@ pub fn check_multiunit_footprints(project: &SchematicProject) -> Vec<Diagnostic>
 // occurrence snapshots and reports a simpler diagnostic message, but it preserves the exercised
 // same-reference missing-unit check against linked library unit counts. Remaining divergence is
 // richer unit-display-name/sheet-path marker context.
+// upstream: ERC_TESTER::TestMissingUnits()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: groups come from reduced symbol occurrences instead of the live
+//   `m_refMap`; unit display names use the project subpart first-id letter
+//   without the separator (GetUnitDisplayName with aAddSeparator=false)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 pub fn check_missing_units(project: &SchematicProject) -> Vec<Diagnostic> {
+    fn unit_display_name(project: &SchematicProject, unit: i32) -> String {
+        let first_id = project
+            .project
+            .as_ref()
+            .map(|settings| settings.schematic.subpart_first_id)
+            .unwrap_or(i32::from(b'A'));
+        char::from_u32((first_id + unit - 1) as u32)
+            .map(|c| c.to_string())
+            .unwrap_or_default()
+    }
+
+    fn format_unit_list(project: &SchematicProject, units: &std::collections::BTreeSet<i32>) -> String {
+        let mut list = String::from("[ ");
+        for (index, unit) in units.iter().enumerate() {
+            if index == 3 {
+                list.push_str("...");
+                break;
+            }
+            list.push_str(&unit_display_name(project, *unit));
+            list.push_str(", ");
+        }
+        // Upstream truncates the final ", " (or trailing dots) by two chars.
+        let truncate_to = list.len().saturating_sub(2);
+        list.truncate(truncate_to);
+        list.push_str(" ]");
+        list
+    }
+
     let mut diagnostics = Vec::new();
     let mut by_reference: BTreeMap<String, Vec<SymbolOccurrence>> = BTreeMap::new();
 
@@ -1685,6 +1752,11 @@ pub fn check_missing_units(project: &SchematicProject) -> Vec<Diagnostic> {
     }
 
     for (reference, occurrences) in by_reference {
+        // AppendMultiUnitSymbol() skips unannotated references.
+        if reference.ends_with('?') {
+            continue;
+        }
+
         let Some(lib_unit_count) = occurrences
             .iter()
             .find_map(|occurrence| occurrence.lib_unit_count)
@@ -1696,27 +1768,121 @@ pub fn check_missing_units(project: &SchematicProject) -> Vec<Diagnostic> {
             continue;
         }
 
+        // Upstream skips the reference when the placed-unit count equals the
+        // library unit count, even if the placed units are duplicated.
+        if occurrences.len() == lib_unit_count {
+            continue;
+        }
+
         let present_units = occurrences
             .iter()
             .filter_map(|occurrence| occurrence.unit)
             .collect::<std::collections::BTreeSet<_>>();
+        let missing_units: std::collections::BTreeSet<i32> = (1..=lib_unit_count as i32)
+            .filter(|unit| !present_units.contains(unit))
+            .collect();
 
-        if present_units.len() >= lib_unit_count {
+        if missing_units.is_empty() {
             continue;
         }
 
-        diagnostics.push(Diagnostic {
-            severity: Severity::Error,
-            code: "erc-missing-units",
-            kind: crate::diagnostic::DiagnosticKind::Validation,
-            message: format!("Missing symbol units for reference '{reference}'"),
-            path: occurrences
-                .first()
-                .map(|occurrence| occurrence.schematic_path.clone()),
-            span: None,
-            line: None,
-            column: None,
-        });
+        let first_path = occurrences
+            .first()
+            .map(|occurrence| occurrence.schematic_path.clone());
+
+        let report = |diagnostics: &mut Vec<Diagnostic>,
+                      code: &'static str,
+                      severity: Severity,
+                      message: String| {
+            diagnostics.push(Diagnostic {
+                severity,
+                code,
+                kind: crate::diagnostic::DiagnosticKind::Validation,
+                message,
+                path: first_path.clone(),
+                span: None,
+                line: None,
+                column: None,
+            });
+        };
+
+        let mut diagnostics_for_ref = Vec::new();
+        report(
+            &mut diagnostics_for_ref,
+            "erc-missing-unit",
+            Severity::Warning,
+            format!(
+                "Symbol {reference} has unplaced units {}",
+                format_unit_list(project, &missing_units)
+            ),
+        );
+
+        let mut missing_power = std::collections::BTreeSet::new();
+        let mut missing_input = std::collections::BTreeSet::new();
+        let mut missing_bidi = std::collections::BTreeSet::new();
+
+        for occurrence in &occurrences {
+            for (pin_unit, electrical_type) in &occurrence.lib_graphical_pins {
+                if *pin_unit != 0 && !missing_units.contains(pin_unit) {
+                    continue;
+                }
+                let units_to_mark: Vec<i32> = if *pin_unit == 0 {
+                    missing_units.iter().copied().collect()
+                } else {
+                    vec![*pin_unit]
+                };
+                for unit in units_to_mark {
+                    match electrical_type.as_str() {
+                        "power_in" => {
+                            missing_power.insert(unit);
+                        }
+                        "input" => {
+                            missing_input.insert(unit);
+                        }
+                        "bidirectional" => {
+                            missing_bidi.insert(unit);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        if !missing_power.is_empty() {
+            report(
+                &mut diagnostics_for_ref,
+                "erc-missing-power-pin",
+                Severity::Error,
+                format!(
+                    "Symbol {reference} has input power pins in units {} that are not placed",
+                    format_unit_list(project, &missing_power)
+                ),
+            );
+        }
+        if !missing_input.is_empty() {
+            report(
+                &mut diagnostics_for_ref,
+                "erc-missing-input-pin",
+                Severity::Warning,
+                format!(
+                    "Symbol {reference} has input pins in units {} that are not placed",
+                    format_unit_list(project, &missing_input)
+                ),
+            );
+        }
+        if !missing_bidi.is_empty() {
+            report(
+                &mut diagnostics_for_ref,
+                "erc-missing-bidi-pin",
+                Severity::Warning,
+                format!(
+                    "Symbol {reference} has bidirectional pins in units {} that are not placed",
+                    format_unit_list(project, &missing_bidi)
+                ),
+            );
+        }
+
+        diagnostics.extend(diagnostics_for_ref);
     }
 
     diagnostics
