@@ -817,8 +817,10 @@ fn erc_compare_f64_bits(value: f64) -> u64 {
 //   order and across the local properties/field-item carriers, comparing text (case-sensitive
 //   under EQUALITY), privacy, and position — the LIB_SYMBOL field loop calls
 //   SCH_ITEM::compare directly, so SKIP_TST_POS from SCH_FIELD::compare does not apply and
-//   position is compared. SCH_TEXT drawings are excluded like upstream. Shape/pin signatures
-//   remain exact-bit instead of EDA_SHAPE::Compare's 2-IU epsilon.
+//   position is compared. SCH_TEXT drawings are excluded like upstream. Shape matching
+//   follows SCH_SHAPE::compare + EDA_SHAPE::Compare in integer IU (exact start, 2-IU
+//   epsilon elsewhere; visibility is not compared), with greedy first-match pairing
+//   instead of upstream's sorted-set pairwise walk.
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -872,63 +874,89 @@ fn erc_lib_symbols_match(lhs: &LibSymbol, rhs: &LibSymbol) -> bool {
         signatures.sort();
         signatures
     };
-    let draw_item_signature = |draw_item: &crate::model::LibDrawItem| {
+    let pin_signature = |draw_item: &crate::model::LibDrawItem| {
         let position = draw_item
             .at
             .map(|at| [erc_compare_f64_bits(at[0]), erc_compare_f64_bits(at[1])]);
-        if draw_item.kind == "pin" {
-            // LIB_SYMBOL::Compare identifies pins by number, unit and body style,
-            // then calls the base SCH_ITEM comparison for position and privacy.
-            return format!(
-                "pin|{:?}|{:?}|{:?}|{:?}|{:?}",
-                draw_item.number,
-                draw_item.unit_number,
-                draw_item.body_style,
-                position,
-                draw_item.is_private,
-            );
-        }
+        // LIB_SYMBOL::Compare identifies pins by number, unit and body style,
+        // then calls the base SCH_ITEM comparison for position and privacy.
         format!(
-            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
-            draw_item.kind,
-            draw_item.is_private,
+            "pin|{:?}|{:?}|{:?}|{:?}|{:?}",
+            draw_item.number,
             draw_item.unit_number,
             draw_item.body_style,
-            draw_item.visible,
             position,
-            draw_item.angle.map(erc_compare_f64_bits),
-            draw_item
-                .points
-                .iter()
-                .map(|point| [
-                    erc_compare_f64_bits(point[0]),
-                    erc_compare_f64_bits(point[1])
-                ])
-                .collect::<Vec<_>>(),
-            draw_item
-                .end
-                .map(|end| [erc_compare_f64_bits(end[0]), erc_compare_f64_bits(end[1])]),
-            draw_item.radius.map(erc_compare_f64_bits),
-            draw_item.arc_center.map(|center| [
-                erc_compare_f64_bits(center[0]),
-                erc_compare_f64_bits(center[1])
-            ]),
-            draw_item.arc_start_angle.map(erc_compare_f64_bits),
-            draw_item.arc_end_angle.map(erc_compare_f64_bits),
-            draw_item.length.map(erc_compare_f64_bits),
-            draw_item.text,
-            draw_item.name,
-            draw_item.number,
-            draw_item.electrical_type,
-            draw_item.graphic_shape,
-            draw_item.alternates,
-            draw_item
-                .stroke
-                .as_ref()
-                .map(|stroke| (stroke.width.map(erc_compare_f64_bits), &stroke.style)),
-            draw_item.fill.as_ref().map(|fill| &fill.fill_type),
+            draw_item.is_private,
         )
     };
+    // upstream: SCH_SHAPE::compare -> SCH_ITEM::compare (exact start position, unit,
+    //   body style, privacy) + EDA_SHAPE::Compare (TEST_E epsilons: end, arc mid,
+    //   bezier control points, polyline vertices past the first, stroke width).
+    //   SCH_IU_PER_MM = 1e4, so EPSILON 2 IU = 0.0002mm; quantize to integer IU like
+    //   the native comparison instead of comparing f64 millimeters.
+    let to_iu = |mm: f64| (mm * 10000.0).round() as i64;
+    let within_epsilon = |a: f64, b: f64| (to_iu(a) - to_iu(b)).abs() <= 2;
+    let point_exact =
+        |a: [f64; 2], b: [f64; 2]| to_iu(a[0]) == to_iu(b[0]) && to_iu(a[1]) == to_iu(b[1]);
+    let point_within =
+        |a: [f64; 2], b: [f64; 2]| within_epsilon(a[0], b[0]) && within_epsilon(a[1], b[1]);
+    let shape_matches = |a: &crate::model::LibDrawItem, b: &crate::model::LibDrawItem| -> bool {
+        let option_point = |x: Option<[f64; 2]>, y: Option<[f64; 2]>| match (x, y) {
+            (None, None) => true,
+            (Some(p), Some(q)) => point_within(p, q),
+            _ => false,
+        };
+        let option_value = |x: Option<f64>, y: Option<f64>| match (x, y) {
+            (None, None) => true,
+            (Some(p), Some(q)) => within_epsilon(p, q),
+            _ => false,
+        };
+        a.kind == b.kind
+            && a.is_private == b.is_private
+            && a.unit_number == b.unit_number
+            && a.body_style == b.body_style
+            && a.points.len() == b.points.len()
+            && a.points.iter().zip(b.points.iter()).enumerate().all(
+                |(index, (p, q))| {
+                    // first point is the SCH_ITEM position: exact; the TEST_PT
+                    // epsilon in EDA_SHAPE::Compare never sees it
+                    if index == 0 {
+                        point_exact(*p, *q)
+                    } else {
+                        point_within(*p, *q)
+                    }
+                },
+            )
+            && option_point(a.end, b.end)
+            && option_value(a.radius, b.radius)
+            && option_point(a.arc_center, b.arc_center)
+            && a.arc_start_angle.map(erc_compare_f64_bits)
+                == b.arc_start_angle.map(erc_compare_f64_bits)
+            && a.arc_end_angle.map(erc_compare_f64_bits)
+                == b.arc_end_angle.map(erc_compare_f64_bits)
+            && a.length == b.length
+            && a.text == b.text
+            && a.name == b.name
+            && a.number == b.number
+            && a.electrical_type == b.electrical_type
+            && a.graphic_shape == b.graphic_shape
+            && a.alternates == b.alternates
+            && match (&a.stroke, &b.stroke) {
+                (None, None) => true,
+                (Some(sa), Some(sb)) => sa.style == sb.style && option_value(sa.width, sb.width),
+                _ => false,
+            }
+            && a.fill.as_ref().map(|fill| &fill.fill_type)
+                == b.fill.as_ref().map(|fill| &fill.fill_type)
+    };
+    let compared_item_matches =
+        |a: &crate::model::LibDrawItem, b: &crate::model::LibDrawItem| -> bool {
+            if a.kind == "pin" || b.kind == "pin" {
+                a.kind == b.kind && pin_signature(a) == pin_signature(b)
+            } else {
+                shape_matches(a, b)
+            }
+        };
 
     lhs.lib_id == rhs.lib_id
         && lhs.name == rhs.name
@@ -957,20 +985,36 @@ fn erc_lib_symbols_match(lhs: &LibSymbol, rhs: &LibSymbol) -> bool {
                 // upstream LIB_SYMBOL::Compare separates drawings into shapes, pins, and
                 // fields and never compares SCH_TEXT drawings; fields are compared above,
                 // so compare only shape/pin items here
-                let compared_items = |unit: &crate::model::LibSymbolUnit| -> Vec<_> {
-                    unit.draw_items
-                        .iter()
-                        .filter(|item| {
-                            !matches!(item.kind.as_str(), "field" | "text" | "text_box")
-                        })
-                        .map(draw_item_signature)
-                        .collect()
-                };
+                let lhs_items: Vec<_> = lhs_unit
+                    .draw_items
+                    .iter()
+                    .filter(|item| !matches!(item.kind.as_str(), "field" | "text" | "text_box"))
+                    .collect();
+                let rhs_items: Vec<_> = rhs_unit
+                    .draw_items
+                    .iter()
+                    .filter(|item| !matches!(item.kind.as_str(), "field" | "text" | "text_box"))
+                    .collect();
+                // upstream sorts both shape sets and compares pairwise; greedy
+                // first-match against the same draw order is the local analogue
+                let mut used = vec![false; rhs_items.len()];
+                let items_match = lhs_items.len() == rhs_items.len()
+                    && lhs_items.iter().all(|lhs_item| {
+                        match (0..rhs_items.len()).find(|&index| {
+                            !used[index] && compared_item_matches(lhs_item, rhs_items[index])
+                        }) {
+                            Some(index) => {
+                                used[index] = true;
+                                true
+                            }
+                            None => false,
+                        }
+                    });
                 lhs_unit.name == rhs_unit.name
                     && lhs_unit.unit_number == rhs_unit.unit_number
                     && lhs_unit.body_style == rhs_unit.body_style
                     && lhs_unit.unit_name == rhs_unit.unit_name
-                    && compared_items(lhs_unit) == compared_items(rhs_unit)
+                    && items_match
             })
 }
 
