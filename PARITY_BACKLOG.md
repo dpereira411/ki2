@@ -525,6 +525,18 @@ This file is the authoritative execution backlog for parity work in this reposit
   processSubGraphs mutations) and/or exact growth mechanics remain
   unidentified. Do not land a fitted simulator without the
   m_driver_subgraphs insertion sequence from the same LLDB session.
+  Insertion sequence captured (2026-12-13, LLDB __emplace_unique_key_args
+  on the NET_MAP instantiation, key names decoded in-probe): two waves
+  of 24 into m_net_code_to_subgraphs_map — wave 1 during
+  processSubGraphs, then clear + wave 2 rebuild in
+  buildConnectionGraph. Wave 2 order begins with the _1 nets (Pad1_1,
+  Pad2_1, Pad3_1, Pad4_1, Pad8_1, then plains interleaved).
+  Two-wave simulation (wave1 sequential codes, clear retaining bucket
+  count, wave2 final codes): modern scheme 7/8 pairs with trigger
+  order off by one net (Pad5_1 too early); classic scheme 8/8 pairs
+  (prepend, grow-after) but trigger sequence still not exact. Exact
+  libc++ version mechanics in the shipped binary remain
+  unidentified; do not land a fitted simulator.
   (lib 118 vs native 117, endpoints 186 vs 187, footprint 21 vs 20):
   root relink pass count (3 vs 4) was experimentally ruled out, so the
   root-mode simulated tree shape still differs from upstream's.
