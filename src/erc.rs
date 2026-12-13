@@ -2529,16 +2529,37 @@ pub fn check_bus_to_bus_entry_conflicts(project: &SchematicProject) -> Vec<Diagn
 // generic point-only message, and now also emits separate reduced missing-driver codes for ordinary versus power-input
 // nets so severity policy follows KiCad's owning ERC item split instead of message text. Nearest
 // conflict ranking also compares reduced full sheet occurrences, matching KiCad's
-// `SCH_SHEET_PATH::Cmp()` boundary. Remaining divergence is richer settings, multi-marker emission,
+// `SCH_SHEET_PATH::Cmp()` boundary. Missing-driver emission is grouped by net name
+// across subgraphs like upstream `TestPinToPin()` (one marker per name: first
+// non-power needing-driver pin, or the upgraded needsDriver pin).
+// Remaining divergence is richer settings, multi-marker emission,
 // and the fuller live graph ownership behind the reduced carrier.
 pub fn check_pin_to_pin(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
 
-    for net in collect_reduced_project_net_map(project, false) {
+    // upstream: ERC_TESTER::TestPinToPin() iterates GetNetMap() entries by
+    //   net name, aggregating pins across every subgraph of that name, and
+    //   emits at most one missing-driver marker per name (the first
+    //   non-power needing-driver pin, or the upgraded needsDriver pin).
+    //   The reduced net map carries one entry per subgraph, so group here.
+    let mut name_order: Vec<String> = Vec::new();
+    let mut entries_by_name: std::collections::BTreeMap<
+        String,
+        Vec<crate::connectivity::ReducedProjectNetEntry>,
+    > = std::collections::BTreeMap::new();
+    for entry in collect_reduced_project_net_map(project, false) {
+        if !entries_by_name.contains_key(&entry.name) {
+            name_order.push(entry.name.clone());
+        }
+        entries_by_name.entry(entry.name.clone()).or_default().push(entry);
+    }
+
+    for name in &name_order {
+        let nets = &entries_by_name[name];
         // KiCad omits pin-driven nets whose only references are unannotated.
         // The graph retains those pins for point and occurrence queries.
-        if net.nodes.is_empty()
-            && net.base_pins.iter().all(|pin| {
+        if nets.iter().all(|net| net.nodes.is_empty())
+            && nets.iter().flat_map(|net| net.base_pins.iter()).all(|pin| {
                 pin.reference
                     .as_deref()
                     .is_some_and(|reference| reference.ends_with('?'))
@@ -2553,9 +2574,9 @@ pub fn check_pin_to_pin(project: &SchematicProject) -> Vec<Diagnostic> {
             conflict: PinConflict,
         }
 
-        let mut pins = net
-            .base_pins
+        let mut pins = nets
             .iter()
+            .flat_map(|net| net.base_pins.iter())
             .filter_map(reduced_erc_pin_context_from_base_pin)
             .collect::<Vec<_>>();
 
@@ -2690,7 +2711,7 @@ pub fn check_pin_to_pin(project: &SchematicProject) -> Vec<Diagnostic> {
             });
         }
 
-        if has_driver || net.has_no_connect {
+        if has_driver || nets.iter().any(|net| net.has_no_connect) {
             continue;
         }
 
