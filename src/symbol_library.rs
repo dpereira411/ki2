@@ -453,6 +453,15 @@ impl FootprintLibraryManager {
         Self { project_dir, rows }
     }
 
+    // upstream: KIFACE_TEST_FOOTPRINT_LINK tester branches (NO_LIBRARY /
+    //   LIBRARY_NOT_ENABLED / NO_FOOTPRINT) behind ERC_TESTER::TestFootprintLinkIssues
+    // parity_status: partial
+    // local_kind: local-only-transitional
+    // divergence: library existence is probed via the filesystem instead of the
+    //   PCB_IO footprint adapter; other plugin formats are not opened
+    // local_only_reason: footprint checking still runs on this reduced manager
+    // replaced_by: FOOTPRINT_LIBRARY_ADAPTER with PCB_IO plugin dispatch
+    // remove_when: footprint resolution moves onto the adapter owner
     pub(crate) fn check(&self, identifier: &str) -> Result<(), FootprintLinkError> {
         let Some((library, footprint)) = identifier.split_once(':') else {
             return Err(FootprintLinkError::InvalidIdentifier(
@@ -476,6 +485,12 @@ impl FootprintLibraryManager {
         let mut library_path = PathBuf::from(uri);
         if library_path.is_relative() {
             library_path = self.project_dir.join(library_path);
+        }
+        // upstream: the PCB footprint tester reports NO_LIBRARY when the
+        //   library itself cannot be opened (e.g. an unexpanded $(KISYSMOD)
+        //   URI), and NO_FOOTPRINT only when the opened library lacks the item
+        if !library_path.is_dir() {
+            return Err(FootprintLinkError::MissingLibrary(library.to_string()));
         }
         let footprint_path = library_path.join(format!("{footprint}.kicad_mod"));
         if footprint_path.is_file() {

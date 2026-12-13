@@ -3129,13 +3129,18 @@ pub fn check_footprint_filters(project: &SchematicProject) -> Vec<Diagnostic> {
 // parity_status: partial
 // local_kind: local-only-transitional
 // divergence: checks filesystem-backed KiCad .pretty libraries only; non-KiCad PCB_IO plugins
-//   and their URI/options semantics are not implemented
+//   and their URI/options semantics are not implemented. Reused-screen de-duplication keys on
+//   (schematic path, symbol UUID, message) instead of live marker item identity
 // local_only_reason: no PCB_IO plugin registry or footprint-library cache exists in ki2
 // replaced_by: full FOOTPRINT_LIBRARY_ADAPTER plugin lookup
 // remove_when: footprint IDs resolve through the shared PCB library adapter
 pub fn check_footprint_link_issues(project: &SchematicProject) -> Vec<Diagnostic> {
     let libraries = FootprintLibraryManager::load(&project.root_path);
     let mut diagnostics = Vec::new();
+    // upstream: markers are appended to the shared screen, so a symbol on a
+    //   reused sheet is reported once per unique screen item, not per occurrence
+    let mut seen: std::collections::BTreeSet<(String, String, String)> =
+        std::collections::BTreeSet::new();
 
     for sheet_path in &project.sheet_paths {
         let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
@@ -3172,6 +3177,14 @@ pub fn check_footprint_link_issues(project: &SchematicProject) -> Vec<Diagnostic
                     format!("Footprint '{footprint}' not found in library '{library}'")
                 }
             };
+            let dedup_key = (
+                sheet_path.schematic_path.to_string_lossy().into_owned(),
+                symbol.uuid.clone().unwrap_or_default(),
+                message.clone(),
+            );
+            if !seen.insert(dedup_key) {
+                continue;
+            }
             diagnostics.push(Diagnostic {
                 severity: Severity::Warning,
                 code: "erc-footprint-link-issues",
