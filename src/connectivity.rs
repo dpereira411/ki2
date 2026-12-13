@@ -895,6 +895,7 @@ fn reduced_project_absorb_push_secondary_test_names(
 // same-name net, as upstream does.
 fn reduced_project_absorb_primary_same_name_subgraphs(
     subgraphs: &mut Vec<ReducedProjectSubgraphEntry>,
+    skip_sheets: &BTreeSet<String>,
 ) {
     let mut absorbed = vec![false; subgraphs.len()];
     let subgraphs_by_sheet_and_name = reduced_project_rebuild_process_name_indexes(subgraphs).1;
@@ -904,6 +905,7 @@ fn reduced_project_absorb_primary_same_name_subgraphs(
             reduced_project_effective_driver_connection(&subgraphs[parent_index]);
         let parent_type = parent_driver_connection.connection_type;
         if absorbed[parent_index]
+            || skip_sheets.contains(&subgraphs[parent_index].sheet_instance_path)
             || !matches!(
                 parent_type,
                 ReducedProjectConnectionType::Net
@@ -9316,7 +9318,7 @@ fn cache_derived_connection_components(
     sheet_path: &crate::loader::LoadedSheetPath,
     dsu_components: &[ConnectionComponent],
     oracle_components: &[ConnectionComponent],
-) -> Option<(Vec<ConnectionComponent>, Vec<MergeSubgraph>)> {
+) -> Option<(Vec<ConnectionComponent>, Vec<MergeSubgraph>, bool)> {
     let is_driver = |item: &ConnectionItemIdentity| {
         matches!(
             item,
@@ -9703,7 +9705,7 @@ fn cache_derived_connection_components(
                     synthesized.push(component.clone());
                 }
             }
-            return Some((synthesized, merged_adapter));
+            return Some((synthesized, merged_adapter, merged_on_variable_name));
         }
         #[allow(unreachable_code)]
         {
@@ -9762,7 +9764,7 @@ fn cache_derived_connection_components(
             synthesized.push(component.clone());
         }
     }
-    Some((synthesized, merged_adapter))
+    Some((synthesized, merged_adapter, merged_on_variable_name))
 }
 
 // upstream: CONNECTION_GRAPH::updateItemConnectivity() and SCH_ITEM::ConnectedItems(sheet)
@@ -10976,6 +10978,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     let mut four_way_junction_points = Vec::new();
     let mut junction_endpoints = Vec::new();
     let mut connected_items = ConnectedItemsCache::default();
+    // Sheet occurrences whose components came from the adapter's
+    // post-merge partition (without the variable-name fallback):
+    // downstream same-name absorption is skipped for them.
+    let mut cache_adopted_sheets: BTreeSet<String> = BTreeSet::new();
     let mut screen_indexes = BTreeMap::new();
     let mut nets = BTreeMap::<
         String,
@@ -11076,7 +11082,12 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     &dsu_components,
                     oracle,
                 ) {
-                    Some((derived, merged)) => (derived, Some(merged)),
+                    Some((derived, merged, variable_name_fallback)) => {
+                        if !variable_name_fallback {
+                            cache_adopted_sheets.insert(sheet_path.instance_path.clone());
+                        }
+                        (derived, Some(merged))
+                    }
                     None => (dsu_components, None),
                 }
             }
@@ -11110,6 +11121,78 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             &sheet_path.instance_path,
             inputs.project,
             |source_component| {
+                // Cache-adopted components are named from the adapter's
+                // chosen driver (upstream driver-connection ownership);
+                // unresolved-variable names fall through to the shown-text
+                // resolver below.
+                if let Some(adapter_sgs) = &adapter_merged {
+                    if let Some(sg) = adapter_sgs.iter().find(|sg| {
+                        !sg.absorbed
+                            && source_component
+                                .members
+                                .iter()
+                                .any(|m| sg.items.contains(&m.source_item))
+                    }) {
+                        let short_name = &sg.driver_connection.short_name;
+                        if !short_name.is_empty() && !short_name.contains("${") {
+                            let source = match sg.chosen_driver {
+                                Some(ConnectionItemIdentity::ScreenItem {
+                                    screen_item_index,
+                                }) => match schematic.screen.items.get(screen_item_index) {
+                                    Some(SchItem::Label(label)) => match label.kind {
+                                        crate::model::LabelKind::Global => {
+                                            ReducedNetNameSource::GlobalLabel
+                                        }
+                                        crate::model::LabelKind::Local => {
+                                            ReducedNetNameSource::LocalLabel
+                                        }
+                                        crate::model::LabelKind::Hierarchical => {
+                                            ReducedNetNameSource::HierarchicalLabel
+                                        }
+                                        crate::model::LabelKind::Directive => {
+                                            ReducedNetNameSource::SymbolPinDefault
+                                        }
+                                    },
+                                    _ => ReducedNetNameSource::SymbolPinDefault,
+                                },
+                                Some(ConnectionItemIdentity::SheetPin { .. }) => {
+                                    ReducedNetNameSource::SheetPin
+                                }
+                                Some(chosen @ ConnectionItemIdentity::SymbolPin { .. }) => {
+                                    let occurrence = connected_items
+                                        .by_occurrence
+                                        .get(&sheet_path.instance_path);
+                                    if occurrence.map_or(false, |occ| {
+                                        occ.global_power_pins.contains(&chosen)
+                                    }) {
+                                        ReducedNetNameSource::GlobalPowerPin
+                                    } else {
+                                        match schematic
+                                            .screen
+                                            .items
+                                            .get(chosen.screen_item_index())
+                                        {
+                                            Some(SchItem::Symbol(symbol))
+                                                if symbol.lib_symbol.as_ref().is_some_and(|lib| {
+                                                    lib.local_power
+                                                }) =>
+                                            {
+                                                ReducedNetNameSource::LocalPowerPin
+                                            }
+                                            _ => ReducedNetNameSource::SymbolPinDefault,
+                                        }
+                                    }
+                                }
+                                None => ReducedNetNameSource::SymbolPinDefault,
+                            };
+                            return Some(reduced_driver_full_name(
+                                short_name,
+                                source,
+                                &sheet_path_prefix,
+                            ));
+                        }
+                    }
+                }
                 let component = name_components
                     .iter()
                     .find(|component| {
@@ -11859,7 +11942,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         &mut subgraphs_by_name,
         &mut subgraphs_by_sheet_and_name,
     );
-    reduced_project_absorb_primary_same_name_subgraphs(&mut reduced_subgraphs);
+    reduced_project_absorb_primary_same_name_subgraphs(
+        &mut reduced_subgraphs,
+        &BTreeSet::new(),
+    );
     assign_reduced_connected_bus_subgraph_indexes(&mut reduced_subgraphs);
     subgraphs_by_sheet_and_name =
         reduced_project_rebuild_process_name_indexes(&reduced_subgraphs).1;
@@ -26770,7 +26856,10 @@ mod tests {
             ),
         ];
 
-        super::reduced_project_absorb_primary_same_name_subgraphs(&mut subgraphs);
+        super::reduced_project_absorb_primary_same_name_subgraphs(
+            &mut subgraphs,
+            &std::collections::BTreeSet::new(),
+        );
 
         assert_eq!(subgraphs.len(), 1);
         assert_eq!(subgraphs[0].drivers.len(), 2);
@@ -26879,7 +26968,10 @@ mod tests {
         subgraphs[0].chosen_driver_index = Some(0);
         subgraphs[1].chosen_driver_index = Some(0);
 
-        super::reduced_project_absorb_primary_same_name_subgraphs(&mut subgraphs);
+        super::reduced_project_absorb_primary_same_name_subgraphs(
+            &mut subgraphs,
+            &std::collections::BTreeSet::new(),
+        );
 
         assert_eq!(subgraphs.len(), 1);
         assert!(
@@ -26921,7 +27013,10 @@ mod tests {
         subgraphs[0].points.push(PointKey(0, 0));
         subgraphs[1].points.push(PointKey(1, 1));
 
-        super::reduced_project_absorb_primary_same_name_subgraphs(&mut subgraphs);
+        super::reduced_project_absorb_primary_same_name_subgraphs(
+            &mut subgraphs,
+            &std::collections::BTreeSet::new(),
+        );
 
         assert_eq!(subgraphs.len(), 1);
         assert_eq!(subgraphs[0].points.len(), 2);
@@ -27014,7 +27109,10 @@ mod tests {
         subgraphs[0].chosen_driver_index = Some(0);
         subgraphs[1].chosen_driver_index = Some(0);
 
-        super::reduced_project_absorb_primary_same_name_subgraphs(&mut subgraphs);
+        super::reduced_project_absorb_primary_same_name_subgraphs(
+            &mut subgraphs,
+            &std::collections::BTreeSet::new(),
+        );
 
         assert_eq!(subgraphs.len(), 1);
         assert!(
@@ -27183,7 +27281,10 @@ mod tests {
         subgraphs[1].chosen_driver_index = Some(0);
         subgraphs[2].chosen_driver_index = Some(0);
 
-        super::reduced_project_absorb_primary_same_name_subgraphs(&mut subgraphs);
+        super::reduced_project_absorb_primary_same_name_subgraphs(
+            &mut subgraphs,
+            &std::collections::BTreeSet::new(),
+        );
 
         assert_eq!(subgraphs.len(), 1);
         assert!(
@@ -27231,7 +27332,10 @@ mod tests {
         subgraphs[0].chosen_driver_index = Some(0);
         subgraphs[1].chosen_driver_index = Some(0);
 
-        super::reduced_project_absorb_primary_same_name_subgraphs(&mut subgraphs);
+        super::reduced_project_absorb_primary_same_name_subgraphs(
+            &mut subgraphs,
+            &std::collections::BTreeSet::new(),
+        );
 
         assert_eq!(subgraphs.len(), 1);
         assert!(
@@ -27303,7 +27407,10 @@ mod tests {
         subgraphs[1].chosen_driver_index = Some(0);
         subgraphs[2].chosen_driver_index = Some(0);
 
-        super::reduced_project_absorb_primary_same_name_subgraphs(&mut subgraphs);
+        super::reduced_project_absorb_primary_same_name_subgraphs(
+            &mut subgraphs,
+            &std::collections::BTreeSet::new(),
+        );
 
         assert_eq!(subgraphs.len(), 2);
         assert!(
@@ -27370,7 +27477,10 @@ mod tests {
         subgraphs[1].chosen_driver_index = Some(0);
         subgraphs[2].chosen_driver_index = Some(0);
 
-        super::reduced_project_absorb_primary_same_name_subgraphs(&mut subgraphs);
+        super::reduced_project_absorb_primary_same_name_subgraphs(
+            &mut subgraphs,
+            &std::collections::BTreeSet::new(),
+        );
 
         assert_eq!(subgraphs.len(), 1);
         assert!(
@@ -27418,7 +27528,10 @@ mod tests {
         subgraphs[0].chosen_driver_index = Some(0);
         subgraphs[1].chosen_driver_index = Some(0);
 
-        super::reduced_project_absorb_primary_same_name_subgraphs(&mut subgraphs);
+        super::reduced_project_absorb_primary_same_name_subgraphs(
+            &mut subgraphs,
+            &std::collections::BTreeSet::new(),
+        );
 
         assert_eq!(subgraphs.len(), 1);
         assert!(
@@ -27482,7 +27595,10 @@ mod tests {
         subgraphs[0].chosen_driver_index = Some(0);
         subgraphs[1].chosen_driver_index = Some(0);
 
-        super::reduced_project_absorb_primary_same_name_subgraphs(&mut subgraphs);
+        super::reduced_project_absorb_primary_same_name_subgraphs(
+            &mut subgraphs,
+            &std::collections::BTreeSet::new(),
+        );
 
         assert_eq!(subgraphs.len(), 2);
     }
@@ -27640,7 +27756,10 @@ mod tests {
         });
 
         let mut subgraphs = vec![parent, power_target, sibling_power_pin];
-        super::reduced_project_absorb_primary_same_name_subgraphs(&mut subgraphs);
+        super::reduced_project_absorb_primary_same_name_subgraphs(
+            &mut subgraphs,
+            &std::collections::BTreeSet::new(),
+        );
 
         assert_eq!(subgraphs.len(), 2);
         let merged = subgraphs

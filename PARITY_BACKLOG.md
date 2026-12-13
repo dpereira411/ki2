@@ -122,7 +122,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   retained, downstream absorption skipped for adopted sheets) was also
   reverted for the same downstream naming interactions; the retained
   state is regrouping + seed override with downstream absorption
-  running (no-op for already-merged same-name groups).
+  running (no-op for already-merged same-name groups). Update: net
+  naming in the production loop now resolves cache-adopted components
+  from the adapter's chosen driver first (full/shown derivation via
+  `reduced_driver_full_name`, skipped for unresolved-variable names),
+  which keeps pin-identity and dynamic-power naming correct with
+  regrouping active; a fifth attempt to skip downstream absorption
+  for adopted sheets was reverted (bus-secondary absorption and
+  multi-pin power identity still depend on it).
   Production consumers still use reduced absorption until the native
   adjacency comparison passes. Native adjacency capture status:
   EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints).
