@@ -4650,6 +4650,7 @@ pub(crate) fn resolved_symbol_text_state(
 // Remaining divergence is the still-missing fuller symbol self-reference/net-backed text stack.
 pub(crate) fn resolved_symbol_text_property_value(
     schematics: &[Schematic],
+    sheet_paths: &[LoadedSheetPath],
     loaded_path: &LoadedSheetPath,
     project: Option<&LoadedProjectSettings>,
     current_variant: Option<&str>,
@@ -4664,7 +4665,7 @@ pub(crate) fn resolved_symbol_text_property_value(
         &|nested| {
             resolve_sheet_text_var(
                 schematics,
-                std::slice::from_ref(loaded_path),
+                sheet_paths,
                 loaded_path,
                 project,
                 current_variant,

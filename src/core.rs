@@ -124,6 +124,7 @@ impl SchematicProject {
     ) -> Option<String> {
         crate::loader::resolved_symbol_text_property_value(
             &self.schematics,
+            &self.sheet_paths,
             sheet_path,
             self.project.as_ref(),
             self.current_variant(),

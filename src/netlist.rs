@@ -455,6 +455,7 @@ fn collect_component_class_names_for_all_symbol_units(
 
             let Some(candidate_reference) = resolved_symbol_text_property_value(
                 &project.schematics,
+                &project.sheet_paths,
                 candidate_path,
                 project.project.as_ref(),
                 project.current_variant(),
@@ -477,6 +478,7 @@ fn collect_component_class_names_for_all_symbol_units(
 
             if let Some(value) = resolved_symbol_text_property_value(
                 &project.schematics,
+                &project.sheet_paths,
                 candidate_path,
                 project.project.as_ref(),
                 project.current_variant(),
@@ -694,6 +696,7 @@ fn collect_ordered_netlist_symbols<'a>(
 
             let Some(reference) = resolved_symbol_text_property_value(
                 &project.schematics,
+                &project.sheet_paths,
                 sheet_path,
                 project.project.as_ref(),
                 project.current_variant(),
@@ -1075,6 +1078,7 @@ fn symbol_to_xml_component(
 
                 let Some(candidate_reference) = resolved_symbol_text_property_value(
                     &project.schematics,
+                    &project.sheet_paths,
                     candidate_path,
                     project.project.as_ref(),
                     project.current_variant(),

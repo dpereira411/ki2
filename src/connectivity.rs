@@ -8174,6 +8174,7 @@ fn projected_pin_default_net_name(
     if is_power_pin && lib_symbol.is_some_and(|library| library.power || library.local_power) {
         return resolved_symbol_text_property_value(
             inputs.schematics,
+            inputs.sheet_paths,
             sheet_path,
             inputs.project,
             inputs.current_variant,
@@ -8194,6 +8195,7 @@ fn projected_pin_default_net_name(
 
     let reference = resolved_symbol_text_property_value(
         inputs.schematics,
+        inputs.sheet_paths,
         sheet_path,
         inputs.project,
         inputs.current_variant,
@@ -9618,6 +9620,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             |symbol| {
                 resolved_symbol_text_property_value(
                     inputs.schematics,
+                    inputs.sheet_paths,
                     sheet_path,
                     inputs.project,
                     inputs.current_variant,
@@ -9628,6 +9631,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             |symbol| {
                 resolved_symbol_text_property_value(
                     inputs.schematics,
+                    inputs.sheet_paths,
                     sheet_path,
                     inputs.project,
                     inputs.current_variant,
@@ -9715,6 +9719,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     |symbol| {
                         resolved_symbol_text_property_value(
                             inputs.schematics,
+                            inputs.sheet_paths,
                             sheet_path,
                             inputs.project,
                             inputs.current_variant,
@@ -12103,6 +12108,7 @@ fn build_reduced_project_symbol_pin_inventory(
 
             let reference = resolved_symbol_text_property_value(
                 inputs.schematics,
+                inputs.sheet_paths,
                 sheet_path,
                 inputs.project,
                 inputs.current_variant,
@@ -48379,6 +48385,7 @@ mod tests {
             .map(|sheet_path| {
                 crate::loader::resolved_symbol_text_property_value(
                     &loaded.schematics,
+                    &loaded.sheet_paths,
                     sheet_path,
                     loaded.project.as_ref(),
                     None,
