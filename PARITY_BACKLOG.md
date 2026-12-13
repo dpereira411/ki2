@@ -30,8 +30,11 @@ This file is the authoritative execution backlog for parity work in this reposit
   LLDB Python callbacks); on the jumper fixture it shows exactly one pin-pin
   adjacency pair, between the first serialized "1" child and first "2" child
   (UUIDs read from object memory), confirming GetPin first-by-number linking
-  natively. ConnectedItems return-vector capture still hangs (return-breakpoint
-  creation inside callbacks deadlocks) — retry only with a narrower diagnostic.
+  natively. ConnectedItems vectors captured via slide-computed address breakpoint
+  (name breakpoint never resolves; the getter is inlined at most call sites): all
+  28 sampled vectors are pointer-sorted with no duplicates, matching the local
+  cache invariants (local order remains the identity placeholder). Downstream
+  order audit stands: no production reader of cache order exists yet.
   Downstream order audit: the cache `by_item` vectors
   currently have no production readers (tests only), so placeholder ordering cannot
   affect current ERC/netlist outputs; it becomes load-bearing at Gate 2 cutover.
