@@ -365,7 +365,17 @@ This file is the authoritative execution backlog for parity work in this reposit
   both markers, a label at the same point also suppresses, and bus/junction/text/polyline at the
   same point do not. Adding the other three `PWR_FLAG` placements back restores the marker, so
   the trigger is an `EE_RTREE` shape/iteration quirk (same Gate 1 native-order blocker), not a
-  null library reference. Do not suppress by UUID; matching this requires reproducing native
+  null library reference. LLDB update (re-signed kicad-cli, minimal repro): relink succeeds in both variants
+  (`SetLibSymbol` non-null), `TestLibSymbolIssues` iterates the symbol and calls
+  `GetRow("video_schlib")`, constructs the marker and `Append`s it to the screen in both
+  variants — the exact-wire variant loses it only in report-side
+  `Items().OfType(SCH_MARKER_T)` iteration (`SHEETLIST_ERC_ITEMS_PROVIDER::visitMarkers`),
+  i.e. EE_RTREE iterator pruning, not library linking. Ki2 iterates loader items directly;
+  matching requires ERC marker/symbol iteration through the simulated EE_RTREE OfType
+  traversal. Ignored regression `cli_erc_bus_pci_standalone_matches_native_lib_issue_count`
+  (119 local vs 117 native standalone) tracks this. The five extra local wire endpoints are
+  the same iteration-owner class (upstream omission at `ConnectedItems(sheet)`/`m_items`
+  still not directly observed). Do not suppress by UUID; matching this requires reproducing native
   R-tree rects/order (see the `tstamps` blocker above).
   Continue investigating
   unconnected endpoints at marker/item identity level before adding suppression. A fresh KiCad

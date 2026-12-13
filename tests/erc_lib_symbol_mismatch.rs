@@ -152,3 +152,46 @@ fn cli_erc_reports_missing_symbol_in_existing_library() {
 
     let _ = std::fs::remove_file(report_path);
 }
+
+// Native LLDB evidence (2026-12-13, re-signed kicad-cli copy): on the
+// ddmin minimal repro (bus_pci wire at (195.58,194.31) plus #FLG076),
+// KiCad relinks the symbol successfully (SetLibSymbol non-null), calls
+// LIBRARY_MANAGER::GetRow("video_schlib") inside TestLibSymbolIssues,
+// constructs the ERCE_LIB_SYMBOL_ISSUES marker and appends it to the
+// screen — yet the JSON report omits it (and the pin-not-connected
+// marker). Moving the wire 0.01 mm restores both markers. The omission
+// is downstream of Append, in report-side R-tree OfType(SCH_MARKER_T)
+// iteration (SHEETLIST_ERC_ITEMS_PROVIDER::visitMarkers), i.e. the
+// EE_RTREE iterator pruning quirk, not library linking. Ki2 iterates
+// loader items directly and therefore emits the marker. Unignore when
+// ERC marker/symbol iteration runs through the simulated EE_RTREE
+// OfType traversal with upstream pruning behavior.
+#[test]
+#[ignore = "EE_RTREE OfType report-iteration omission not yet replicated (see PARITY_BACKLOG.md video ERC residuals)"]
+fn cli_erc_bus_pci_standalone_matches_native_lib_issue_count() {
+    let path = support::upstream_fixture("netlists/video/bus_pci.kicad_sch");
+    let report_path = std::env::temp_dir().join(format!("ki2-erc-{}.json", uuid::Uuid::new_v4()));
+
+    let output = Command::new(ki2_binary())
+        .arg("erc")
+        .arg(path)
+        .args(["--format", "json", "--output"])
+        .arg(&report_path)
+        .output()
+        .expect("run ki2 erc");
+
+    assert!(output.status.success(), "{output:#?}");
+
+    let report = std::fs::read_to_string(&report_path).expect("erc json report");
+    let json: serde_json::Value = serde_json::from_str(&report).expect("json report");
+    let _ = std::fs::remove_file(report_path);
+    let lib_issues = json["violations"]
+        .as_array()
+        .expect("violations array")
+        .iter()
+        .filter(|violation| violation["code"] == "erc-lib-symbol-issues")
+        .count();
+    // Native standalone bus_pci ERC reports 117 lib-symbol issues;
+    // ki2 currently reports 119 (the #FLG076 marker included).
+    assert_eq!(lib_issues, 117);
+}
