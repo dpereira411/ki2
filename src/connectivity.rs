@@ -11229,6 +11229,21 @@ fn live_reduced_project_run_erc_subgraph_handles(
                         at,
                         kind,
                     },
+                    // RunERC deduplicates by the driver SCH_ITEM* pointer, which is
+                    // the same pin item across reused-screen occurrences.
+                    ReducedProjectDriverIdentity::SymbolPin {
+                        schematic_path,
+                        symbol_uuid,
+                        at,
+                        pin_number,
+                        ..
+                    } => ReducedProjectDriverIdentity::SymbolPin {
+                        schematic_path,
+                        sheet_instance_path: String::new(),
+                        symbol_uuid,
+                        at,
+                        pin_number,
+                    },
                     other => other,
                 }
             });
@@ -16804,7 +16819,16 @@ fn live_reduced_project_pin_not_connected_candidates(
     let mut candidates = Vec::new();
     let subgraphs_by_name = live_reduced_subgraphs_by_name(graph);
 
-    for subgraph_handle in &graph.live_subgraphs {
+    // upstream: CONNECTION_GRAPH::RunERC() seenDriverInstances de-duplication
+    //   (same driver SCH_ITEM* across reused-screen occurrences is checked once)
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: de-duplication key is the reduced driver identity with the
+    //   sheet occurrence stripped, instead of the live item pointer
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    for subgraph_handle in &live_reduced_project_run_erc_subgraph_handles(graph) {
         let subgraph = subgraph_handle.borrow();
 
         if subgraph.has_no_connect

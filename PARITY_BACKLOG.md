@@ -104,15 +104,18 @@ This file is the authoritative execution backlog for parity work in this reposit
   comparison on 2026-12-13 (all `netlists/` projects except `video`, severity-normalized) found:
   `test_multiunit_reannotate_4` now matches fully after splitting `TestMissingUnits` into the
   upstream `missing_unit`/`missing_input_pin`/`missing_power_pin`/`missing_bidi_pin` codes with
-  upstream messages; `test_multiunit_reannotate*` retain a +1 `pin_not_connected`/
+  upstream messages; RunERC driver de-duplication across reused-screen occurrences (stripped
+  sheet occurrence in the SymbolPin dedup key, candidates iterated via the RunERC handles)
+  fixed `test_hier_renaming` pin_not_connected doubling and `hierarchical_component_classes`
+  (+6); `test_multiunit_reannotate*` retain a +1 `pin_not_connected`/
   `power_pin_not_driven` (and `different_unit_net` on `_5`) from one duplicated-placement pin
   (bisected to the first duplicate U2 unit-3 pin 8, which upstream does not flag);
-  `hierarchical_component_classes` has +6 `pin_not_connected`; `complex_hierarchy` emits
+  `complex_hierarchy` emits
   `lib_symbol_issues` where upstream emits `lib_symbol_mismatch` (74, same count) plus
   footprint-link count drift; `noconnects` misses one `wire_dangling` (legacy
   `IsAnnotated` instance-matching divergence documented on
   `live_reduced_subgraph_floating_wire`); `multinetclasses` has +1 `label_dangling` and +1
-  `pin_not_connected`; `test_hier_renaming` doubles `pin_not_connected` (32 vs 16). The earlier
+  `pin_not_connected`; `test_hier_renaming` retains +1 footprint-link. The earlier
   count comparison on 2026-12-12 found that local footprint-filter mismatch findings were incorrectly
   reported as footprint-link issues; KiCad's footprint_filter rule defaults to Ignore. The local
   rule now has its own identity and honors that default plus project overrides. On video, this
