@@ -9267,6 +9267,156 @@ fn connection_item_member_at(
     ))
 }
 
+// upstream: CONNECTION_GRAPH::buildItemSubGraphs() + processSubGraphs()
+//   (via merge_inputs_from_cache) as the component source for production
+//   subgraph construction
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: cache-derived components regroup the DSU components' member
+//   lists by the pre-merge cache build partition and are only adopted when
+//   the universe-restricted partitions match exactly; otherwise the DSU
+//   components are kept (bus-entry interior membership via
+//   m_connected_bus_item + bus links is not yet modeled as cache edges, so
+//   bus_connection child sheets fall back). Post-merge regrouping was tried
+//   and reverted: it changed legacy_power ERC outcomes because downstream
+//   pending-subgraph absorption by name is still the production authority.
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn cache_derived_connection_components(
+    occurrence: &ConnectedItemsForOccurrence,
+    schematic: &Schematic,
+    sheet_path: &crate::loader::LoadedSheetPath,
+    dsu_components: &[ConnectionComponent],
+) -> Option<Vec<ConnectionComponent>> {
+    let is_driver = |item: &ConnectionItemIdentity| {
+        matches!(
+            item,
+            ConnectionItemIdentity::SymbolPin { .. } | ConnectionItemIdentity::SheetPin { .. }
+        ) || matches!(item, ConnectionItemIdentity::ScreenItem { screen_item_index }
+            if matches!(
+                schematic.screen.items.get(*screen_item_index),
+                Some(SchItem::Label(label)) if label.kind != crate::model::LabelKind::Directive
+            ))
+    };
+    let is_no_connect = |item: &ConnectionItemIdentity| {
+        matches!(item, ConnectionItemIdentity::ScreenItem { screen_item_index }
+            if matches!(schematic.screen.items.get(*screen_item_index), Some(SchItem::NoConnect(_))))
+    };
+    let built = build_item_subgraphs(occurrence, &is_driver, &is_no_connect);
+    // Synthesis uses the pre-merge build partition: downstream production
+    // absorption by name remains authoritative (post-merge regrouping here
+    // was verified to change ERC outcomes on legacy_power).
+    let _ = merge_inputs_from_cache(occurrence, &built, schematic, sheet_path);
+
+    let universe: BTreeSet<usize> = occurrence
+        .item_order
+        .iter()
+        .map(|id| id.screen_item_index())
+        .collect();
+    let merged_groups: Vec<BTreeSet<usize>> = built
+        .iter()
+        .map(|sg| {
+            sg.items
+                .iter()
+                .map(|id| id.screen_item_index())
+                .filter(|parent| universe.contains(parent))
+                .collect()
+        })
+        .filter(|g: &BTreeSet<usize>| !g.is_empty())
+        .collect();
+    let merged_identities: Vec<BTreeSet<ConnectionItemIdentity>> = built
+        .iter()
+        .map(|sg| sg.items.clone())
+        .filter(|items| {
+            items
+                .iter()
+                .any(|id| universe.contains(&id.screen_item_index()))
+        })
+        .collect();
+    let dsu_groups: BTreeSet<BTreeSet<usize>> = dsu_components
+        .iter()
+        .map(|c| {
+            c.source_items
+                .keys()
+                .copied()
+                .filter(|parent| universe.contains(parent))
+                .collect()
+        })
+        .filter(|g: &BTreeSet<usize>| !g.is_empty())
+        .collect();
+    // Gate on the pre-merge build partitions: DSU components are the
+    // pre-absorption oracle, while synthesized components below regroup
+    // them by the post-merge (absorption) partition.
+    let built_group_set: BTreeSet<BTreeSet<usize>> = built
+        .iter()
+        .map(|sg| {
+            sg.items
+                .iter()
+                .map(|id| id.screen_item_index())
+                .filter(|parent| universe.contains(parent))
+                .collect()
+        })
+        .filter(|g: &BTreeSet<usize>| !g.is_empty())
+        .collect();
+    if built_group_set != dsu_groups {
+        return None;
+    }
+    let _ = &merged_groups;
+
+    let mut synthesized: Vec<ConnectionComponent> = Vec::new();
+    for (group, identities) in merged_groups.iter().zip(merged_identities.iter()) {
+        let mut members: Vec<ConnectionMember> = Vec::new();
+        let mut source_items: BTreeMap<usize, BTreeSet<ConnectionMemberKind>> = BTreeMap::new();
+        let mut anchor: Option<[f64; 2]> = None;
+        for component in dsu_components {
+            let parents: BTreeSet<usize> = component
+                .source_items
+                .keys()
+                .copied()
+                .filter(|parent| universe.contains(parent))
+                .collect();
+            if parents.is_empty() || !group.is_superset(&parents) {
+                continue;
+            }
+            // Parent-level subset inclusion would wrongly pull a second
+            // pin's singleton DSU component (same parent, different pin
+            // identity) into this group; require identity-level subset for
+            // members inside the cache universe.
+            let identity_subset = component.members.iter().all(|member| {
+                !universe.contains(&member.source_item.screen_item_index())
+                    || identities.contains(&member.source_item)
+            });
+            if !identity_subset {
+                continue;
+            }
+            if anchor.is_none() {
+                anchor = Some(component.anchor);
+            }
+            members.extend(component.members.iter().cloned());
+            for (parent, kinds) in &component.source_items {
+                source_items.entry(*parent).or_default().extend(kinds.iter().copied());
+            }
+        }
+        synthesized.push(ConnectionComponent {
+            anchor: anchor.unwrap_or([0.0, 0.0]),
+            members,
+            source_items,
+        });
+    }
+    // DSU components outside the cache universe keep their own entries.
+    for component in dsu_components {
+        let has_universe_parent = component
+            .source_items
+            .keys()
+            .any(|parent| universe.contains(parent));
+        if !has_universe_parent {
+            synthesized.push(component.clone());
+        }
+    }
+    Some(synthesized)
+}
+
 // upstream: CONNECTION_GRAPH::updateItemConnectivity() and SCH_ITEM::ConnectedItems(sheet)
 // parity_status: partial
 // local_kind: local-only-transitional
@@ -10439,7 +10589,29 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 }),
         );
 
-        let (components, split_bus_wires) = collect_reduced_graph_connection_components(schematic);
+        let (dsu_components, split_bus_wires) =
+            collect_reduced_graph_connection_components(schematic);
+        // Gate 2 cutover seam: when the cache-derived (build + merge)
+        // partition over this occurrence's universe exactly matches the DSU
+        // partition, production components come from the cache path;
+        // otherwise the DSU components are kept unchanged.
+        let components = if split_bus_wires {
+            dsu_components
+        } else {
+            match connected_items
+                .by_occurrence
+                .get(&sheet_path.instance_path)
+            {
+                Some(occurrence) => cache_derived_connection_components(
+                    occurrence,
+                    schematic,
+                    sheet_path,
+                    &dsu_components,
+                )
+                .unwrap_or(dsu_components),
+                None => dsu_components,
+            }
+        };
         let name_components = if split_bus_wires {
             Vec::new()
         } else {
@@ -28500,6 +28672,87 @@ mod tests {
         assert_eq!(chosen_for(sheet_pin_id(0)).0, Some(sheet_pin_id(1)));
 
         let _ = fs::remove_file(&path);
+    }
+
+    // upstream: CONNECTION_GRAPH::buildConnectionGraph() component source
+    //   cutover seam: cache-derived components are adopted only when the
+    //   universe-restricted partitions match the DSU components exactly
+    #[test]
+    fn cache_derived_components_adopted_only_when_partitions_match() {
+        let path = std::path::Path::new(
+            "tests/upstream/kicad/qa/data/eeschema/netlists/complex_hierarchy_shared/complex_hierarchy.kicad_sch",
+        );
+        let loaded = crate::loader::load_schematic_tree(path).expect("load");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let inputs = super::ReducedProjectGraphInputs {
+            schematics: &project.schematics,
+            sheet_paths: &project.sheet_paths,
+            project: project.project.as_ref(),
+            current_variant: None,
+        };
+        for sch in &project.schematics {
+            let sheet_path = project
+                .sheet_paths
+                .iter()
+                .find(|p| p.schematic_path == sch.path)
+                .expect("sheet path");
+            let screen_index = crate::screen_rtree::ScreenItemIndex::new(&sch.screen);
+            let occurrence =
+                super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index);
+            let (dsu_components, split_bus_wires) =
+                super::collect_reduced_graph_connection_components(sch);
+            assert!(!split_bus_wires, "fixture screen unexpectedly splits bus wires");
+            let derived = super::cache_derived_connection_components(
+                &occurrence,
+                sch,
+                sheet_path,
+                &dsu_components,
+            );
+            assert!(
+                derived.is_some(),
+                "cache-derived components should be adopted for {}",
+                sch.path.display()
+            );
+        }
+
+        // Bus-connection child sheets group bus entries through
+        // m_connected_bus_item + bus links, which raw cache components do
+        // not model, so the helper must decline (production falls back).
+        let path = std::path::Path::new(
+            "tests/upstream/kicad/qa/data/eeschema/netlists/bus_connection/bus_connection.kicad_sch",
+        );
+        let loaded = crate::loader::load_schematic_tree(path).expect("load");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let inputs = super::ReducedProjectGraphInputs {
+            schematics: &project.schematics,
+            sheet_paths: &project.sheet_paths,
+            project: project.project.as_ref(),
+            current_variant: None,
+        };
+        let sch = project
+            .schematics
+            .iter()
+            .find(|s| s.path.file_name().is_some_and(|n| n == "a.kicad_sch"))
+            .expect("child schematic a");
+        let sheet_path = project
+            .sheet_paths
+            .iter()
+            .find(|p| p.schematic_path == sch.path)
+            .expect("sheet path");
+        let screen_index = crate::screen_rtree::ScreenItemIndex::new(&sch.screen);
+        let occurrence =
+            super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index);
+        let (dsu_components, _) = super::collect_reduced_graph_connection_components(sch);
+        assert!(
+            super::cache_derived_connection_components(
+                &occurrence,
+                sch,
+                sheet_path,
+                &dsu_components,
+            )
+            .is_none(),
+            "bus-entry child sheet must fall back to DSU components"
+        );
     }
 
     // upstream: SCH_LABEL_BASE::UpdateDanglingState() WIRE_END segment branch

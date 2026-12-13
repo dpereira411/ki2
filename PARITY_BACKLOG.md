@@ -57,9 +57,17 @@ This file is the authoritative execution backlog for parity work in this reposit
   is now ported into the adapter (priority tiers, strong-set filtering, PIN
   exclusion for excluded-from-netlist symbols, bus-superset / power-parent /
   output-sheet-pin / "-Pad" / alphabetical candidate ordering) with a focused
-  ranking regression. Production consumers still use reduced absorption until
-  the native adjacency comparison passes; wiring the adapter into production
-  graph construction remains the next step. Native adjacency capture status:
+  ranking regression. The cache build is now wired into production graph
+  construction at the components seam: `cache_derived_connection_components`
+  regroups DSU member lists by the pre-merge cache partition per sheet
+  occurrence and is adopted only when the universe-restricted partitions match
+  the DSU components exactly (otherwise DSU is kept; bus_connection child
+  sheets fall back pending bus-entry `m_connected_bus_item` linking).
+  Post-merge regrouping was tried and reverted after it changed
+  `legacy_power` ERC outcomes (3 → 2 power-pin-not-driven findings):
+  downstream pending-subgraph absorption by name remains authoritative.
+  Production consumers still use reduced absorption until the native
+  adjacency comparison passes. Native adjacency capture status:
   EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints).
   AddConnectionTo capture works only with a hit limit (unbounded hits hang under
   LLDB Python callbacks); on the jumper fixture it shows exactly one pin-pin
