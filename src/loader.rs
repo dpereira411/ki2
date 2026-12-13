@@ -244,6 +244,8 @@ pub struct LoadedSchematicSettings {
     pub default_netclass: String,
     pub erc_pin_map: Option<Vec<Vec<u8>>>,
     pub erc_rule_severities: BTreeMap<String, LoadedErcSeverity>,
+    pub bom_presets: Vec<crate::bom::BomPreset>,
+    pub bom_fmt_presets: Vec<crate::bom::BomFormat>,
 }
 
 impl Default for LoadedSchematicSettings {
@@ -259,6 +261,8 @@ impl Default for LoadedSchematicSettings {
             default_netclass: "Default".to_string(),
             erc_pin_map: None,
             erc_rule_severities: BTreeMap::new(),
+            bom_presets: Vec::new(),
+            bom_fmt_presets: Vec::new(),
         }
     }
 }
@@ -377,6 +381,127 @@ impl LoadedProjectSettings {
                 .and_then(|value| i32::try_from(value).ok())
             {
                 schematic.subpart_first_id = first_id.clamp(i32::from(b'1'), i32::from(b'z'));
+            }
+
+            // upstream: BOM_PRESET::from_json / BOM_FMT_PRESET::from_json in
+            //   common/settings/bom_settings.cpp, loaded into SCHEMATIC_SETTINGS
+            // parity_status: partial
+            // local_kind: upstream-native
+            // divergence: upstream from_json requires every key except
+            //   include_excluded_from_bom; missing keys default here instead of
+            //   failing the settings load
+            // local_only_reason: none
+            // replaced_by: none
+            // remove_when: none
+            if let Some(presets) = schematic_json.get("bom_presets").and_then(Value::as_array) {
+                for preset in presets {
+                    let Some(preset) = preset.as_object() else {
+                        continue;
+                    };
+                    let Some(name) = preset.get("name").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let fields = preset
+                        .get("fields_ordered")
+                        .and_then(Value::as_array)
+                        .map(|fields| {
+                            fields
+                                .iter()
+                                .filter_map(|field| {
+                                    let field = field.as_object()?;
+                                    Some(crate::bom::BomField {
+                                        name: field.get("name")?.as_str()?.to_string(),
+                                        label: field
+                                            .get("label")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or_default()
+                                            .to_string(),
+                                        show: field
+                                            .get("show")
+                                            .and_then(Value::as_bool)
+                                            .unwrap_or(false),
+                                        group_by: field
+                                            .get("group_by")
+                                            .and_then(Value::as_bool)
+                                            .unwrap_or(false),
+                                    })
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    schematic.bom_presets.push(crate::bom::BomPreset {
+                        name: name.to_string(),
+                        fields,
+                        sort_field: preset
+                            .get("sort_field")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        sort_asc: preset
+                            .get("sort_asc")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(true),
+                        filter: preset
+                            .get("filter_string")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        group_symbols: preset
+                            .get("group_symbols")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                        exclude_dnp: preset
+                            .get("exclude_dnp")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                        include_excluded_from_bom: preset
+                            .get("include_excluded_from_bom")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                    });
+                }
+            }
+
+            if let Some(presets) = schematic_json.get("bom_fmt_presets").and_then(Value::as_array) {
+                for preset in presets {
+                    let Some(preset) = preset.as_object() else {
+                        continue;
+                    };
+                    let Some(name) = preset.get("name").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    schematic.bom_fmt_presets.push(crate::bom::BomFormat {
+                        name: name.to_string(),
+                        field_delimiter: preset
+                            .get("field_delimiter")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        string_delimiter: preset
+                            .get("string_delimiter")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        ref_delimiter: preset
+                            .get("ref_delimiter")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        ref_range_delimiter: preset
+                            .get("ref_range_delimiter")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        keep_tabs: preset
+                            .get("keep_tabs")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                        keep_line_breaks: preset
+                            .get("keep_line_breaks")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                    });
+                }
             }
 
             if let Some(variants) = schematic_json.get("variants").and_then(Value::as_array) {

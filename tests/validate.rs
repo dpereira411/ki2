@@ -33978,3 +33978,108 @@ fn cli_bom_help_succeeds() {
         assert!(String::from_utf8_lossy(&output.stdout).contains("usage: ki2"));
     }
 }
+
+#[test]
+fn cli_bom_uses_schematic_settings_presets() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_bom_preset_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let sch_path = dir.join("var.kicad_sch");
+    let pro_path = dir.join("var.kicad_pro");
+    let output_path = dir.join("out.csv");
+    fs::write(
+        &sch_path,
+        r#"(kicad_sch
+  (version 20230121)
+  (generator "eeschema")
+  (uuid "11111111-1111-1111-1111-111111111111")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "~" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1))))))))
+  (symbol
+    (lib_id "Device:R")
+    (uuid "22222222-2222-2222-2222-222222222222")
+    (at 20 50 0)
+    (property "Reference" "R1" (at 20 48 0) (effects (font (size 1 1))))
+    (property "Value" "10k" (at 20 52 0) (effects (font (size 1 1)))))
+  (symbol
+    (lib_id "Device:R")
+    (uuid "33333333-3333-3333-3333-333333333333")
+    (at 40 50 0)
+    (property "Reference" "R2" (at 40 48 0) (effects (font (size 1 1))))
+    (property "Value" "10k" (at 40 52 0) (effects (font (size 1 1)))))
+  (sheet_instances
+    (path "/" (page "1"))))"#,
+    )
+    .expect("write schematic");
+    fs::write(
+        &pro_path,
+        r#"{
+  "meta": {"version": 1},
+  "schematic": {
+    "bom_presets": [
+      {
+        "name": "Mine",
+        "sort_field": "Reference",
+        "sort_asc": true,
+        "filter_string": "",
+        "group_symbols": true,
+        "exclude_dnp": false,
+        "include_excluded_from_bom": false,
+        "fields_ordered": [
+          {"name": "Reference", "label": "Refs", "show": true, "group_by": false},
+          {"name": "Value", "label": "Val", "show": true, "group_by": true},
+          {"name": "${QUANTITY}", "label": "Qty", "show": true, "group_by": false}
+        ]
+      }
+    ],
+    "bom_fmt_presets": [
+      {
+        "name": "MineFmt",
+        "field_delimiter": ";",
+        "string_delimiter": "'",
+        "ref_delimiter": ",",
+        "ref_range_delimiter": "",
+        "keep_tabs": false,
+        "keep_line_breaks": false
+      }
+    ]
+  }
+}"#,
+    )
+    .expect("write project");
+
+    let output = Command::new(ki2_binary())
+        .args([
+            "bom",
+            sch_path.to_str().expect("path string"),
+            "--preset",
+            "Mine",
+            "--format-preset",
+            "MineFmt",
+            "--output",
+            output_path.to_str().expect("output string"),
+        ])
+        .output()
+        .expect("run ki2 bom preset");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = fs::read_to_string(&output_path).expect("read preset bom");
+    assert_eq!(report, "'Refs';'Val';'Qty'\n'R1,R2';'10k';'2'\n");
+
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -196,7 +196,8 @@ Allowed `local_kind` values:
     - `tests/validate.rs::cli_bom_exclude_dnp_drops_dnp_rows`
     - byte-identical `kicad-cli sch export bom` output on `video` and `bus_connection`
       for default/group-by/format-preset/filter options
-  blocker: schematic-settings BOM presets and template field names are not loaded; built-in
+  blocker: template field names from schematic settings are not loaded (wildcard only);
+    schematic-settings presets are loaded. Built-in
     `--preset` names intentionally render empty to match upstream 10.0.0's dangling-pointer
     preset lookup; equal-key `--sort-field Value` groups diverge because upstream `std::sort`
     permutes equal keys from its pointer-sorted symbol list

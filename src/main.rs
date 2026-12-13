@@ -749,26 +749,53 @@ fn run_bom_command(args: Vec<String>) -> i32 {
     }
 
     let preset = if !preset_name.is_empty() {
-        match ki2::bom::builtin_bom_preset(&preset_name) {
-            // Upstream 10.0.0 JobExportBom stores `&p` for an element of the
-            // temporary `BOM_PRESET::BuiltInPresets()` vector and dereferences
-            // it after the loop (use-after-free); the observed CLI behavior is
-            // an empty output file with exit code 0 for every built-in preset.
-            // Replicate that observed behavior for built-in names.
-            Some(_) => ki2::bom::BomPreset {
-                name: preset_name.clone(),
-                fields: Vec::new(),
-                sort_field: "Reference".to_string(),
-                sort_asc: true,
-                filter: String::new(),
-                group_symbols: true,
-                exclude_dnp: false,
-                include_excluded_from_bom: false,
+        let schematic_preset = project
+            .project
+            .as_ref()
+            .and_then(|settings| {
+                settings
+                    .schematic
+                    .bom_presets
+                    .iter()
+                    .find(|preset| preset.name == preset_name)
+                    .cloned()
+            })
+            .or_else(|| {
+                project
+                    .project_local_settings
+                    .as_ref()
+                    .and_then(|settings| {
+                        settings
+                            .schematic
+                            .bom_presets
+                            .iter()
+                            .find(|preset| preset.name == preset_name)
+                            .cloned()
+                    })
+            });
+        match schematic_preset {
+            Some(preset) => preset,
+            None => match ki2::bom::builtin_bom_preset(&preset_name) {
+                // Upstream 10.0.0 JobExportBom stores `&p` for an element of the
+                // temporary `BOM_PRESET::BuiltInPresets()` vector and dereferences
+                // it after the loop (use-after-free); the observed CLI behavior is
+                // an empty output file with exit code 0 for every built-in preset.
+                // Replicate that observed behavior for built-in names.
+                Some(_) => ki2::bom::BomPreset {
+                    name: preset_name.clone(),
+                    fields: Vec::new(),
+                    sort_field: "Reference".to_string(),
+                    sort_asc: true,
+                    filter: String::new(),
+                    group_symbols: true,
+                    exclude_dnp: false,
+                    include_excluded_from_bom: false,
+                },
+                None => {
+                    eprintln!("BOM preset '{preset_name}' not found");
+                    return 1;
+                }
             },
-            None => {
-                eprintln!("BOM preset '{preset_name}' not found");
-                return 1;
-            }
         }
     } else {
         // CLI::SCH_EXPORT_BOM_COMMAND: default labels apply only when neither
@@ -798,7 +825,31 @@ fn run_bom_command(args: Vec<String>) -> i32 {
     };
 
     if !fmt_preset_name.is_empty() {
-        match ki2::bom::builtin_bom_format_preset(&fmt_preset_name) {
+        let schematic_fmt = project
+            .project
+            .as_ref()
+            .and_then(|settings| {
+                settings
+                    .schematic
+                    .bom_fmt_presets
+                    .iter()
+                    .find(|preset| preset.name == fmt_preset_name)
+                    .cloned()
+            })
+            .or_else(|| {
+                project
+                    .project_local_settings
+                    .as_ref()
+                    .and_then(|settings| {
+                        settings
+                            .schematic
+                            .bom_fmt_presets
+                            .iter()
+                            .find(|preset| preset.name == fmt_preset_name)
+                            .cloned()
+                    })
+            });
+        match schematic_fmt.or_else(|| ki2::bom::builtin_bom_format_preset(&fmt_preset_name)) {
             Some(fmt) => format = fmt,
             None => {
                 eprintln!("BOM format preset '{fmt_preset_name}' not found");

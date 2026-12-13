@@ -40,6 +40,7 @@ pub struct BomPreset {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct BomFormat {
+    pub name: String,
     pub field_delimiter: String,
     pub string_delimiter: String,
     pub ref_delimiter: String,
@@ -51,6 +52,7 @@ pub struct BomFormat {
 impl Default for BomFormat {
     fn default() -> Self {
         Self {
+            name: String::new(),
             field_delimiter: ",".to_string(),
             string_delimiter: "\"".to_string(),
             ref_delimiter: ",".to_string(),
@@ -159,6 +161,7 @@ pub fn builtin_bom_format_preset(name: &str) -> Option<BomFormat> {
     match name {
         "CSV" => Some(BomFormat::default()),
         "TSV" => Some(BomFormat {
+            name: "TSV".to_string(),
             field_delimiter: "\t".to_string(),
             string_delimiter: String::new(),
             ref_delimiter: ",".to_string(),
@@ -167,6 +170,7 @@ pub fn builtin_bom_format_preset(name: &str) -> Option<BomFormat> {
             keep_line_breaks: false,
         }),
         "Semicolons" => Some(BomFormat {
+            name: "Semicolons".to_string(),
             field_delimiter: ";".to_string(),
             string_delimiter: "'".to_string(),
             ref_delimiter: ",".to_string(),
