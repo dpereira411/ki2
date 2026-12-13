@@ -34447,3 +34447,62 @@ fn legacy_lib_common_items_stay_in_first_unit_bucket() {
     let _ = fs::remove_file(path);
     let _ = fs::remove_file(lib_path);
 }
+
+#[test]
+fn legacy_lib_arcs_match_upstream_converted_geometry() {
+    let path = temp_schematic(
+        "legacy_arcs",
+        "(kicad_sch (version 20230121) (generator \"eeschema\"))",
+    );
+    let lib_path = path.with_extension("lib");
+    fs::write(
+        &lib_path,
+        concat!(
+            "EESchema-LIBRARY Version 2.4\n",
+            "#encoding utf-8\n",
+            "#\n# ARC1\n#\n",
+            "DEF ARC1 U 0 0 N Y 1 F N\n",
+            "F0 \"U\" 0 200 50 H V C CNN\n",
+            "F1 \"ARC1\" 0 -200 50 H V C CNN\n",
+            "F2 \"\" 0 0 60 H V C CNN\n",
+            "F3 \"\" 0 0 60 H V C CNN\n",
+            "DRAW\n",
+            "A 100 200 150 0 900 0 1 10 N\n",
+            "A -200 -100 80 2700 1800 0 1 0 F\n",
+            "A 0 0 100 4500 8100 1 2 20 f -100 0 100 0\n",
+            "X ~ 1 0 300 50 U 60 60 1 1 P\n",
+            "ENDDRAW\n",
+            "ENDDEF\n",
+            "#\n#End Library\n",
+        ),
+    )
+    .expect("write legacy lib");
+    let loaded = ki2::parser::load_flattened_symbol_library_symbol(&lib_path, "testlib", "ARC1")
+        .expect("load legacy symbol")
+        .expect("legacy symbol present");
+    let arcs: Vec<&ki2::model::LibDrawItem> = loaded
+        .units
+        .iter()
+        .flat_map(|unit| unit.draw_items.iter())
+        .filter(|item| item.kind == "arc")
+        .collect();
+    assert_eq!(arcs.len(), 3);
+    // Points below are the (start, mid, end) triples upstream's sym upgrade
+    // writes for the same legacy lines.
+    let point_sets: Vec<&Vec<[f64; 2]>> = arcs.iter().map(|arc| &arc.points).collect();
+    assert!(
+        point_sets.contains(&&vec![[-5.08, 4.572], [-6.5168, 3.9768], [-7.112, 2.54]]),
+        "{point_sets:?}"
+    );
+    assert!(
+        point_sets.contains(&&vec![[2.54, -8.89], [5.2341, -7.7741], [6.35, -5.08]]),
+        "{point_sets:?}"
+    );
+    assert!(
+        point_sets.contains(&&vec![[-2.54, 0.0], [0.0, -2.54], [2.54, 0.0]]),
+        "{point_sets:?}"
+    );
+    assert!(arcs.iter().all(|arc| arc.arc_center.is_none() && arc.radius.is_none()));
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(lib_path);
+}

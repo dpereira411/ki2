@@ -959,56 +959,85 @@ fn parse_legacy_draw_entry(cursor: &mut LegacyCursor) -> Option<LegacyDrawResult
         }
         'A' => {
             cursor.pos = 1;
-            let cx = cursor.parse_int()?;
-            let cy = cursor.parse_int()?;
-            let radius_mils = cursor.parse_int()?;
+            let cx_iu = cursor.parse_int()? * 254;
+            let cy_iu = -cursor.parse_int()? * 254;
+            let radius_iu = cursor.parse_int()? * 254;
             let mut angle1 = cursor.parse_int()?;
             let mut angle2 = cursor.parse_int()?;
             let unit = cursor.parse_int()? as i32;
             let body_style = cursor.parse_int()? as i32;
             let thickness = cursor.parse_int()?;
-            let center = [legacy_mils_to_mm(cx), legacy_neg_mm(cy)];
-            let radius = legacy_mils_to_mm(radius_mils);
             let mut fill = None;
             let mut explicit_ends = None;
             if !cursor.at_eol() {
                 fill = legacy_fill(cursor.parse_char());
             }
             if !cursor.at_eol() {
-                let sx = cursor.parse_int()?;
-                let sy = cursor.parse_int()?;
-                let ex = cursor.parse_int()?;
-                let ey = cursor.parse_int()?;
-                explicit_ends = Some((
-                    [legacy_mils_to_mm(sx), legacy_neg_mm(sy)],
-                    [legacy_mils_to_mm(ex), legacy_neg_mm(ey)],
-                ));
+                let sx = cursor.parse_int()? * 254;
+                let sy = -cursor.parse_int()? * 254;
+                let ex = cursor.parse_int()? * 254;
+                let ey = -cursor.parse_int()? * 254;
+                explicit_ends = Some(([sx, sy], [ex, ey]));
             }
             angle1 = ((angle1 % 3600) + 3600) % 3600;
             angle2 = ((angle2 % 3600) + 3600) % 3600;
+            // upstream loadArc(): endpoints from file when present, otherwise
+            // RotatePoint( (radius, 0), angle ) around the center, using the
+            // KiCad integer RotatePoint formula (x' = y*sin + x*cos).
+            let rotate_kicad = |offset: [i64; 2], angle_tenths: i64| -> [i64; 2] {
+                let radians = (angle_tenths as f64 / 10.0).to_radians();
+                let (sin, cos) = radians.sin_cos();
+                [
+                    (offset[1] as f64 * sin + offset[0] as f64 * cos).round() as i64,
+                    (offset[1] as f64 * cos - offset[0] as f64 * sin).round() as i64,
+                ]
+            };
+            let center_iu = [cx_iu, cy_iu];
             let (mut start, mut end) = match explicit_ends {
                 Some((start, end)) => (start, end),
                 None => {
-                    let rotate = |angle_tenths: i64| -> [f64; 2] {
-                        let radians = (angle_tenths as f64 / 10.0).to_radians();
-                        let (sin, cos) = radians.sin_cos();
-                        [
-                            center[0] + radius * cos,
-                            center[1] + radius * sin,
-                        ]
-                    };
-                    (rotate(angle1), rotate(angle2))
+                    let start_offset = rotate_kicad([radius_iu, 0], angle1);
+                    let end_offset = rotate_kicad([radius_iu, 0], angle2);
+                    (
+                        [center_iu[0] + start_offset[0], center_iu[1] + start_offset[1]],
+                        [center_iu[0] + end_offset[0], center_iu[1] + end_offset[1]],
+                    )
                 }
             };
             if legacy_map_angles_v6(&mut angle1, &mut angle2) {
                 std::mem::swap(&mut start, &mut end);
             }
+            // upstream saveArc() writes (start)(mid)(end); GetArcMid() rotates
+            // the start offset by -arcAngle/2 around the center
+            let start_angle = ((start[1] - center_iu[1]) as f64)
+                .atan2((start[0] - center_iu[0]) as f64);
+            let mut end_angle = ((end[1] - center_iu[1]) as f64)
+                .atan2((end[0] - center_iu[0]) as f64);
+            while end_angle < start_angle {
+                end_angle += std::f64::consts::TAU;
+            }
+            if (end_angle - start_angle).abs() < f64::EPSILON {
+                end_angle += std::f64::consts::TAU;
+            }
+            let half = (end_angle - start_angle) / 2.0;
+            let (sin_half, cos_half) = (-half).sin_cos();
+            let start_offset = [
+                (start[0] - center_iu[0]) as f64,
+                (start[1] - center_iu[1]) as f64,
+            ];
+            let mid = [
+                center_iu[0]
+                    + (start_offset[1] * sin_half + start_offset[0] * cos_half).round() as i64,
+                center_iu[1]
+                    + (start_offset[1] * cos_half - start_offset[0] * sin_half).round() as i64,
+            ];
+            let to_mm = |iu: [i64; 2]| [iu[0] as f64 / 10000.0, iu[1] as f64 / 10000.0];
             let mut item = LibDrawItem::new("arc", unit, body_style);
-            item.points = vec![end, start];
-            item.arc_center = Some(center);
-            item.radius = Some(radius);
-            item.arc_start_angle = Some(angle1 as f64 / 10.0);
-            item.arc_end_angle = Some(angle2 as f64 / 10.0);
+            item.points = vec![to_mm(start), to_mm(mid), to_mm(end)];
+            item.arc_center = None;
+            item.radius = None;
+            item.arc_start_angle = None;
+            item.arc_end_angle = None;
             item.stroke = Some(legacy_stroke(thickness));
             item.fill = fill;
             Some(LegacyDrawResult::Item(item))
