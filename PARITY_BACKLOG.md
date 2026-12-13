@@ -479,6 +479,18 @@ This file is the authoritative execution backlog for parity work in this reposit
   (1295400,1193800), bisected by fixture-deletion probes);
   `test_multiunit_reannotate_5` improves to 57 vs 56 (only
   different_unit_net +1 remains). Standalone bus_pci as root diverges
+  _5 residual root cause (2026-12-13): `TestMultUnitPinConflicts`
+  markers are now threaded (trigger-pin position/uuid) with their own
+  RunErc phase. The remaining pin-8 marker sits at the *other* copy's
+  pin (db06 `(1549400,1117600)`) because ki2's subgraph order assigns
+  the plain net name to the first-in-file copy while upstream assigns
+  it to the traversal-first copy (db06) — invisible in netlists (both
+  copies are `(U2,8)` nodes) but it moves the marker off the colliding
+  position `(1549400,838200)`. Netcode-order iteration was measured
+  and rejected: it reverses the synthetic-fixture message order that
+  matches native (`NET_B and NET_A`, verified with kicad-cli), because
+  upstream encounter order is the unordered_map hash order. Fixing
+  this needs Gate-1 subgraph processing order (R-tree traversal).
   (lib 118 vs native 117, endpoints 186 vs 187, footprint 21 vs 20):
   root relink pass count (3 vs 4) was experimentally ruled out, so the
   root-mode simulated tree shape still differs from upstream's.

@@ -492,10 +492,13 @@ fn apply_marker_equivalence_filter(
             | "erc-no-connect-connected"
             | "erc-label-dangling"
             | "erc-isolated-pin-label" => 0,
-            "erc-pin-to-pin" | "erc-pin-not-driven" | "erc-power-pin-not-driven" => 1,
-            "erc-lib-symbol-issues" | "erc-lib-symbol-mismatch" => 2,
-            "erc-footprint-link-issues" => 3,
-            _ => 4,
+            // ERC_TESTER::TestMultUnitPinConflicts() (after TestMissingUnits,
+            // before TestPinToPin)
+            "erc-different-unit-net" => 1,
+            "erc-pin-to-pin" | "erc-pin-not-driven" | "erc-power-pin-not-driven" => 2,
+            "erc-lib-symbol-issues" | "erc-lib-symbol-mismatch" => 3,
+            "erc-footprint-link-issues" => 4,
+            _ => 5,
         }
     }
     fn len2(pos: (i32, i32)) -> i32 {
@@ -3104,6 +3107,13 @@ fn global_power_conflict_key(
 // items. It now consumes the shared graph-owned symbol-pin inventory, including unconnected pins,
 // instead of re-projecting lib pins at report time. Remaining divergence is fuller graph
 // ownership and KiCad marker attachment.
+// divergence: upstream iterates the unordered_map m_nets (hash order);
+// ki2 iterates symbol-pin inventories in graph order, which matches the
+// measured native encounter order on the synthetic multiunit fixture but
+// reverses message/marker-pin order on reannotate_5 (ki2's plain/_1 copy
+// assignment follows its subgraph order, upstream's follows R-tree
+// traversal order — Gate 1 class). Unannotated (unit-less) symbols are
+// still skipped, as before.
 pub fn check_mult_unit_pin_conflicts(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let mut pin_to_net = BTreeMap::<String, String>::new();
@@ -3144,8 +3154,13 @@ pub fn check_mult_unit_pin_conflicts(project: &SchematicProject) -> Vec<Diagnost
                         span: None,
                         line: None,
                         column: None,
-                        marker_position_iu: None,
-                        marker_identity: None,
+                        marker_position_iu: Some(marker_iu_from_point_key(pin.at)),
+                        marker_identity: Some(format!(
+                            "{}#{}#{}",
+                            pin.symbol_uuid.clone().unwrap_or_default(),
+                            pin_number,
+                            pin.schematic_path.display()
+                        )),
                     });
                 }
             } else {
