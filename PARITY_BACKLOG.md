@@ -190,6 +190,9 @@ This file is the authoritative execution backlog for parity work in this reposit
   still decodes those names; S-expression output now preserves KiCad's `{slash}` representation.
   The only remaining full-format diffs are multi-unit `tstamps` ordering in
   `complex_hierarchy_shared` and `test_multiunit_reannotate_5`.
+  A full differential rerun on 2026-12-13 after the bus-entry `GetBus()` tolerance fix confirms
+  XML net names and pin membership at 31/31 and `kicadsexpr` at 29/31; the focused residual diffs
+  remain 8 lines and 6 lines respectively, with no new project mismatch.
   A fresh full run also caught root-sheet ordering drift that the earlier note missed: legacy
   child paths with page numbers sorted ahead of the synthetic empty-path root, which reordered
   design sheets and components. The exporter now puts the root occurrence first and preserves
