@@ -10661,7 +10661,119 @@ fn collect_connection_components_with_options(
         entry.members.extend(point.members);
     }
 
-    (groups.into_values().collect(), split_bus_wires)
+    // upstream: SCH_PIN::ConnectionPropagatesTo() is false for PT_NC pins
+    // and updateItemConnectivity() requires propagation in both directions,
+    // so an NC pin gains no point edges and forms its own subgraph even when
+    // stacked at a point with other pins/wires. Jumper/duplicate linking in
+    // updateSymbolConnectivity() uses AddConnectionTo directly and is exempt.
+    let symbol_index_by_uuid: BTreeMap<String, usize> = schematic
+        .screen
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| match item {
+            SchItem::Symbol(symbol) => symbol.uuid.clone().map(|uuid| (uuid, index)),
+            _ => None,
+        })
+        .collect();
+    let mut components: Vec<ConnectionComponent> = groups.into_values().collect();
+    let mut singletons: Vec<ConnectionComponent> = Vec::new();
+    for group in components.iter_mut() {
+        if group.members.len() <= 1 {
+            continue;
+        }
+        let jumper_linked_nc = |members: &[ConnectionMember], index: usize| -> bool {
+            let member = &members[index];
+            let (Some(uuid), Some(number)) = (&member.symbol_uuid, &member.pin_number) else {
+                return false;
+            };
+            let Some(symbol_index) = symbol_index_by_uuid.get(uuid) else {
+                return false;
+            };
+            let Some(SchItem::Symbol(symbol)) = schematic.screen.items.get(*symbol_index) else {
+                return false;
+            };
+            let Some(lib) = symbol.lib_symbol.as_ref() else {
+                return false;
+            };
+            members.iter().enumerate().any(|(other_index, other)| {
+                other_index != index
+                    && other.symbol_uuid.as_ref() == Some(uuid)
+                    && match &other.pin_number {
+                        Some(other_number) => {
+                            (lib.duplicate_pin_numbers_are_jumpers && other_number == number)
+                                || lib.jumper_pin_groups.iter().any(|group| {
+                                    group.contains(number) && group.contains(other_number)
+                                })
+                        }
+                        None => false,
+                    }
+            })
+        };
+        let nc_indexes: Vec<usize> = group
+            .members
+            .iter()
+            .enumerate()
+            .filter(|(index, member)| {
+                member.kind == ConnectionMemberKind::SymbolPin
+                    && member.electrical_type.as_deref() == Some("no_connect")
+                    && !jumper_linked_nc(&group.members, *index)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        if nc_indexes.is_empty() {
+            continue;
+        }
+        let nc_set: BTreeSet<usize> = nc_indexes.into_iter().collect();
+        let mut kept: Vec<ConnectionMember> = Vec::new();
+        let mut drained: Vec<ConnectionMember> = Vec::new();
+        for (index, member) in group.members.drain(..).enumerate() {
+            if nc_set.contains(&index) {
+                drained.push(member);
+            } else {
+                kept.push(member);
+            }
+        }
+        let kept_symbol_uuids: BTreeSet<Option<String>> =
+            kept.iter().map(|m| m.symbol_uuid.clone()).collect();
+        group.members = kept;
+        for member in drained {
+            if let Some(uuid) = &member.symbol_uuid {
+                if !kept_symbol_uuids.contains(&Some(uuid.clone())) {
+                    if let Some(symbol_index) = symbol_index_by_uuid.get(uuid) {
+                        if let Some(kinds) = group.source_items.get_mut(symbol_index) {
+                            kinds.remove(&ConnectionMemberKind::SymbolPin);
+                        }
+                        if group
+                            .source_items
+                            .get(symbol_index)
+                            .is_some_and(|kinds| kinds.is_empty())
+                        {
+                            group.source_items.remove(symbol_index);
+                        }
+                    }
+                }
+            }
+            let mut source_items: BTreeMap<usize, BTreeSet<ConnectionMemberKind>> =
+                BTreeMap::new();
+            if let Some(uuid) = &member.symbol_uuid {
+                if let Some(symbol_index) = symbol_index_by_uuid.get(uuid) {
+                    source_items
+                        .entry(*symbol_index)
+                        .or_default()
+                        .insert(ConnectionMemberKind::SymbolPin);
+                }
+            }
+            singletons.push(ConnectionComponent {
+                anchor: member.at,
+                members: vec![member],
+                source_items,
+            });
+        }
+    }
+    components.extend(singletons);
+
+    (components, split_bus_wires)
 }
 
 // upstream: CONNECTION_GRAPH::GetNetMap() shared consumer boundary
@@ -51874,6 +51986,168 @@ mod upstream_connectivity_algo_tests {
             sg.drivers
         );
         assert_eq!(sg.name, "/N");
+    }
+
+    // Upstream: qa/tests/eeschema/test_issue23143_junction_midpoint.cpp
+    // (JunctionAtWireMidpointConnectsNet): a junction at the midpoint of
+    // an unsplit wire connects a wire terminating there to the same net.
+    #[test]
+    fn upstream_junction_at_wire_midpoint_connects_net() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let path = env::temp_dir().join(format!(
+            "ki2_junction_midpoint_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            r#"(kicad_sch
+  (version 20260306)
+  (generator "ki2")
+  (uuid "23143000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (wire (pts (xy -10 0) (xy 10 0)))
+  (junction (at 0 0) (diameter 0) (color 0 0 0 0))
+  (wire (pts (xy 0 0) (xy 0 -10))))"#,
+        )
+        .expect("write schematic");
+        let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let graph = project.reduced_project_net_graph(false);
+        let _ = std::fs::remove_file(&path);
+
+        let h_start = super::point_key([-10.0, 0.0]);
+        let v_end = super::point_key([0.0, -10.0]);
+        let junction_point = super::point_key([0.0, 0.0]);
+        let owners: Vec<&crate::connectivity::ReducedProjectSubgraphEntry> = graph
+            .subgraphs
+            .iter()
+            .filter(|sg| {
+                sg.points.contains(&h_start)
+                    || sg.points.contains(&v_end)
+                    || sg.points.contains(&junction_point)
+            })
+            .collect();
+        assert_eq!(
+            owners.len(),
+            1,
+            "junction at wire midpoint should connect all wires into one subgraph: {owners:?}"
+        );
+    }
+
+    // Upstream: qa/tests/eeschema/test_bus_net_name_determinism.cpp
+    // (ShortedBusNetsHaveDeterministicName, issue 18606): shorted bus
+    // member nets A0..A3 deterministically take the alphabetically
+    // first name /A0 at the parent level, across repeated loads.
+    #[test]
+    fn upstream_bus_net_name_determinism_issue18606() {
+        for _iteration in 0..3 {
+            let graph = load_graph(
+                "tests/upstream/kicad/qa/data/eeschema/issue18606/issue18606.kicad_sch",
+            );
+            let mut r201_names = Vec::<String>::new();
+            for sg in &graph.subgraphs {
+                for bp in &sg.base_pins {
+                    if bp.reference.as_deref() == Some("R201") {
+                        r201_names.push(sg.name.clone());
+                    }
+                }
+            }
+            assert!(
+                r201_names.iter().any(|name| name == "/A0"),
+                "R201 net name should be /A0, got {r201_names:?}"
+            );
+            // Upstream checks the first pin with a connection; the
+            // shorted A0..A3 nets must not surface under A1/A2/A3 names.
+            assert!(
+                r201_names
+                    .iter()
+                    .all(|name| name == "/A0" || name.starts_with("unconnected-")),
+                "shorted bus nets should surface as /A0, got {r201_names:?}"
+            );
+        }
+    }
+
+    // Upstream: qa/tests/eeschema/test_nc_pin_connectivity.cpp
+    // (StackedNCPins / NCPinStackedWithNormalPin): PT_NC pins do not
+    // propagate connectivity (SCH_PIN::ConnectionPropagatesTo), so
+    // stacked NC pins at one point stay in different subgraphs.
+    #[test]
+    fn upstream_stacked_nc_pins_not_connected() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let path = env::temp_dir().join(format!(
+            "ki2_stacked_nc_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            r#"(kicad_sch
+  (version 20260306)
+  (generator "ki2")
+  (uuid "53058000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (lib_symbols
+    (symbol "TEST:symnc"
+      (pin_names (offset 0.127))
+      (in_bom yes) (on_board yes)
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "symnc" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "symnc_1_1"
+        (pin no_connect line (at 0 0 180) (length 2.54)
+          (name "NC" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1)))))))
+    (symbol "TEST:symnorm"
+      (pin_names (offset 0.127))
+      (in_bom yes) (on_board yes)
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "symnorm" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "symnorm_1_1"
+        (pin input line (at 0 0 180) (length 2.54)
+          (name "IN" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1))))))))
+  (symbol (lib_id "TEST:symnc") (at 10 10 0) (unit 1)
+    (uuid "53058000-0000-0000-0000-0000000000aa")
+    (property "Reference" "U1" (at 10 10 0) (effects (font (size 1 1))))
+    (property "Value" "symnc" (at 10 10 0) (effects (font (size 1 1)))))
+  (symbol (lib_id "TEST:symnc") (at 10 10 0) (unit 1)
+    (uuid "53058000-0000-0000-0000-0000000000bb")
+    (property "Reference" "U2" (at 10 10 0) (effects (font (size 1 1))))
+    (property "Value" "symnc" (at 10 10 0) (effects (font (size 1 1)))))
+  (symbol (lib_id "TEST:symnorm") (at 10 10 0) (unit 1)
+    (uuid "53058000-0000-0000-0000-0000000000cc")
+    (property "Reference" "U3" (at 10 10 0) (effects (font (size 1 1))))
+    (property "Value" "symnorm" (at 10 10 0) (effects (font (size 1 1))))))"#,
+        )
+        .expect("write schematic");
+        let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let graph = project.reduced_project_net_graph(false);
+        let _ = std::fs::remove_file(&path);
+
+        let owner_of = |reference: &str| {
+            graph
+                .subgraphs
+                .iter()
+                .position(|sg| {
+                    sg.base_pins
+                        .iter()
+                        .any(|bp| bp.reference.as_deref() == Some(reference))
+                })
+                .unwrap_or_else(|| panic!("no subgraph for {reference}"))
+        };
+        let u1 = owner_of("U1");
+        let u2 = owner_of("U2");
+        let u3 = owner_of("U3");
+        assert_ne!(u1, u2, "stacked NC pins should be in different subgraphs");
+        assert_ne!(u3, u1, "normal pin stacked with NC pin should not connect to it");
+        assert_ne!(u3, u2, "normal pin stacked with NC pin should not connect to it");
     }
 
     #[test]
