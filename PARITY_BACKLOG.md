@@ -379,9 +379,13 @@ This file is the authoritative execution backlog for parity work in this reposit
   while the moved variant queries it — the marker is not yielded by the report-side
   `OfType(SCH_MARKER_T)` iteration at all. Upstream performs 14 `EE_RTREE::insert` calls
   before report time on the minimal file (tree splits; ki2's probe tree had 6 items in a
-  single leaf and its exhaustive DFS found all markers in both variants), so reproducing
-  requires the verbatim stack iterator over the upstream-shaped post-ERC tree (marker
-  inserts during ERC included), not rect accuracy alone. The five extra
+  single leaf and its exhaustive DFS found all markers in both variants): insert-hit
+  capture shows the symbol's four fields are inserted as separate tree items during parse
+  (ki2's `build_screen_rtree` inserts only top-level items, so its tree shape differs
+  despite identical symbol ordering on the tstamps fixtures). Reproducing therefore
+  requires field items in `build_screen_rtree` (with tstamps re-verification), ERC-time
+  marker inserts in upstream order, and the verbatim stack iterator for report iteration,
+  not rect accuracy alone. The five extra
   local wire endpoints are the same iteration-owner class (upstream omission at
   `ConnectedItems(sheet)`/`m_items` still not directly observed). Do not suppress by UUID; matching this requires reproducing native
   R-tree rects/order (see the `tstamps` blocker above).
