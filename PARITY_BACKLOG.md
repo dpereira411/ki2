@@ -144,6 +144,17 @@ This file is the authoritative execution backlog for parity work in this reposit
   item from a null live library-symbol reference. Do not treat standalone totals as full-project
   parity or add an item-specific suppression; the next useful evidence must expose that symbol's
   native screen membership and `GetLibSymbolRef()` after `UpdateLocalLibSymbolLinks()`.
+  2026-12-13 minimal-repro update: the symbol is NOT absent from the loaded schematic — upstream
+  netlist export of the minimal file includes it with its pin node in both cases. A ddmin-style
+  bisection of `bus_pci.kicad_sch` (standalone root) reduced the absence to two items: one wire
+  `(195.58,194.31)-(210.82,194.31)` plus the `#FLG076` placement at `(38.1,273.05)`. With only
+  those two items upstream ERC omits both the `lib_symbol_issues` marker and the pin-not-connected
+  marker for the symbol; moving either the wire start (exact to 0.01 mm) or the symbol restores
+  both markers, a label at the same point also suppresses, and bus/junction/text/polyline at the
+  same point do not. Adding the other three `PWR_FLAG` placements back restores the marker, so
+  the trigger is an `EE_RTREE` shape/iteration quirk (same Gate 1 native-order blocker), not a
+  null library reference. Do not suppress by UUID; matching this requires reproducing native
+  R-tree rects/order (see the `tstamps` blocker above).
   Continue investigating
   unconnected endpoints at marker/item identity level before adding suppression. A fresh KiCad
   10.0.0 JSON report groups all endpoint markers under the root sheet, so its reported sheet path
