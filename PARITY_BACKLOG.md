@@ -119,8 +119,11 @@ This file is the authoritative execution backlog for parity work in this reposit
   (schematic, symbol UUID, message); `noconnects` misses one `wire_dangling` (legacy
   `IsAnnotated` instance-matching divergence documented on
   `live_reduced_subgraph_floating_wire`); `multinetclasses` has +1 `pin_not_connected`
-  (R7 pin 1 on a rotated placement; label_dangling fixed by counting bus segments as label
-  connections in `label_is_dangling_on_component`); `test_hier_renaming` now matches fully. The earlier
+  (R7 pin 1 on a 90°-rotated placement: upstream netlist also leaves it
+  `unconnected-(R7-Pad1)`, yet upstream ERC does not flag it — its subgraph apparently
+  reaches the wire/label at the pin segment root, a native pin-segment connectivity
+  detail in the Gate 1 class; label_dangling there is fixed by counting bus segments as
+  label connections in `label_is_dangling_on_component`); `test_hier_renaming` now matches fully. The earlier
   count comparison on 2026-12-12 found that local footprint-filter mismatch findings were incorrectly
   reported as footprint-link issues; KiCad's footprint_filter rule defaults to Ignore. The local
   rule now has its own identity and honors that default plus project overrides. On video, this
