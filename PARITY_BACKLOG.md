@@ -388,9 +388,10 @@ This file is the authoritative execution backlog for parity work in this reposit
   ki2-shaped tree both find every marker in both variants, so the drop sits in
   upstream's report-side iteration/set/visitor handling over a tree shape ki2 does not
   reproduce post-ERC. `GetPosition` capture during `visitMarkers` shows the lib marker
-  does reach ordered-set insert comparisons in the exact variant while never reaching the
-  visitor severity query, so the drop is inside `visitMarkers`' set-insert/visitor
-  handling with the precise branch unidentified without DWARF. The five extra
+  does reach ordered-set insert comparisons in the exact variant (compared only against
+  the wire-dangling marker, never serialized against the pin marker at the same position)
+  while never reaching the visitor severity query, so the drop is inside `visitMarkers`'
+  set-insert/visitor handling with the precise branch unidentified without DWARF. The five extra
   local wire endpoints are the same iteration-owner class (upstream omission at
   `ConnectedItems(sheet)`/`m_items` still not directly observed). Do not suppress by UUID; matching this requires reproducing native
   R-tree rects/order (see the `tstamps` blocker above).
