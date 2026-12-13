@@ -4,7 +4,13 @@ This file is the authoritative execution backlog for parity work in this reposit
 
 ## Resume here
 
-- [ ] Continue Gate 1 by proving native pointer identity and `ConnectedItems()` order. Source review
+- [ ] Keep Gate 1 open: prove native pointer identity and `ConnectedItems()` order before treating
+  the cache as authoritative. **Immediate next work is an independent parity item**, because the
+  current machine has no usable native adjacency observer and the latest bounded source re-audit
+  did not expose a source-mapped correction or a cheaper evidence route. Do not spend another unit
+  repeating that review. Return to Gate 1 after at most two independent feature commits, or sooner
+  if a native artifact/tool route changes, a focused mismatch appears, or planned work needs graph
+  ownership. Gate 2 starts directly after Gate 1 passes. Source review
   found the earlier comparator model was wrong: KiCad's `SCH_ITEM_VEC` stores raw pointers, so
   `std::sort`, `std::unique`, and `AddConnectionTo()` compare pointer addresses/identity; virtual
   `SCH_ITEM::operator<` / `operator==` and `SCH_PIN::compare()` are not invoked by those calls. The
@@ -247,6 +253,18 @@ This file is the authoritative execution backlog for parity work in this reposit
   projects, and full `kicadsexpr` remains 29/31 with the same two timestamp-order diffs. The remaining
   challenge is therefore an interaction among R-tree insertion bounds/order in these two projects,
   rather than these individual text, pin, sheet, or instance-value details.
+
+  A bounded source re-audit on 2026-12-13 compared `LIB_SYMBOL::GetBodyBoundingBox()`,
+  `SCH_SYMBOL::doGetBoundingBox()`, `SCH_FIELD::GetBoundingBox()`, and
+  `EDA_TEXT::GetTextBox()`. The local projection follows the body/unit/style/private-item filters,
+  transforms and offsets the body, then merges visible fields using the two-corner field rotation.
+  Remaining text differences are in the reduced metrics path: KiCad selects a font and measures
+  shown/marked-up text with its effective pen and style flags, while the local projection uses a
+  fixed stroke-glyph width table and does not model all font/markup states. The target duplicate
+  units use plain field strings, so this general gap does not yet explain either ordering diff.
+  No geometry change is justified without comparable native per-item rectangles or a focused source
+  case that distinguishes the bounds. Do not repeat this high-level source walk; reopen on that
+  evidence, otherwise continue independent parity work.
 
   On 2026-12-12, free schematic text boxes were corrected to rotate by their stored angle using the
   two-corner `RotatePoint` path in `SCH_TEXT::GetBoundingBox()`. This source-based bounds correction
@@ -716,11 +734,12 @@ upstream branch, discriminating observation, or materially narrower evidence rou
 
 ### Current decision snapshot (2026-12-13)
 
-**Recommendation: work on graph foundations now; schedule authoritative `CONNECTION_SUBGRAPH`
-construction as the next graph phase, immediately after Gate 1.** Do not wait until all unrelated
-backlog work is complete. Do not make subgraph membership authoritative while the connected-item
-owner still has unresolved identity and adjacency semantics. This is a sequencing decision, not a
-cancelled feature or a calendar-based deferral.
+**Recommendation: keep graph foundations on the near-term return path; schedule authoritative
+`CONNECTION_SUBGRAPH` construction as the next graph phase, immediately after Gate 1.** The current
+Gate 1 uncertainty remains important, but another source-only pass has no demonstrated value while
+native adjacency is unobservable. Work an independent parity item now; return to Gate 1 on the
+two-commit limit or an earlier trigger. Do not wait until all unrelated backlog work is complete,
+and do not make subgraph membership authoritative while identity and adjacency remain unresolved.
 
 #### Allocation and no-surprise rule (2026-12-13)
 
@@ -1145,8 +1164,8 @@ graph owner indefinitely deferred.
 | `Absorb()` and driver mutation sequence | Defer until Gate 2 membership passes | Its state transitions depend on correct per-item membership. Starting earlier obscures whether failures come from adjacency or absorption. |
 | Independent parser, library, loader, or report work | Continue between graph units when independent | This preserves project progress while native evidence is blocked. Do not add a new consumer or duplicate graph ownership on the reduced path. |
 
-**Near-term allocation:** Gate 1 stays on the active return queue, but implementation is evidence-
-driven. Each graph work unit is limited to one reviewable upstream branch cluster, one concrete
+**Near-term allocation:** Gate 1 stays on the active return queue, but it is not the immediate task
+while the evidence route is unchanged. Each graph work unit is limited to one reviewable upstream branch cluster, one concrete
 diagnostic/fixture task, or one source/model correction. The next useful unit should audit a named
 `updateItemConnectivity()` branch only if it can identify a missing local owner/branch, produce a
 focused regression, or make the native comparison task more concrete. Record the required owner
@@ -1158,7 +1177,7 @@ If the unit cannot change the evidence state because native adjacency is unobser
 implementation at that boundary and take an independent backlog item that adds no graph consumer or
 duplicate graph owner. Keep Gate 1 at the top of the return queue, but do not spend consecutive
 work units re-reading already-reviewed branches without a specific uncertainty to resolve. Reassess
-after every two independent feature commits, and sooner whenever a trigger below occurs. Resume
+after at most two independent feature commits, and sooner whenever a trigger below occurs. Resume
 graph work immediately when a repeatable native diagnostic/build artifact becomes available, a
 focused comparison exposes a mismatch, or an active parity feature would otherwise depend on
 reduced graph facts. Do not repeat searches on the same machine state for `qa_eeschema`, LLDB access,
