@@ -18,8 +18,12 @@ This file is the authoritative execution backlog for parity work in this reposit
   semantics) instead of unioning all selected-unit pins; unit-2 placement netlist
   matches upstream (regression `netlist_explicit_jumper_selects_first_pin_by_number`).
   Native LLDB route is now viable via a re-signed kicad-cli copy (get-task-allowed):
-  EE_RTREE rectangles for reannotate_5/complex_hierarchy_shared captured; remaining
-  rectangle deltas are systematic 2787 IU Y-edge differences on power symbols.
+  EE_RTREE rectangles for reannotate_5/complex_hierarchy_shared captured. The
+  systematic 2787 IU deltas were implicit-field visibility: upstream SCH_FIELD ctor
+  defaults visible=true, so absent Footprint/Datasheet/Description fields merge
+  empty-text boxes into symbol bounds — local defaults now match (symbol rect
+  diffs on complex_hierarchy_shared dropped 45 -> 16; the remaining diffs are
+  translated rectangles on child-sheet symbols, under investigation).
   Gate 2 port landed (`build_item_subgraphs` over the cache, explicit-adjacency
   tests); Gate 3 port landed (`Absorb` + processSubGraphs merge loop over explicit
   MergeSubgraph inputs with tests for same-name/secondary merges, bus links, and
