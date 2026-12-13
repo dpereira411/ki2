@@ -117,7 +117,12 @@ This file is the authoritative execution backlog for parity work in this reposit
   lose shown-text preservation; corpus drops to 30/31). The remaining
   blocker is downstream pending-subgraph naming (weak-conflict rename +
   member-based name resolution), which must be ported to upstream
-  driver-connection ownership before regrouping can land.
+  driver-connection ownership before regrouping can land. A fourth
+  attempt (merge+reselection inside the adapter, seed-only override
+  retained, downstream absorption skipped for adopted sheets) was also
+  reverted for the same downstream naming interactions; the retained
+  state is regrouping + seed override with downstream absorption
+  running (no-op for already-merged same-name groups).
   Production consumers still use reduced absorption until the native
   adjacency comparison passes. Native adjacency capture status:
   EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints).
