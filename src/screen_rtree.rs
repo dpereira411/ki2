@@ -1907,7 +1907,17 @@ fn transform_symbol_bounds(bounds: Bounds, symbol: &Symbol) -> Bounds {
 }
 
 fn transform_field_bounds(bounds: Bounds, symbol: &Symbol) -> Bounds {
-    transform_symbol_bounds(bounds, symbol)
+    // upstream: TRANSFORM::TransformCoordinate applies the symbol matrix
+    // (mirror composed inside rotation: new = old * temp incremental order
+    // gives R(angle) after M) to origin-relative field corners
+    transform_bounds_ius(bounds, |mut point| {
+        match symbol.mirror {
+            Some(MirrorAxis::X) => point[1] = -point[1],
+            Some(MirrorAxis::Y) => point[0] = -point[0],
+            None => {}
+        }
+        rotate_iupoint(point, symbol.angle)
+    })
 }
 
 fn transform_bounds(bounds: Bounds, transform: impl Fn([f64; 2]) -> [f64; 2]) -> Bounds {
