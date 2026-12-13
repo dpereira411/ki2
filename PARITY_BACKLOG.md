@@ -109,7 +109,11 @@ This file is the authoritative execution backlog for parity work in this reposit
   fixed `test_hier_renaming` pin_not_connected doubling and `hierarchical_component_classes`
   (+6); `test_multiunit_reannotate*` retain a +1 `pin_not_connected`/
   `power_pin_not_driven` (and `different_unit_net` on `_5`) from one duplicated-placement pin
-  (bisected to the first duplicate U2 unit-3 pin 8, which upstream does not flag);
+  (bisected to the first duplicate U2 unit-3 pin 8, which upstream does not flag; a same-name
+  absorption mirror in the RunERC handles over-suppressed to 16 vs 23 because upstream
+  absorption keys on secondary-driver connection names with narrower conditions than the
+  reduced driver short name — needs Gate-1-class subgraph identity fidelity, do not re-add
+  the simple name-keyed skip);
   `complex_hierarchy` emits
   `lib_symbol_issues` where upstream emits `lib_symbol_mismatch` is fixed by the legacy
   `.lib` parser port (`SCH_IO_KICAD_LEGACY_LIB_CACHE::LoadPart` shape in
