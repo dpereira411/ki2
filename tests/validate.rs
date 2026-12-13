@@ -16636,9 +16636,9 @@ fn accepts_legacy_host_and_generates_root_uuid_for_old_files() {
   (host "eeschema" "5.99")
   (paper "A4")
   (sheet_instances
-    (path "/child" (page "1")))
+    (path "/61000000-0000-0000-0000-00000000a001" (page "1")))
   (symbol_instances
-    (path "/R1" (reference "R1") (unit 1)))
+    (path "/61000000-0000-0000-0000-00000000a002" (reference "R1") (unit 1)))
 )"#;
     let path = temp_schematic("legacy_host", src);
     let schematic = parse_schematic_file(Path::new(&path)).expect("must parse");
@@ -16648,11 +16648,11 @@ fn accepts_legacy_host_and_generates_root_uuid_for_old_files() {
     let root_uuid = schematic.root_sheet.uuid.as_deref().expect("root uuid");
     assert_eq!(
         schematic.screen.sheet_instances[0].path,
-        format!("/{root_uuid}/child")
+        format!("/{root_uuid}/61000000-0000-0000-0000-00000000a001")
     );
     assert_eq!(
         schematic.screen.symbol_instances[0].path,
-        format!("/{root_uuid}/R1")
+        format!("/{root_uuid}/61000000-0000-0000-0000-00000000a002")
     );
     let _ = fs::remove_file(path);
 }
@@ -16749,9 +16749,9 @@ fn normalizes_symbol_and_sheet_instance_paths_and_legacy_empty_text() {
     (property "Sheetfile" "child.kicad_sch"))
   (sheet_instances
     (path "" (page " 1  "))
-    (path "/child" (page "")))
+    (path "/30000000-0000-0000-0000-000000000002" (page "")))
   (symbol_instances
-    (path "/sym1" (reference "R1") (unit 1) (value "~") (footprint "~")))
+    (path "/30000000-0000-0000-0000-000000000003" (reference "R1") (unit 1) (value "~") (footprint "~")))
 )"#;
     let path = temp_schematic("normalized_instances", src);
     let schematic = parse_schematic_file(Path::new(&path)).expect("must parse");
@@ -16798,7 +16798,7 @@ fn normalizes_symbol_and_sheet_instance_paths_and_legacy_empty_text() {
     );
     assert_eq!(
         schematic.screen.sheet_instances[1].path,
-        "/30000000-0000-0000-0000-000000000001/child"
+        "/30000000-0000-0000-0000-000000000001/30000000-0000-0000-0000-000000000002"
     );
     assert_eq!(
         schematic.screen.sheet_instances[1].page.as_deref(),
@@ -16806,7 +16806,7 @@ fn normalizes_symbol_and_sheet_instance_paths_and_legacy_empty_text() {
     );
     assert_eq!(
         schematic.screen.symbol_instances[0].path,
-        "/30000000-0000-0000-0000-000000000001/sym1"
+        "/30000000-0000-0000-0000-000000000001/30000000-0000-0000-0000-000000000003"
     );
     assert_eq!(
         schematic.screen.symbol_instances[0].value.as_deref(),
@@ -16831,7 +16831,7 @@ fn modern_root_sheet_instance_page_is_stored_on_screen_root_page() {
     (property "Sheetfile" "child.kicad_sch"))
   (sheet_instances
     (path "" (page "7"))
-    (path "/child" (page "2")))
+    (path "/40000000-0000-0000-0000-000000000003" (page "2")))
 )"#;
     let path = temp_schematic("modern_root_sheet_page", src);
     let schematic = parse_schematic_file(Path::new(&path)).expect("must parse");
@@ -16840,7 +16840,10 @@ fn modern_root_sheet_instance_page_is_stored_on_screen_root_page() {
     assert_eq!(schematic.screen.root_sheet_page.as_deref(), Some("7"));
     assert!(!schematic.screen.content_modified);
     assert_eq!(schematic.screen.sheet_instances.len(), 1);
-    assert_eq!(schematic.screen.sheet_instances[0].path, "/child");
+    assert_eq!(
+        schematic.screen.sheet_instances[0].path,
+        "/40000000-0000-0000-0000-000000000003"
+    );
     assert_eq!(
         schematic.screen.sheet_instances[0].page.as_deref(),
         Some("2")
@@ -16857,7 +16860,7 @@ fn root_symbol_instance_paths_are_prefixed_with_root_uuid() {
   (uuid "40000000-0000-0000-0000-000000000002")
   (symbol_instances
     (path "" (reference "R1") (unit 1))
-    (path "/child/R2" (reference "R2") (unit 2)))
+    (path "/40000000-0000-0000-0000-000000000003/40000000-0000-0000-0000-000000000004" (reference "R2") (unit 2)))
 )"#;
     let path = temp_schematic("root_symbol_instance_path", src);
     let schematic = parse_schematic_file(Path::new(&path)).expect("must parse");
@@ -16869,7 +16872,7 @@ fn root_symbol_instance_paths_are_prefixed_with_root_uuid() {
     );
     assert_eq!(
         schematic.screen.symbol_instances[1].path,
-        "/40000000-0000-0000-0000-000000000002/child/R2"
+        "/40000000-0000-0000-0000-000000000002/40000000-0000-0000-0000-000000000003/40000000-0000-0000-0000-000000000004"
     );
 
     let _ = fs::remove_file(path);

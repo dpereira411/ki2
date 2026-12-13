@@ -4983,20 +4983,23 @@ impl KiCadSchematicParser {
             }
             let _ = self.need_unquoted_symbol_atom("path")?;
             let raw_path = self.need_symbol_atom("symbol")?;
+            let normalized_path = kiid_path_as_string(&raw_path);
             let path = if let Some(root_uuid) = self.root_uuid.as_ref() {
                 let prefix = format!("/{root_uuid}");
 
-                if raw_path.is_empty() {
+                if normalized_path.is_empty() {
                     prefix
-                } else if raw_path == prefix || raw_path.starts_with(&(prefix.clone() + "/")) {
-                    raw_path
-                } else if raw_path.starts_with('/') {
-                    format!("{prefix}{raw_path}")
+                } else if normalized_path == prefix
+                    || normalized_path.starts_with(&(prefix.clone() + "/"))
+                {
+                    normalized_path
+                } else if normalized_path.starts_with('/') {
+                    format!("{prefix}{normalized_path}")
                 } else {
-                    format!("{prefix}/{raw_path}")
+                    format!("{prefix}/{normalized_path}")
                 }
             } else {
-                raw_path
+                normalized_path
             };
             let mut instance = SymbolInstance {
                 path,
@@ -5908,25 +5911,15 @@ impl KiCadSchematicParser {
         Ok(self.normalize_kiid(raw, track_uniqueness))
     }
 
+    // upstream: KIID::KIID( const std::string& ) plus parser UUID uniqueness handling
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: uniqueness collision adjustment is a local parser policy
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
     fn normalize_kiid(&mut self, raw: String, track_uniqueness: bool) -> String {
-        let mut bytes = if !raw.is_empty()
-            && raw.len() <= 8
-            && raw.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
-            let mut bytes = [0_u8; 16];
-            let padded = format!("{raw:0>8}");
-
-            for i in 0..4 {
-                bytes[12 + i] =
-                    u8::from_str_radix(&padded[i * 2..i * 2 + 2], 16).unwrap_or_default();
-            }
-
-            bytes
-        } else if let Ok(parsed) = Uuid::parse_str(&raw) {
-            *parsed.as_bytes()
-        } else {
-            *Uuid::new_v4().as_bytes()
-        };
+        let mut bytes = *kiid_from_string(&raw).as_bytes();
 
         let mut normalized = Uuid::from_bytes(bytes).hyphenated().to_string();
 
@@ -6913,7 +6906,10 @@ impl KiCadSchematicParser {
 
 #[cfg(test)]
 mod parser_tests {
-    use super::{KiCadSchematicParser, ParsedEdaTextOwner, Text, TextKind};
+    use super::{
+        KiCadSchematicParser, ParsedEdaTextOwner, Text, TextKind, kiid_from_string,
+        kiid_path_as_string,
+    };
     use crate::token::lex;
     use std::path::PathBuf;
 
@@ -6962,19 +6958,55 @@ mod parser_tests {
         );
         assert_eq!(parser.idx, parser.tokens.len() - 1);
     }
+
+    #[test]
+    fn kiid_path_parses_and_formats_each_segment() {
+        assert_eq!(
+            kiid_path_as_string("//AABBCCDD-0000-0000-0000-000000000001//1234/"),
+            "/aabbccdd-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000001234"
+        );
+        assert_eq!(kiid_path_as_string("/"), "");
+    }
+
+    #[test]
+    fn malformed_kiid_path_segment_uses_kicad_random_fallback_shape() {
+        let generated = kiid_from_string("invalid");
+        assert_eq!(generated.get_version_num(), 4);
+    }
 }
 
 // upstream: KIID_PATH::KIID_PATH( const wxString& ) followed by KIID_PATH::AsString
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: segments are kept as text instead of being parsed into KIIDs, so malformed UUIDs
-//   are not normalized
+// divergence: Boost and Rust UUID string generators may accept different noncanonical spellings
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
 pub(crate) fn kiid_path_as_string(path: &str) -> String {
     path.split('/')
         .filter(|segment| !segment.is_empty())
-        .map(|segment| format!("/{segment}"))
+        .map(|segment| format!("/{}", kiid_from_string(segment).hyphenated()))
         .collect()
+}
+
+// upstream: KIID::KIID( const std::string& )
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: Rust UUID parsing may accept a different set of noncanonical strings than Boost
+// local_only_reason: shares KiCad's KIID conversion across schematic UUIDs and path segments
+// replaced_by: none
+// remove_when: none
+fn kiid_from_string(raw: &str) -> Uuid {
+    if !raw.is_empty() && raw.len() <= 8 && raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        let mut bytes = [0_u8; 16];
+        let padded = format!("{raw:0>8}");
+
+        for i in 0..4 {
+            bytes[12 + i] = u8::from_str_radix(&padded[i * 2..i * 2 + 2], 16).unwrap_or_default();
+        }
+
+        Uuid::from_bytes(bytes)
+    } else {
+        Uuid::parse_str(raw).unwrap_or_else(|_| Uuid::new_v4())
+    }
 }
