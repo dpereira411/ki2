@@ -7,14 +7,14 @@ An equivalent case checks the same relevant behavior and expected result.
 
 ## Gate 1 starting inventory
 
-Upstream revision `0feeca2a80`, under `qa/tests/eeschema/`. All six rows are pending
-assertion review. The listed Rust coverage is a candidate for comparison.
+Upstream revision `0feeca2a80`, under `qa/tests/eeschema/`. Assertion review completed
+2026-12-13 against the local tests named below.
 
-| Upstream file and case | Local candidate or next check |
-| --- | --- |
-| `test_update_items_connectivity.cpp::SymbolConnectivityLinksPins` | Compare native pin adjacency assertions to the connected-items cache tests. |
-| `test_update_items_connectivity.cpp::GenericItemConnectivity` | Compare native generic item adjacency assertions to the cache tests by item kind. |
-| `test_issue23058_jumper_pin_groups.cpp::JumperPinGroupOutOfBounds` | Find or port the mixed valid and out-of-bounds group recalculation case. |
-| `test_issue23058_jumper_pin_groups.cpp::JumperPinGroupAllInvalid` | Find or port the all-invalid group recalculation case. |
-| `test_issue23058_jumper_pin_groups.cpp::JumperPinGroupValidPins` | Compare `collect_connection_components_links_jumper_pin_groups` and the direct adjacency assertions to the upstream result. |
-| `test_issue23058_jumper_pin_groups.cpp::Issue23058FileLoad` | Check whether Ki2 loads and recalculates the exact upstream fixture. |
+| Upstream file and case | Status | Local coverage / next check |
+| --- | --- | --- |
+| `test_update_items_connectivity.cpp::SymbolConnectivityLinksPins` | partial | Duplicate-number and jumper-group adjacency: `connectivity::tests::collect_connection_components_links_duplicate_jumper_pin_numbers`, `collect_connection_components_links_jumper_pin_groups`, cache assertions in `collect_connection_points_keeps_stacked_symbol_pins_distinct`, plus native LLDB AddConnectionTo capture on the jumper fixture (exactly one first-by-number pin-pin pair). Global-power seeding: `reduced_initialized_symbol_pin_connection_only_seeds_global_power_names`. Missing direct equivalents: connection-map pin containment count and `m_items` containment at cache level; global-power driver name assertion ("VCC") at cache level. |
+| `test_update_items_connectivity.cpp::GenericItemConnectivity` | partial | Propagation branches and connection types: `connection_propagation_matches_kicad_item_type_branches` and cache `connection_types` assertions (wire NET, bus BUS, bus-entry NET, wire/bus layer separation). Missing direct equivalents: bus-bus-entry connected-item clearing (internal-only item; parser writes it as a bus line upstream too) and per-endpoint connection-map key assertions. |
+| `test_issue23058_jumper_pin_groups.cpp::JumperPinGroupOutOfBounds` | equivalent | Cross-unit section of `collect_connection_points_keeps_stacked_symbol_pins_distinct` exercises groups `["1","404"]` (valid + invalid) through cache construction without panic, with the valid link asserted. |
+| `test_issue23058_jumper_pin_groups.cpp::JumperPinGroupAllInvalid` | equivalent | Same section exercises `["998","999"]` (all invalid) through cache construction without panic. |
+| `test_issue23058_jumper_pin_groups.cpp::JumperPinGroupValidPins` | equivalent | `collect_connection_components_links_jumper_pin_groups`, cache jumper adjacency assertions, and `netlist_explicit_jumper_selects_first_pin_by_number` (first-by-number selection vs upstream netlist). Native LLDB capture confirms the single first-by-number pin-pin pair. |
+| `test_issue23058_jumper_pin_groups.cpp::Issue23058FileLoad` | equivalent | `ki2 erc` on `qa/data/eeschema/issue23058/issue23058.kicad_sch` loads and recalculates without crashing; violation types identical to upstream (2× pin_not_connected, 1× lib_symbol_mismatch). |
