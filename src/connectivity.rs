@@ -9287,7 +9287,7 @@ where
 
                 let pinfunction_base = pin.name.clone().and_then(|name| {
                     let trimmed = name.trim();
-                    (!trimmed.is_empty() && trimmed != "~").then_some(name)
+                    (!trimmed.is_empty()).then_some(name)
                 });
                 let (expanded_numbers, _) =
                     crate::string_utils::expand_stacked_pin_notation(&base_pin_number);

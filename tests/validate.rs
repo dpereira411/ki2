@@ -1735,7 +1735,7 @@ fn cli_netlist_marks_stacked_no_connect_nodes() {
 }
 
 #[test]
-fn cli_netlist_omits_pinfunction_for_single_unnamed_pins() {
+fn cli_netlist_emits_pinfunction_for_tilde_named_pins() {
     let path = temp_schematic(
         "cli_netlist_unnamed_pinfunction",
         r#"(kicad_sch
@@ -1773,10 +1773,9 @@ fn cli_netlist_omits_pinfunction_for_single_unnamed_pins() {
     assert!(output.status.success(), "netlist must succeed");
     let report = fs::read_to_string(&report_path).expect("read netlist");
     assert!(
-        report.contains("<node ref=\"R1\" pin=\"1\" pintype=\"passive\"/>"),
+        report.contains("<node ref=\"R1\" pin=\"1\" pinfunction=\"~_1\" pintype=\"passive\"/>"),
         "{report}"
     );
-    assert!(!report.contains("pinfunction=\"~\""), "{report}");
 
     let _ = fs::remove_file(path);
     let _ = fs::remove_file(report_path);
