@@ -34842,3 +34842,93 @@ fn cli_bom_wildcard_merges_global_app_settings_template_fields() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn netlist_explicit_jumper_selects_first_pin_by_number() {
+    // upstream CONNECTION_GRAPH::updateSymbolConnectivity(): explicit jumper
+    // groups resolve each number through SCH_SYMBOL::GetPin(number), the first
+    // child in m_pins across all units. With duplicate numbers across units 1/2
+    // and a unit-2 placement, the group links the unit-1-bound pins (unexported),
+    // so the unit-2 pins keep separate nets. Verified against kicad-cli netlist.
+    let dir = env::temp_dir().join(format!(
+        "ki2_jumper_first_pin_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let pin = |at: &str, ang: i32, name: &str, num: &str| {
+        format!(
+            "(pin passive line (at {at} {ang}) (length 1.27) (name \"{name}\" (effects (font (size 1.27 1.27)))) (number \"{num}\" (effects (font (size 1.27 1.27)))))"
+        )
+    };
+    fs::write(
+        dir.join("up.kicad_sym"),
+        format!(
+            "(kicad_symbol_lib\n\t(version 20251024)\n\t(generator \"kicad_symbol_editor\")\n\t(generator_version \"10.0\")\n\t(symbol \"DUP2\"\n\t\t(duplicate_pin_numbers_are_jumpers no)\n\t\t(jumper_pin_groups (\"1\" \"2\"))\n\t\t(property \"Reference\" \"U\" (id 0) (at -2.54 2.54 0) (effects (font (size 1.27 1.27))))\n\t\t(property \"Value\" \"DUP2\" (id 1) (at -2.54 -2.54 0) (effects (font (size 1.27 1.27))))\n\t\t(property \"Footprint\" \"\" (id 2) (at 0 0 0) (hide yes) (effects (font (size 1.27 1.27))))\n\t\t(property \"Datasheet\" \"\" (id 3) (at 0 0 0) (hide yes) (effects (font (size 1.27 1.27))))\n\t\t(symbol \"DUP2_1_1\"\n\t\t\t{}\n\t\t\t{}\n\t\t)\n\t\t(symbol \"DUP2_2_1\"\n\t\t\t{}\n\t\t\t{}\n\t\t)\n\t)\n)\n",
+            pin("-5.08 -3.81", 90, "A", "1"),
+            pin("-5.08 3.81", 270, "B", "2"),
+            pin("5.08 -3.81", 90, "C", "1"),
+            pin("5.08 3.81", 270, "D", "2"),
+        ),
+    )
+    .expect("write lib");
+    fs::write(
+        dir.join("sym-lib-table"),
+        "(sym_lib_table (lib (name \"testlib\")(type KiCad)(uri ${KIPRJMOD}/up.kicad_sym)(options \"\")(descr \"\")))",
+    )
+    .expect("write sym lib table");
+    fs::write(dir.join("root.kicad_pro"), "{\"meta\":{\"version\":1}}").expect("write pro");
+    let sch_path = dir.join("root.kicad_sch");
+    let output_path = dir.join("out.net");
+    fs::write(
+        &sch_path,
+        format!(
+            "(kicad_sch\n  (version 20230121)\n  (generator \"eeschema\")\n  (uuid \"11111111-1111-1111-1111-111111111111\")\n  (paper \"A4\")\n  (lib_symbols\n    (symbol \"testlib:DUP2\" (pin_numbers hide) (pin_names (offset 0))\n      (property \"Reference\" \"U\" (id 0) (at 17.78 22.86 0) (effects (font (size 1.27 1.27))))\n      (property \"Value\" \"DUP2\" (id 1) (at 17.78 27.94 0) (effects (font (size 1.27 1.27))))\n      (property \"Footprint\" \"\" (id 2) (at 20.32 25.4 0) (hide yes) (effects (font (size 1.27 1.27))))\n      (property \"Datasheet\" \"\" (id 3) (at 20.32 25.4 0) (hide yes) (effects (font (size 1.27 1.27))))\n      (duplicate_pin_numbers_are_jumpers no)\n      (jumper_pin_groups (\"1\" \"2\"))\n      (symbol \"DUP2_1_1\"\n        {}\n        {})\n      (symbol \"DUP2_2_1\"\n        {}\n        {})))\n  (wire (pts (xy 25.4 21.59) (xy 27.94 21.59)) (stroke (width 0) (type default)) (uuid \"10000000-0000-4000-8000-000000000003\"))\n  (wire (pts (xy 25.4 29.21) (xy 27.94 29.21)) (stroke (width 0) (type default)) (uuid \"10000000-0000-4000-8000-000000000004\"))\n  (label \"NETBOT1\" (at 27.94 21.59 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid \"20000000-0000-4000-8000-000000000003\"))\n  (label \"NETBOT2\" (at 27.94 29.21 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid \"20000000-0000-4000-8000-000000000004\"))\n  (symbol (lib_id \"testlib:DUP2\") (at 20.32 25.4 0) (unit 2)\n    (uuid \"33333333-3333-3333-3333-333333333333\")\n    (property \"Reference\" \"U1\" (at 20.32 22.86 0) (effects (font (size 1.27 1.27))))\n    (property \"Value\" \"DUP2\" (at 20.32 27.94 0) (effects (font (size 1.27 1.27))))\n    (pin \"1\" (uuid \"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1\"))\n    (pin \"1\" (uuid \"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2\"))\n    (pin \"2\" (uuid \"cccccccc-cccc-4ccc-8ccc-ccccccccccc3\"))\n    (pin \"2\" (uuid \"dddddddd-dddd-4ddd-8ddd-ddddddddddd4\")))\n  (sheet_instances (path \"/\" (page \"1\"))))",
+            pin("-5.08 -3.81", 90, "A", "1"),
+            pin("-5.08 3.81", 270, "B", "2"),
+            pin("5.08 -3.81", 90, "C", "1"),
+            pin("5.08 3.81", 270, "D", "2"),
+        ),
+    )
+    .expect("write schematic");
+
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            sch_path.to_str().expect("path string"),
+            "--format",
+            "kicadsexpr",
+            "--output",
+            output_path.to_str().expect("output string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = fs::read_to_string(&output_path).expect("read netlist");
+    // Unit-2 pins C ("1") and D ("2") stay in separate nets: the jumper group
+    // selected the first-by-number (unit-1-bound) pins, not these.
+    let net_block = |name: &str| -> String {
+        let start = report
+            .find(&format!("(name \"/{name}\")"))
+            .unwrap_or_else(|| panic!("{name} present in {report}"));
+        let end = report[start + 1..]
+            .find("(net\n")
+            .map(|offset| start + 1 + offset)
+            .unwrap_or(report.len());
+        report[start..end].to_string()
+    };
+    let bot1 = net_block("NETBOT1");
+    let bot2 = net_block("NETBOT2");
+    assert!(bot1.contains("(pinfunction \"D_2\")"), "{bot1}");
+    assert!(!bot1.contains("(pinfunction \"C_1\")"), "{bot1}");
+    assert!(bot2.contains("(pinfunction \"C_1\")"), "{bot2}");
+    assert!(!bot2.contains("(pinfunction \"D_2\")"), "{bot2}");
+
+    let _ = fs::remove_dir_all(&dir);
+}

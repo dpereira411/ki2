@@ -8907,13 +8907,18 @@ impl DisjointSet {
     }
 }
 
-// Upstream parity: reduced local analogue for the sheet-local connectivity grouping behind
-// `CONNECTION_GRAPH` subgraphs. This is not a 1:1 graph owner because the Rust tree still lacks
-// KiCad's full subgraph/netcode/driver objects. It exists so loader, ERC, and export can share
-// one grouped connection carrier instead of each rebuilding its own net-like component queries.
-// Connected symbol pins now also mirror KiCad's `updateSymbolConnectivity()` jumper linking:
-// duplicate pin numbers marked as jumpers and explicit `jumper_pin_groups` are unioned before
-// component extraction instead of being left to later ERC-only special cases.
+// upstream: CONNECTION_GRAPH::updateSymbolConnectivity() jumper linking +
+//   CONNECTION_GRAPH::buildItemSubGraphs() grouping analogue
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: reduced DSU over point snapshots instead of native pointer-identity
+//   adjacency; explicit jumper groups now select the first all-units child per
+//   number (SCH_SYMBOL::GetPin(number)) while duplicate-number jumpers link all
+//   selected-unit pins, matching updateSymbolConnectivity's two branches
+// local_only_reason: shared grouped carrier for loader/ERC/export until the live
+//   per-item cache (Gate 1) becomes the subgraph owner
+// replaced_by: buildItemSubGraphs()/AddItem() over native ConnectedItems adjacency
+// remove_when: Gate 2 cutover replaces DSU grouping with live subgraph membership
 pub(crate) fn collect_connection_components(schematic: &Schematic) -> Vec<ConnectionComponent> {
     collect_connection_components_with_options(schematic, true).0
 }
@@ -9152,12 +9157,40 @@ fn collect_connection_components_with_options(
             }
         }
 
+        // upstream: explicit jumper groups resolve each number through
+        //   SCH_SYMBOL::GetPin(number), which returns the first child in m_pins
+        //   order across all units — not every selected-unit pin with that number
+        let all_unit_pins = projected_symbol_pin_info_all_units(symbol);
+        let mut first_pin_by_number = BTreeMap::<String, usize>::new();
+        for (pin_index, pin) in all_unit_pins.iter().enumerate() {
+            if let Some(number) = pin.number.as_ref() {
+                first_pin_by_number.entry(number.clone()).or_insert(pin_index);
+            }
+        }
         for group in &lib_symbol.jumper_pin_groups {
             let point_indexes = group
                 .iter()
-                .filter_map(|pin_number| point_indexes_by_number.get(pin_number))
-                .flatten()
-                .copied()
+                .filter_map(|pin_number| first_pin_by_number.get(pin_number))
+                .flat_map(|&all_pin_index| {
+                    let target_pin = &all_unit_pins[all_pin_index];
+                    layered_points
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(point_index, (point, _))| {
+                            point
+                                .members
+                                .iter()
+                                .any(|member| {
+                                    connection_member_matches_projected_symbol_pin(
+                                        member,
+                                        symbol,
+                                        target_pin,
+                                    )
+                                })
+                                .then_some(point_index)
+                        })
+                        .collect::<Vec<_>>()
+                })
                 .collect::<Vec<_>>();
             union_point_indexes(&point_indexes, &mut dsu);
         }

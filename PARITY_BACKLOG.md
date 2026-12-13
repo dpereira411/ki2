@@ -10,6 +10,16 @@ This file is the authoritative execution backlog for parity work in this reposit
   child in `m_pins`. Ki2 uses serialized child order. Port the source-defined behavior,
   test alternate orders, and resolve differences that affect binding or propagation.
   See the [migration plan](#connection_subgraph-migration).
+  Duplicate-binding probes (2026-12-13): with duplicate lib pins "1" across units 1/2,
+  upstream binds the first serialized child to the unit-1 lib pin in both file orders
+  (ERC marker UUID follows file order), matching the local projection — allocation
+  order equals serialized order for fresh parses in these fixtures. Explicit jumper
+  groups: the DSU builder now selects first-by-number across all units (GetPin
+  semantics) instead of unioning all selected-unit pins; unit-2 placement netlist
+  matches upstream (regression `netlist_explicit_jumper_selects_first_pin_by_number`).
+  Native LLDB route is now viable via a re-signed kicad-cli copy (get-task-allowed):
+  EE_RTREE rectangles for reannotate_5/complex_hierarchy_shared captured; remaining
+  rectangle deltas are systematic 2787 IU Y-edge differences on power symbols.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC
