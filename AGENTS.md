@@ -102,7 +102,10 @@ Suggested template:
 1. Identify the exact upstream routine(s) being ported.
 2. Read the relevant upstream code first.
 3. Patch local code to mirror that routine as directly as practical.
-4. Add or update regression tests using upstream-shaped input and behavior.
+4. Find upstream tests for the routines and branches being ported. Map each applicable
+   case to its local test in `TEST_PARITY.md`. Port missing assertions and add local
+   regressions for behavior that upstream tests do not exercise. Record partial or
+   blocked cases with the exact missing assertion and the next step.
 5. Run `cargo test`.
 6. Commit substantial parity work.
 7. Push the commit upstream before continuing to the next work unit unless a real blocker prevents
