@@ -9758,6 +9758,51 @@ fn cache_derived_connection_components(
                     }
                 }
             }
+            // Bus entries landing at a bus segment midpoint have no cache
+            // edge to the bus item (the bus link is m_connected_bus_item,
+            // not a ConnectedItems edge); union bus-layer copies along
+            // segment containment, mirroring DSU segment grouping.
+            for (entry_index, item) in schematic.screen.items.iter().enumerate() {
+                let SchItem::BusEntry(entry) = item else {
+                    continue;
+                };
+                let entry_node = (
+                    ConnectionItemIdentity::ScreenItem {
+                        screen_item_index: entry_index,
+                    },
+                    true,
+                );
+                if !uf.contains_key(&entry_node) {
+                    continue;
+                }
+                for endpoint in [entry.at, bus_entry_end_point(entry)] {
+                    for (bus_index, bus_item) in schematic.screen.items.iter().enumerate() {
+                        let SchItem::Bus(line) = bus_item else {
+                            continue;
+                        };
+                        let on_bus = line.points.windows(2).any(|pair| {
+                            !points_equal(pair[0], pair[1])
+                                && point_on_kicad_segment(endpoint, pair[0], pair[1])
+                        });
+                        if !on_bus {
+                            continue;
+                        }
+                        let bus_node = (
+                            ConnectionItemIdentity::ScreenItem {
+                                screen_item_index: bus_index,
+                            },
+                            true,
+                        );
+                        if uf.contains_key(&bus_node) {
+                            let ra = find_copy(&mut uf, entry_node);
+                            let rb = find_copy(&mut uf, bus_node);
+                            if ra != rb {
+                                uf.insert(rb, ra);
+                            }
+                        }
+                    }
+                }
+            }
             let mut layered: BTreeMap<(ConnectionItemIdentity, bool), ConnectionComponent> =
                 BTreeMap::new();
             for (node, members) in &node_members {
@@ -9860,10 +9905,76 @@ fn cache_derived_connection_components(
                                 })
                                 .find_map(|m| survivor_by_identity.get(&m.source_item).copied())
                                 .or_else(|| {
+                                    // Junction/bus-entry-only components:
+                                    // identities carry no (or only their own
+                                    // unabsorbed) survivor entry; map them
+                                    // through
+                                    // identities carry no survivor entry;
+                                    // map them through a DSU constituent
+                                    // containing the same member identity,
+                                    // preferring constituents whose survivor
+                                    // actually absorbed other groups (split
+                                    // DSU copies of one junction can belong
+                                    // to both a bus and a wire constituent).
+                                    component.members.iter().find_map(|m| {
+                                        let mut first_survivor: Option<i32> = None;
+                                        for c in dsu_components.iter().filter(|c| {
+                                            c.members
+                                                .iter()
+                                                .any(|dm| dm.source_item == m.source_item)
+                                        }) {
+                                            let survivor = c
+                                                .members
+                                                .iter()
+                                                .filter(|dm| {
+                                                    !matches!(
+                                                        dm.kind,
+                                                        ConnectionMemberKind::BusEntry
+                                                            | ConnectionMemberKind::Junction
+                                                    )
+                                                })
+                                                .find_map(|dm| {
+                                                    survivor_by_identity
+                                                        .get(&dm.source_item)
+                                                        .copied()
+                                                })
+                                                .or_else(|| {
+                                                    c.members.iter().find_map(|dm| {
+                                                        survivor_by_identity
+                                                            .get(&dm.source_item)
+                                                            .copied()
+                                                    })
+                                                });
+                                            if m.source_item.screen_item_index() == 42 {
+                                            }
+                                            match survivor {
+                                                Some(code)
+                                                    if absorbed_survivors.contains(&code) =>
+                                                {
+                                                    return Some(code);
+                                                }
+                                                Some(code) => {
+                                                    if first_survivor.is_none() {
+                                                        first_survivor = Some(code);
+                                                    }
+                                                }
+                                                None => {}
+                                            }
+                                        }
+                                        first_survivor
+                                    })
+                                })
+                                .or_else(|| {
                                     component.members.iter().find_map(|m| {
                                         survivor_by_identity.get(&m.source_item).copied()
                                     })
                                 });
+                            if component.source_items.len() == 1 && schematic.path.to_string_lossy().contains("bus_pci") {
+                            }
+                            if survivor.is_none() && schematic.path.to_string_lossy().contains("bus_pci") {
+                            }
+                            if component.members.iter().any(|m| m.source_item.screen_item_index() == 42) && schematic.path.to_string_lossy().contains("bus_pci") {
+                            }
                             let key = match survivor {
                                 Some(code) if absorbed_survivors.contains(&code) => {
                                     *survivor_component_counts.entry(code).or_insert(0) += 1;
