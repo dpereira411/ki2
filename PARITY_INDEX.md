@@ -154,6 +154,23 @@ Allowed `local_kind` values:
   blocker: broader unported `ERC_TESTER` surface and missing full graph/marker ownership
   notes: top-level ERC entrypoint is documented, but header coverage below it is uneven
 
+- upstream: SHEETLIST_ERC_ITEMS_PROVIDER::visitMarkers() orderedMarkers CompareMarkers equivalence
+  local: `src/erc.rs::apply_marker_equivalence_filter`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - `tests/erc_lib_symbol_mismatch.rs::cli_erc_bus_pci_standalone_matches_native_lib_issue_count`
+      (117 native-matching lib issues standalone; dangling endpoint and symbol position have
+      equal squared length 7600791250000 so the ordered set discards the later markers)
+    - LLDB CompareMarkers call-pair capture on the ddmin repro (lib marker compared only
+      against the dangling marker in the exact-wire variant)
+  blocker: insertion order is upstream post-ERC R-tree OfType traversal; ki2 approximates
+    with (y,x,serialized), leaving one swapped pair in full video (lib at (302.26,217.17)
+    kept natively, dropped locally; partner endpoint kept locally, dropped natively).
+    Same-position equivalence needs serialized-string/occurrence identity ki2 lacks.
+  notes: only diagnostics carrying marker position/identity participate; squared lengths use
+    wrapping i32 dot product mirroring VECTOR2<int> operator* overflow
+
 - upstream: ERC_TESTER::TestPinToPin
   local: `src/erc.rs::check_pin_to_pin`
   status: partial

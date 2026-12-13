@@ -158,16 +158,14 @@ fn cli_erc_reports_missing_symbol_in_existing_library() {
 // KiCad relinks the symbol successfully (SetLibSymbol non-null), calls
 // LIBRARY_MANAGER::GetRow("video_schlib") inside TestLibSymbolIssues,
 // constructs the ERCE_LIB_SYMBOL_ISSUES marker and appends it to the
-// screen — yet the JSON report omits it (and the pin-not-connected
-// marker). Moving the wire 0.01 mm restores both markers. The omission
-// is downstream of Append, in report-side R-tree OfType(SCH_MARKER_T)
-// iteration (SHEETLIST_ERC_ITEMS_PROVIDER::visitMarkers), i.e. the
-// EE_RTREE iterator pruning quirk, not library linking. Ki2 iterates
-// loader items directly and therefore emits the marker. Unignore when
-// ERC marker/symbol iteration runs through the simulated EE_RTREE
-// OfType traversal with upstream pruning behavior.
+// screen — yet the JSON report omits it (and a pin marker at the same
+// position): the wire-dangling marker at (195.58,194.31) has exactly the
+// same squared length (7600791250000) as the symbol position
+// (38.10,273.05), so CompareMarkers in visitMarkers' ordered set treats
+// them as equivalent and discards the later insert. Moving the wire
+// 0.01 mm breaks the tie and restores both markers. Ki2 replicates the
+// ordered-set equivalence in apply_marker_equivalence_filter.
 #[test]
-#[ignore = "EE_RTREE OfType report-iteration omission not yet replicated (see PARITY_BACKLOG.md video ERC residuals)"]
 fn cli_erc_bus_pci_standalone_matches_native_lib_issue_count() {
     let path = support::upstream_fixture("netlists/video/bus_pci.kicad_sch");
     let report_path = std::env::temp_dir().join(format!("ki2-erc-{}.json", uuid::Uuid::new_v4()));
@@ -191,7 +189,7 @@ fn cli_erc_bus_pci_standalone_matches_native_lib_issue_count() {
         .iter()
         .filter(|violation| violation["code"] == "erc-lib-symbol-issues")
         .count();
-    // Native standalone bus_pci ERC reports 117 lib-symbol issues;
-    // ki2 currently reports 119 (the #FLG076 marker included).
+    // Native standalone bus_pci ERC reports 117 lib-symbol issues (two
+    // markers dropped by CompareMarkers squared-length equivalence).
     assert_eq!(lib_issues, 117);
 }

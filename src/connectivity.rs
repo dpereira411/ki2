@@ -16509,12 +16509,16 @@ pub(crate) struct ReducedProjectDriverConflict {
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct ReducedProjectFloatingWire {
     pub(crate) diagnostic_path: Option<std::path::PathBuf>,
+    pub(crate) at: PointKey,
+    pub(crate) identity: String,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct ReducedProjectDanglingWireEndpoint {
     pub(crate) is_bus_entry: bool,
     pub(crate) diagnostic_path: std::path::PathBuf,
+    pub(crate) at: PointKey,
+    pub(crate) identity: String,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -16606,13 +16610,19 @@ pub(crate) enum ReducedProjectNoConnectMarkerOutcome {
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct ReducedProjectPinNotConnectedCandidate {
     pub(crate) pin_schematic_path: std::path::PathBuf,
+    pub(crate) pin_at: PointKey,
+    pub(crate) pin_identity: String,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum ReducedProjectNoConnectEvent {
     MarkerDangling { diagnostic_path: std::path::PathBuf },
     MarkerConnected { diagnostic_path: std::path::PathBuf },
-    PinNotConnected { diagnostic_path: std::path::PathBuf },
+    PinNotConnected {
+        diagnostic_path: std::path::PathBuf,
+        pin_at: PointKey,
+        pin_identity: String,
+    },
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -17718,6 +17728,16 @@ pub(crate) fn reduced_project_subgraph_floating_wire(
             .wire_items
             .first()
             .map(|item| item.schematic_path.clone()),
+        at: subgraph
+            .wire_items
+            .first()
+            .map(|item| item.start)
+            .unwrap_or(point_key([0.0, 0.0])),
+        identity: subgraph
+            .wire_items
+            .first()
+            .map(|item| format!("wire:{:?}:{:?}:{:?}", item.schematic_path, item.start, item.end))
+            .unwrap_or_default(),
     })
 }
 
@@ -17768,6 +17788,19 @@ fn live_reduced_subgraph_floating_wire(
             .wire_items
             .first()
             .map(|item| item.borrow().schematic_path.clone()),
+        at: subgraph
+            .wire_items
+            .first()
+            .map(|item| item.borrow().start)
+            .unwrap_or(point_key([0.0, 0.0])),
+        identity: subgraph
+            .wire_items
+            .first()
+            .map(|item| {
+                let item = item.borrow();
+                format!("wire:{:?}:{:?}:{:?}", item.schematic_path, item.start, item.end)
+            })
+            .unwrap_or_default(),
     })
 }
 
@@ -17802,6 +17835,11 @@ pub(crate) fn reduced_project_subgraph_dangling_wire_endpoints(
             endpoints.push(ReducedProjectDanglingWireEndpoint {
                 is_bus_entry: wire_item.is_bus_entry,
                 diagnostic_path: wire_item.schematic_path.clone(),
+                at: endpoint,
+                identity: format!(
+                    "wire:{:?}:{:?}:{:?}",
+                    wire_item.schematic_path, wire_item.start, wire_item.end
+                ),
             });
         }
     }
@@ -17853,6 +17891,11 @@ fn live_reduced_subgraph_dangling_wire_endpoints(
             endpoints.push(ReducedProjectDanglingWireEndpoint {
                 is_bus_entry: wire_item.is_bus_entry,
                 diagnostic_path: wire_item.schematic_path.clone(),
+                at: endpoint,
+                identity: format!(
+                    "wire:{:?}:{:?}:{:?}",
+                    wire_item.schematic_path, wire_item.start, wire_item.end
+                ),
             });
         }
     }
@@ -19184,6 +19227,13 @@ pub(crate) fn reduced_project_pin_not_connected_candidates(
         {
             candidates.push(ReducedProjectPinNotConnectedCandidate {
                 pin_schematic_path: pin.schematic_path.clone(),
+                pin_at: pin.key.at,
+                pin_identity: format!(
+                    "{}#{}#{}",
+                    pin.key.symbol_uuid.clone().unwrap_or_default(),
+                    pin.number.clone().unwrap_or_default(),
+                    pin.schematic_path.display()
+                ),
             });
         }
 
@@ -19196,6 +19246,13 @@ pub(crate) fn reduced_project_pin_not_connected_candidates(
                 {
                     candidates.push(ReducedProjectPinNotConnectedCandidate {
                         pin_schematic_path: test_pin.schematic_path.clone(),
+                        pin_at: test_pin.key.at,
+                        pin_identity: format!(
+                            "{}#{}#{}",
+                            test_pin.key.symbol_uuid.clone().unwrap_or_default(),
+                            test_pin.number.clone().unwrap_or_default(),
+                            test_pin.schematic_path.display()
+                        ),
                     });
                 }
             }
@@ -19316,6 +19373,13 @@ fn live_reduced_project_pin_not_connected_candidates(
         {
             candidates.push(ReducedProjectPinNotConnectedCandidate {
                 pin_schematic_path: pin.schematic_path.clone(),
+                pin_at: pin.key.at,
+                pin_identity: format!(
+                    "{}#{}#{}",
+                    pin.key.symbol_uuid.clone().unwrap_or_default(),
+                    pin.number.clone().unwrap_or_default(),
+                    pin.schematic_path.display()
+                ),
             });
         }
 
@@ -19328,6 +19392,13 @@ fn live_reduced_project_pin_not_connected_candidates(
                 {
                     candidates.push(ReducedProjectPinNotConnectedCandidate {
                         pin_schematic_path: test_pin.schematic_path.clone(),
+                        pin_at: test_pin.key.at,
+                        pin_identity: format!(
+                            "{}#{}#{}",
+                            test_pin.key.symbol_uuid.clone().unwrap_or_default(),
+                            test_pin.number.clone().unwrap_or_default(),
+                            test_pin.schematic_path.display()
+                        ),
                     });
                 }
             }
@@ -19367,6 +19438,8 @@ pub(crate) fn reduced_project_no_connect_events(
     for candidate in reduced_project_pin_not_connected_candidates(graph, &label_name_caches) {
         events.push(ReducedProjectNoConnectEvent::PinNotConnected {
             diagnostic_path: candidate.pin_schematic_path,
+            pin_at: candidate.pin_at,
+            pin_identity: candidate.pin_identity,
         });
     }
 

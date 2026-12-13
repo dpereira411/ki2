@@ -398,6 +398,32 @@ This file is the authoritative execution backlog for parity work in this reposit
   local wire endpoints are the same iteration-owner class (upstream omission at
   `ConnectedItems(sheet)`/`m_items` still not directly observed). Do not suppress by UUID; matching this requires reproducing native
   R-tree rects/order (see the `tstamps` blocker above).
+  RESOLVED 2026-12-13: the precise branch is the `CompareMarkers` equivalence
+  itself. `VECTOR2<int>::operator<` compares squared length, and the dangling
+  wire endpoint (1955800,1943100) and the symbol position (381000,2730500)
+  have exactly equal squared lengths (7600791250000); the lib marker is
+  equivalent to the already-inserted dangling marker in `orderedMarkers`
+  (`std::set` discards it) and likewise the pin marker at the symbol position.
+  It was never compared against the pin marker because both were already
+  blocked by the dangling entry (LLDB `CompareMarkers` call-pair capture).
+  Moving the wire 0.01 mm breaks the tie. Ki2 now ports this:
+  `apply_marker_equivalence_filter` in `src/erc.rs` groups diagnostics carrying
+  marker position/identity (lib-symbol issues, dangling/floating wire markers,
+  pin-not-connected, pin-to-pin conflicts/not-driven) per schematic path and
+  drops later distinct-position squared-length (wrapping i32 dot) ties;
+  insertion order uses (y,x,serialized) which matches the three measured
+  bus_pci collision pairs (upstream insertion is post-ERC R-tree traversal
+  order, not yet reproduced). Same-position duplicates stay (serialized
+  comparison needs occurrence identity ki2 lacks; issue10926 reused-screen
+  pin conflicts are per-occurrence). `cli_erc_bus_pci_standalone_matches_native_lib_issue_count`
+  unignored and passing at 117. Full video: total now 1656 (native 1656);
+  four of the five extra endpoints were equivalence drops (all absent
+  natively). One swapped pair remains: at (302.26,217.17) native keeps the
+  lib marker and drops its collision partner endpoint (337.82,156.21) in
+  the full hierarchy (both absent standalone), while ki2's (y,x) order
+  keeps the endpoint (1001 vs 1000) and drops the lib marker (369 vs 370).
+  Resolving that pair needs upstream post-ERC traversal insertion order
+  (Gate 1 class), not a different equivalence rule.
   Continue investigating
   unconnected endpoints at marker/item identity level before adding suppression. A fresh KiCad
   10.0.0 JSON report groups all endpoint markers under the root sheet, so its reported sheet path

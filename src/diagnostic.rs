@@ -26,6 +26,10 @@ pub struct Diagnostic {
     pub span: Option<Span>,
     pub line: Option<usize>,
     pub column: Option<usize>,
+    // Marker position (KiCad IU, 10000/mm) and serialized-identity proxy
+    // for SHEETLIST_ERC_ITEMS_PROVIDER ordered-set equivalence filtering.
+    pub marker_position_iu: Option<(i32, i32)>,
+    pub marker_identity: Option<String>,
 }
 
 impl Diagnostic {
@@ -39,6 +43,8 @@ impl Diagnostic {
             span: None,
             line: None,
             column: None,
+            marker_position_iu: None,
+            marker_identity: None,
         }
     }
 
@@ -52,6 +58,8 @@ impl Diagnostic {
             span: None,
             line: None,
             column: None,
+            marker_position_iu: None,
+            marker_identity: None,
         }
     }
 
@@ -68,6 +76,8 @@ impl Diagnostic {
             span: None,
             line: None,
             column: None,
+            marker_position_iu: None,
+            marker_identity: None,
         }
     }
 
@@ -84,6 +94,8 @@ impl Diagnostic {
             span: None,
             line: None,
             column: None,
+            marker_position_iu: None,
+            marker_identity: None,
         }
     }
 
