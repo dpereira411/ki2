@@ -15322,9 +15322,21 @@ pub(crate) fn reduced_project_driver_conflicts(
 pub(crate) fn reduced_project_subgraph_floating_wire(
     subgraph: &ReducedProjectSubgraphEntry,
 ) -> Option<ReducedProjectFloatingWire> {
-    if reduced_project_chosen_driver_index(subgraph).is_some()
+    // mirror of the live branch below: PT_NC pins do not propagate upstream
+    let only_no_connect_pins = !subgraph.base_pins.is_empty()
+        && subgraph.base_pins.iter().all(|pin| {
+            pin.electrical_type.as_deref() == Some("no_connect")
+        });
+    let has_non_nc_driver =
+        subgraph
+            .drivers
+            .iter()
+            .any(|driver| driver.kind != ReducedProjectDriverKind::Pin)
+            || (!only_no_connect_pins
+                && reduced_project_chosen_driver_index(subgraph).is_some());
+    if has_non_nc_driver
         || subgraph.wire_items.is_empty()
-        || !subgraph.base_pins.is_empty()
+        || (!subgraph.base_pins.is_empty() && !only_no_connect_pins)
         || !subgraph.hier_sheet_pins.is_empty()
         || !subgraph.hier_ports.is_empty()
         || !subgraph.label_links.is_empty()
@@ -15345,12 +15357,12 @@ pub(crate) fn reduced_project_subgraph_floating_wire(
 // parity_status: partial
 // local_kind: local-only-transitional
 // divergence: still checks reduced live item buckets instead of final `CONNECTION_SUBGRAPH::m_items`
-//   and marker-owned floating-wire state. Also, upstream `m_driver` is null when the only
-//   candidate pin fails SCH_CONNECTION::IsDriver() (no instance record for
-//   SCH_SYMBOL::IsAnnotated()); the local parser root-prefixes legacy symbol-instance paths
-//   that upstream's UpdateSymbolInstanceData search misses on files without a root UUID
-//   (e.g. QA `noconnects`), so local pins count as annotated drivers there and no
-//   floating-wire marker is emitted where upstream emits one
+//   and marker-owned floating-wire state. The driver-null condition mirrors upstream's
+//   `m_driver` test, including SCH_PIN::ConnectionPropagatesTo: PT_NC pins never join the
+//   wire's subgraph upstream, so a subgraph whose only pins/drivers are no_connect-type is
+//   driverless here too (QA `noconnects` pin 16 stub wire). The earlier attribution to
+//   SCH_SYMBOL::IsAnnotated instance matching was disproven against kicad-cli (passive pin
+//   16 clears the marker; unconnected pin 14 gains it).
 // local_only_reason: moves floating-wire classification onto the active live subgraph owner while
 // the final wire/no-connect item graph is still reduced
 // replaced_by: fuller live `CONNECTION_SUBGRAPH` / wire-item owner graph
@@ -15359,9 +15371,22 @@ fn live_reduced_subgraph_floating_wire(
     handle: &LiveReducedSubgraphHandle,
 ) -> Option<ReducedProjectFloatingWire> {
     let subgraph = handle.borrow();
-    if live_reduced_subgraph_primary_driver(&subgraph).is_some()
+    // PT_NC pins do not propagate connections upstream, so they neither join the
+    // wire subgraph nor drive it; treat an NC-pin-only subgraph as pin-less here
+    let only_no_connect_pins = !subgraph.base_pins.is_empty()
+        && subgraph.base_pins.iter().all(|pin| {
+            pin.borrow().pin.electrical_type.as_deref() == Some("no_connect")
+        });
+    let has_non_nc_driver = subgraph
+        .chosen_driver
+        .iter()
+        .chain(subgraph.drivers.iter())
+        .any(|driver| driver.borrow().snapshot().kind != ReducedProjectDriverKind::Pin)
+        || (!only_no_connect_pins
+            && live_reduced_subgraph_primary_driver(&subgraph).is_some());
+    if has_non_nc_driver
         || subgraph.wire_items.is_empty()
-        || !subgraph.base_pins.is_empty()
+        || (!subgraph.base_pins.is_empty() && !only_no_connect_pins)
         || !subgraph.hier_sheet_pins.is_empty()
         || !subgraph.hier_ports.is_empty()
         || !subgraph.label_links.is_empty()
@@ -26752,6 +26777,53 @@ mod tests {
         let handles = build_live_reduced_subgraph_handles(&reduced);
         handles[0].borrow_mut().chosen_driver = None;
 
+        assert!(super::live_reduced_subgraph_floating_wire(&handles[0]).is_none());
+    }
+
+    #[test]
+    fn live_floating_wire_flags_wire_stubbed_to_no_connect_pin_only() {
+        // upstream: SCH_PIN::ConnectionPropagatesTo is false for PT_NC pins, so the
+        // stub wire is its own driverless subgraph (QA `noconnects` pin 16) even
+        // though the reduced grouping carries the NC pin and its pin driver
+        let connection = test_net_connection("/SIG", "SIG", "/SIG", "");
+        let mut reduced = vec![test_net_subgraph(
+            1,
+            connection.clone(),
+            vec![ReducedProjectStrongDriver {
+                kind: ReducedProjectDriverKind::Pin,
+                priority: 1,
+                connection: connection.clone(),
+                identity: None,
+            }],
+            "",
+        )];
+        reduced[0].chosen_driver_index = Some(0);
+        reduced[0].wire_items.push(ReducedSubgraphWireItem {
+            schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+            start: PointKey(0, 0),
+            end: PointKey(10, 0),
+            is_bus_entry: false,
+            start_is_wire_side: false,
+            connected_bus_subgraph_index: None,
+        });
+        reduced[0].base_pins.push(test_base_pin(
+            "",
+            "sym",
+            PointKey(0, 0),
+            "16",
+            "no_connect",
+            connection.clone(),
+        ));
+
+        assert!(super::reduced_project_subgraph_floating_wire(&reduced[0]).is_some());
+
+        let handles = build_live_reduced_subgraph_handles(&reduced);
+        assert!(super::live_reduced_subgraph_floating_wire(&handles[0]).is_some());
+
+        // a passive pin in the same shape propagates and drives: no floating wire
+        reduced[0].base_pins[0].electrical_type = Some("passive".to_string());
+        assert!(super::reduced_project_subgraph_floating_wire(&reduced[0]).is_none());
+        let handles = build_live_reduced_subgraph_handles(&reduced);
         assert!(super::live_reduced_subgraph_floating_wire(&handles[0]).is_none());
     }
 

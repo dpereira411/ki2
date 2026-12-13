@@ -121,9 +121,11 @@ This file is the authoritative execution backlog for parity work in this reposit
   (110=110) — remaining legacy conversion divergences are documented on the parser
   (invisible texts dropped, stroke style SOLID vs embedded DEFAULT driving mismatch).
   nonexistent library directory as NO_LIBRARY and de-duplicating reused-screen symbols by
-  (schematic, symbol UUID, message); `noconnects` misses one `wire_dangling` (legacy
-  `IsAnnotated` instance-matching divergence documented on
-  `live_reduced_subgraph_floating_wire`); `multinetclasses` has +1 `pin_not_connected`
+  (schematic, symbol UUID, message); `noconnects` now matches fully (23=23): its missing
+  `wire_dangling` was traced to `SCH_PIN::ConnectionPropagatesTo` returning false for PT_NC
+  pins (pin 16 stub wire is its own driverless subgraph upstream), not to the previously
+  recorded `IsAnnotated` instance-matching theory, which kicad-cli probes disproved (passive
+  pin 16 clears the marker, unconnected pin 14 gains it); `multinetclasses` has +1 `pin_not_connected`
   (R7 pin 1 on a 90°-rotated placement: upstream netlist also leaves it
   `unconnected-(R7-Pad1)`, yet upstream ERC does not flag it — its subgraph apparently
   reaches the wire/label at the pin segment root, a native pin-segment connectivity
