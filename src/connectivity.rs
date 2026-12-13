@@ -11089,7 +11089,9 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     &dsu_components,
                     oracle,
                 ) {
-                    Some((derived, merged, _variable_name_fallback)) => (derived, Some(merged)),
+                    Some((derived, merged, _variable_name_fallback)) => {
+                        (derived, Some(merged))
+                    }
                     None => (dsu_components, None),
                 }
             }
@@ -11187,11 +11189,18 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                                 }
                                 None => ReducedNetNameSource::SymbolPinDefault,
                             };
-                            return Some(reduced_driver_full_name(
-                                short_name,
-                                source,
-                                &sheet_path_prefix,
-                            ));
+                            // Hierarchical-label and sheet-pin drivers are
+                            // promoted by the downstream shown-text resolver
+                            // (parent sheet-pin names), not by local prefixing.
+                            if source != ReducedNetNameSource::HierarchicalLabel
+                                && source != ReducedNetNameSource::SheetPin
+                            {
+                                return Some(reduced_driver_full_name(
+                                    short_name,
+                                    source,
+                                    &sheet_path_prefix,
+                                ));
+                            }
                         }
                     }
                 }
