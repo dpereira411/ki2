@@ -29,6 +29,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   local cache now projects that minimum, with a regression at the 1-IU boundary. This closes that
   source-mapped tolerance detail only. Matching ERC totals or exported net membership is not a Gate 1
   pass; native child identity, adjacency vectors, and pointer order remain unobserved.
+  A bounded recheck of the remaining `updateItemConnectivity()` item-kind branches found no
+  source-mapped correction for the serialized S-expression path: upstream `SCH_LINE` propagation
+  filters line-to-line links by bus/net layer, `SCH_PIN` blocks propagation from no-connect pins,
+  and `SCH_BUS_WIRE_ENTRY` blocks bus, bus-junction, bus-label, and other wire-entry links; the
+  current local projection models those filters. KiCad's internal `SCH_BUS_BUS_ENTRY` special case
+  is not a missing S-expression parser branch: `SCH_IO_KICAD_SEXPR::saveBusEntry()` writes it as a
+  bus line. Do not reopen these branches without a new fixture or upstream behavior change. This
+  source check still cannot prove native child identity or pointer-ordered adjacency.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC
