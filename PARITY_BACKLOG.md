@@ -131,7 +131,12 @@ This file is the authoritative execution backlog for parity work in this reposit
   for adopted sheets was reverted (bus-secondary absorption and
   multi-pin power identity still depend on it).
   Production consumers still use reduced absorption until the native
-  adjacency comparison passes. Update: adapter bus connections now carry
+  adjacency comparison passes. Hierarchical promotion probe: with
+  downstream absorption skipped, child nets resolve `/matrixes1/ROW0`
+  instead of promoted `/ROW0` — upstream `propagateToNeighbors` clones
+  the parent driver connection across the sheet pin, a
+  cross-occurrence naming step the per-occurrence adapter cannot
+  reproduce from child members alone. Update: adapter bus connections now carry
   vector members (bus-member absorption fires in the adapter), and
   cache-adopted components are named from the adapter's chosen driver in
   the production resolver; skipping downstream absorption for adopted
