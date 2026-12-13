@@ -24,11 +24,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   empty-text boxes into symbol bounds — local defaults now match. Field bounds
   now apply the symbol TRANSFORM direction like SCH_FIELD::GetBoundingBox
   (text-angle minus symbol-angle composition corrected): symbol rect diffs on
-  complex_hierarchy_shared dropped 45 -> 4 pairs (270-degree body transform and a
-  1213 IU 180-degree delta remain), and the tstamps diff shrank to one adjacent
-  pair swap (1371/136d) whose own rectangles now match native exactly. Remaining
-  rectangle diffs by type: symbols 4 pairs, labels 5, sheets 3, no-connects 2 —
-  likely split-affecting; R-tree algorithm itself matches upstream header
+  complex_hierarchy_shared dropped 45 -> 4 pairs, and the tstamps diff shrank to
+  one adjacent pair swap (1371/136d) whose own rectangles now match native
+  exactly. Remaining rectangle diffs by type: symbols 4 pairs, labels 5, sheets
+  3, no-connects 2 — the symbol deltas are a uniform 1213 IU on one edge,
+  consistent with stroke-font glyph bbox height exceeding the local assumed
+  1.0em extent (native height for "1K" at 1.27mm implies ~1.16em glyph range
+  incl. descender space); proper fix is modeling per-glyph stroke bbox heights
+  from newstroke font data. R-tree algorithm itself matches upstream header
   (PickBranch/PickSeeds/ChoosePartition audited identical).
   Gate 2 port landed (`build_item_subgraphs` over the cache, explicit-adjacency
   tests); Gate 3 port landed (`Absorb` + processSubGraphs merge loop over explicit
