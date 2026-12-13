@@ -168,6 +168,11 @@ Allowed `local_kind` values:
     with (y,x,serialized), leaving one swapped pair in full video (lib at (302.26,217.17)
     kept natively, dropped locally; partner endpoint kept locally, dropped natively).
     Same-position equivalence needs serialized-string/occurrence identity ki2 lacks.
+    The upstream iterator is ported (`screen_rtree.rs::overlapping_upstream`, validated
+    against DFS on a synthetic split tree) but driving the filter from ki2's simulated
+    traversal inverts the bus_pci pairs (lib rank 103 before dangling endpoint rank 302,
+    opposite to native): the simulation omits markers from checks without local positions
+    and inserts in ki2 check order, not upstream RunERC creation order.
   notes: only diagnostics carrying marker position/identity participate; squared lengths use
     wrapping i32 dot product mirroring VECTOR2<int> operator* overflow
 

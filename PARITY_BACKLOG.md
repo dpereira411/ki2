@@ -432,6 +432,26 @@ This file is the authoritative execution backlog for parity work in this reposit
   keeps the endpoint (1001 vs 1000) and drops the lib marker (369 vs 370).
   Resolving that pair needs upstream post-ERC traversal insertion order
   (Gate 1 class), not a different equivalence rule.
+  Traversal-order attempt (2026-12-13): the upstream `RTree::Iterator`
+  (`FindNextData`) is now ported in `screen_rtree.rs::overlapping_upstream`
+  (validated against DFS overlap on a synthetic split tree;
+  `upstream_iterator_matches_dfs_overlap_on_split_tree`) with
+  `ScreenItemIndex::traversal_with_inserts` for marker inserts (rect
+  `[55,pos]..[55,pos+19500]`, the exact `GetBoundingBoxMarker` box).
+  Driving the equivalence filter from ki2's simulated traversal on
+  standalone bus_pci places the #FLG076 lib marker at rank 103 and its
+  dangling-endpoint partner at rank 302 — opposite to the native LLDB
+  capture (dangling compared first) — so the filter would keep the lib
+  marker and drop the endpoint (118 vs 117). The simulated tree diverges
+  from upstream's post-ERC tree: ki2 inserts only position-carrying
+  diagnostics (44+ upstream markers on this screen — isolated-pin-label,
+  footprint-link, multiple-net-names — carry no position locally and are
+  absent from the simulation, affecting splits), in ki2 check order rather
+  than upstream's per-subgraph `CONNECTION_GRAPH::RunERC` creation order
+  followed by `TestPinToPin`/`TestLibSymbolIssues` sequence. The filter
+  therefore keeps the (y,x,serialized) order; reproducing the pair needs
+  full marker-position threading plus upstream creation-order tree
+  insertion (Gate 1 class).
   Continue investigating
   unconnected endpoints at marker/item identity level before adding suppression. A fresh KiCad
   10.0.0 JSON report groups all endpoint markers under the root sheet, so its reported sheet path

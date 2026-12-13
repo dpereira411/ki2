@@ -66,7 +66,7 @@ struct Branch {
     child: Child,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Node {
     level: usize,
     branches: Vec<Branch>,
@@ -74,7 +74,7 @@ struct Node {
 
 /// A focused port of KiCad's insertion, removal, split, and iterator behavior.
 /// The caller supplies KiCad-coordinate rectangles and stable item indices.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct ScreenRTree {
     nodes: Vec<Node>,
     root: usize,
@@ -168,6 +168,66 @@ impl ScreenRTree {
         let mut items = Vec::new();
         self.collect_overlapping(self.root, rect, &mut items);
         items
+    }
+
+    // upstream: RTree::Iterator (begin + FindNextData stack traversal)
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: empty-leaf descent is guarded where upstream dereferences
+    // branch[0] unchecked (undefined behavior there)
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn overlapping_upstream(&self, rect: Rect) -> Vec<usize> {
+        let mut items = Vec::new();
+        if self.nodes[self.root].branches.is_empty() {
+            return items;
+        }
+        let is_leaf = |node: usize| self.nodes[node].level == 0;
+        let overlaps = |node: usize, index: usize| {
+            rect.overlaps(self.nodes[node].branches[index].rect)
+        };
+        // Stack of (node, branch index); top of stack is the current element.
+        let mut stack: Vec<(usize, usize)> = vec![(self.root, 0)];
+        if !(is_leaf(self.root) && overlaps(self.root, 0)) {
+            self.find_next_data(rect, &mut stack);
+        }
+        while let Some(&(node, branch_index)) = stack.last() {
+            if let Child::Data(data) = self.nodes[node].branches[branch_index].child {
+                items.push(data);
+            }
+            self.find_next_data(rect, &mut stack);
+        }
+        items
+    }
+
+    fn find_next_data(&self, rect: Rect, stack: &mut Vec<(usize, usize)>) {
+        while let Some((node, branch_index)) = stack.pop() {
+            let next_branch = branch_index + 1;
+            if self.nodes[node].level == 0 {
+                if let Some(index) = (next_branch..self.nodes[node].branches.len())
+                    .find(|&index| rect.overlaps(self.nodes[node].branches[index].rect))
+                {
+                    stack.push((node, index));
+                    return;
+                }
+            } else {
+                if let Some(index) = (next_branch..self.nodes[node].branches.len())
+                    .find(|&index| rect.overlaps(self.nodes[node].branches[index].rect))
+                {
+                    stack.push((node, index));
+                }
+                let Child::Node(next_level) = self.nodes[node].branches[branch_index].child
+                else {
+                    continue;
+                };
+                stack.push((next_level, 0));
+                if self.nodes[next_level].level == 0
+                    && !self.nodes[next_level].branches.is_empty()
+                    && rect.overlaps(self.nodes[next_level].branches[0].rect)
+                {
+                    return;
+                }
+            }
+        }
     }
 
     fn collect_overlapping(&self, node: usize, rect: Rect, items: &mut Vec<usize>) {
@@ -481,6 +541,21 @@ impl ScreenItemIndex {
     /// Return the full traversal order used by the schematic screen's indexed item collection.
     pub(crate) fn item_order(&self) -> Vec<usize> {
         self.tree.iter()
+    }
+
+    /// Clone the index tree, insert additional items in the given order, and
+    /// return upstream-iterator traversal order of the queried data indices.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn traversal_with_inserts(
+        &self,
+        inserts: &[(Rect, usize)],
+        query: Rect,
+    ) -> Vec<usize> {
+        let mut tree = self.tree.clone();
+        for (rect, data) in inserts {
+            tree.insert(*rect, *data);
+        }
+        tree.overlapping_upstream(query)
     }
 }
 
@@ -2228,13 +2303,40 @@ mod integer_transform_tests {
 mod rtree_type_axis_tests {
     use super::{
         arc_bounds_from_center, derived_label_spin, index_pen_width, indexed_item_rect,
-        label_bounds, lib_draw_bounds, pin_decoration_bounds,
+        label_bounds, lib_draw_bounds, pin_decoration_bounds, Rect, ScreenRTree,
     };
     use crate::model::{
         BusEntry, Fill, FillType, Group, Junction, Label, LabelKind, LabelSpin, LibDrawItem,
         Line, LineKind, NoConnect, SchItem, Shape, ShapeKind, Sheet, Stroke, TextEffects,
         TextHJustify,
     };
+
+    // upstream: RTree::Iterator::FindNextData over a split tree must yield
+    // the same data, in the same order, as a depth-first overlap walk for
+    // a type-filtered query (EE_TYPE OfType rect)
+    #[test]
+    fn upstream_iterator_matches_dfs_overlap_on_split_tree() {
+        let mut tree = ScreenRTree::default();
+        for index in 0..64usize {
+            let item_type = if index % 3 == 0 { 55 } else { 60 };
+            let x = (index as i32) * 10_000;
+            tree.insert(
+                Rect {
+                    min: [item_type, x, index as i32 * 100],
+                    max: [item_type, x + 5_000, index as i32 * 100 + 5_000],
+                },
+                index,
+            );
+        }
+        let query = Rect {
+            min: [55, i32::MIN, i32::MIN],
+            max: [55, i32::MAX, i32::MAX],
+        };
+        let upstream = tree.overlapping_upstream(query);
+        let dfs = tree.overlapping(query);
+        assert_eq!(upstream, dfs);
+        assert_eq!(upstream.len(), 22);
+    }
 
     #[test]
     fn indexed_type_axis_matches_kicad_item_types_and_group_append_box() {

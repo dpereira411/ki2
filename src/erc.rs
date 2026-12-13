@@ -513,10 +513,12 @@ fn apply_marker_equivalence_filter(
             continue;
         }
         // Upstream insertion order is report-side R-tree OfType traversal
-        // over the post-ERC tree (marker inserts included), which ki2
-        // does not reproduce exactly with its field-less simulated tree;
-        // (y, x, serialized) order matches the measured bus_pci
-        // collision pairs (see PARITY_BACKLOG.md FLG076 entry).
+        // over the post-ERC tree (marker inserts included). Ki2's simulated
+        // traversal on bus_pci places the #FLG076 lib marker (rank 103)
+        // before its dangling-endpoint collision partner (rank 302),
+        // opposite to the native LLDB capture, so the simulated tree shape
+        // diverges for this screen; (y, x, serialized) order matches the
+        // measured standalone pairs. See PARITY_BACKLOG.md FLG076 entry.
         let mut order: Vec<usize> = indexes.clone();
         order.sort_by(|a, b| {
             let da = &diagnostics[*a];
