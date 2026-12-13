@@ -162,10 +162,8 @@ impl LibSymbol {
         for property in &mut properties {
             property.at = Some([0.0, 0.0]);
         }
-        properties[2].visible = false;
-        properties[3].visible = false;
-        properties[4].visible = false;
-
+        // upstream: SCH_FIELD(parent, id) sets Visible(true); file (hide yes)
+        //   tokens override per-field during parsing
         Self {
             units: vec![LibSymbolUnit {
                 name: format!("{name}_1_1"),
@@ -2032,10 +2030,6 @@ impl Symbol {
         for property in &mut properties {
             property.at = Some([0.0, 0.0]);
         }
-        properties[2].visible = false;
-        properties[3].visible = false;
-        properties[4].visible = false;
-
         Self {
             lib_id: String::new(),
             lib_name: None,
@@ -4132,9 +4126,9 @@ mod tests {
             vec![
                 (PropertyKind::SymbolReference, true),
                 (PropertyKind::SymbolValue, true),
-                (PropertyKind::SymbolFootprint, false),
-                (PropertyKind::SymbolDatasheet, false),
-                (PropertyKind::SymbolDescription, false),
+                (PropertyKind::SymbolFootprint, true),
+                (PropertyKind::SymbolDatasheet, true),
+                (PropertyKind::SymbolDescription, true),
             ]
         );
         assert!(symbol.properties.iter().all(|property| !property.show_name));
@@ -4165,9 +4159,9 @@ mod tests {
             vec![
                 (PropertyKind::SymbolReference, true),
                 (PropertyKind::SymbolValue, true),
-                (PropertyKind::SymbolFootprint, false),
-                (PropertyKind::SymbolDatasheet, false),
-                (PropertyKind::SymbolDescription, false),
+                (PropertyKind::SymbolFootprint, true),
+                (PropertyKind::SymbolDatasheet, true),
+                (PropertyKind::SymbolDescription, true),
             ]
         );
         assert!(symbol.properties.iter().all(|property| !property.show_name));
