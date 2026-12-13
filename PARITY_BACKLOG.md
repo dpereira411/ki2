@@ -655,18 +655,16 @@ upstream branch, discriminating observation, or materially narrower evidence rou
 2. Remaining connection-backed shown-text exactness
    - keep this tied to graph/settings ownership, not ad hoc text-variable helpers
    - `sheet_path_human_readable(..., escape_sheet_names = true)` now uses the shared
-     `EscapeString(..., CTX_NETNAME)` port, including slash escaping and CR/LF removal; a focused
-     regression covers both operations. Sheet-name `GetShownText()` and the long root-name form
-     remain open, so this closes only the escaping slice. A native KiCad CLI comparison on a
-     temporary copy of `hierarchical.kicad_sch` with sheet name `Page-${#}` confirms a live output
-     gap: KiCad's XML netlist emits `/Page-/`, while ki2 emits the literal `/Page-${#}/`. Source
-     tracing shows the required context is caller-dependent: `SCHEMATIC` starts with an empty
-     current-sheet path; `NETLIST_EXPORTER_XML::makeDesignHeader()` calls `PathHumanReadable()`
-     without setting it, while `makeSymbols()` sets the current path for each occurrence and then
-     restores the prior path. `SCH_FIELD::GetShownText(false)` resolves through that current path.
-     Do not add a single path-agnostic resolver: model the empty design-header context and the
-     per-occurrence component context separately, then test both against KiCad before closing this
-     item.
+     `EscapeString(..., CTX_NETNAME)` port, including slash escaping and CR/LF removal. Sheet-name
+     `GetShownText()` now resolves `#`, `##`, `SHEETPATH`, project/sheet fields, and parent sheet
+     variables through an explicit caller context. A native CLI differential on a temporary
+     `hierarchical.kicad_sch` fixture with `Page-${#}` and an explicit page instance confirmed
+     `/Page-2/` for the design header and `/Page-/` for component sheet paths/properties; without
+     that page instance, the design header emits `/Page-/`. The resolver regression captures the
+     no-page and explicit-page cases, and the graph driver's expected local name now uses the
+     human-readable path. This closes only the observed sheet-name resolver slice: broader token,
+     variant, long-root-name, and live hierarchy ownership parity remain open. Keep the fixture
+     evidence scoped to these calls; do not infer general `GetShownText()` parity from it.
 
 3. Loader / hierarchy 1:1 sign-off gaps
    - finish only the remaining ownership-visible gaps

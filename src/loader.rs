@@ -64,11 +64,51 @@ pub struct LoadedSheetPath {
 // replaced_by: none
 // remove_when: none
 pub(crate) fn sheet_path_human_readable(
+    schematics: &[Schematic],
     sheet_paths: &[LoadedSheetPath],
     loaded_path: &LoadedSheetPath,
+    current_sheet_context: Option<&LoadedSheetPath>,
+    project: Option<&LoadedProjectSettings>,
+    current_variant: Option<&str>,
     strip_trailing_separator: bool,
     escape_sheet_names: bool,
 ) -> String {
+    sheet_path_human_readable_at_depth(
+        schematics,
+        sheet_paths,
+        loaded_path,
+        current_sheet_context,
+        project,
+        current_variant,
+        strip_trailing_separator,
+        escape_sheet_names,
+        0,
+    )
+}
+
+// upstream: SCH_SHEET_PATH::PathHumanReadable( aUseShortRootName, aStripTrailingSeparator,
+//   aEscapeSheetNames )
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: uses loaded occurrence records and a reduced SCH_FIELD::GetShownText resolver
+// local_only_reason: none
+// replaced_by: live SCH_SHEET_PATH and SCH_FIELD objects
+// remove_when: none
+fn sheet_path_human_readable_at_depth(
+    schematics: &[Schematic],
+    sheet_paths: &[LoadedSheetPath],
+    loaded_path: &LoadedSheetPath,
+    current_sheet_context: Option<&LoadedSheetPath>,
+    project: Option<&LoadedProjectSettings>,
+    current_variant: Option<&str>,
+    strip_trailing_separator: bool,
+    escape_sheet_names: bool,
+    depth: usize,
+) -> String {
+    if depth > 8 {
+        return String::from("/");
+    }
+
     let mut s = String::from("/");
     let mut cumulative = String::new();
 
@@ -88,16 +128,34 @@ pub(crate) fn sheet_path_human_readable(
             continue;
         }
 
-        let sheet_name = sheet_paths
+        let sheet_path = sheet_paths
             .iter()
-            .find(|sheet_path| sheet_path.instance_path == cumulative)
+            .find(|sheet_path| sheet_path.instance_path == cumulative);
+        let sheet_name = sheet_path
             .and_then(|sheet_path| sheet_path.sheet_name.as_deref())
             .unwrap_or(segment);
+        let shown_sheet_name = sheet_path.map_or_else(
+            || sheet_name.to_string(),
+            |sheet_path| {
+                resolve_sheet_field_text(
+                    schematics,
+                    sheet_paths,
+                    sheet_path,
+                    current_sheet_context,
+                    project,
+                    current_variant,
+                    sheet_name,
+                    depth + 1,
+                )
+            },
+        );
 
         if escape_sheet_names {
-            s.push_str(&crate::string_utils::escape_string_netname(sheet_name));
+            s.push_str(&crate::string_utils::escape_string_netname(
+                &shown_sheet_name,
+            ));
         } else {
-            s.push_str(sheet_name);
+            s.push_str(&shown_sheet_name);
         }
         s.push('/');
     }
@@ -141,10 +199,22 @@ pub(crate) fn sheet_path_as_string(loaded_path: &LoadedSheetPath) -> String {
 // replaced_by: none
 // remove_when: none
 pub(crate) fn reduced_net_name_sheet_path_prefix(
+    schematics: &[Schematic],
     sheet_paths: &[LoadedSheetPath],
     loaded_path: &LoadedSheetPath,
+    project: Option<&LoadedProjectSettings>,
+    current_variant: Option<&str>,
 ) -> String {
-    sheet_path_human_readable(sheet_paths, loaded_path, false, true)
+    sheet_path_human_readable(
+        schematics,
+        sheet_paths,
+        loaded_path,
+        Some(loaded_path),
+        project,
+        current_variant,
+        false,
+        true,
+    )
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -4755,7 +4825,13 @@ pub(crate) fn resolve_point_connectivity_text_var(
     let schematic = schematics
         .iter()
         .find(|schematic| schematic.path == loaded_path.schematic_path)?;
-    let sheet_path_prefix = reduced_net_name_sheet_path_prefix(sheet_paths, loaded_path);
+    let sheet_path_prefix = reduced_net_name_sheet_path_prefix(
+        schematics,
+        sheet_paths,
+        loaded_path,
+        project,
+        current_variant,
+    );
     let graph_net =
         reduced_graph.and_then(|graph| resolve_reduced_project_net_at(graph, loaded_path, at));
 
@@ -4933,7 +5009,13 @@ fn resolve_symbol_pin_text_var(
         let schematic = schematics
             .iter()
             .find(|schematic| schematic.path == candidate_path.schematic_path)?;
-        let sheet_path_prefix = reduced_net_name_sheet_path_prefix(sheet_paths, candidate_path);
+        let sheet_path_prefix = reduced_net_name_sheet_path_prefix(
+            schematics,
+            sheet_paths,
+            candidate_path,
+            project,
+            current_variant,
+        );
         let graph_net = reduced_graph.and_then(|graph| {
             resolve_reduced_project_net_for_symbol_pin(
                 graph,
@@ -5071,7 +5153,13 @@ fn resolve_symbol_pin_text_var(
         else {
             continue;
         };
-        let sheet_path_prefix = reduced_net_name_sheet_path_prefix(sheet_paths, alternate_path);
+        let sheet_path_prefix = reduced_net_name_sheet_path_prefix(
+            schematics,
+            sheet_paths,
+            alternate_path,
+            project,
+            current_variant,
+        );
 
         for item in &schematic.screen.items {
             let SchItem::Symbol(candidate_symbol) = item else {
@@ -5682,7 +5770,13 @@ fn resolve_label_connectivity_text_var_with_graph(
     let schematic = schematics
         .iter()
         .find(|schematic| schematic.path == loaded_path.schematic_path)?;
-    let sheet_path_prefix = reduced_net_name_sheet_path_prefix(sheet_paths, loaded_path);
+    let sheet_path_prefix = reduced_net_name_sheet_path_prefix(
+        schematics,
+        sheet_paths,
+        loaded_path,
+        project,
+        current_variant,
+    );
 
     let own_text = shown_label_text_without_connectivity(
         schematics,
@@ -6245,26 +6339,74 @@ pub(crate) fn resolve_sheet_text_var(
     token: &str,
     depth: usize,
 ) -> Option<String> {
+    resolve_sheet_text_var_with_context(
+        schematics,
+        sheet_paths,
+        loaded_path,
+        Some(loaded_path),
+        project,
+        current_variant,
+        token,
+        depth,
+    )
+}
+
+// upstream: SCH_SHEET::ResolveTextVar( aPath, token ) during SCH_FIELD::GetShownText()
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: projects live sheet and schematic ownership through loaded snapshots; caller context
+//   is supplied explicitly to reproduce the exporter phase that requests shown text
+// local_only_reason: keeps sheet-field ownership separate from the current hierarchy path used by
+//   KiCad's shown-text resolver
+// replaced_by: live SCH_SHEET/SCH_SHEET_PATH text-variable resolution
+// remove_when: exporter and loader resolve sheet fields through the live hierarchy owner
+fn resolve_sheet_text_var_with_context(
+    schematics: &[Schematic],
+    sheet_paths: &[LoadedSheetPath],
+    loaded_path: &LoadedSheetPath,
+    current_sheet_context: Option<&LoadedSheetPath>,
+    project: Option<&LoadedProjectSettings>,
+    current_variant: Option<&str>,
+    token: &str,
+    depth: usize,
+) -> Option<String> {
     if depth > 8 {
         return None;
     }
 
     let token_upper = token.to_ascii_uppercase();
 
-    match token {
+    match token_upper.as_str() {
         "#" => {
             return Some(
-                loaded_path
-                    .page
-                    .clone()
-                    .unwrap_or_else(|| loaded_path.sheet_number.to_string()),
+                current_sheet_context
+                    .and_then(|context| sheet_path_instance_page(schematics, sheet_paths, context))
+                    .unwrap_or_default(),
             );
         }
         "##" => {
-            return Some(loaded_path.sheet_count.to_string());
+            return Some(current_sheet_context.map_or_else(
+                || sheet_paths.len().to_string(),
+                |context| context.sheet_count.to_string(),
+            ));
         }
         "SHEETPATH" => {
-            return Some(loaded_path.instance_path.clone());
+            return Some(current_sheet_context.map_or_else(
+                || "/".to_string(),
+                |context| {
+                    sheet_path_human_readable_at_depth(
+                        schematics,
+                        sheet_paths,
+                        context,
+                        Some(context),
+                        project,
+                        current_variant,
+                        false,
+                        false,
+                        depth + 1,
+                    )
+                },
+            ));
         }
         _ => {}
     }
@@ -6279,10 +6421,11 @@ pub(crate) fn resolve_sheet_text_var(
         return Some(resolve_text_variables(
             &property.value,
             &|nested| {
-                resolve_sheet_text_var(
+                resolve_sheet_text_var_with_context(
                     schematics,
                     sheet_paths,
                     loaded_path,
+                    current_sheet_context,
                     project,
                     current_variant,
                     nested,
@@ -6293,7 +6436,7 @@ pub(crate) fn resolve_sheet_text_var(
         ));
     }
 
-    match token {
+    match token_upper.as_str() {
         "EXCLUDE_FROM_BOM" => {
             return Some(if state.in_bom {
                 String::new()
@@ -6325,25 +6468,28 @@ pub(crate) fn resolve_sheet_text_var(
         _ => {}
     }
 
-    let parent_symbol_path = loaded_path
-        .symbol_path
-        .rsplit_once('/')
-        .map(|(parent, _)| parent)
-        .unwrap_or_default();
-    let parent_sheet_path = sheet_paths
-        .iter()
-        .filter(|sheet_path| {
-            parent_symbol_path == sheet_path.symbol_path
-                || parent_symbol_path.starts_with(&(sheet_path.symbol_path.clone() + "/"))
-        })
-        .max_by_key(|sheet_path| sheet_path.symbol_path.len());
+    let parent_sheet_path = current_sheet_context.and_then(|context| {
+        let parent_symbol_path = context
+            .symbol_path
+            .rsplit_once('/')
+            .map(|(parent, _)| parent)
+            .unwrap_or_default();
+        sheet_paths
+            .iter()
+            .filter(|sheet_path| {
+                parent_symbol_path == sheet_path.symbol_path
+                    || parent_symbol_path.starts_with(&(sheet_path.symbol_path.clone() + "/"))
+            })
+            .max_by_key(|sheet_path| sheet_path.symbol_path.len())
+    });
 
     parent_sheet_path
         .and_then(|parent| {
-            resolve_sheet_text_var(
+            resolve_sheet_text_var_with_context(
                 schematics,
                 sheet_paths,
                 parent,
+                Some(parent),
                 project,
                 current_variant,
                 token,
@@ -6353,6 +6499,68 @@ pub(crate) fn resolve_sheet_text_var(
         .or_else(|| {
             resolve_schematic_text_var(schematics, loaded_path, project, current_variant, token)
         })
+}
+
+// upstream: SCH_FIELD::GetShownText() variable resolution for SCH_SHEET::SHEET_NAME
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: uses reduced properties and the caller-provided hierarchy context instead of live
+//   SCH_FIELD and SCH_SHEET_PATH objects
+// local_only_reason: resolves path labels before a live sheet-field owner exists in the loader
+// replaced_by: live sheet-field GetShownText() during hierarchy/export traversal
+// remove_when: the loader retains SCH_SHEET objects and resolver context
+pub(crate) fn resolve_sheet_field_text(
+    schematics: &[Schematic],
+    sheet_paths: &[LoadedSheetPath],
+    owner_path: &LoadedSheetPath,
+    current_sheet_context: Option<&LoadedSheetPath>,
+    project: Option<&LoadedProjectSettings>,
+    current_variant: Option<&str>,
+    raw_text: &str,
+    depth: usize,
+) -> String {
+    resolve_text_variables(
+        raw_text,
+        &|token| {
+            resolve_sheet_text_var_with_context(
+                schematics,
+                sheet_paths,
+                owner_path,
+                current_sheet_context,
+                project,
+                current_variant,
+                token,
+                depth + 1,
+            )
+        },
+        depth,
+    )
+}
+
+// upstream: SCH_SHEET_PATH::GetPageNumber() and SCH_SHEET::getPageNumber(parentPath)
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: reads the parsed sheet-instance snapshot and cannot represent live hierarchy edits
+// local_only_reason: distinguishes a serialized page number from a UI-assigned initial page
+// replaced_by: live SCH_SHEET_PATH::GetPageNumber()
+// remove_when: loaded hierarchy owns the live SCH_SHEET_INSTANCE list
+fn sheet_path_instance_page(
+    schematics: &[Schematic],
+    sheet_paths: &[LoadedSheetPath],
+    loaded_path: &LoadedSheetPath,
+) -> Option<String> {
+    let sheet = find_sheet_for_loaded_path(schematics, sheet_paths, loaded_path)?;
+    let parent_path = loaded_path
+        .instance_path
+        .rsplit_once('/')
+        .map(|(parent, _)| parent)
+        .unwrap_or_default();
+
+    sheet
+        .instances
+        .iter()
+        .find(|instance| instance.path == parent_path)
+        .and_then(|instance| instance.page.clone())
 }
 
 pub(crate) fn resolve_text_variables(
@@ -6530,6 +6738,7 @@ fn set_initial_page_numbers(sheet_paths: &mut [LoadedSheetPath]) {
 #[cfg(test)]
 mod sheet_path_human_readable_tests {
     use super::{LoadedSheetPath, sheet_path_human_readable};
+    use crate::model::{PropertyKind, SchItem, SheetLocalInstance};
     use std::path::PathBuf;
 
     #[test]
@@ -6546,16 +6755,146 @@ mod sheet_path_human_readable_tests {
         };
 
         assert_eq!(
-            sheet_path_human_readable(&[child_path.clone()], &child_path, false, true),
+            sheet_path_human_readable(
+                &[],
+                std::slice::from_ref(&child_path),
+                &child_path,
+                Some(&child_path),
+                None,
+                None,
+                false,
+                true,
+            ),
             "/Child{slash}LinePage/"
         );
         assert_eq!(
-            sheet_path_human_readable(&[child_path.clone()], &child_path, false, false),
+            sheet_path_human_readable(
+                &[],
+                std::slice::from_ref(&child_path),
+                &child_path,
+                Some(&child_path),
+                None,
+                None,
+                false,
+                false,
+            ),
             "/Child/Line\nPage\r/"
         );
         assert_eq!(
-            sheet_path_human_readable(&[child_path.clone()], &child_path, true, true),
+            sheet_path_human_readable(
+                &[],
+                std::slice::from_ref(&child_path),
+                &child_path,
+                Some(&child_path),
+                None,
+                None,
+                true,
+                true,
+            ),
             "/Child{slash}LinePage"
+        );
+    }
+
+    #[test]
+    fn sheet_name_shown_text_uses_exporters_current_sheet_context() {
+        let root_file =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hierarchical.kicad_sch");
+        let mut root = crate::parser::parse_schematic_file(&root_file).expect("parse root sheet");
+        let child_uuid = "73000000-0000-0000-0000-000000000002";
+        let root_uuid = "73000000-0000-0000-0000-000000000001";
+        let sheet = root
+            .screen
+            .items
+            .iter_mut()
+            .find_map(|item| match item {
+                SchItem::Sheet(sheet) if sheet.uuid.as_deref() == Some(child_uuid) => Some(sheet),
+                _ => None,
+            })
+            .expect("hierarchical sheet");
+        sheet
+            .properties
+            .iter_mut()
+            .find(|property| property.kind == PropertyKind::SheetName)
+            .expect("sheet name field")
+            .value = "Page-${#}".to_string();
+
+        let root_path = LoadedSheetPath {
+            schematic_path: root_file.clone(),
+            instance_path: format!("/{root_uuid}"),
+            symbol_path: format!("/{root_uuid}"),
+            sheet_uuid: None,
+            sheet_name: None,
+            page: Some("1".to_string()),
+            sheet_number: 1,
+            sheet_count: 2,
+        };
+        let child_path = LoadedSheetPath {
+            schematic_path: root_file.with_file_name("sub_sheet.kicad_sch"),
+            instance_path: format!("/{root_uuid}/{child_uuid}"),
+            symbol_path: format!("/{root_uuid}/{child_uuid}"),
+            sheet_uuid: Some(child_uuid.to_string()),
+            sheet_name: Some("Page-${#}".to_string()),
+            page: Some("2".to_string()),
+            sheet_number: 2,
+            sheet_count: 2,
+        };
+        let mut schematics = [root];
+        let paths = [root_path.clone(), child_path.clone()];
+
+        assert_eq!(
+            sheet_path_human_readable(
+                &schematics,
+                &paths,
+                &child_path,
+                None,
+                None,
+                None,
+                false,
+                false,
+            ),
+            "/Page-/"
+        );
+
+        let sheet = schematics[0]
+            .screen
+            .items
+            .iter_mut()
+            .find_map(|item| match item {
+                SchItem::Sheet(sheet) if sheet.uuid.as_deref() == Some(child_uuid) => Some(sheet),
+                _ => None,
+            })
+            .expect("hierarchical sheet");
+        sheet.instances = vec![SheetLocalInstance {
+            project: String::new(),
+            path: root_path.instance_path.clone(),
+            page: Some("2".to_string()),
+            variants: std::collections::BTreeMap::new(),
+        }];
+        assert_eq!(
+            sheet_path_human_readable(
+                &schematics,
+                &paths,
+                &child_path,
+                Some(&child_path),
+                None,
+                None,
+                false,
+                false,
+            ),
+            "/Page-2/"
+        );
+        assert_eq!(
+            super::resolve_sheet_field_text(
+                &schematics,
+                &paths,
+                &child_path,
+                Some(&child_path),
+                None,
+                None,
+                "${sheetpath}",
+                0,
+            ),
+            "/Page-2/"
         );
     }
 }

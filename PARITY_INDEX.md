@@ -246,13 +246,17 @@ Allowed `local_kind` values:
 - upstream: `SCH_SHEET_PATH::PathHumanReadable`
   local: `src/loader.rs::sheet_path_human_readable`
   status: partial
-  local_kind: upstream-native
+  local_kind: mixed
   evidence:
     - `src/loader.rs::sheet_path_human_readable_tests::netname_sheet_path_uses_kicad_context_escape_rules`
-  blocker: reduced loaded paths remain in use; sheet-name `GetShownText()` and the long root-name
-    form are not ported
-  notes: the `escape_sheet_names` branch now delegates to the shared `EscapeString(...,
-    CTX_NETNAME)` port, including slash escaping and CR/LF removal
+    - `src/loader.rs::sheet_path_human_readable_tests::sheet_name_shown_text_uses_exporters_current_sheet_context`
+    - native KiCad CLI comparison for `Page-${#}`: design header `/Page-2/`, component path and
+      sheet property `/Page-/`; local output matches both
+  blocker: reduced loaded paths remain in use; complete sheet-field token/variant behavior and the
+    long root-name form are not ported
+  notes: `escape_sheet_names` delegates to shared `EscapeString(..., CTX_NETNAME)`; shown sheet
+    names use an explicit caller context and a transitional resolver. This closes only the tested
+    token/context slice, not general `SCH_FIELD::GetShownText()` parity.
 
 - upstream: `SCHEMATIC::RecomputeIntersheetRefs()` and
     `SCH_SHEET_PATH::UpdateAllScreenReferences()`

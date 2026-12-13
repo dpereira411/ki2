@@ -545,28 +545,14 @@ fn collect_parent_sheet_properties(
         .map(|property| {
             (
                 resolved_sheet_property_name(property),
-                resolve_text_variables(
+                crate::loader::resolve_sheet_field_text(
+                    &project.schematics,
+                    &project.sheet_paths,
+                    sheet_path,
+                    None,
+                    project.project.as_ref(),
+                    project.current_variant(),
                     &property.value,
-                    &|nested| {
-                        resolve_sheet_text_var(
-                            &project.schematics,
-                            &project.sheet_paths,
-                            sheet_path,
-                            project.project.as_ref(),
-                            project.current_variant(),
-                            nested,
-                            0,
-                        )
-                        .or_else(|| {
-                            resolve_schematic_text_var(
-                                &project.schematics,
-                                sheet_path,
-                                project.project.as_ref(),
-                                project.current_variant(),
-                                nested,
-                            )
-                        })
-                    },
                     0,
                 ),
             )
@@ -1238,8 +1224,12 @@ fn symbol_to_xml_component(
             .unwrap_or_default(),
         // makeSymbols(): sheet.PathHumanReadable() and sheet.PathAsString().
         path_names: crate::loader::sheet_path_human_readable(
+            &project.schematics,
             &project.sheet_paths,
             sheet_path,
+            None,
+            project.project.as_ref(),
+            project.current_variant(),
             false,
             false,
         ),
@@ -1481,8 +1471,12 @@ pub fn collect_xml_design(project: &SchematicProject) -> NetlistDesign {
             number: index + 1,
             // makeDesignHeader(): sheet.PathHumanReadable() and sheet.PathAsString().
             name: crate::loader::sheet_path_human_readable(
+                &project.schematics,
                 &project.sheet_paths,
                 sheet_path,
+                Some(sheet_path),
+                project.project.as_ref(),
+                project.current_variant(),
                 false,
                 false,
             ),

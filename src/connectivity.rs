@@ -9499,7 +9499,13 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             sheet_path.instance_path.clone(),
             update_item_connectivity(&inputs, schematic, sheet_path, screen_index),
         );
-        let sheet_path_prefix = reduced_net_name_sheet_path_prefix(inputs.sheet_paths, sheet_path);
+        let sheet_path_prefix = reduced_net_name_sheet_path_prefix(
+            inputs.schematics,
+            inputs.sheet_paths,
+            sheet_path,
+            inputs.project,
+            inputs.current_variant,
+        );
         four_way_junction_points.extend(
             collect_reduced_four_way_junction_points(schematic)
                 .into_iter()
@@ -12244,7 +12250,13 @@ fn collect_reduced_subgraph_local_membership(
     Vec<ReducedSubgraphWireItem>,
     Vec<ReducedSubgraphWireItem>,
 ) {
-    let sheet_path_prefix = reduced_net_name_sheet_path_prefix(sheet_paths, sheet_path);
+    let sheet_path_prefix = reduced_net_name_sheet_path_prefix(
+        schematics,
+        sheet_paths,
+        sheet_path,
+        project,
+        current_variant,
+    );
     let wire_segments = collect_wire_segments(schematic);
     let mut matched_label_items = BTreeSet::new();
     let mut label_links =
@@ -12507,7 +12519,13 @@ fn collect_reduced_subgraph_hierarchy_membership(
     current_variant: Option<&str>,
     connected_component: &ConnectionComponent,
 ) -> (Vec<ReducedHierSheetPinLink>, Vec<ReducedHierPortLink>) {
-    let sheet_path_prefix = reduced_net_name_sheet_path_prefix(sheet_paths, parent_sheet_path);
+    let sheet_path_prefix = reduced_net_name_sheet_path_prefix(
+        schematics,
+        sheet_paths,
+        parent_sheet_path,
+        project,
+        current_variant,
+    );
     let mut hier_sheet_pins = Vec::<ReducedHierSheetPinLink>::new();
     let mut hier_ports = Vec::<ReducedHierPortLink>::new();
 
@@ -14901,7 +14919,13 @@ pub(crate) fn reduced_project_bus_entry_conflicts(
             .iter()
             .find(|schematic| schematic.path == sheet_path.schematic_path)
         {
-            let sheet_prefix = reduced_net_name_sheet_path_prefix(&project.sheet_paths, sheet_path);
+            let sheet_prefix = reduced_net_name_sheet_path_prefix(
+                &project.schematics,
+                &project.sheet_paths,
+                sheet_path,
+                project.project.as_ref(),
+                project.current_variant(),
+            );
             candidate
                 .bus_members
                 .extend(reduced_bus_member_full_local_names(
@@ -17281,7 +17305,13 @@ pub(crate) fn reduced_connected_wire_label_full_names_at(
         })
         .collect::<Vec<_>>();
     let connected_segments = connected_wire_segment_indices(&wire_segments, &junctions, at);
-    let sheet_path_prefix = reduced_net_name_sheet_path_prefix(sheet_paths, sheet_path);
+    let sheet_path_prefix = reduced_net_name_sheet_path_prefix(
+        schematics,
+        sheet_paths,
+        sheet_path,
+        project,
+        current_variant,
+    );
 
     let mut names = schematic
         .screen
@@ -28241,16 +28271,20 @@ mod tests {
 
         let by_point =
             test_projected_subgraph_at(&graph, root_sheet, [0.0, 5.0]).expect("subgraph");
-        assert_eq!(
-            by_point.resolved_connection.local_name,
-            child_sheet.instance_path
+        let shown_sheet_path = crate::loader::sheet_path_human_readable(
+            &project.schematics,
+            &project.sheet_paths,
+            &child_sheet,
+            Some(&child_sheet),
+            project.project.as_ref(),
+            project.current_variant(),
+            false,
+            false,
         );
-        assert_eq!(
-            by_point.driver_connection.full_local_name,
-            child_sheet.instance_path
-        );
+        assert_eq!(by_point.resolved_connection.local_name, shown_sheet_path);
+        assert_eq!(by_point.driver_connection.full_local_name, shown_sheet_path);
         assert!(by_point.drivers.iter().any(|driver| {
-            super::reduced_project_strong_driver_name(driver) == child_sheet.instance_path
+            super::reduced_project_strong_driver_name(driver) == shown_sheet_path
         }));
 
         let _ = fs::remove_file(root_path);
