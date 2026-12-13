@@ -28,11 +28,12 @@ This file is the authoritative execution backlog for parity work in this reposit
   corrected to TRANSFORM +angle), and the tstamps diff shrank to one adjacent
   pair swap (1371/136d) whose own rectangles now match native exactly. Remaining
   rectangle diffs by type: symbols 5 pairs, labels 5, sheets
-  3, no-connects 2 — the symbol deltas are a uniform 1213 IU on one edge,
-  consistent with stroke-font glyph bbox height exceeding the local assumed
-  1.0em extent (native height for "1K" at 1.27mm implies ~1.16em glyph range
-  incl. descender space); proper fix is modeling per-glyph stroke bbox heights
-  from newstroke font data. R-tree algorithm itself matches upstream header
+  3, no-connects 2 — the symbol deltas are a uniform 1213 IU on one edge
+  (1371 max_y native +11430 rel origin vs local +10217 from the Value field
+  box); body box proven identical via native capture, and upstream
+  GetTextAsGlyphs bbox height is exactly glyphSize.y, so the extra 2426 IU
+  native field height source is not yet identified. R-tree algorithm itself
+  matches upstream header
   (PickBranch/PickSeeds/ChoosePartition audited identical).
   Gate 2 port landed (`build_item_subgraphs` over the cache, explicit-adjacency
   tests); Gate 3 port landed (`Absorb` + processSubGraphs merge loop over explicit

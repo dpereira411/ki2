@@ -34918,3 +34918,34 @@ fn netlist_explicit_jumper_selects_first_pin_by_number() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+// upstream: qa/tests/eeschema/test_issue23058_jumper_pin_groups.cpp::Issue23058FileLoad
+//   (bundled under tests/upstream/kicad/; see TEST_PARITY.md)
+#[test]
+fn upstream_issue23058_file_loads_and_recalculates() {
+    let path = support::upstream_fixture("issue23058/issue23058.kicad_sch");
+    let loaded = load_schematic_tree(&path).expect("load bundled issue23058 schematic");
+    let project = SchematicProject::from_load_result(loaded);
+    // Recalculation must not crash on the out-of-bounds jumper group, and the
+    // findings match upstream types: 2x pin_not_connected, 1x lib_symbol_mismatch
+    let diagnostics = erc::run(&project);
+    let mut codes: Vec<&str> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code)
+        .filter(|code| {
+            matches!(
+                *code,
+                "erc-pin-not-connected" | "erc-lib-symbol-mismatch"
+            )
+        })
+        .collect();
+    codes.sort_unstable();
+    assert_eq!(
+        codes,
+        vec![
+            "erc-lib-symbol-mismatch",
+            "erc-pin-not-connected",
+            "erc-pin-not-connected"
+        ]
+    );
+}

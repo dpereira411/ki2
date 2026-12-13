@@ -27523,6 +27523,341 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
+    // upstream: qa/tests/eeschema/test_update_items_connectivity.cpp::SymbolConnectivityLinksPins
+    //   (bundled under tests/upstream/kicad/; see TEST_PARITY.md)
+    #[test]
+    fn upstream_symbol_connectivity_links_pins() {
+        let path = env::temp_dir().join(format!(
+            "ki2_upstream_symbol_connectivity_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        fs::write(
+            &path,
+            r#"(kicad_sch
+  (version 20230121)
+  (generator "eeschema")
+  (uuid "11111111-1111-1111-1111-111111111111")
+  (paper "A4")
+  (lib_symbols
+    (symbol "testlib:UPWR" (power) (pin_names (offset 0)) (duplicate_pin_numbers_are_jumpers yes)
+      (jumper_pin_groups ("3" "4"))
+      (property "Reference" "U" (id 0) (at 0 -5 0) (effects (font (size 1.27 1.27))))
+      (property "Value" "VCC" (id 1) (at 0 5 0) (effects (font (size 1.27 1.27))))
+      (symbol "UPWR_1_1"
+        (pin power_in line (at 0 0 90) (length 5.08)
+          (name "VCC" (effects (font (size 1.27 1.27))))
+          (number "1" (effects (font (size 1.27 1.27)))))
+        (pin input line (at 10 0 0) (length 1.27)
+          (name "A" (effects (font (size 1.27 1.27))))
+          (number "2" (effects (font (size 1.27 1.27)))))
+        (pin input line (at 20 0 0) (length 1.27)
+          (name "B" (effects (font (size 1.27 1.27))))
+          (number "2" (effects (font (size 1.27 1.27)))))
+        (pin input line (at 30 0 0) (length 1.27)
+          (name "C" (effects (font (size 1.27 1.27))))
+          (number "3" (effects (font (size 1.27 1.27)))))
+        (pin input line (at 40 0 0) (length 1.27)
+          (name "D" (effects (font (size 1.27 1.27))))
+          (number "4" (effects (font (size 1.27 1.27))))))))
+  (symbol (lib_id "testlib:UPWR") (at 100 100 0) (unit 1)
+    (uuid "33333333-3333-3333-3333-333333333333")
+    (property "Reference" "U1" (at 100 95 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "VCC" (at 100 105 0) (effects (font (size 1.27 1.27)))))
+  (sheet_instances (path "/" (page "1"))))"#,
+        )
+        .expect("write schematic");
+
+        let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
+        let sheet_path = crate::loader::LoadedSheetPath {
+            schematic_path: path.clone(),
+            instance_path: "/root".to_string(),
+            symbol_path: "/root".to_string(),
+            sheet_uuid: None,
+            sheet_name: None,
+            page: Some("1".to_string()),
+            sheet_number: 1,
+            sheet_count: 1,
+        };
+        let schematics = std::slice::from_ref(&schematic);
+        let sheet_paths = std::slice::from_ref(&sheet_path);
+        let graph_inputs = super::ReducedProjectGraphInputs {
+            schematics,
+            sheet_paths,
+            project: None,
+            current_variant: None,
+        };
+        let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
+        let cache =
+            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index);
+
+        let pin_id = |pin_index: usize| super::ConnectionItemIdentity::SymbolPin {
+            screen_item_index: 0,
+            pin_index,
+        };
+        let projected = super::projected_symbol_pin_info_for_sheet(
+            match &schematic.screen.items[0] {
+                crate::model::SchItem::Symbol(sym) => sym,
+                other => panic!("expected symbol, got {:?}", std::mem::discriminant(other)),
+            },
+            &sheet_path,
+        );
+        assert_eq!(projected.len(), 5);
+        let by_number = |number: &str| -> Vec<usize> {
+            projected
+                .iter()
+                .enumerate()
+                .filter(|(_, pin)| pin.number.as_deref() == Some(number))
+                .map(|(index, _)| index)
+                .collect()
+        };
+        let power_pin = pin_id(by_number("1")[0]);
+        let dup_pins: Vec<_> = by_number("2").iter().map(|&i| pin_id(i)).collect();
+        let jump_c = pin_id(by_number("3")[0]);
+        let jump_d = pin_id(by_number("4")[0]);
+
+        // Global power pin captured with its connection name
+        assert_eq!(cache.global_power_pins, vec![power_pin]);
+        assert_eq!(cache.connection_names[&power_pin], "VCC");
+
+        // Duplicate-number pins link together; jumper group pins link together
+        assert!(cache.by_item[&dup_pins[0]].contains(&dup_pins[1]));
+        assert!(cache.by_item[&dup_pins[1]].contains(&dup_pins[0]));
+        assert!(cache.by_item[&jump_c].contains(&jump_d));
+        assert!(cache.by_item[&jump_d].contains(&jump_c));
+
+        // Connection map contains all pins; item list contains all pins
+        let point_snapshot = super::collect_connection_points_for_sheet(&schematic, Some(&sheet_path));
+        for pin in &projected {
+            let key = super::point_key(pin.at);
+            assert!(point_snapshot.contains_key(&key), "pin at {key:?} in map");
+        }
+        for pin in &projected {
+            assert!(
+                cache
+                    .item_order
+                    .contains(&pin_id(pin.pin_index)),
+                "pin {} in item_order",
+                pin.pin_index
+            );
+        }
+
+        let _ = fs::remove_file(&path);
+    }
+
+    // upstream: qa/tests/eeschema/test_update_items_connectivity.cpp::GenericItemConnectivity
+    //   (bundled under tests/upstream/kicad/; see TEST_PARITY.md). The upstream
+    //   bus-bus-entry sub-case has no local equivalent: SCH_BUS_BUS_ENTRY is an
+    //   internal-only item the sexpr parser never produces (bus entries load as
+    //   SCH_BUS_WIRE_ENTRY), so its connected-item clearing assertion is out of
+    //   scope for file-loaded schematics.
+    #[test]
+    fn upstream_generic_item_connectivity_branches() {
+        let path = env::temp_dir().join(format!(
+            "ki2_upstream_generic_connectivity_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        fs::write(
+            &path,
+            r##"(kicad_sch
+  (version 20230121)
+  (generator "eeschema")
+  (uuid "11111111-1111-1111-1111-111111111111")
+  (paper "A4")
+  (lib_symbols
+    (symbol "testlib:UPWR" (power) (pin_names (offset 0))
+      (property "Reference" "#PWR" (id 0) (at 0 -5 0) (hide yes) (effects (font (size 1.27 1.27))))
+      (property "Value" "VCC" (id 1) (at 0 5 0) (effects (font (size 1.27 1.27))))
+      (symbol "UPWR_1_1"
+        (pin power_in line (at 0 0 90) (length 5.08)
+          (name "VCC" (effects (font (size 1.27 1.27))))
+          (number "1" (effects (font (size 1.27 1.27))))))))
+  (wire (pts (xy 0 0) (xy 10 0)))
+  (bus (pts (xy 0 10) (xy 0 20)))
+  (bus_entry (at 30 30) (size 2.54 2.54))
+  (symbol (lib_id "testlib:UPWR") (at 50 50 0) (unit 1)
+    (uuid "33333333-3333-3333-3333-333333333333")
+    (property "Reference" "#PWR01" (at 50 45 0) (hide yes) (effects (font (size 1.27 1.27))))
+    (property "Value" "VCC" (at 50 55 0) (effects (font (size 1.27 1.27)))))
+  (sheet_instances (path "/" (page "1"))))"##,
+        )
+        .expect("write schematic");
+
+        let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
+        let sheet_path = crate::loader::LoadedSheetPath {
+            schematic_path: path.clone(),
+            instance_path: "/root".to_string(),
+            symbol_path: "/root".to_string(),
+            sheet_uuid: None,
+            sheet_name: None,
+            page: Some("1".to_string()),
+            sheet_number: 1,
+            sheet_count: 1,
+        };
+        let schematics = std::slice::from_ref(&schematic);
+        let sheet_paths = std::slice::from_ref(&sheet_path);
+        let graph_inputs = super::ReducedProjectGraphInputs {
+            schematics,
+            sheet_paths,
+            project: None,
+            current_variant: None,
+        };
+        let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
+        let cache =
+            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index);
+        let item_id = |index: usize| super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: index,
+        };
+
+        // Wire: NET type, both endpoints in the point map
+        assert_eq!(
+            cache.connection_types[&item_id(0)],
+            super::ReducedProjectConnectionType::Net
+        );
+        // Bus: BUS type
+        assert_eq!(
+            cache.connection_types[&item_id(1)],
+            super::ReducedProjectConnectionType::Bus
+        );
+        // Bus-wire entry: NET type
+        assert_eq!(
+            cache.connection_types[&item_id(2)],
+            super::ReducedProjectConnectionType::Net
+        );
+        // Pin: NET type, captured as global power pin
+        let pin_identity = super::ConnectionItemIdentity::SymbolPin {
+            screen_item_index: 3,
+            pin_index: 0,
+        };
+        assert_eq!(
+            cache.connection_types[&pin_identity],
+            super::ReducedProjectConnectionType::Net
+        );
+        assert_eq!(cache.global_power_pins, vec![pin_identity]);
+
+        let point_snapshot =
+            super::collect_connection_points_for_sheet(&schematic, Some(&sheet_path));
+        for key in [
+            super::point_key([0.0, 0.0]),
+            super::point_key([10.0, 0.0]),
+            super::point_key([0.0, 10.0]),
+            super::point_key([0.0, 20.0]),
+            super::point_key([30.0, 30.0]),
+            super::point_key([50.0, 50.0]),
+        ] {
+            assert!(point_snapshot.contains_key(&key), "point {key:?} in map");
+        }
+
+        let _ = fs::remove_file(&path);
+    }
+
+    // upstream: qa/tests/eeschema/test_issue23058_jumper_pin_groups.cpp
+    //   ::JumperPinGroupOutOfBounds / ::JumperPinGroupAllInvalid (bundled under
+    //   tests/upstream/kicad/; see TEST_PARITY.md). Upstream asserts only that
+    //   Recalculate does not crash; locally we also assert no jumper edge is
+    //   created for the invalid numbers.
+    #[test]
+    fn upstream_jumper_pin_group_invalid_numbers_do_not_link_or_crash() {
+        for (stem, group) in [
+            ("out_of_bounds", "\"1\" \"3\""),
+            ("all_invalid", "\"5\" \"6\""),
+        ] {
+            let path = env::temp_dir().join(format!(
+                "ki2_upstream_jumper_{}_{}.kicad_sch",
+                stem,
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .expect("clock")
+                    .as_nanos()
+            ));
+            fs::write(
+                &path,
+                format!(
+                    r#"(kicad_sch
+  (version 20230121)
+  (generator "eeschema")
+  (uuid "11111111-1111-1111-1111-111111111111")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:SW"
+      (jumper_pin_groups ({group}))
+      (property "Reference" "SW" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "SW" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "SW_1_1"
+        (pin passive line (at -5.08 0 180) (length 2.54)
+          (name "A" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1)))))
+        (pin passive line (at 5.08 0 0) (length 2.54)
+          (name "B" (effects (font (size 1 1))))
+          (number "2" (effects (font (size 1 1))))))))
+  (symbol (lib_id "Device:SW") (at 0 0 0) (unit 1)
+    (uuid "33333333-3333-3333-3333-333333333333")
+    (property "Reference" "SW1" (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "SW" (at 0 0 0) (effects (font (size 1 1)))))
+  (sheet_instances (path "/" (page "1"))))"#
+                ),
+            )
+            .expect("write schematic");
+
+            let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
+            let sheet_path = crate::loader::LoadedSheetPath {
+                schematic_path: path.clone(),
+                instance_path: "/root".to_string(),
+                symbol_path: "/root".to_string(),
+                sheet_uuid: None,
+                sheet_name: None,
+                page: Some("1".to_string()),
+                sheet_number: 1,
+                sheet_count: 1,
+            };
+            let schematics = std::slice::from_ref(&schematic);
+            let sheet_paths = std::slice::from_ref(&sheet_path);
+            let graph_inputs = super::ReducedProjectGraphInputs {
+                schematics,
+                sheet_paths,
+                project: None,
+                current_variant: None,
+            };
+            let screen_index =
+                crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
+            let cache = super::update_item_connectivity(
+                &graph_inputs,
+                &schematic,
+                &sheet_path,
+                &screen_index,
+            );
+            let pin0 = super::ConnectionItemIdentity::SymbolPin {
+                screen_item_index: 0,
+                pin_index: 0,
+            };
+            let pin1 = super::ConnectionItemIdentity::SymbolPin {
+                screen_item_index: 0,
+                pin_index: 1,
+            };
+            assert!(
+                !cache
+                    .by_item
+                    .get(&pin0)
+                    .is_some_and(|neighbors| neighbors.contains(&pin1)),
+                "{stem}: invalid jumper group must not link pins"
+            );
+            assert!(
+                !cache
+                    .by_item
+                    .get(&pin1)
+                    .is_some_and(|neighbors| neighbors.contains(&pin0)),
+                "{stem}: invalid jumper group must not link pins"
+            );
+
+            let _ = fs::remove_file(&path);
+        }
+    }
+
     #[test]
     fn reduced_dangling_wire_endpoints_treat_junction_endpoint_as_owner() {
         let path = env::temp_dir().join(format!(
