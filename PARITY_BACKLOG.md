@@ -33,7 +33,10 @@ This file is the authoritative execution backlog for parity work in this reposit
   natively. ConnectedItems vectors captured via slide-computed address breakpoint
   (name breakpoint never resolves; the getter is inlined at most call sites): all
   28 sampled vectors are pointer-sorted with no duplicates, matching the local
-  cache invariants (local order remains the identity placeholder). Downstream
+  cache invariants (local order remains the identity placeholder). Local cache
+  adjacency on the same jumper fixture matches the native pairs set-for-set
+  (wire/pin/label links and the single C1<->C3 jumper pair, identities confirmed
+  by UUIDs read from native object memory). Downstream
   order audit stands: no production reader of cache order exists yet.
   Downstream order audit: the cache `by_item` vectors
   currently have no production readers (tests only), so placeholder ordering cannot
