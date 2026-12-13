@@ -201,6 +201,16 @@ Allowed `local_kind` values:
     preset lookup; equal-key `--sort-field Value` groups diverge because upstream `std::sort`
     permutes equal keys from its pointer-sorted symbol list
 
+- upstream: EESCHEMA_JOBS_HANDLER::JobExportPythonBom (legacy python-bom XML)
+  local: `src/netlist.rs::render_reduced_python_bom_xml_netlist`, `ki2 python-bom` in `src/main.rs`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - `tests/validate.rs::cli_python_bom_excludes_excluded_from_bom_components`
+    - parsed components/nets match `kicad-cli sch export python-bom` on `bus_connection`
+      and `video`
+  blocker: `makeListOfNets` pin-node BOM filtering not applied to the nets section
+
 - upstream: NETLIST_EXPORTER_XML::makeDesignHeader / makeNets / makeRoot exercised slice
   local: `src/netlist.rs` exported XML/netlist entrypoints
   status: partial

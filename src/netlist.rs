@@ -649,9 +649,40 @@ pub(crate) fn str_num_cmp(a: &str, b: &str, ignore_case: bool) -> std::cmp::Orde
 // local_only_reason: supplies the current shared occurrence-aware symbol walk to netlist exporters
 // replaced_by: live SCH_SHEET_PATH and SCH_SCREEN item traversal with native library ownership
 // remove_when: exporter symbol discovery consumes the upstream hierarchy and item owners
+// upstream: SCH_SYMBOL::ResolveExcludedFromBOM() variant selection
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: reads reduced occurrence/variant state instead of live instance data
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn symbol_in_bom(
+    project: &SchematicProject,
+    sheet_path: &crate::loader::LoadedSheetPath,
+    symbol: &Symbol,
+) -> bool {
+    if let Some(variant_name) = project.current_variant() {
+        if let Some(variant) = symbol
+            .instances
+            .iter()
+            .find(|instance| instance.path == sheet_path.instance_path)
+            .and_then(|instance| instance.variants.get(variant_name))
+        {
+            return variant.in_bom;
+        }
+    }
+
+    symbol
+        .occurrence_base
+        .as_ref()
+        .map(|base| base.in_bom)
+        .unwrap_or(symbol.in_bom)
+}
+
 fn collect_ordered_netlist_symbols<'a>(
     project: &'a SchematicProject,
     for_board: bool,
+    for_bom: bool,
 ) -> Vec<OrderedNetlistSymbol<'a>> {
     let mut ordered = Vec::new();
     let mut seen_multi_unit_refs = BTreeMap::<String, ()>::new();
@@ -665,6 +696,27 @@ fn collect_ordered_netlist_symbols<'a>(
                 project.current_variant(),
             )
             .map(|state| state.on_board)
+            .unwrap_or(true)
+        {
+            continue;
+        }
+
+        // upstream: NETLIST_EXPORTER_XML::makeSymbols() GNL_OPT_BOM sheet filter
+        // parity_status: partial
+        // local_kind: upstream-native
+        // divergence: reads the reduced resolved sheet state instead of the live
+        //   SCH_SHEET_PATH excluded-from-BOM flags
+        // local_only_reason: none
+        // replaced_by: none
+        // remove_when: none
+        if for_bom
+            && !resolved_sheet_text_state(
+                &project.schematics,
+                &project.sheet_paths,
+                sheet_path,
+                project.current_variant(),
+            )
+            .map(|state| state.in_bom)
             .unwrap_or(true)
         {
             continue;
@@ -687,6 +739,18 @@ fn collect_ordered_netlist_symbols<'a>(
             }
 
             if for_board && !symbol.on_board {
+                continue;
+            }
+
+            // upstream: NETLIST_EXPORTER_XML::makeSymbols() GNL_OPT_BOM symbol filter
+            //   (ResolveExcludedFromBOM on the sheet path)
+            // parity_status: partial
+            // local_kind: upstream-native
+            // divergence: resolves the flag from reduced occurrence/variant state
+            // local_only_reason: none
+            // replaced_by: none
+            // remove_when: none
+            if for_bom && !symbol_in_bom(project, sheet_path, symbol) {
                 continue;
             }
 
@@ -772,10 +836,18 @@ pub fn collect_xml_components(
     project: &SchematicProject,
     for_board: bool,
 ) -> Vec<NetlistComponent> {
+    collect_xml_components_for_bom(project, for_board, false)
+}
+
+pub fn collect_xml_components_for_bom(
+    project: &SchematicProject,
+    for_board: bool,
+    for_bom: bool,
+) -> Vec<NetlistComponent> {
     let mut components = Vec::new();
     let sheet_component_classes = collect_sheet_component_classes(project);
 
-    for ordered_symbol in collect_ordered_netlist_symbols(project, for_board) {
+    for ordered_symbol in collect_ordered_netlist_symbols(project, for_board, for_bom) {
         if let Some(component) = symbol_to_xml_component(
             project,
             ordered_symbol.sheet_path,
@@ -799,7 +871,7 @@ pub fn collect_xml_components(
 pub fn collect_xml_libparts(project: &SchematicProject) -> Vec<NetlistLibPart> {
     let mut libparts = BTreeMap::<String, NetlistLibPart>::new();
 
-    for ordered_symbol in collect_ordered_netlist_symbols(project, false) {
+    for ordered_symbol in collect_ordered_netlist_symbols(project, false, false) {
         let symbol = ordered_symbol.symbol;
         let Some(lib_symbol) = symbol.lib_symbol.as_ref() else {
             continue;
@@ -1636,7 +1708,20 @@ pub fn collect_xml_libraries(project: &SchematicProject) -> Vec<NetlistLibrary> 
 // root ownership and the live reduced `design` / `components` / `libparts` / `nets` sections
 // instead of inventing a repo-local export schema.
 pub fn render_reduced_xml_netlist(project: &SchematicProject) -> String {
-    render_reduced_netlist(project, false, false)
+    render_reduced_netlist(project, false, false, false)
+}
+
+// upstream: NETLIST_EXPORTER_XML::WriteNetlist( out, GNL_OPT_BOM, ... ) via
+//   EESCHEMA_JOBS_HANDLER::JobExportPythonBom()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: component filtering follows makeSymbols(); makeListOfNets pin-node
+//   BOM filtering is not applied to the nets section yet
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub fn render_reduced_python_bom_xml_netlist(project: &SchematicProject) -> String {
+    render_reduced_netlist(project, false, false, true)
 }
 
 // upstream: NETLIST_EXPORTER_KICAD::Format / WriteNetlist
@@ -1651,7 +1736,7 @@ pub fn render_reduced_xml_netlist(project: &SchematicProject) -> String {
 pub fn render_reduced_kicad_netlist(
     project: &SchematicProject,
 ) -> Result<String, roxmltree::Error> {
-    let xml = render_reduced_netlist(project, true, true);
+    let xml = render_reduced_netlist(project, true, true, false);
     let document = roxmltree::Document::parse(&xml)?;
     let mut output = String::new();
     format_xnode(document.root_element(), &mut output);
@@ -1753,6 +1838,7 @@ fn render_reduced_netlist(
     project: &SchematicProject,
     include_kicad_sections: bool,
     preserve_netname_escapes: bool,
+    for_bom: bool,
 ) -> String {
     let design = collect_xml_design(project);
     let mut xml = String::from("<export version=\"E\">\n");
@@ -1816,7 +1902,7 @@ fn render_reduced_netlist(
     xml.push_str("  </design>\n");
     xml.push_str("  <components>\n");
 
-    for component in collect_xml_components(project, include_kicad_sections) {
+    for component in collect_xml_components_for_bom(project, include_kicad_sections, for_bom) {
         xml.push_str(&format!(
             "    <comp ref=\"{}\">\n",
             escape_xml(&component.reference)

@@ -162,6 +162,7 @@ fn print_usage_and_exit() -> ! {
     eprintln!(
         "               [--ref-range-delimiter <s>] [--keep-tabs] [--keep-line-breaks]"
     );
+    eprintln!("       ki2 python-bom <path> [--output <path>]");
     std::process::exit(2);
 }
 
@@ -190,6 +191,7 @@ fn run_cli_command() -> i32 {
         "erc" => run_erc_command(args.collect()),
         "netlist" => run_netlist_command(args.collect()),
         "bom" => run_bom_command(args.collect()),
+        "python-bom" => run_python_bom_command(args.collect()),
         _ => {
             eprintln!("unknown command: {command}");
             print_usage_and_exit();
@@ -827,6 +829,83 @@ fn run_bom_command(args: Vec<String>) -> i32 {
         println!("Wrote bill of materials to '{}'.", output_path.display());
     }
 
+    0
+}
+
+// upstream: EESCHEMA_JOBS_HANDLER::JobExportPythonBom()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: renders through the reduced XML netlist path with BOM component
+//   filtering; makeListOfNets pin-node BOM filtering is not applied yet
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn run_python_bom_command(args: Vec<String>) -> i32 {
+    let mut path: Option<String> = None;
+    let mut output: Option<String> = None;
+    let mut args = args.into_iter().peekable();
+
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--output" | "-o" => match args.next() {
+                Some(value) => output = Some(value),
+                None => print_usage_and_exit(),
+            },
+            _ if arg.starts_with("--") => {
+                eprintln!("unknown python-bom option: {arg}");
+                print_usage_and_exit();
+            }
+            _ if path.is_none() => path = Some(arg),
+            _ => {
+                eprintln!("unexpected argument: {arg}");
+                print_usage_and_exit();
+            }
+        }
+    }
+
+    let Some(path) = path else {
+        print_usage_and_exit();
+    };
+    let path = PathBuf::from(path);
+    let output_path = output.map(PathBuf::from).unwrap_or_else(|| {
+        let mut default = path.clone();
+        default.set_file_name(format!(
+            "{}-bom.xml",
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        ));
+        default
+    });
+
+    let loaded = match load_schematic_tree(&path) {
+        Ok(loaded) => loaded,
+        Err(err) => {
+            eprintln!("{err}");
+            return 1;
+        }
+    };
+    let project = SchematicProject::from_load_result(loaded);
+
+    if has_netlist_annotation_errors(&project) {
+        eprintln!(
+            "Warning: schematic has annotation errors, please use the schematic editor to fix them"
+        );
+    }
+    if !erc::check_duplicate_sheet_names(&project).is_empty() {
+        eprintln!("Warning: duplicate sheet names.");
+    }
+
+    let content = ki2::netlist::render_reduced_python_bom_xml_netlist(&project);
+    if let Err(err) = fs::write(&output_path, content) {
+        eprintln!(
+            "failed to write bill of materials '{}': {}",
+            output_path.display(),
+            err
+        );
+        return 1;
+    }
+    println!("Wrote bill of materials to '{}'.", output_path.display());
     0
 }
 

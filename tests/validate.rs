@@ -33758,3 +33758,27 @@ fn cli_bom_exclude_dnp_drops_dnp_rows() {
     let _ = fs::remove_file(path);
     let _ = fs::remove_file(output_path);
 }
+
+#[test]
+fn cli_python_bom_excludes_excluded_from_bom_components() {
+    let path = temp_schematic("cli_python_bom", &bom_fixture());
+    let output_path = path.with_file_name(format!(
+        "{}-bom.xml",
+        path.file_stem().expect("stem").to_string_lossy()
+    ));
+    let output = Command::new(ki2_binary())
+        .args(["python-bom", path.to_str().expect("path string")])
+        .output()
+        .expect("run ki2 python-bom");
+    assert!(
+        output.status.success(),
+        "python-bom must succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = fs::read_to_string(&output_path).expect("read python-bom xml");
+    assert!(report.contains("<comp ref=\"R1\">"), "{report}");
+    assert!(report.contains("<comp ref=\"R4\">"), "{report}");
+    assert!(!report.contains("<comp ref=\"R5\">"), "{report}");
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(output_path);
+}
