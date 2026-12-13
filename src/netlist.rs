@@ -897,13 +897,100 @@ pub fn collect_xml_libparts(project: &SchematicProject) -> Vec<NetlistLibPart> {
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
+// upstream: SCH_SYMBOL::ResolveExcludedFromBOM() / SCH_SHEET_PATH::GetExcludedFromBOM()
+//   as consulted by makeListOfNets() under GNL_OPT_BOM
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: resolves flags from reduced occurrence/variant state by matching the
+//   base pin's sheet path and symbol UUID
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn base_pin_excluded_from_bom(
+    project: &SchematicProject,
+    base_pin: &crate::connectivity::ReducedProjectBasePin,
+) -> bool {
+    let Some(sheet_path) = project
+        .sheet_paths
+        .iter()
+        .find(|sheet_path| sheet_path.instance_path == base_pin.key.sheet_instance_path)
+    else {
+        return false;
+    };
+
+    if !resolved_sheet_text_state(
+        &project.schematics,
+        &project.sheet_paths,
+        sheet_path,
+        project.current_variant(),
+    )
+    .map(|state| state.in_bom)
+    .unwrap_or(true)
+    {
+        return true;
+    }
+
+    let Some(symbol_uuid) = base_pin.key.symbol_uuid.as_ref() else {
+        return false;
+    };
+    let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
+        return false;
+    };
+    let Some(SchItem::Symbol(symbol)) = schematic
+        .screen
+        .items
+        .iter()
+        .find(|item| matches!(item, SchItem::Symbol(symbol) if symbol.uuid.as_ref() == Some(symbol_uuid)))
+    else {
+        return false;
+    };
+
+    !symbol_in_bom(project, sheet_path, symbol)
+}
+
 pub fn collect_xml_nets(project: &SchematicProject, for_board: bool) -> Vec<NetlistNet> {
+    collect_xml_nets_for_bom(project, for_board, false)
+}
+
+// upstream: NETLIST_EXPORTER_XML::makeListOfNets() GNL_OPT_BOM pin-node filter
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: nodes are matched to excluded base pins by reference+number after
+//   the reduced net map has expanded stacked pins, instead of filtering live
+//   SCH_PIN items during subgraph traversal
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub fn collect_xml_nets_for_bom(
+    project: &SchematicProject,
+    for_board: bool,
+    for_bom: bool,
+) -> Vec<NetlistNet> {
     let mut nets = collect_reduced_project_net_map(project, for_board)
         .into_iter()
         .map(|net| {
+            let excluded_nodes: Vec<(String, String)> = if for_bom {
+                net.base_pins
+                    .iter()
+                    .filter(|base_pin| base_pin_excluded_from_bom(project, base_pin))
+                    .filter_map(|base_pin| {
+                        Some((
+                            base_pin.reference.clone()?,
+                            base_pin.number.clone()?,
+                        ))
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let mut nodes = net
                 .nodes
                 .into_iter()
+                .filter(|node| {
+                    !excluded_nodes
+                        .iter()
+                        .any(|(reference, pin)| reference == &node.reference && pin == &node.pin)
+                })
                 .map(|node| NetlistNode {
                     reference: node.reference,
                     pin: node.pin,
@@ -1715,8 +1802,9 @@ pub fn render_reduced_xml_netlist(project: &SchematicProject) -> String {
 //   EESCHEMA_JOBS_HANDLER::JobExportPythonBom()
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: component filtering follows makeSymbols(); makeListOfNets pin-node
-//   BOM filtering is not applied to the nets section yet
+// divergence: component and pin-node BOM filtering follow makeSymbols() and
+//   makeListOfNets(); pin filtering matches nodes to excluded base pins by
+//   reference+number after stacked-pin expansion
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -2227,7 +2315,7 @@ fn render_reduced_netlist(
     xml.push_str("  </libraries>\n");
     xml.push_str("  <nets>\n");
 
-    for net in collect_xml_nets(project, include_kicad_sections) {
+    for net in collect_xml_nets_for_bom(project, include_kicad_sections, for_bom) {
         let net_name = if preserve_netname_escapes {
             net.name.clone()
         } else {

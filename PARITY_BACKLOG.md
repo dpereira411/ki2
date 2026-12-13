@@ -209,9 +209,9 @@ This file is the authoritative execution backlog for parity work in this reposit
 - [x] Format the `kicadsexpr`/`kicad` netlist through ported `XNODE::Format` and
   `KICAD_FORMAT::Prettify` (`src/kicad_format.rs`).
 - [x] Add the compatibility-lane `ki2 python-bom` command (`JobExportPythonBom` slice: full XML
-  netlist export with `GNL_OPT_BOM` component filtering). Parsed components and nets match
-  upstream `kicad-cli sch export python-bom` on `bus_connection` and `video`; remaining
-  divergence is the unimplemented `makeListOfNets` pin-node BOM filtering in the nets section.
+  netlist export with `GNL_OPT_BOM` component and pin-node filtering). Parsed components and
+  nets match upstream `kicad-cli sch export python-bom` on `bus_connection`, `video`, and a
+  synthetic excluded-symbol-on-net fixture.
 - [x] Add the compatibility-lane `ki2 bom` command (`JobExportBom` default-preset slice in
   `src/bom.rs`, built on the hierarchy/occurrence field owners): default CSV, `--group-by`,
   `--exclude-dnp`, generated/attribute fields, wildcard and `__`-hidden fields, format
