@@ -1952,11 +1952,22 @@ pub(crate) fn merge_inputs_from_cache(
             .get(&item)
             .copied()
             .unwrap_or(ReducedProjectConnectionType::None);
+        let members = match item {
+            ConnectionItemIdentity::ScreenItem {
+                screen_item_index,
+            } => match schematic.screen.items.get(screen_item_index) {
+                Some(SchItem::Label(label)) => {
+                    reduced_bus_vector_members(&label.text).unwrap_or_default()
+                }
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
         MergeConnection {
             short_name: derived_name(occurrence, schematic, item),
-            is_bus: ty == ReducedProjectConnectionType::Bus,
+            is_bus: ty == ReducedProjectConnectionType::Bus || !members.is_empty(),
             type_code: type_code(ty),
-            members: Vec::new(),
+            members,
         }
     }
 
@@ -10978,10 +10989,6 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     let mut four_way_junction_points = Vec::new();
     let mut junction_endpoints = Vec::new();
     let mut connected_items = ConnectedItemsCache::default();
-    // Sheet occurrences whose components came from the adapter's
-    // post-merge partition (without the variable-name fallback):
-    // downstream same-name absorption is skipped for them.
-    let mut cache_adopted_sheets: BTreeSet<String> = BTreeSet::new();
     let mut screen_indexes = BTreeMap::new();
     let mut nets = BTreeMap::<
         String,
@@ -11082,12 +11089,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     &dsu_components,
                     oracle,
                 ) {
-                    Some((derived, merged, variable_name_fallback)) => {
-                        if !variable_name_fallback {
-                            cache_adopted_sheets.insert(sheet_path.instance_path.clone());
-                        }
-                        (derived, Some(merged))
-                    }
+                    Some((derived, merged, _variable_name_fallback)) => (derived, Some(merged)),
                     None => (dsu_components, None),
                 }
             }

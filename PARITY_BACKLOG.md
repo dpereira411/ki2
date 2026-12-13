@@ -131,7 +131,13 @@ This file is the authoritative execution backlog for parity work in this reposit
   for adopted sheets was reverted (bus-secondary absorption and
   multi-pin power identity still depend on it).
   Production consumers still use reduced absorption until the native
-  adjacency comparison passes. Native adjacency capture status:
+  adjacency comparison passes. Update: adapter bus connections now carry
+  vector members (bus-member absorption fires in the adapter), and
+  cache-adopted components are named from the adapter's chosen driver in
+  the production resolver; skipping downstream absorption for adopted
+  sheets was attempted and reverted again (hierarchical renaming and
+  multi-pin power identity depend on downstream absorption/promotion
+  interactions the adapter does not yet replicate). Native adjacency capture status:
   EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints).
   AddConnectionTo capture works only with a hit limit (unbounded hits hang under
   LLDB Python callbacks); on the jumper fixture it shows exactly one pin-pin
