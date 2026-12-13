@@ -1,0 +1,1135 @@
+//! Reduced local analogue for KiCad's schematic BOM export
+//! (`EESCHEMA_JOBS_HANDLER::JobExportBom()` driving
+//! `FIELDS_EDITOR_GRID_DATA_MODEL`). This is not a 1:1 port of the grid data
+//! model: the Rust tree still lacks live `SCH_REFERENCE_LIST` / data-store
+//! objects, so rows are rebuilt from the same hierarchy + occurrence-aware
+//! symbol-field owners the netlist exporter uses. Remaining divergence is
+//! documented per routine below.
+
+use std::collections::BTreeSet;
+
+use crate::core::SchematicProject;
+use crate::loader::LoadedSheetPath;
+use crate::model::{SchItem, Symbol};
+use crate::screen_rtree::symbol_iteration_order;
+use crate::string_utils::value_string_compare;
+
+const QUANTITY_VARIABLE: &str = "${QUANTITY}";
+const ITEM_NUMBER_VARIABLE: &str = "${ITEM_NUMBER}";
+const INDETERMINATE_STATE: &str = "-- mixed values --";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BomField {
+    pub name: String,
+    pub label: String,
+    pub show: bool,
+    pub group_by: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BomPreset {
+    pub name: String,
+    pub fields: Vec<BomField>,
+    pub sort_field: String,
+    pub sort_asc: bool,
+    pub filter: String,
+    pub group_symbols: bool,
+    pub exclude_dnp: bool,
+    pub include_excluded_from_bom: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BomFormat {
+    pub field_delimiter: String,
+    pub string_delimiter: String,
+    pub ref_delimiter: String,
+    pub ref_range_delimiter: String,
+    pub keep_tabs: bool,
+    pub keep_line_breaks: bool,
+}
+
+impl Default for BomFormat {
+    fn default() -> Self {
+        Self {
+            field_delimiter: ",".to_string(),
+            string_delimiter: "\"".to_string(),
+            ref_delimiter: ",".to_string(),
+            ref_range_delimiter: "-".to_string(),
+            keep_tabs: false,
+            keep_line_breaks: false,
+        }
+    }
+}
+
+// upstream: BOM_PRESET::BuiltInPresets() in common/settings/bom_settings.cpp
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: used only to recognize built-in preset names; JobExportBom's
+//   use-after-free lookup makes upstream render empty output for them (see
+//   run_bom_command). Schematic-settings presets are not loaded
+// local_only_reason: none
+// replaced_by: none
+// remove_when: schematic settings own BOM preset lists
+pub fn builtin_bom_preset(name: &str) -> Option<BomPreset> {
+    let field = |name: &str, label: &str, show: bool, group_by: bool| BomField {
+        name: name.to_string(),
+        label: label.to_string(),
+        show,
+        group_by,
+    };
+
+    match name {
+        "Default Editing" => Some(BomPreset {
+            name: name.to_string(),
+            fields: vec![
+                field("Reference", "Reference", true, false),
+                field("${QUANTITY}", "Qty", true, false),
+                field("Value", "Value", true, true),
+                field("${DNP}", "DNP", true, true),
+                field("${EXCLUDE_FROM_BOM}", "Exclude from BOM", true, true),
+                field("${EXCLUDE_FROM_BOARD}", "Exclude from Board", true, true),
+                field("Footprint", "Footprint", true, true),
+                field("Datasheet", "Datasheet", true, false),
+            ],
+            sort_field: "Reference".to_string(),
+            sort_asc: true,
+            filter: String::new(),
+            group_symbols: true,
+            exclude_dnp: false,
+            include_excluded_from_bom: true,
+        }),
+        "Grouped By Value" => Some(BomPreset {
+            name: name.to_string(),
+            fields: vec![
+                field("Reference", "Reference", true, false),
+                field("Value", "Value", true, true),
+                field("Datasheet", "Datasheet", true, false),
+                field("Footprint", "Footprint", true, false),
+                field("${QUANTITY}", "Qty", true, false),
+                field("${DNP}", "DNP", true, true),
+            ],
+            sort_field: "Reference".to_string(),
+            sort_asc: true,
+            filter: String::new(),
+            group_symbols: true,
+            exclude_dnp: false,
+            include_excluded_from_bom: false,
+        }),
+        "Grouped By Value and Footprint" => Some(BomPreset {
+            name: name.to_string(),
+            fields: vec![
+                field("Reference", "Reference", true, false),
+                field("Value", "Value", true, true),
+                field("Datasheet", "Datasheet", true, false),
+                field("Footprint", "Footprint", true, true),
+                field("${QUANTITY}", "Qty", true, false),
+                field("${DNP}", "DNP", true, true),
+            ],
+            sort_field: "Reference".to_string(),
+            sort_asc: true,
+            filter: String::new(),
+            group_symbols: true,
+            exclude_dnp: false,
+            include_excluded_from_bom: false,
+        }),
+        "Attributes" => Some(BomPreset {
+            name: name.to_string(),
+            fields: vec![
+                field("Reference", "Reference", true, false),
+                field("Value", "Value", true, true),
+                field("Datasheet", "Datasheet", false, false),
+                field("Footprint", "Footprint", false, true),
+                field("${DNP}", "Do Not Place", true, false),
+                field("${EXCLUDE_FROM_BOM}", "Exclude from BOM", true, false),
+                field("${EXCLUDE_FROM_BOARD}", "Exclude from Board", true, false),
+                field("${EXCLUDE_FROM_SIM}", "Exclude from Simulation", true, false),
+            ],
+            sort_field: "Reference".to_string(),
+            sort_asc: true,
+            filter: String::new(),
+            group_symbols: true,
+            exclude_dnp: false,
+            include_excluded_from_bom: true,
+        }),
+        _ => None,
+    }
+}
+
+pub fn builtin_bom_format_preset(name: &str) -> Option<BomFormat> {
+    match name {
+        "CSV" => Some(BomFormat::default()),
+        "TSV" => Some(BomFormat {
+            field_delimiter: "\t".to_string(),
+            string_delimiter: String::new(),
+            ref_delimiter: ",".to_string(),
+            ref_range_delimiter: String::new(),
+            keep_tabs: false,
+            keep_line_breaks: false,
+        }),
+        "Semicolons" => Some(BomFormat {
+            field_delimiter: ";".to_string(),
+            string_delimiter: "'".to_string(),
+            ref_delimiter: ",".to_string(),
+            ref_range_delimiter: String::new(),
+            keep_tabs: false,
+            keep_line_breaks: false,
+        }),
+        _ => None,
+    }
+}
+
+// upstream: IsGeneratedField( const wxString& ) in common/common.cpp
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn is_generated_field(source: &str) -> bool {
+    let inner = source
+        .strip_prefix("${")
+        .and_then(|rest| rest.strip_suffix('}'));
+    inner.is_some_and(|inner| inner.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+}
+
+// upstream: GetGeneratedFieldDisplayName( const wxString& ) in common/common.cpp
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none for the single-token generated fields the BOM model creates
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn generated_field_display_name(source: &str) -> String {
+    source
+        .strip_prefix("${")
+        .and_then(|rest| rest.strip_suffix('}'))
+        .map(str::to_string)
+        .unwrap_or_else(|| source.to_string())
+}
+
+fn is_attribute_field(name: &str) -> bool {
+    matches!(
+        name,
+        "${DNP}"
+            | "${EXCLUDE_FROM_BOM}"
+            | "${EXCLUDE_FROM_BOARD}"
+            | "${EXCLUDE_FROM_SIM}"
+    )
+}
+
+struct BomRef<'a> {
+    sheet_path: &'a LoadedSheetPath,
+    symbol: &'a Symbol,
+    /// SCH_REFERENCE::GetRef() — reference prefix without the number.
+    ref_prefix: String,
+    /// SCH_REFERENCE::m_numRef (< 0 when unannotated).
+    num_ref: i64,
+    /// SCH_REFERENCE::m_numRefStr — original numeric string, empty when unannotated.
+    num_ref_str: String,
+    multi_unit: bool,
+}
+
+impl BomRef<'_> {
+    fn ref_number(&self) -> String {
+        if self.num_ref < 0 {
+            "?".to_string()
+        } else {
+            self.num_ref_str.clone()
+        }
+    }
+
+    fn full_ref_key(&self) -> String {
+        format!("{}{}", self.ref_prefix, self.ref_number())
+    }
+
+    fn full_ref(&self) -> String {
+        // SCH_REFERENCE::GetFullRef() appends the unit sub-reference for
+        // multi-unit parts; the unit suffix follows project subpart settings,
+        // which the loader already applies to occurrence references. The
+        // stored reference text from the loader is used as the base instead.
+        self.full_ref_key()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BomFlag {
+    Dnp,
+    ExcludedFromBom,
+    ExcludedFromBoard,
+    ExcludedFromSim,
+}
+
+fn symbol_flag_for_variant(
+    project: &SchematicProject,
+    symbol: &Symbol,
+    sheet_path: &LoadedSheetPath,
+    flag: BomFlag,
+) -> bool {
+    let base = symbol
+        .occurrence_base
+        .as_ref()
+        .map(|base| (base.dnp, base.in_bom, base.on_board, base.excluded_from_sim))
+        .unwrap_or((symbol.dnp, symbol.in_bom, symbol.on_board, symbol.excluded_from_sim));
+
+    let pick = |dnp: bool, in_bom: bool, on_board: bool, excluded_from_sim: bool| match flag {
+        BomFlag::Dnp => dnp,
+        BomFlag::ExcludedFromBom => !in_bom,
+        BomFlag::ExcludedFromBoard => !on_board,
+        BomFlag::ExcludedFromSim => excluded_from_sim,
+    };
+
+    if let Some(variant_name) = project.current_variant() {
+        if let Some(variant) = symbol
+            .instances
+            .iter()
+            .find(|instance| instance.path == sheet_path.instance_path)
+            .and_then(|instance| instance.variants.get(variant_name))
+        {
+            return pick(
+                variant.dnp,
+                variant.in_bom,
+                variant.on_board,
+                variant.excluded_from_sim,
+            );
+        }
+    }
+
+    pick(base.0, base.1, base.2, base.3)
+}
+
+// upstream: SCH_REFERENCE::Split() in eeschema/sch_reference_list.cpp
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: operates on the already-resolved reference text; upstream splits the
+//   live GetRef() string, which the loader resolver approximates
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn split_reference(text: &str) -> (String, i64, String) {
+    let mut chars: Vec<char> = text.chars().collect();
+
+    if chars.last() == Some(&'?') {
+        chars.pop();
+        return (chars.into_iter().collect(), -1, String::new());
+    }
+
+    if chars.last().is_none_or(|c| !c.is_ascii_digit()) {
+        return (text.to_string(), -1, String::new());
+    }
+
+    let mut ll = chars.len() as i64 - 1;
+    while ll >= 0 {
+        let c = chars[ll as usize];
+        if c <= ' ' || c.is_ascii_digit() {
+            ll -= 1;
+        } else {
+            break;
+        }
+    }
+
+    let num_start = (ll + 1) as usize;
+    let num_str: String = chars[num_start..].iter().collect();
+    let prefix: String = chars[..num_start].iter().collect();
+    let num_ref: i64 = num_str.trim().parse().unwrap_or(-1);
+    (prefix, num_ref, num_str)
+}
+
+// upstream: SCH_SHEET_PATH::GetSymbols() / AppendSymbol() with
+//   (aIncludePowerSymbols=false, aForceIncludeOrphanSymbols=false)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: walks reduced loaded sheet paths in exporter order and resolved
+//   occurrence references instead of live SCH_SHEET_PATH objects; pseudo-symbol
+//   skip and null-lib-ref skip follow AppendSymbol()
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn collect_bom_refs<'a>(project: &'a SchematicProject) -> Vec<BomRef<'a>> {
+    let mut refs = Vec::new();
+
+    for sheet_path in crate::netlist::exporter_sheet_paths(project) {
+        let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
+            continue;
+        };
+
+        for item_index in symbol_iteration_order(&schematic.screen) {
+            let SchItem::Symbol(symbol) = &schematic.screen.items[item_index] else {
+                continue;
+            };
+
+            // AppendSymbol(): skip when the library symbol reference is null.
+            if symbol.lib_symbol.is_none() {
+                continue;
+            }
+
+            let Some(reference) =
+                project.resolved_symbol_property_value(sheet_path, symbol, "Reference")
+            else {
+                continue;
+            };
+
+            // AppendSymbol(): skip pseudo-symbols (reference starting with '#').
+            if reference.starts_with('#') {
+                continue;
+            }
+
+            let (ref_prefix, num_ref, num_ref_str) = split_reference(&reference);
+            let multi_unit = symbol
+                .lib_symbol
+                .as_ref()
+                .is_some_and(|lib_symbol| lib_symbol.units.len() > 1);
+
+            refs.push(BomRef {
+                sheet_path,
+                symbol,
+                ref_prefix,
+                num_ref,
+                num_ref_str,
+                multi_unit,
+            });
+        }
+    }
+
+    refs
+}
+
+// upstream: FIELDS_EDITOR_GRID_DATA_MODEL::updateDataStoreSymbolField() stored-value
+//   branch (field present, non-private) plus GetValue() variable expansion
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: variable expansion goes through the loader sheet/project resolver, not
+//   SCH_SYMBOL::ResolveTextVar(); symbol-self tokens other than the attribute tokens
+//   handled by the caller remain unexpanded
+// local_only_reason: none
+// replaced_by: none
+// remove_when: symbol text resolution gains the full ResolveTextVar stack
+fn field_present_and_value(
+    project: &SchematicProject,
+    bom_ref: &BomRef<'_>,
+    field_name: &str,
+) -> Option<String> {
+    let state = crate::loader::resolved_symbol_text_state(
+        bom_ref.symbol,
+        &bom_ref.sheet_path.instance_path,
+        project.current_variant(),
+    );
+    let canonical = field_name.to_ascii_uppercase();
+    let present = state.properties.iter().any(|property| {
+        let key = if property.kind.is_mandatory() {
+            property.kind.canonical_key().to_ascii_uppercase()
+        } else {
+            property.key.to_ascii_uppercase()
+        };
+        key == canonical
+    });
+
+    if !present {
+        return None;
+    }
+
+    project.resolved_symbol_property_value(
+        bom_ref.sheet_path,
+        bom_ref.symbol,
+        field_name,
+    )
+}
+
+fn is_mandatory_field_present(
+    project: &SchematicProject,
+    bom_ref: &BomRef<'_>,
+    field_name: &str,
+) -> bool {
+    let state = crate::loader::resolved_symbol_text_state(
+        bom_ref.symbol,
+        &bom_ref.sheet_path.instance_path,
+        project.current_variant(),
+    );
+    let canonical = field_name.to_ascii_uppercase();
+    state.properties.iter().any(|property| {
+        let key = if property.kind.is_mandatory() {
+            property.kind.canonical_key().to_ascii_uppercase()
+        } else {
+            property.key.to_ascii_uppercase()
+        };
+        key == canonical
+    })
+}
+
+// upstream: SCH_SYMBOL::ResolveTextVar() attribute tokens (${DNP} and friends),
+//   reached through FIELDS_EDITOR_GRID_DATA_MODEL::getFieldShownText()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: sheet-path-level flags are not consulted
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn attribute_shown_text(
+    project: &SchematicProject,
+    bom_ref: &BomRef<'_>,
+    field_name: &str,
+) -> String {
+    let flag = match field_name {
+        "${DNP}" => BomFlag::Dnp,
+        "${EXCLUDE_FROM_BOM}" => BomFlag::ExcludedFromBom,
+        "${EXCLUDE_FROM_BOARD}" => BomFlag::ExcludedFromBoard,
+        "${EXCLUDE_FROM_SIM}" => BomFlag::ExcludedFromSim,
+        _ => return String::new(),
+    };
+    if symbol_flag_for_variant(project, bom_ref.symbol, bom_ref.sheet_path, flag) {
+        match flag {
+            BomFlag::Dnp => "DNP".to_string(),
+            BomFlag::ExcludedFromBom => "Excluded from BOM".to_string(),
+            BomFlag::ExcludedFromBoard => "Excluded from board".to_string(),
+            BomFlag::ExcludedFromSim => "Excluded from simulation".to_string(),
+        }
+    } else {
+        String::new()
+    }
+}
+
+// upstream: FIELDS_EDITOR_GRID_DATA_MODEL::GetValue( group, col, ..., resolveVars, listMixedValues )
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: stored values come from the loader shown-text resolver instead of the
+//   data store; generated-token expansion beyond the attribute tokens is approximated
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn group_field_value(
+    project: &SchematicProject,
+    refs: &[&BomRef<'_>],
+    field_name: &str,
+    resolve_vars: bool,
+    list_mixed: bool,
+) -> String {
+    if field_name == "Reference" || field_name == QUANTITY_VARIABLE || field_name == ITEM_NUMBER_VARIABLE {
+        unreachable!("handled by caller");
+    }
+
+    let mut mixed: BTreeSet<String> = BTreeSet::new();
+    let mut field_value = String::new();
+
+    for (index, bom_ref) in refs.iter().enumerate() {
+        let present = if is_attribute_field(field_name) {
+            true
+        } else if is_generated_field(field_name) {
+            true
+        } else {
+            is_mandatory_field_present(project, bom_ref, field_name)
+        };
+
+        if !present {
+            return INDETERMINATE_STATE.to_string();
+        }
+
+        let value = if is_attribute_field(field_name) {
+            if resolve_vars {
+                attribute_shown_text(project, bom_ref, field_name)
+            } else {
+                // updateDataStoreSymbolField stores getAttributeValue() ("1"/"0")
+                // for attribute fields; grouping/sorting reads the store.
+                let flag = match field_name {
+                    "${DNP}" => BomFlag::Dnp,
+                    "${EXCLUDE_FROM_BOM}" => BomFlag::ExcludedFromBom,
+                    "${EXCLUDE_FROM_BOARD}" => BomFlag::ExcludedFromBoard,
+                    _ => BomFlag::ExcludedFromSim,
+                };
+                if symbol_flag_for_variant(project, bom_ref.symbol, bom_ref.sheet_path, flag) {
+                    "1".to_string()
+                } else {
+                    "0".to_string()
+                }
+            }
+        } else if is_generated_field(field_name) {
+            if resolve_vars {
+                // getFieldShownText(): a real field with the generated name wins,
+                // otherwise the token is expanded against the symbol. The local
+                // resolver only knows sheet/project variables, so unknown tokens
+                // expand to empty, matching ExpandTextVars' unresolved behavior
+                // for tokens the symbol resolver does not claim.
+                field_present_and_value(project, bom_ref, field_name).unwrap_or_default()
+            } else {
+                field_name.to_string()
+            }
+        } else {
+            field_present_and_value(project, bom_ref, field_name).unwrap_or_default()
+        };
+
+        if list_mixed {
+            mixed.insert(value);
+        } else if index == 0 {
+            field_value = value.clone();
+        } else if field_value != value {
+            return INDETERMINATE_STATE.to_string();
+        }
+    }
+
+    if list_mixed {
+        let mut joined = String::new();
+        for value in mixed {
+            if value.is_empty() {
+                continue;
+            } else if joined.is_empty() {
+                joined = value;
+            } else {
+                joined.push(',');
+                joined.push_str(&value);
+            }
+        }
+        joined
+    } else {
+        field_value
+    }
+}
+
+// upstream: SCH_REFERENCE_LIST::Shorthand() in eeschema/sch_reference_list.cpp
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn shorthand_refs(refs: &[&BomRef<'_>], ref_delimiter: &str, ref_range_delimiter: &str) -> String {
+    let mut ret = String::new();
+    let mut i = 0;
+
+    while i < refs.len() {
+        let reference = &refs[i].ref_prefix;
+        let num_ref = refs[i].num_ref;
+        let mut range = 1usize;
+
+        while i + range < refs.len()
+            && refs[i + range].ref_prefix == *reference
+            && refs[i + range].num_ref == num_ref + range as i64
+        {
+            range += 1;
+            if range == 2 && ref_range_delimiter.is_empty() {
+                break;
+            }
+        }
+
+        if !ret.is_empty() {
+            ret.push_str(ref_delimiter);
+        }
+
+        if range == 1 {
+            ret.push_str(reference);
+            ret.push_str(&refs[i].ref_number());
+        } else if range == 2 || ref_range_delimiter.is_empty() {
+            ret.push_str(reference);
+            ret.push_str(&refs[i].ref_number());
+            ret.push_str(ref_delimiter);
+            ret.push_str(reference);
+            ret.push_str(&refs[i + 1].ref_number());
+        } else {
+            ret.push_str(reference);
+            ret.push_str(&refs[i].ref_number());
+            ret.push_str(ref_range_delimiter);
+            ret.push_str(reference);
+            ret.push_str(&refs[i + range - 1].ref_number());
+        }
+
+        i += range;
+    }
+
+    ret
+}
+
+// upstream: FIELDS_EDITOR_GRID_DATA_MODEL::GetValue() reference/quantity/item-number
+//   branch (deduplication plus Shorthand)
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn dedup_refs<'a>(refs: &[&'a BomRef<'_>]) -> Vec<&'a BomRef<'a>> {
+    let mut sorted: Vec<&BomRef<'_>> = refs.to_vec();
+    sorted.sort_by(|lhs, rhs| {
+        crate::netlist::str_num_cmp(
+            &format!("{}{}", lhs.ref_prefix, lhs.ref_number()),
+            &format!("{}{}", rhs.ref_prefix, rhs.ref_number()),
+            true,
+        )
+    });
+    sorted.dedup_by(|a, b| {
+        if a.num_ref < 0 {
+            return false;
+        }
+        a.full_ref_key() == b.full_ref_key()
+    });
+    sorted
+}
+
+struct BomRow<'a> {
+    refs: Vec<&'a BomRef<'a>>,
+    item_number: usize,
+}
+
+// upstream: FIELDS_EDITOR_GRID_DATA_MODEL::unitMatch() / groupMatch()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: group value comparison uses loader-resolved values instead of the
+//   data store; sheet-path flags are not consulted
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn unit_match(lhs: &BomRef<'_>, rhs: &BomRef<'_>) -> bool {
+    if lhs.num_ref < 0 {
+        return false;
+    }
+    lhs.ref_prefix == rhs.ref_prefix && lhs.ref_number() == rhs.ref_number()
+}
+
+fn group_match(
+    project: &SchematicProject,
+    fields: &[BomField],
+    lhs: &BomRef<'_>,
+    rhs: &BomRef<'_>,
+) -> bool {
+    let ref_col = fields.iter().position(|f| f.name == "Reference");
+    let Some(ref_col) = ref_col else {
+        return false;
+    };
+
+    let mut matched = false;
+
+    if fields[ref_col].group_by {
+        if lhs.ref_prefix != rhs.ref_prefix {
+            return false;
+        }
+        matched = true;
+    }
+
+    for (index, field) in fields.iter().enumerate() {
+        if index == ref_col || !field.group_by {
+            continue;
+        }
+
+        let group_value = |bom_ref: &BomRef<'_>| -> String {
+            if is_generated_field(&field.name) {
+                if is_attribute_field(&field.name) {
+                    attribute_shown_text(project, bom_ref, &field.name)
+                } else {
+                    field_present_and_value(project, bom_ref, &field.name)
+                        .unwrap_or_else(|| field.name.clone())
+                }
+            } else {
+                field_present_and_value(project, bom_ref, &field.name).unwrap_or_default()
+            }
+        };
+
+        if group_value(lhs) != group_value(rhs) {
+            return false;
+        }
+        matched = true;
+    }
+
+    matched
+}
+
+// upstream: FIELDS_EDITOR_GRID_DATA_MODEL::RebuildRows() (CLI scope = whole hierarchy,
+//   filter/exclude branches) followed by Sort()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: filter uses a case-insensitive substring/wildcard approximation of
+//   EDA_COMBINED_MATCHER; sheet-path DNP/excluded flags are not consulted
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn rebuild_rows<'a>(
+    project: &SchematicProject,
+    refs: &'a [BomRef<'a>],
+    preset: &BomPreset,
+) -> Vec<BomRow<'a>> {
+    let mut rows: Vec<BomRow<'a>> = Vec::new();
+    let filter_lower = preset.filter.to_lowercase();
+
+    for bom_ref in refs {
+        if !preset.filter.is_empty() && !wildcard_contains(&bom_ref.full_ref().to_lowercase(), &filter_lower) {
+            continue;
+        }
+
+        if preset.exclude_dnp
+            && symbol_flag_for_variant(project, bom_ref.symbol, bom_ref.sheet_path, BomFlag::Dnp)
+        {
+            continue;
+        }
+
+        if !preset.include_excluded_from_bom
+            && symbol_flag_for_variant(
+                project,
+                bom_ref.symbol,
+                bom_ref.sheet_path,
+                BomFlag::ExcludedFromBom,
+            )
+        {
+            continue;
+        }
+
+        if !preset.group_symbols && !bom_ref.multi_unit {
+            rows.push(BomRow {
+                refs: vec![bom_ref],
+                item_number: 0,
+            });
+            continue;
+        }
+
+        let mut matched = false;
+        for row in rows.iter_mut() {
+            let row_ref = row.refs[0];
+            if unit_match(bom_ref, row_ref) {
+                row.refs.push(bom_ref);
+                matched = true;
+                break;
+            } else if preset.group_symbols
+                && group_match(project, &preset.fields, bom_ref, row_ref)
+            {
+                row.refs.push(bom_ref);
+                matched = true;
+                break;
+            }
+        }
+
+        if !matched {
+            rows.push(BomRow {
+                refs: vec![bom_ref],
+                item_number: 0,
+            });
+        }
+    }
+
+    sort_rows(project, &mut rows, preset);
+    rows
+}
+
+// upstream: FIELDS_EDITOR_GRID_DATA_MODEL::Sort() + cmp()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: sort-column values use the non-export GetValue() branch (first-ref
+//   value or INDETERMINATE_STATE); ValueStringCompare is ported in string_utils.
+//   Rows whose sort keys compare equal (e.g. "22uF" vs "22uH") keep stable local
+//   order, while upstream std::sort permutes equal keys from its pointer-sorted
+//   symbol list, so --sort-field Value output diverges on equal-value groups
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn sort_rows<'a>(project: &SchematicProject, rows: &mut [BomRow<'a>], preset: &BomPreset) {
+    for row in rows.iter_mut() {
+        row.refs.sort_by(|lhs, rhs| {
+            crate::netlist::str_num_cmp(&lhs.full_ref_key(), &rhs.full_ref_key(), true)
+        });
+    }
+
+    let sort_field = if preset.fields.iter().any(|f| f.name == preset.sort_field) {
+        preset.sort_field.clone()
+    } else {
+        "Reference".to_string()
+    };
+    let ascending = preset.sort_asc;
+
+    let sort_value = |row: &BomRow<'a>| -> String {
+        if sort_field == "Reference" {
+            shorthand_refs(&dedup_refs(&row.refs), ", ", "-")
+        } else if sort_field == QUANTITY_VARIABLE {
+            dedup_refs(&row.refs).len().to_string()
+        } else if sort_field == ITEM_NUMBER_VARIABLE {
+            row.item_number.to_string()
+        } else {
+            group_field_value(project, &row.refs, &sort_field, false, false)
+        }
+    };
+
+    rows.sort_by(|lhs, rhs| {
+        let lhs_value = sort_value(lhs).trim().to_string();
+        let rhs_value = sort_value(rhs).trim().to_string();
+        let ordering = if lhs_value == rhs_value || sort_field == "Reference" {
+            crate::netlist::str_num_cmp(
+                &lhs.refs[0].full_ref_key(),
+                &rhs.refs[0].full_ref_key(),
+                true,
+            )
+        } else {
+            value_string_compare(&lhs_value, &rhs_value)
+        };
+        if ascending {
+            ordering
+        } else {
+            ordering.reverse()
+        }
+    });
+
+    for (index, row) in rows.iter_mut().enumerate() {
+        row.item_number = index + 1;
+    }
+}
+
+// upstream: EDA_COMBINED_MATCHER::Find() approximation for the BOM filter string
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: only '*'/'?' glob wildcards over a case-insensitive substring search;
+//   upstream tokenizes on whitespace and case-folds with locale rules
+// local_only_reason: the filter is empty in the default CLI preset
+// replaced_by: EDA_COMBINED_MATCHER port
+// remove_when: the matcher is ported for its other consumers
+fn wildcard_contains(haystack: &str, pattern: &str) -> bool {
+    if !pattern.contains(['*', '?']) {
+        return haystack.contains(pattern);
+    }
+
+    fn glob_match(text: &str, pattern: &str) -> bool {
+        let text: Vec<char> = text.chars().collect();
+        let pattern: Vec<char> = pattern.chars().collect();
+        let (mut t, mut p) = (0usize, 0usize);
+        let (mut star, mut retry) = (usize::MAX, 0usize);
+        while t < text.len() {
+            if p < pattern.len() && (pattern[p] == '?' || pattern[p] == text[t]) {
+                p += 1;
+                t += 1;
+            } else if p < pattern.len() && pattern[p] == '*' {
+                star = p;
+                retry = t;
+                p += 1;
+            } else if star != usize::MAX {
+                p = star + 1;
+                retry += 1;
+                t = retry;
+            } else {
+                return false;
+            }
+        }
+        while p < pattern.len() && pattern[p] == '*' {
+            p += 1;
+        }
+        p == pattern.len()
+    }
+
+    // Substring search: try the glob at every offset.
+    let chars: Vec<char> = haystack.chars().collect();
+    (0..=chars.len()).any(|start| {
+        let slice: String = chars[start..].iter().collect();
+        glob_match(&slice, pattern)
+    })
+}
+
+// upstream: EESCHEMA_JOBS_HANDLER::JobExportBom() preset construction (no-preset branch)
+//   plus FIELDS_EDITOR_GRID_DATA_MODEL::Export()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: schematic-settings presets and template field names are not loaded;
+//   __-prefixed field hiding and the wildcard label-index quirk are reproduced
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub fn render_bom(
+    project: &SchematicProject,
+    preset: &BomPreset,
+    format: &BomFormat,
+) -> String {
+    let refs = collect_bom_refs(project);
+    let rows = rebuild_rows(project, &refs, preset);
+
+    let shown_fields: Vec<&BomField> = preset.fields.iter().filter(|f| f.show).collect();
+    if shown_fields.is_empty() {
+        return String::new();
+    }
+    let last_index = shown_fields.len() - 1;
+
+    let format_field = |field: &str, last: bool| -> String {
+        let mut field = field.to_string();
+        if !format.keep_line_breaks {
+            field = field.replace(['\r', '\n'], "");
+        }
+        if !format.keep_tabs {
+            field = field.replace('\t', "");
+        }
+        if !format.string_delimiter.is_empty() {
+            field = field.replace(
+                &format.string_delimiter,
+                &format.string_delimiter.repeat(2),
+            );
+        }
+        let mut out = format!(
+            "{}{}{}",
+            format.string_delimiter, field, format.string_delimiter
+        );
+        out.push_str(if last { "\n" } else { &format.field_delimiter });
+        out
+    };
+
+    let mut out = String::new();
+    for (index, field) in shown_fields.iter().enumerate() {
+        out.push_str(&format_field(&field.label, index == last_index));
+    }
+
+    for row in &rows {
+        for (index, field) in shown_fields.iter().enumerate() {
+            let value = export_value(project, row, field, format);
+            out.push_str(&format_field(&value, index == last_index));
+        }
+    }
+
+    out
+}
+
+fn export_value(
+    project: &SchematicProject,
+    row: &BomRow<'_>,
+    field: &BomField,
+    format: &BomFormat,
+) -> String {
+    if field.name == "Reference" {
+        shorthand_refs(
+            &dedup_refs(&row.refs),
+            &format.ref_delimiter,
+            &format.ref_range_delimiter,
+        )
+    } else if field.name == QUANTITY_VARIABLE {
+        dedup_refs(&row.refs).len().to_string()
+    } else if field.name == ITEM_NUMBER_VARIABLE {
+        row.item_number.to_string()
+    } else {
+        group_field_value(project, &row.refs, &field.name, true, true)
+    }
+}
+
+// upstream: EESCHEMA_JOBS_HANDLER::JobExportBom() no-preset BOM_FIELD construction
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: the data-model column list used by the "*" wildcard is synthesized
+//   from mandatory/generated/attribute/user fields in JobExportBom AddColumn order;
+//   template field names from schematic settings are not loaded
+// local_only_reason: none
+// replaced_by: none
+// remove_when: schematic settings own template field names
+pub fn build_cli_preset(
+    project: &SchematicProject,
+    fields_ordered: &[String],
+    fields_labels: &[String],
+    fields_group_by: &[String],
+    sort_field: &str,
+    sort_asc: bool,
+    filter: &str,
+    exclude_dnp: bool,
+) -> BomPreset {
+    let normalize = |name: &str| -> String {
+        if name.is_empty() {
+            return String::new();
+        }
+        if is_generated_field(name) {
+            return name.to_string();
+        }
+        let wrapped = format!("${{{name}}}");
+        if is_generated_field(&wrapped)
+            && bom_model_field_names(project).contains(&wrapped)
+        {
+            return wrapped;
+        }
+        name.to_string()
+    };
+
+    let mut fields: Vec<BomField> = Vec::new();
+    let mut i = 0usize;
+
+    for raw in fields_ordered {
+        let name = normalize(raw);
+
+        if name.is_empty() {
+            i += 1;
+            continue;
+        }
+
+        if name == "*" {
+            for model_field in bom_model_field_names(project) {
+                if fields.iter().any(|f| f.name == model_field) {
+                    continue;
+                }
+                if fields_ordered.iter().any(|f| normalize(f) == model_field) {
+                    continue;
+                }
+                fields.push(BomField {
+                    name: model_field.clone(),
+                    label: model_field,
+                    show: true,
+                    group_by: false,
+                });
+            }
+            continue;
+        }
+
+        let (show, field_name) = if let Some(stripped) = name.strip_prefix("__") {
+            (false, stripped.to_string())
+        } else {
+            (true, name.clone())
+        };
+        let group_by = fields_group_by.iter().any(|g| g == &field_name || g == raw.as_str());
+        let label = if i < fields_labels.len() && !fields_labels[i].is_empty() {
+            fields_labels[i].clone()
+        } else if is_generated_field(&field_name) {
+            generated_field_display_name(&field_name)
+        } else {
+            field_name.clone()
+        };
+
+        fields.push(BomField {
+            name: field_name,
+            label,
+            show,
+            group_by,
+        });
+        i += 1;
+    }
+
+    BomPreset {
+        name: String::new(),
+        fields,
+        sort_field: normalize(sort_field),
+        sort_asc,
+        filter: filter.to_string(),
+        group_symbols: true,
+        exclude_dnp,
+        include_excluded_from_bom: false,
+    }
+}
+
+// upstream: JobExportBom() AddColumn sequence (mandatory, generated, attributes,
+//   user fields) used by the "*" wildcard and normalizeFieldName existence checks
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: template field names from schematic settings are not included
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn bom_model_field_names(project: &SchematicProject) -> Vec<String> {
+    let mut names: Vec<String> = vec![
+        "Reference".to_string(),
+        "Value".to_string(),
+        "Footprint".to_string(),
+        "Datasheet".to_string(),
+        "Description".to_string(),
+        QUANTITY_VARIABLE.to_string(),
+        ITEM_NUMBER_VARIABLE.to_string(),
+        "${DNP}".to_string(),
+        "${EXCLUDE_FROM_BOM}".to_string(),
+        "${EXCLUDE_FROM_BOARD}".to_string(),
+        "${EXCLUDE_FROM_SIM}".to_string(),
+    ];
+
+    let mut user_fields: BTreeSet<String> = BTreeSet::new();
+    for bom_ref in collect_bom_refs(project) {
+        let state = crate::loader::resolved_symbol_text_state(
+            bom_ref.symbol,
+            &bom_ref.sheet_path.instance_path,
+            project.current_variant(),
+        );
+        for property in &state.properties {
+            if property.kind.is_mandatory() {
+                continue;
+            }
+            user_fields.insert(property.key.clone());
+        }
+    }
+    names.extend(user_fields);
+
+    names
+}

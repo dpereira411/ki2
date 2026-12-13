@@ -1,3 +1,4 @@
+pub mod bom;
 pub mod connectivity;
 pub mod core;
 pub mod diagnostic;

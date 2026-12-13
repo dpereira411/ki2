@@ -33625,3 +33625,136 @@ fn global_label_iref_preserves_existing_intersheet_property_text() {
 
     let _ = fs::remove_file(path);
 }
+
+fn bom_fixture() -> String {
+    let symbol = |reference: &str, value: &str, uuid: &str, flags: &str, at: f64| {
+        format!(
+            r#"  (symbol
+    (lib_id "Device:R")
+    (uuid "{uuid}")
+    (at {at} 50 0)
+    {flags}
+    (property "Reference" "{reference}" (at {at} 48 0) (effects (font (size 1 1))))
+    (property "Value" "{value}" (at {at} 52 0) (effects (font (size 1 1))))
+    (property "Footprint" "R_1206" (at {at} 54 0) (effects (font (size 1 1))))
+    (property "Datasheet" "~" (at {at} 56 0) (effects (font (size 1 1)) hide)))
+"#
+        )
+    };
+    format!(
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "ki2")
+  (uuid "73000000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "~" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1))))))))
+{}
+{}
+{}
+{}
+{}
+{}
+  (sheet_instances
+    (path "/" (page "1"))))"#,
+        symbol("R1", "10k", "73000000-0000-0000-0000-000000000010", "", 20.0),
+        symbol("R2", "10k", "73000000-0000-0000-0000-000000000011", "", 30.0),
+        symbol("R3", "10k", "73000000-0000-0000-0000-000000000012", "", 40.0),
+        symbol(
+            "R4",
+            "10k",
+            "73000000-0000-0000-0000-000000000013",
+            "(dnp yes)",
+            50.0
+        ),
+        symbol(
+            "R5",
+            "4k7",
+            "73000000-0000-0000-0000-000000000014",
+            "(in_bom no)",
+            60.0
+        ),
+        symbol("U1", "IC", "73000000-0000-0000-0000-000000000015", "", 70.0),
+    )
+}
+
+#[test]
+fn cli_bom_default_fields_skip_excluded_and_mark_dnp() {
+    let path = temp_schematic("cli_bom_default", &bom_fixture());
+    let output_path = path.with_extension("csv");
+    let output = Command::new(ki2_binary())
+        .args(["bom", path.to_str().expect("path string")])
+        .output()
+        .expect("run ki2 bom");
+    assert!(
+        output.status.success(),
+        "bom must succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = fs::read_to_string(&output_path).expect("read bom");
+    assert_eq!(
+        report,
+        "\"Refs\",\"Value\",\"Footprint\",\"Qty\",\"DNP\"\n\
+         \"R1\",\"10k\",\"R_1206\",\"1\",\"\"\n\
+         \"R2\",\"10k\",\"R_1206\",\"1\",\"\"\n\
+         \"R3\",\"10k\",\"R_1206\",\"1\",\"\"\n\
+         \"R4\",\"10k\",\"R_1206\",\"1\",\"DNP\"\n\
+         \"U1\",\"IC\",\"R_1206\",\"1\",\"\"\n"
+    );
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(output_path);
+}
+
+#[test]
+fn cli_bom_grouped_by_value_uses_ref_ranges() {
+    let path = temp_schematic("cli_bom_grouped", &bom_fixture());
+    let output_path = path.with_extension("csv");
+    let output = Command::new(ki2_binary())
+        .args([
+            "bom",
+            path.to_str().expect("path string"),
+            "--group-by",
+            "Value",
+        ])
+        .output()
+        .expect("run ki2 bom grouped");
+    assert!(
+        output.status.success(),
+        "bom must succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = fs::read_to_string(&output_path).expect("read bom");
+    assert_eq!(
+        report,
+        "\"Refs\",\"Value\",\"Footprint\",\"Qty\",\"DNP\"\n\
+         \"R1-R4\",\"10k\",\"R_1206\",\"4\",\"DNP\"\n\
+         \"U1\",\"IC\",\"R_1206\",\"1\",\"\"\n"
+    );
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(output_path);
+}
+
+#[test]
+fn cli_bom_exclude_dnp_drops_dnp_rows() {
+    let path = temp_schematic("cli_bom_exclude_dnp", &bom_fixture());
+    let output_path = path.with_extension("csv");
+    let output = Command::new(ki2_binary())
+        .args([
+            "bom",
+            path.to_str().expect("path string"),
+            "--exclude-dnp",
+        ])
+        .output()
+        .expect("run ki2 bom exclude-dnp");
+    assert!(output.status.success());
+    let report = fs::read_to_string(&output_path).expect("read bom");
+    assert!(!report.contains("R4"), "{report}");
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(output_path);
+}

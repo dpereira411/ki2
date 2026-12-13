@@ -208,6 +208,17 @@ This file is the authoritative execution backlog for parity work in this reposit
   it if KiCad adds an assignment or settings input.
 - [x] Format the `kicadsexpr`/`kicad` netlist through ported `XNODE::Format` and
   `KICAD_FORMAT::Prettify` (`src/kicad_format.rs`).
+- [x] Add the compatibility-lane `ki2 bom` command (`JobExportBom` default-preset slice in
+  `src/bom.rs`, built on the hierarchy/occurrence field owners): default CSV, `--group-by`,
+  `--exclude-dnp`, generated/attribute fields, wildcard and `__`-hidden fields, format
+  presets/delimiters, and ref-range shorthand all match `kicad-cli sch export bom` byte-for-byte
+  on the `video` and `bus_connection` fixtures (default, grouped, TSV/Semicolons, filter,
+  sort-by-reference). Remaining BOM divergences: built-in `--preset` names render empty output
+  locally to match upstream 10.0.0's dangling-pointer lookup in `JobExportBom` (schematic-settings
+  presets are not loaded); `--sort-field Value` diverges only inside equal-compare groups
+  (`22uF`/`22uH`) because upstream `std::sort` permutes equal keys from its pointer-sorted symbol
+  list while the local sort is stable; `--sort-asc` is a bare boolean flag upstream
+  (`--sort-asc=false` crashes with `bad_any_cast`, reproduced as exit 255).
 - [x] Fill the export-tree content KiCad emits on `bus_entries` (shared by XML and
   S-expression): `Sheetname`/`Sheetfile` component properties, `libsource` description,
   unit names (`A` not `R_1_1`), the `libraries` section, net class `Default`, and net

@@ -195,6 +195,262 @@ pub fn expand_stacked_pin_notation(pin_name: &str) -> (Vec<String>, bool) {
     (expanded, true)
 }
 
+// upstream: NUMERIC_EVALUATOR::IsOldSchoolDecimalSeparator( wxUniChar, double* )
+// parity_status: same
+// local_kind: upstream-native
+// divergence: the siScaler out-parameter is discarded by the only local caller
+//   (SplitString), so it is not returned
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn is_old_school_decimal_separator(ch: char) -> bool {
+    matches!(
+        ch,
+        'p' | 'n' | 'µ' | 'μ' | 'u' | 'm' | 'L' | 'R' | 'F' | 'k' | 'K' | 'M' | 'G' | 'T'
+    )
+}
+
+// upstream: ApplyModifier( double&, const wxString& )
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn apply_modifier(value: &mut f64, text: &str) -> bool {
+    const MODIFIERS: &[char] = &[
+        'a', 'f', 'p', 'n', 'u', 'µ', 'μ', 'm', 'L', 'R', 'F', 'k', 'K', 'M', 'G', 'T', 'P', 'E',
+    ];
+
+    if text.is_empty() {
+        return false;
+    }
+
+    let mut chars = text.chars();
+    let first = chars.next().expect("non-empty");
+    let (modifier, units) = if MODIFIERS.contains(&first) {
+        (first, chars.as_str().trim().to_string())
+    } else {
+        (' ', text.trim().to_string())
+    };
+
+    if !units.is_empty()
+        && !units.eq_ignore_ascii_case("F")
+        && !units.eq_ignore_ascii_case("hz")
+        && !units.eq_ignore_ascii_case("W")
+        && !units.eq_ignore_ascii_case("V")
+        && !units.eq_ignore_ascii_case("A")
+        && !units.eq_ignore_ascii_case("H")
+    {
+        return false;
+    }
+
+    match modifier {
+        'a' => *value *= 1e-18,
+        'f' => *value *= 1e-15,
+        'p' => *value *= 1e-12,
+        'n' => *value *= 1e-9,
+        'u' | 'µ' | 'μ' => *value *= 1e-6,
+        'm' | 'L' => *value *= 1e-3,
+        'R' | 'F' => {}
+        'k' | 'K' => *value *= 1e3,
+        'M' => *value *= 1e6,
+        'G' => *value *= 1e9,
+        'T' => *value *= 1e12,
+        'P' => *value *= 1e15,
+        'E' => *value *= 1e18,
+        _ => {}
+    }
+
+    true
+}
+
+// upstream: convertSeparators( wxString* ) in common/string_utils.cpp
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: the locale fallback for a fully ambiguous value assumes a '.' decimal
+//   separator (the C locale), matching the local process locale; upstream reads the
+//   current C locale via localeconv()
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn convert_separators(value: &mut String) {
+    *value = value.replace(' ', "");
+
+    let mut ambiguous_separator: Option<char> = None;
+    let mut thousands_separator: Option<char> = None;
+    let mut thousands_found = false;
+    let mut decimal_separator: Option<char> = None;
+    let mut decimal_found = false;
+    let mut digits = 0usize;
+
+    let chars: Vec<char> = value.chars().collect();
+
+    for (ii, ch) in chars.iter().enumerate().rev() {
+        let c = *ch;
+
+        if c.is_ascii_digit() {
+            digits += 1;
+        } else if c == '.' || c == ',' {
+            if decimal_separator.is_some() || thousands_separator.is_some() {
+                if Some(c) == decimal_separator {
+                    if thousands_found || decimal_found {
+                        return;
+                    }
+                    decimal_found = true;
+                } else if Some(c) == thousands_separator {
+                    if digits != 3 {
+                        return;
+                    }
+                    thousands_found = true;
+                }
+            } else if let Some(ambiguous) = ambiguous_separator {
+                if c == ambiguous {
+                    thousands_separator = Some(ambiguous);
+                    thousands_found = true;
+                    decimal_separator = Some(if c == '.' { ',' } else { '.' });
+                    decimal_found = true;
+                } else {
+                    decimal_separator = Some(ambiguous);
+                    decimal_found = true;
+                    thousands_separator = Some(c);
+                    thousands_found = true;
+                }
+            } else if (ii == 1 && chars[0] == '0') || digits != 3 {
+                decimal_separator = Some(c);
+                decimal_found = true;
+                thousands_separator = Some(if c == '.' { ',' } else { '.' });
+            } else {
+                ambiguous_separator = Some(c);
+            }
+
+            digits = 0;
+        } else {
+            digits = 0;
+        }
+    }
+
+    if decimal_separator.is_none() && thousands_separator.is_none() {
+        decimal_separator = Some('.');
+        thousands_separator = Some(',');
+    }
+
+    if let Some(thousands) = thousands_separator {
+        *value = value.replace(thousands, "");
+    }
+    if let Some(decimal) = decimal_separator {
+        *value = value.replace(decimal, ".");
+    }
+}
+
+// upstream: SplitString( const wxString&, wxString*, wxString*, wxString* )
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn split_string(text: &str) -> (String, String, String) {
+    if text.is_empty() {
+        return (String::new(), String::new(), String::new());
+    }
+
+    let chars: Vec<char> = text.chars().collect();
+
+    let mut ii = chars.len() as i64 - 1;
+    while ii >= 0 && !chars[ii as usize].is_ascii_digit() {
+        ii -= 1;
+    }
+
+    if ii < 0 {
+        return (text.to_string(), String::new(), String::new());
+    }
+
+    let mut end: String = chars[(ii as usize + 1)..].iter().collect();
+    let position = (ii + 1) as usize;
+    let mut infix: Option<char> = None;
+
+    while ii >= 0 {
+        let c = chars[ii as usize];
+
+        if c.is_ascii_digit() {
+            ii -= 1;
+            continue;
+        }
+        if infix.is_none() && is_old_school_decimal_separator(c) {
+            infix = Some(c);
+            ii -= 1;
+            continue;
+        } else if c == '.' || c == ',' {
+            ii -= 1;
+            continue;
+        } else {
+            break;
+        }
+    }
+
+    let (beginning, digits) = if ii < 0 {
+        (String::new(), chars[..position].iter().collect::<String>())
+    } else {
+        (
+            chars[..(ii as usize + 1)].iter().collect::<String>(),
+            chars[(ii as usize + 1)..position].iter().collect::<String>(),
+        )
+    };
+
+    let mut digits = digits;
+    if let Some(infix) = infix {
+        digits = digits.replace(infix, ".");
+        end = format!("{infix}{end}");
+    }
+
+    (beginning, digits, end)
+}
+
+// upstream: ValueStringCompare( const wxString&, const wxString& )
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: relies on the C-locale fallback in convert_separators; ToCDouble failure
+//   leaves the number at 0, matching wxString::ToCDouble's out-parameter behavior
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub fn value_string_compare(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+
+    let f_word = unescape_string_netname(a);
+    let s_word = unescape_string_netname(b);
+    let (f_beg, mut f_mid, f_end) = split_string(&f_word);
+    let (s_beg, mut s_mid, s_end) = split_string(&s_word);
+
+    match f_beg.to_lowercase().cmp(&s_beg.to_lowercase()) {
+        Ordering::Greater => return Ordering::Greater,
+        Ordering::Less => return Ordering::Less,
+        Ordering::Equal => {}
+    }
+
+    convert_separators(&mut f_mid);
+    convert_separators(&mut s_mid);
+
+    let mut first: f64 = f_mid.trim().parse().unwrap_or(0.0);
+    let mut second: f64 = s_mid.trim().parse().unwrap_or(0.0);
+
+    let mut ending_is_modifier = apply_modifier(&mut first, &f_end);
+    ending_is_modifier |= apply_modifier(&mut second, &s_end);
+
+    if first > second {
+        Ordering::Greater
+    } else if first < second {
+        Ordering::Less
+    } else if !ending_is_modifier {
+        f_end
+            .to_lowercase()
+            .cmp(&s_end.to_lowercase())
+    } else {
+        Ordering::Equal
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,5 +486,23 @@ mod tests {
         ] {
             assert_eq!(expand(pin), (vec![pin.to_string()], false), "{pin}");
         }
+    }
+
+    #[test]
+    fn value_string_compare_orders_numeric_suffixes_and_si_modifiers() {
+        use std::cmp::Ordering;
+
+        // Beginning sections compare case-insensitively first.
+        assert_eq!(value_string_compare("abc", "abd"), Ordering::Less);
+        assert_eq!(value_string_compare("10k", "2k"), Ordering::Greater);
+        // SI suffix scales the trailing number.
+        assert_eq!(value_string_compare("1M", "999k"), Ordering::Greater);
+        assert_eq!(value_string_compare("1M", "1000k"), Ordering::Equal);
+        assert_eq!(value_string_compare("4.7k", "4.70k"), Ordering::Equal);
+        // A leading R is an old-school infix decimal separator in SplitString, so
+        // "R10" parses as the number 0.10 with an R modifier.
+        assert_eq!(value_string_compare("R10", "R2"), Ordering::Less);
+        // Non-modifier endings fall back to case-insensitive text order.
+        assert_eq!(value_string_compare("10x", "10y"), Ordering::Less);
     }
 }

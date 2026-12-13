@@ -147,6 +147,21 @@ fn print_usage_and_exit() -> ! {
     eprintln!(
         "       ki2 netlist <path> [--output <path>] [--format <kicad|kicadsexpr|xml|kicadxml>] [--variant <name>]"
     );
+    eprintln!(
+        "       ki2 bom <path> [--output <path>] [--variant <name>]... [--preset <name>] [--format-preset <name>]"
+    );
+    eprintln!(
+        "               [--fields <list>] [--labels <list>] [--group-by <list>] [--sort-field <name>]"
+    );
+    eprintln!(
+        "               [--sort-field <name>] [--sort-asc] [--filter <text>] [--exclude-dnp]"
+    );
+    eprintln!(
+        "               [--field-delimiter <s>] [--string-delimiter <s>] [--ref-delimiter <s>]"
+    );
+    eprintln!(
+        "               [--ref-range-delimiter <s>] [--keep-tabs] [--keep-line-breaks]"
+    );
     std::process::exit(2);
 }
 
@@ -174,6 +189,7 @@ fn run_cli_command() -> i32 {
         "validate" => run_validate_command(args.collect()),
         "erc" => run_erc_command(args.collect()),
         "netlist" => run_netlist_command(args.collect()),
+        "bom" => run_bom_command(args.collect()),
         _ => {
             eprintln!("unknown command: {command}");
             print_usage_and_exit();
@@ -593,6 +609,224 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
     }
 
     println!("wrote netlist {}", output_path.display());
+    0
+}
+
+// upstream: EESCHEMA_JOBS_HANDLER::JobExportBom() (CLI-selected options via
+//   CLI::SCH_EXPORT_BOM_COMMAND::doPerform())
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: schematic-settings BOM presets and template field names are not loaded;
+//   output path handling follows the local netlist command convention (explicit
+//   --output, else the input path with a .csv extension) instead of KiCad's job
+//   output-path resolution; the annotation/duplicate-sheet-name warnings reuse the
+//   netlist command's reduced triggers
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn run_bom_command(args: Vec<String>) -> i32 {
+    fn split_list(value: &str) -> Vec<String> {
+        if value.is_empty() {
+            Vec::new()
+        } else {
+            value.split(',').map(str::to_string).collect()
+        }
+    }
+
+    let mut path: Option<String> = None;
+    let mut output: Option<String> = None;
+    let mut variants: Vec<String> = Vec::new();
+    let mut preset_name = String::new();
+    let mut fmt_preset_name = String::new();
+    let mut fields: Option<String> = None;
+    let mut labels: Option<String> = None;
+    let mut group_by = String::new();
+    let mut sort_field = "Reference".to_string();
+    let mut sort_asc = true;
+    let mut filter = String::new();
+    let mut exclude_dnp = false;
+    let mut format = ki2::bom::BomFormat::default();
+
+    let args = args.into_iter();
+    let take_value = |args: &mut std::iter::Peekable<std::vec::IntoIter<String>>| -> String {
+        match args.next() {
+            Some(value) => value,
+            None => print_usage_and_exit(),
+        }
+    };
+    let mut peekable = args.peekable();
+    while let Some(arg) = peekable.next() {
+        match arg.as_str() {
+            "--output" | "-o" => output = Some(take_value(&mut peekable)),
+            "--variant" => variants.push(take_value(&mut peekable)),
+            "--preset" => preset_name = take_value(&mut peekable),
+            "--format-preset" => fmt_preset_name = take_value(&mut peekable),
+            "--fields" => fields = Some(take_value(&mut peekable)),
+            "--labels" => labels = Some(take_value(&mut peekable)),
+            "--group-by" => group_by = take_value(&mut peekable),
+            "--sort-field" => sort_field = take_value(&mut peekable),
+            // Upstream defines --sort-asc as a boolean flag: bare presence
+            // selects ascending (the default); `--sort-asc=false` dies with a
+            // bad_any_cast in kicad-cli 10.0.0 (exit 255, no output file).
+            "--sort-asc" => sort_asc = true,
+            "--filter" => filter = take_value(&mut peekable),
+            "--exclude-dnp" => exclude_dnp = true,
+            "--include-excluded-from-bom" => {
+                // Deprecated upstream no-op flag.
+            }
+            "--field-delimiter" => format.field_delimiter = take_value(&mut peekable),
+            "--string-delimiter" => format.string_delimiter = take_value(&mut peekable),
+            "--ref-delimiter" => format.ref_delimiter = take_value(&mut peekable),
+            "--ref-range-delimiter" => {
+                format.ref_range_delimiter = take_value(&mut peekable)
+            }
+            "--keep-tabs" => format.keep_tabs = true,
+            "--keep-line-breaks" => format.keep_line_breaks = true,
+            _ if arg.starts_with("--sort-asc=") => {
+                eprintln!("Error: Unhandled exception class: St12bad_any_cast  what: bad any cast");
+                return 255;
+            }
+            _ if arg.starts_with("--") => {
+                eprintln!("unknown bom option: {arg}");
+                print_usage_and_exit();
+            }
+            _ if path.is_none() => path = Some(arg),
+            _ => {
+                eprintln!("unexpected argument: {arg}");
+                print_usage_and_exit();
+            }
+        }
+    }
+
+    let Some(path) = path else {
+        print_usage_and_exit();
+    };
+    let path = PathBuf::from(path);
+
+    let loaded = match load_schematic_tree(&path) {
+        Ok(loaded) => loaded,
+        Err(err) => {
+            eprintln!("{err}");
+            return 1;
+        }
+    };
+    let mut project = SchematicProject::from_load_result(loaded);
+
+    if has_netlist_annotation_errors(&project) {
+        eprintln!(
+            "Warning: schematic has annotation errors, please use the schematic editor to fix them"
+        );
+    }
+    if !erc::check_duplicate_sheet_names(&project).is_empty() {
+        eprintln!("Warning: duplicate sheet names.");
+    }
+
+    let preset = if !preset_name.is_empty() {
+        match ki2::bom::builtin_bom_preset(&preset_name) {
+            // Upstream 10.0.0 JobExportBom stores `&p` for an element of the
+            // temporary `BOM_PRESET::BuiltInPresets()` vector and dereferences
+            // it after the loop (use-after-free); the observed CLI behavior is
+            // an empty output file with exit code 0 for every built-in preset.
+            // Replicate that observed behavior for built-in names.
+            Some(_) => ki2::bom::BomPreset {
+                name: preset_name.clone(),
+                fields: Vec::new(),
+                sort_field: "Reference".to_string(),
+                sort_asc: true,
+                filter: String::new(),
+                group_symbols: true,
+                exclude_dnp: false,
+                include_excluded_from_bom: false,
+            },
+            None => {
+                eprintln!("BOM preset '{preset_name}' not found");
+                return 1;
+            }
+        }
+    } else {
+        // CLI::SCH_EXPORT_BOM_COMMAND: default labels apply only when neither
+        // --fields nor --labels was used.
+        let fields_list = split_list(&fields.clone().unwrap_or_else(|| {
+            "Reference,Value,Footprint,QUANTITY,DNP".to_string()
+        }));
+        let labels_list = if fields.is_some() && labels.is_none() {
+            Vec::new()
+        } else {
+            split_list(
+                &labels
+                    .clone()
+                    .unwrap_or_else(|| "Refs,Value,Footprint,Qty,DNP".to_string()),
+            )
+        };
+        ki2::bom::build_cli_preset(
+            &project,
+            &fields_list,
+            &labels_list,
+            &split_list(&group_by),
+            &sort_field,
+            sort_asc,
+            &filter,
+            exclude_dnp,
+        )
+    };
+
+    if !fmt_preset_name.is_empty() {
+        match ki2::bom::builtin_bom_format_preset(&fmt_preset_name) {
+            Some(fmt) => format = fmt,
+            None => {
+                eprintln!("BOM format preset '{fmt_preset_name}' not found");
+                return 1;
+            }
+        }
+    }
+
+    let default_output = path.with_extension("csv");
+    let configured_output: PathBuf = output.as_ref().map(PathBuf::from).unwrap_or(default_output);
+    let has_variant_placeholder = configured_output
+        .to_string_lossy()
+        .contains("${VARIANT}");
+
+    let first_variant = variants.first().cloned().unwrap_or_default();
+    let selected_variant = if first_variant.is_empty() || first_variant.eq_ignore_ascii_case("all") {
+        None
+    } else {
+        Some(first_variant.as_str())
+    };
+
+    let variants_to_process: Vec<String> = if variants.len() > 1 && has_variant_placeholder {
+        variants.clone()
+    } else {
+        vec![first_variant.clone()]
+    };
+
+    for variant_name in &variants_to_process {
+        project.set_current_variant(if variant_name.is_empty()
+            || variant_name.eq_ignore_ascii_case("all")
+        {
+            None
+        } else {
+            Some(variant_name.as_str())
+        });
+        let _ = selected_variant;
+
+        let output_path = if has_variant_placeholder {
+            PathBuf::from(
+                configured_output
+                    .to_string_lossy()
+                    .replace("${VARIANT}", variant_name),
+            )
+        } else {
+            configured_output.clone()
+        };
+
+        let content = ki2::bom::render_bom(&project, &preset, &format);
+        if let Err(err) = fs::write(&output_path, content) {
+            eprintln!("failed to write bill of materials '{}': {}", output_path.display(), err);
+            return 1;
+        }
+        println!("Wrote bill of materials to '{}'.", output_path.display());
+    }
+
     0
 }
 

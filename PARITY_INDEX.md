@@ -186,6 +186,21 @@ Allowed `local_kind` values:
   notes: audit result is not "ERC lacks comments"; the real gap is uneven coverage and no compact
     ledger of which remaining ERC helpers are still undocumented debt
 
+- upstream: EESCHEMA_JOBS_HANDLER::JobExportBom / FIELDS_EDITOR_GRID_DATA_MODEL (BOM export)
+  local: `src/bom.rs`, `ki2 bom` in `src/main.rs`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - `tests/validate.rs::cli_bom_default_fields_skip_excluded_and_mark_dnp`
+    - `tests/validate.rs::cli_bom_grouped_by_value_uses_ref_ranges`
+    - `tests/validate.rs::cli_bom_exclude_dnp_drops_dnp_rows`
+    - byte-identical `kicad-cli sch export bom` output on `video` and `bus_connection`
+      for default/group-by/format-preset/filter options
+  blocker: schematic-settings BOM presets and template field names are not loaded; built-in
+    `--preset` names intentionally render empty to match upstream 10.0.0's dangling-pointer
+    preset lookup; equal-key `--sort-field Value` groups diverge because upstream `std::sort`
+    permutes equal keys from its pointer-sorted symbol list
+
 - upstream: NETLIST_EXPORTER_XML::makeDesignHeader / makeNets / makeRoot exercised slice
   local: `src/netlist.rs` exported XML/netlist entrypoints
   status: partial

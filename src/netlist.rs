@@ -575,7 +575,7 @@ fn natural_compare_segment(a: &str, b: &str) -> std::cmp::Ordering {
         .then_with(|| a.len().cmp(&b.len()))
 }
 
-fn str_num_cmp(a: &str, b: &str, ignore_case: bool) -> std::cmp::Ordering {
+pub(crate) fn str_num_cmp(a: &str, b: &str, ignore_case: bool) -> std::cmp::Ordering {
     use std::cmp::Ordering;
 
     if a == b {
@@ -1511,7 +1511,7 @@ pub fn collect_xml_design(project: &SchematicProject) -> NetlistDesign {
 // local_only_reason: local hierarchy sorting can place the synthetic root after legacy page paths
 // replaced_by: direct iteration of the upstream schematic hierarchy owner
 // remove_when: netlist exporters consume live SCH_SHEET_PATH hierarchy order
-fn exporter_sheet_paths(
+pub(crate) fn exporter_sheet_paths(
     project: &SchematicProject,
 ) -> impl Iterator<Item = &crate::loader::LoadedSheetPath> {
     project
