@@ -2081,7 +2081,140 @@ pub(crate) fn merge_inputs_from_cache(
         .flat_map(|sg| sg.items.iter().map(|item| (*item, sg.code)))
         .collect();
 
-    built
+            let rank_chosen = |all_drivers: &[ConnectionItemIdentity]| -> (Option<ConnectionItemIdentity>, Vec<ConnectionItemIdentity>, bool, bool) {
+                let mut highest_priority = -1i32;
+                let mut candidates: Vec<ConnectionItemIdentity> = Vec::new();
+                let mut strong_drivers: Vec<ConnectionItemIdentity> = Vec::new();
+                for item in all_drivers.iter() {
+                    let priority = driver_priority(*item).1;
+                    if priority == 1 {
+                        let parent = item.screen_item_index();
+                        if !symbol_ref(parent).2 {
+                            // PIN candidates from excluded-from-netlist symbols
+                            // are skipped entirely (upstream continue).
+                            continue;
+                        }
+                    }
+                    if priority >= 3 {
+                        strong_drivers.push(*item);
+                    }
+                    if priority > highest_priority {
+                        candidates.clear();
+                        candidates.push(*item);
+                        highest_priority = priority;
+                    } else if !candidates.is_empty() && priority == highest_priority {
+                        candidates.push(*item);
+                    }
+                }
+                let strong_driver = highest_priority >= 3;
+                let multiple_drivers = strong_drivers.len() > 1;
+                let drivers: Vec<ConnectionItemIdentity> = if strong_driver {
+                    strong_drivers.clone()
+                } else {
+                    all_drivers.to_vec()
+                };
+                let chosen_driver = if candidates.is_empty() {
+                    if strong_driver { None } else { drivers.first().copied() }
+                } else {
+                    let mut ranked = candidates.clone();
+                    ranked.sort_by(|a, b| {
+                        let (a, b) = (*a, *b);
+                        // 1. Prefer bus supersets over subsets.
+                        if is_bus_connection(a) && is_bus_connection(b) {
+                            let am = bus_members_of(a);
+                            let bm = bus_members_of(b);
+                            let a_sub_b = am.iter().all(|m| bm.contains(m));
+                            let b_sub_a = bm.iter().all(|m| am.contains(m));
+                            if b_sub_a && !a_sub_b {
+                                return std::cmp::Ordering::Less;
+                            }
+                            if !b_sub_a && a_sub_b {
+                                return std::cmp::Ordering::Greater;
+                            }
+                        }
+                        // 2. Prefer pins on power symbols (global, then local).
+                        if let (
+                            ConnectionItemIdentity::SymbolPin {
+                                screen_item_index: pa,
+                                ..
+                            },
+                            ConnectionItemIdentity::SymbolPin {
+                                screen_item_index: pb,
+                                ..
+                            },
+                        ) = (a, b)
+                        {
+                            let (ag, al) = is_power_parent(pa);
+                            let (bg, bl) = is_power_parent(pb);
+                            if ag != bg {
+                                return if ag {
+                                    std::cmp::Ordering::Less
+                                } else {
+                                    std::cmp::Ordering::Greater
+                                };
+                            }
+                            if al != bl {
+                                return if al {
+                                    std::cmp::Ordering::Less
+                                } else {
+                                    std::cmp::Ordering::Greater
+                                };
+                            }
+                        }
+                        // 3. Prefer output sheet pins over input sheet pins.
+                        if let (
+                            ConnectionItemIdentity::SheetPin {
+                                screen_item_index: pa,
+                                pin_index: ia,
+                            },
+                            ConnectionItemIdentity::SheetPin {
+                                screen_item_index: pb,
+                                pin_index: ib,
+                            },
+                        ) = (a, b)
+                        {
+                            let shape_of =
+                                |parent: usize, pin: usize| match schematic.screen.items.get(parent) {
+                                    Some(SchItem::Sheet(sheet)) => {
+                                        sheet.pins.get(pin).map(|p| p.shape)
+                                    }
+                                    _ => None,
+                                };
+                            let (sa, sb) = (shape_of(pa, ia), shape_of(pb, ib));
+                            if sa != sb {
+                                let a_out =
+                                    sa == Some(crate::model::SheetPinShape::Output);
+                                let b_out =
+                                    sb == Some(crate::model::SheetPinShape::Output);
+                                if a_out != b_out {
+                                    return if a_out {
+                                        std::cmp::Ordering::Less
+                                    } else {
+                                        std::cmp::Ordering::Greater
+                                    };
+                                }
+                            }
+                        }
+                        // 4/5. Avoid "-Pad" names, then alphabetical.
+                        let a_name = derived_name(occurrence, schematic, a);
+                        let b_name = derived_name(occurrence, schematic, b);
+                        let a_low = a_name.contains("-Pad");
+                        let b_low = b_name.contains("-Pad");
+                        if a_low != b_low {
+                            return if a_low {
+                                std::cmp::Ordering::Greater
+                            } else {
+                                std::cmp::Ordering::Less
+                            };
+                        }
+                        a_name.cmp(&b_name)
+                    });
+                    ranked.first().copied()
+                };
+                (chosen_driver, drivers, strong_driver, multiple_drivers)
+            };
+
+    let built_inputs: Vec<MergeSubgraph> = built
         .iter()
         .map(|sg| {
             // upstream: CONNECTION_SUBGRAPH::ResolveDrivers() over the
@@ -2092,135 +2225,8 @@ pub(crate) fn merge_inputs_from_cache(
                 .copied()
                 .filter(|item| driver_priority(*item).0)
                 .collect();
-            let mut highest_priority = -1i32;
-            let mut candidates: Vec<ConnectionItemIdentity> = Vec::new();
-            let mut strong_drivers: Vec<ConnectionItemIdentity> = Vec::new();
-            for item in &all_drivers {
-                let priority = driver_priority(*item).1;
-                if priority == 1 {
-                    let parent = item.screen_item_index();
-                    if !symbol_ref(parent).2 {
-                        // PIN candidates from excluded-from-netlist symbols
-                        // are skipped entirely (upstream continue).
-                        continue;
-                    }
-                }
-                if priority >= 3 {
-                    strong_drivers.push(*item);
-                }
-                if priority > highest_priority {
-                    candidates.clear();
-                    candidates.push(*item);
-                    highest_priority = priority;
-                } else if !candidates.is_empty() && priority == highest_priority {
-                    candidates.push(*item);
-                }
-            }
-            let strong_driver = highest_priority >= 3;
-            let multiple_drivers = strong_drivers.len() > 1;
-            let drivers: Vec<ConnectionItemIdentity> = if strong_driver {
-                strong_drivers.clone()
-            } else {
-                all_drivers.clone()
-            };
-            let chosen_driver = if candidates.is_empty() {
-                if strong_driver { None } else { drivers.first().copied() }
-            } else {
-                let mut ranked = candidates.clone();
-                ranked.sort_by(|a, b| {
-                    let (a, b) = (*a, *b);
-                    // 1. Prefer bus supersets over subsets.
-                    if is_bus_connection(a) && is_bus_connection(b) {
-                        let am = bus_members_of(a);
-                        let bm = bus_members_of(b);
-                        let a_sub_b = am.iter().all(|m| bm.contains(m));
-                        let b_sub_a = bm.iter().all(|m| am.contains(m));
-                        if b_sub_a && !a_sub_b {
-                            return std::cmp::Ordering::Less;
-                        }
-                        if !b_sub_a && a_sub_b {
-                            return std::cmp::Ordering::Greater;
-                        }
-                    }
-                    // 2. Prefer pins on power symbols (global, then local).
-                    if let (
-                        ConnectionItemIdentity::SymbolPin {
-                            screen_item_index: pa,
-                            ..
-                        },
-                        ConnectionItemIdentity::SymbolPin {
-                            screen_item_index: pb,
-                            ..
-                        },
-                    ) = (a, b)
-                    {
-                        let (ag, al) = is_power_parent(pa);
-                        let (bg, bl) = is_power_parent(pb);
-                        if ag != bg {
-                            return if ag {
-                                std::cmp::Ordering::Less
-                            } else {
-                                std::cmp::Ordering::Greater
-                            };
-                        }
-                        if al != bl {
-                            return if al {
-                                std::cmp::Ordering::Less
-                            } else {
-                                std::cmp::Ordering::Greater
-                            };
-                        }
-                    }
-                    // 3. Prefer output sheet pins over input sheet pins.
-                    if let (
-                        ConnectionItemIdentity::SheetPin {
-                            screen_item_index: pa,
-                            pin_index: ia,
-                        },
-                        ConnectionItemIdentity::SheetPin {
-                            screen_item_index: pb,
-                            pin_index: ib,
-                        },
-                    ) = (a, b)
-                    {
-                        let shape_of =
-                            |parent: usize, pin: usize| match schematic.screen.items.get(parent) {
-                                Some(SchItem::Sheet(sheet)) => {
-                                    sheet.pins.get(pin).map(|p| p.shape)
-                                }
-                                _ => None,
-                            };
-                        let (sa, sb) = (shape_of(pa, ia), shape_of(pb, ib));
-                        if sa != sb {
-                            let a_out =
-                                sa == Some(crate::model::SheetPinShape::Output);
-                            let b_out =
-                                sb == Some(crate::model::SheetPinShape::Output);
-                            if a_out != b_out {
-                                return if a_out {
-                                    std::cmp::Ordering::Less
-                                } else {
-                                    std::cmp::Ordering::Greater
-                                };
-                            }
-                        }
-                    }
-                    // 4/5. Avoid "-Pad" names, then alphabetical.
-                    let a_name = derived_name(occurrence, schematic, a);
-                    let b_name = derived_name(occurrence, schematic, b);
-                    let a_low = a_name.contains("-Pad");
-                    let b_low = b_name.contains("-Pad");
-                    if a_low != b_low {
-                        return if a_low {
-                            std::cmp::Ordering::Greater
-                        } else {
-                            std::cmp::Ordering::Less
-                        };
-                    }
-                    a_name.cmp(&b_name)
-                });
-                ranked.first().copied()
-            };
+            let (chosen_driver, drivers, strong_driver, multiple_drivers) =
+                rank_chosen(&all_drivers);
             let driver_connection = chosen_driver.map_or(
                 MergeConnection {
                     short_name: String::new(),
@@ -2298,7 +2304,26 @@ pub(crate) fn merge_inputs_from_cache(
                 bus_parents,
             }
         })
-        .collect()
+        .collect();
+    let mut merged: Vec<MergeSubgraph> = built_inputs;
+    let _ = merge_subgraphs(
+        &mut merged,
+        &|item| driver_priority(*item).0,
+        &|drivers, sg| rank_chosen(drivers).0.or(sg.chosen_driver),
+    );
+    // upstream: processSubGraphs invalidated-subgraph ResolveDrivers()
+    // re-selection over the merged driver set, with the driver connection
+    // rebuilt from the newly chosen driver.
+    for sg in merged.iter_mut() {
+        if sg.absorbed {
+            continue;
+        }
+        if let Some(chosen) = rank_chosen(&sg.drivers).0 {
+            sg.chosen_driver = Some(chosen);
+            sg.driver_connection = connection_for(occurrence, schematic, chosen);
+        }
+    }
+    merged
 }
 
 fn item_index_key(item: ConnectionItemIdentity) -> String {
@@ -9307,8 +9332,7 @@ fn cache_derived_connection_components(
             if matches!(schematic.screen.items.get(*screen_item_index), Some(SchItem::NoConnect(_))))
     };
     let built = build_item_subgraphs(occurrence, &is_driver, &is_no_connect);
-    let mut merged_adapter = merge_inputs_from_cache(occurrence, &built, schematic, sheet_path);
-    let _ = merge_subgraphs(&mut merged_adapter, &is_driver, &|_drivers, sg| sg.chosen_driver);
+    let merged_adapter = merge_inputs_from_cache(occurrence, &built, schematic, sheet_path);
     // Adapter label names are raw texts without shown-text variable
     // resolution; an absorption matched on an unresolved "${...}" name
     // would merge distinct sheet-pin instances downstream resolves apart
@@ -9430,8 +9454,7 @@ fn cache_derived_connection_components(
         // subgraphs through m_connected_bus_item bus-neighbor links (not
         // raw ConnectedItems edges), so compare DSU against the post-merge
         // bus-linked union instead of the pre-merge build partition.
-        let mut merged = merge_inputs_from_cache(occurrence, &built, schematic, sheet_path);
-        let _ = merge_subgraphs(&mut merged, &is_driver, &|_drivers, sg| sg.chosen_driver);
+        let merged = merge_inputs_from_cache(occurrence, &built, schematic, sheet_path);
         let live_codes: BTreeSet<i32> = merged
             .iter()
             .filter(|sg| !sg.absorbed)
@@ -10803,6 +10826,115 @@ where
 // net/base-pin/node side maps through that pending driver owner instead of carrying a second
 // pending `name` field beside it. The outward reduced node carrier is still narrower than a real
 // `CONNECTION_SUBGRAPH` item owner.
+// upstream: CONNECTION_SUBGRAPH::GetNameForDriver() identity join between
+//   the adapter's cache identities and reduced strong-driver snapshots
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: matches by symbol UUID + pin point/number (or label/sheet-pin
+//   point) instead of live item pointer identity; exact-point match is
+//   tried first, falling back to UUID + pin number
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+#[allow(clippy::too_many_arguments)]
+fn strong_driver_matches_identity(
+    driver: &ReducedProjectStrongDriver,
+    identity: ConnectionItemIdentity,
+    schematic: &Schematic,
+    sheet_path: &crate::loader::LoadedSheetPath,
+    exact_at: bool,
+) -> bool {
+    match identity {
+        ConnectionItemIdentity::SymbolPin {
+            screen_item_index,
+            pin_index,
+        } => {
+            let Some(SchItem::Symbol(symbol)) = schematic.screen.items.get(screen_item_index)
+            else {
+                return false;
+            };
+            let pins = projected_symbol_pin_info_for_sheet(symbol, sheet_path);
+            let Some(pin) = pins.iter().find(|p| p.pin_index == pin_index) else {
+                return false;
+            };
+            matches!(
+                &driver.identity,
+                Some(ReducedProjectDriverIdentity::SymbolPin {
+                    symbol_uuid,
+                    at,
+                    pin_number,
+                    ..
+                }) if symbol_uuid == &symbol.uuid
+                    && pin_number == &pin.number
+                    && (!exact_at || *at == point_key(pin.at))
+            )
+        }
+        ConnectionItemIdentity::SheetPin {
+            screen_item_index,
+            pin_index,
+        } => {
+            let Some(SchItem::Sheet(sheet)) = schematic.screen.items.get(screen_item_index)
+            else {
+                return false;
+            };
+            let Some(pin) = sheet.pins.get(pin_index) else {
+                return false;
+            };
+            matches!(
+                &driver.identity,
+                Some(ReducedProjectDriverIdentity::SheetPin { at, .. })
+                    if *at == point_key(pin.at)
+            )
+        }
+        ConnectionItemIdentity::ScreenItem {
+            screen_item_index,
+        } => {
+            let Some(SchItem::Label(label)) = schematic.screen.items.get(screen_item_index)
+            else {
+                return false;
+            };
+            match &driver.identity {
+                Some(
+                    ReducedProjectDriverIdentity::Label { at, .. }
+                    | ReducedProjectDriverIdentity::LabelOccurrence { at, .. },
+                ) => *at == point_key(label.at),
+                _ => false,
+            }
+        }
+    }
+}
+
+fn adapter_seed_index_for(
+    adapter_sgs: &[MergeSubgraph],
+    component: &ConnectionComponent,
+    strong_drivers: &[ReducedProjectStrongDriver],
+    schematic: &Schematic,
+    sheet_path: &crate::loader::LoadedSheetPath,
+) -> Option<usize> {
+    let sg = adapter_sgs.iter().find(|sg| {
+        !sg.absorbed
+            && component
+                .members
+                .iter()
+                .any(|m| sg.items.contains(&m.source_item))
+    })?;
+    // Adapter names are raw short names without shown-text resolution; when
+    // the chosen name still contains an unresolved variable, downstream
+    // ranking (shown names) stays authoritative.
+    if sg.driver_connection.short_name.contains("${") {
+        return None;
+    }
+    let chosen = sg.chosen_driver?;
+    strong_drivers
+        .iter()
+        .position(|d| strong_driver_matches_identity(d, chosen, schematic, sheet_path, true))
+        .or_else(|| {
+            strong_drivers
+                .iter()
+                .position(|d| strong_driver_matches_identity(d, chosen, schematic, sheet_path, false))
+        })
+}
+
 pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     inputs: ReducedProjectGraphInputs<'_>,
     for_board: bool,
@@ -11146,6 +11278,17 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     },
                     inputs.project,
                 );
+                // Adapter-driven chosen-driver seed (identity only;
+                // downstream name derivation for that driver is unchanged).
+                let adapter_seed_index = adapter_merged.as_ref().and_then(|sgs| {
+                    adapter_seed_index_for(
+                        sgs,
+                        connected_component,
+                        &strong_drivers,
+                        schematic,
+                        sheet_path,
+                    )
+                });
                 // Seed the pin owner with the occurrence-specific connection before
                 // the live graph binds the corresponding strong driver to it.
                 for driver in strong_drivers.iter().filter(|driver| {
@@ -11218,13 +11361,16 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     schematic,
                     &sheet_path.instance_path,
                     &entry.name,
-                    strong_drivers.first(),
+                    adapter_seed_index
+                        .and_then(|i| strong_drivers.get(i))
+                        .or_else(|| strong_drivers.first()),
                     &bus_members,
                     &label_links,
                     &hier_sheet_pins,
                     &hier_ports,
                 );
-                let chosen_driver_index = (!strong_drivers.is_empty()).then_some(0);
+                let chosen_driver_index =
+                    adapter_seed_index.or_else(|| (!strong_drivers.is_empty()).then_some(0));
                 let pending_name = driver_connection.name.clone();
 
                 pending_subgraphs.push(PendingProjectSubgraph {
@@ -28764,12 +28910,7 @@ mod tests {
                     sch,
                     sheet_path,
                 );
-                let _invalidated = super::merge_subgraphs(
-                    &mut merged,
-                    &is_driver,
-                    &|_drivers, sg| sg.chosen_driver,
-                );
-                let merged_groups: BTreeSet<BTreeSet<usize>> = merged
+                                let merged_groups: BTreeSet<BTreeSet<usize>> = merged
                     .iter()
                     .filter(|sg| !sg.absorbed)
                     .map(|sg| {
