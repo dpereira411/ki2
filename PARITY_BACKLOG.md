@@ -24,9 +24,10 @@ This file is the authoritative execution backlog for parity work in this reposit
   empty-text boxes into symbol bounds — local defaults now match. Field bounds
   now apply the symbol TRANSFORM direction like SCH_FIELD::GetBoundingBox
   (text-angle minus symbol-angle composition corrected): symbol rect diffs on
-  complex_hierarchy_shared dropped 45 -> 4 pairs, and the tstamps diff shrank to
-  one adjacent pair swap (1371/136d) whose own rectangles now match native
-  exactly. Remaining rectangle diffs by type: symbols 4 pairs, labels 5, sheets
+  complex_hierarchy_shared dropped 45 -> 5 pairs (body rotation direction also
+  corrected to TRANSFORM +angle), and the tstamps diff shrank to one adjacent
+  pair swap (1371/136d) whose own rectangles now match native exactly. Remaining
+  rectangle diffs by type: symbols 5 pairs, labels 5, sheets
   3, no-connects 2 — the symbol deltas are a uniform 1213 IU on one edge,
   consistent with stroke-font glyph bbox height exceeding the local assumed
   1.0em extent (native height for "1K" at 1.27mm implies ~1.16em glyph range
