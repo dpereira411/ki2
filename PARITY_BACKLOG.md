@@ -4,39 +4,12 @@ This file is the authoritative execution backlog for parity work in this reposit
 
 ## Resume here
 
-- [ ] Keep Gate 1 open: prove native pointer identity and `ConnectedItems()` order before treating
-  the cache as authoritative. **Immediate next work is an independent parity item**, because the
-  current machine has no usable native adjacency observer and the latest bounded source re-audit
-  did not expose a source-mapped correction or a cheaper evidence route. Do not spend another unit
-  repeating that review. Return to Gate 1 after at most two independent feature commits, or sooner
-  if a native artifact/tool route changes, a focused mismatch appears, or planned work needs graph
-  ownership. Gate 2 starts directly after Gate 1 passes. Source review
-  found the earlier comparator model was wrong: KiCad's `SCH_ITEM_VEC` stores raw pointers, so
-  `std::sort`, `std::unique`, and `AddConnectionTo()` compare pointer addresses/identity; virtual
-  `SCH_ITEM::operator<` / `operator==` and `SCH_PIN::compare()` are not invoked by those calls. The
-  cache now retains distinct source identities and uses deterministic identity order only as a local
-  placeholder. A bounded review of `updateSymbolConnectivity()` found a second concrete dependency:
-  `SCH_SYMBOL::UpdatePins()` matches duplicate-number serialized children to library pins through
-  `std::set<SCH_PIN*>`, and explicit jumper groups later resolve each number with `GetPin(number)`,
-  which returns the first matching child in `m_pins`. The Rust projection matches duplicate numbers
-  by serialized child order, so it cannot establish which native child owns a duplicate library pin
-  or which child an explicit jumper group selects. Direct native adjacency evidence and child-pointer
-  identity remain open. Keep the cache transitional. The native
-  harness/build search is complete; do not repeat it or start a broad QA build without a concrete
-  smaller target or ready artifact. Continue independent work only when it adds no graph consumer or
-  duplicate graph owner. A source comparison of the bus-entry branch found that `SCH_SCREEN::GetBus()`
-  raises default zero accuracy to 1 IU before `SCH_LINE::HitTest()` adds half the pen width; the
-  local cache now projects that minimum, with a regression at the 1-IU boundary. This closes that
-  source-mapped tolerance detail only. Matching ERC totals or exported net membership is not a Gate 1
-  pass; native child identity, adjacency vectors, and pointer order remain unobserved.
-  A bounded recheck of the remaining `updateItemConnectivity()` item-kind branches found no
-  source-mapped correction for the serialized S-expression path: upstream `SCH_LINE` propagation
-  filters line-to-line links by bus/net layer, `SCH_PIN` blocks propagation from no-connect pins,
-  and `SCH_BUS_WIRE_ENTRY` blocks bus, bus-junction, bus-label, and other wire-entry links; the
-  current local projection models those filters. KiCad's internal `SCH_BUS_BUS_ENTRY` special case
-  is not a missing S-expression parser branch: `SCH_IO_KICAD_SEXPR::saveBusEntry()` writes it as a
-  bus line. Do not reopen these branches without a new fixture or upstream behavior change. This
-  source check still cannot prove native child identity or pointer-ordered adjacency.
+- [ ] Finish Gate 1's source port. Start with duplicate-number child binding in
+  `SCH_SYMBOL::UpdatePins()` and explicit jumper selection through `GetPin(number)`.
+  KiCad uses a pointer-ordered set when matching children and chooses the first matching
+  child in `m_pins`. Ki2 uses serialized child order. Port the source-defined behavior,
+  test alternate orders, and resolve differences that affect binding or propagation.
+  See the [migration plan](#connection_subgraph-migration).
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC
@@ -74,7 +47,7 @@ This file is the authoritative execution backlog for parity work in this reposit
   Correct the video fixture assertion to compare KiCad's escaped internal `/{slash}PCRD` name;
   the XML exporter unescapes it to `//PCRD`. This was a test expectation mismatch, not a netlist
   output difference. The ignored library-symbol ERC regressions also pass 4/4 against the same
-  fixture tree. These checks complement, but do not replace, the direct Gate 1 adjacency proof.
+  fixture tree. These checks complement, but do not replace, item-level Gate 1 evidence.
 - [x] Match KiCad's library warning defaults and missing project library URI diagnostic.
 - [x] Match the dynamic-power fixture's five ERC findings by rule, severity, and message.
 - [x] Match default unit and pad suffixes in unnamed pin nets.
@@ -783,19 +756,10 @@ Simulation:
 
 ## Active Queue
 
-Use the graph decision snapshot below to choose between the graph and independent work. Graph parity
-is the first architectural dependency, but it does not reserve every work session while its native
-owner evidence is unavailable. Do not repeat a source/fixture/tooling attempt unless it has a new
-upstream branch, discriminating observation, or materially narrower evidence route.
-
 1. Connection-graph parity
-   - keep one bounded Gate 1 unit active only when it can close a source-mapped branch, distinguish
-     the local identity model, or improve the route to native owner evidence
-   - after a unit that cannot change the evidence state, pause graph expansion and take the highest
-     priority independent task below; reopen graph work immediately on a trigger in the decision
-     snapshot
-   - once Gate 1 passes, prioritize Gate 2 directly; do not interpose unrelated multi-feature work
-   - move from reduced snapshot helpers toward fuller live graph ownership only at the named gates
+   - prioritize the Gate 1 source port and focused tests
+   - port later graph routines with explicit inputs while earlier acceptance cases are open
+   - apply the relevant acceptance gates before switching production callers
    - the owner must cover exercised connection points, connected subgraphs, driver selection,
      item-to-subgraph lookup, resolved net names, and exporter-visible net ownership
    - once a shared graph owner exists for an exercised fact, move callers onto it instead of
@@ -833,126 +797,17 @@ upstream branch, discriminating observation, or materially narrower evidence rou
 
 ## CONNECTION_SUBGRAPH migration
 
-The target is a shared upstream-shaped graph owner for connected-item identity, subgraph membership,
-driver mutation, and the facts consumed by ERC, net naming, netclasses, and export. The current
-reduced graph is transitional and already feeds those product areas, so both a premature broad
-cutover and indefinite deferral carry real cost: the former can entangle identity and membership
-bugs; the latter can spread duplicated ownership and make a later correction expensive.
+Implement the graph in upstream order. Start Gate 1 with item identity, duplicate-number
+child binding, and jumper selection. Gate 2 construction can proceed against controlled
+adjacency inputs while Gate 1 cases are open. Apply the relevant acceptance gates before
+production cutover. Use the reduced graph as a temporary comparison path and retire its
+helpers as their callers migrate.
 
-**Current evidence:** Gate 1 remains open. The local cache preserves distinct local identities, but
-stable local ordering is only a placeholder for native pointer ordering. The bounded source audit
-found no further serialized-path branch correction. Native item-level identity and
-`ConnectedItems(sheet)` order remain unobserved: the installed CLI cannot expose them, LLDB access
-was denied, and the local QA target is unavailable. Do not retry those same routes without a
-changed condition or a more focused, costed diagnostic. Existing CLI/netlist/ERC comparisons are
-valuable regression evidence, not proof of graph-owner parity.
+Independent work can proceed when it adds no second owner or dependency on unfinished graph
+facts. Reassess after at most two independent feature commits, or sooner if a planned feature
+needs an unfinished graph fact.
 
-Use the single current allocation, risk table, gate criteria, and revisit cadence in the decision
-section below. That section is the authority for whether graph work proceeds now or is deferred; do
-not create separate timing rules elsewhere in this migration plan.
-
-### Decision: bounded graph deferral with explicit pull-forward rules
-
-**Current allocation (2026-12-13):** keep Gate 1 open and at the top of the return queue, but do
-not spend the next work unit repeating source review or expanding the reduced graph. The latest
-bounded branch audit found no source-mapped correction, and this machine still cannot observe native
-item identity or `ConnectedItems()` order. Work the highest-priority independent backlog item next,
-provided it does not add a graph consumer or a second owner of connectivity facts. Reassess after at
-most two independent feature commits, and sooner on any trigger below. This is a bounded deferral,
-not a claim that the current cache or architecture is complete.
-
-**Reassessment (2026-12-13, after the BOM/python-bom commits):** the independent BOM lane
-(`ki2 bom`, `ki2 python-bom`, plus the stacked-pin BOM filter fix) landed above existing graph
-facts without adding a graph consumer; no dependency trigger fired (no occurrence-identity,
-membership, or absorption need arose). No new native-observer route appeared in the interim, so
-Gate 1 stays open and blocked on the same evidence (native `ConnectedItems()` adjacency/identity).
-The BOM work does not change the deferral decision; return to Gate 1 on the next trigger below,
-sooner if a ready native artifact or a materially narrower diagnostic becomes available.
-
-| Choice | Cost if taken now | Cost if delayed | Decision and guardrail |
-| --- | --- | --- | --- |
-| Build authoritative `CONNECTION_SUBGRAPH` membership before Gate 1 | Identity, occurrence, membership, and mutation failures become entangled; a wrong owner can spread into ERC/export and force broad rework. | None of that risk is removed by a premature port. | Defer authoritative `buildItemSubGraphs()` / `AddItem()` until Gate 1 passes. Keep the reduced graph transitional. |
-| Keep all graph work idle until the rest of the product is finished | Independent work may progress, but consumers can accumulate around incomplete ownership and make a later correction expensive. | High surprise and migration cost if a feature needs occurrence identity, membership, absorption, or graph-owned netclasses. | Allow independent work only above existing graph facts. At most two feature commits between graph reviews; a dependency trigger overrides the limit. |
-| Spend effort on native diagnostics now | A focused owner comparison is the cheapest way to resolve the largest architectural unknown, but the prior LLDB and QA-build routes are blocked and repeating them has no expected value. | Gate 1 remains unproven; source review and aggregate output agreement cannot close it. | Reopen immediately only when a ready artifact, changed permission/build route, or materially narrower diagnostic can expose item identities and adjacency. Before a build attempt, record target, prerequisites, expected output, and a cost bound. |
-| Start Gate 2 after Gate 1 | It temporarily delays unrelated work. | Inserting unrelated multi-feature work between passing gates delays the architecture dependency and extends transitional ownership. | Start `buildItemSubGraphs()` / `AddItem()` directly after Gate 1 passes, with focused fixtures and the reduced path retained as a differential oracle. |
-
-**Gate 1 pass evidence:** compare occurrence-scoped screen/item/child-pin identities and each
-exercised `ConnectedItems(sheet)` adjacency set against KiCad. Compare ordering too where downstream
-mutation depends on it. Rust-only tests, source-branch agreement, matching ERC totals, or matching
-final netlists are useful checks but do not pass this gate. If only some item kinds or occurrences
-are observed, record a partial result and keep the unobserved cases explicit.
-
-**Gate 2 pass evidence:** compare per-occurrence item membership and connection-code assignment
-against KiCad, including reused screens, duplicate-number pins, and the focused merge/non-merge
-fixtures. If the owner model cannot represent distinct child pins or sheet occurrences, revise the
-model before migrating consumers. Gate 3 then covers `Absorb()` and driver survival/mutation order;
-only after those facts match should dependent ERC, net naming, netclass, and export callers migrate.
-Keep each old projection as an oracle until its last migrated caller passes, then remove it in that
-same work unit.
-
-**Pull graph work forward immediately** before implementing a feature that needs connected-item
-membership, occurrence identity, absorption/driver ownership, or graph-owned netclass data; before
-adding another consumer or duplicate graph owner; or when a focused differential reproduces a
-mismatch in one of those facts. Pull forward only the required owner and its prerequisites, not a
-flag-day rewrite of all consumers. If two gates fail for different unexplained reasons, stop adding
-consumers and re-plan the owner model around the smallest discriminating fixture.
-
-**Independent-work checkpoint:** after each independent feature, verify it still reads established
-graph interfaces and adds no new reduced ownership. After no more than two such commits, choose one
-of three explicit outcomes: (1) run Gate 1 because an evidence route changed, (2) pull forward a
-specific graph prerequisite because a real dependency appeared, or (3) retain the deferral and name
-the next independent item plus the unchanged blocker. Do not reset the checkpoint because work was
-split into smaller commits. Calendar time alone does not pass a gate, but the graph must remain on
-the active return path.
-
-**Current next step:** take one independent, high-priority item that does not deepen graph
-ownership. The next graph review is due at the earlier of a changed native-evidence route, a
-reproduced graph-dependent parity gap, a planned feature crossing the ownership boundary, or the
-two-feature checkpoint. Do not repeat the same LLDB launch, QA build, or already-reviewed branch
-without a concrete changed condition and expected diagnostic artifact.
-
-This sequence deliberately spends some time on the graph before broad consumer migration, while
-letting independent work continue during a blocked evidence route. Starting the subgraph cutover too
-early raises rework risk; postponing every graph decision raises late-redesign risk. The bounded
-checkpoint, dependency triggers, and gate evidence requirements keep both costs visible and give us
-a clear way to change course before either becomes a surprise.
-
-Why start now:
-- strict ERC, net naming, and export parity all depend on the same connection owner
-- the worktree now contains an occurrence-keyed `ConnectedItems` cache builder, including item
-  identities and several upstream connection branches; it is still under development and has not
-  passed branch-by-branch differential review against KiCad. Its presence is evidence about the
-  identity model, not proof of parity or authority for `CONNECTION_SUBGRAPH::m_items`
-- continuing to add point scans or reduced item state as if it were authoritative would increase
-  duplicate ownership and make the eventual 1:1 port more expensive
-
-Why stage the work:
-- `updateItemConnectivity()`, `buildItemSubGraphs()`, `AddItem()`, and `Absorb()` jointly define
-  membership, connection codes, driver selection, and mutation order
-- switching ERC and export before those owners agree could create two competing sources of truth
-  and hide parity regressions behind plausible output
-- independent parser, library, and report-format work can continue while graph work proceeds;
-  consumer migrations can wait only while they do not add another owner or block an active parity
-  requirement
-- the cost of doing the bounded cache work now is time taken from independent backlog items; the
-  cost of deferring even that proof is accumulating consumers on reduced ownership and discovering
-  occurrence or branch mismatches during a more expensive cutover
-
-Risk controls and no-dead-end gates:
-- keep the current reduced `source_items`/item-index path explicitly transitional; do not make it
-  the basis for new major consumers or expand it to emulate connected-item behavior
-- compare the cache builder's keys and values with upstream `ConnectedItems(sheet)` and occurrence
-  identity before using it downstream; include a reused-screen fixture so the same screen item at
-  two sheet paths cannot collapse into one occurrence
-- after each owner stage, compare the owning routine's important branches and state transitions
-  against KiCad, not just final outputs; keep the reduced projection available only as a regression
-  oracle until the live owner matches
-- require focused branch tests plus affected hierarchy/ERC/export differential checks at the
-  migration gates below; if a gate fails, stop expanding consumers and fix the owner first
-- at each gate record any upstream behavior not yet represented, the fixture that exposes it, and
-  whether it blocks the next stage; do not silently defer an unknown branch
-- retire each reduced lookup/snapshot only after all callers have moved and its parity evidence is
-  captured; avoid a flag-day removal
+### Implementation evidence
 
 The source-item membership and occurrence lookup have now reached an exercised label-query path:
 label UUID resolves to its source screen-item index, then to occurrence-scoped live membership.
@@ -1019,8 +874,8 @@ sorts library pins by those parsed fields, binds same-number serialized records 
 order, reuses remaining records for missing library pins, then appends any still-unbound pins. Its
 focused fixture confirms existing child order and symbol-wide ordinal gaps. It approximates the
 native `std::set<SCH_PIN*>` ordering used for duplicate binding and missing-pin reuse, so neither
-child identity nor duplicate-number `GetPin()` first-match behavior is proven. Keep Gate 1 open
-until a native diagnostic resolves child identity and pointer order. Typed point queries for labels,
+child identity nor duplicate-number `GetPin()` first-match behavior is proven. Port the
+source-defined binding steps and test their sensitivity to order. Typed point queries for labels,
 junctions, and bus
 discovery replace repeated whole-screen scans. Two-point polylines are converted by KiCad's parser
 to `SCH_LINE` on `LAYER_NOTES`; they participate in label-overlap counting and line propagation but
@@ -1087,9 +942,8 @@ prefixed aliases, weak vector disambiguation, hierarchical no-connect pins, and 
 Those eight native netlist membership comparisons were rerun after the projected-pin IU rounding
 change and still match exactly. These are strong consumer-level branch checks, but they compare
 outputs rather than direct
-`ConnectedItems(sheet)` adjacency and do not close Gate 1. Keep Gate 1 active until item-level
-identity and adjacency have native differential evidence.
-Then proceed immediately through membership and absorption gates. General consumer cutover remains
+`ConnectedItems(sheet)` adjacency and do not close Gate 1. Continue the item-level port and
+use the acceptance criteria below for the remaining gaps. General consumer cutover remains
 gated on those owners, but a reproduced parity issue pulls its specific upstream routine forward.
 This checkpoint is open because the live cache is not yet a full, 10,000-IU-scale item-by-item
 comparison against KiCad; matching diagnostic totals for the saved bus-entry case is branch evidence
@@ -1113,7 +967,7 @@ suffixes: changing `subpart_first_id` to numeric and `subpart_id_separator` to `
 agreement across all 24 nets. The opt-in regression asserts the affected unit pin nets. This closes
 that net-name branch, not the broader graph gate.
 
-Gate 1's remaining proof has a tooling dependency: this machine has KiCad 10's `kicad-cli` and QA
+For cases that require native observation, the local tooling state is: this machine has KiCad 10's `kicad-cli` and QA
 test sources, but no configured KiCad build tree or `qa_eeschema` test executable (`tools/build`
 contains only helper scripts). An out-of-tree CMake configure under `/tmp/ki2-kicad-qa-build`
 stopped at the first missing development dependency, GLM (headers/version); `wx-config` and the
@@ -1123,8 +977,7 @@ configure/build remains one possible route, but first compare its dependency/set
 existing native harness or reproducible external CI artifact. Any chosen path must emit
 per-occurrence item identities and adjacency vectors for focused fixtures. Compare owner identity,
 native pointer identity and the vector ordering produced by pointer sorting; confirm duplicate
-removal and `AddConnectionTo()` suppression operate on repeated pointers only. Until then, keep Gate 1
-open; do not claim a CLI netlist comparison proves adjacency.
+removal and `AddConnectionTo()` suppression operate on repeated pointers only.
 
 #### Pointer-order correction (2026-12-12)
 
@@ -1150,123 +1003,13 @@ low-cost native attempt requires macOS to permit LLDB/debugserver to launch KiCa
 check whether `kicad-cli` loads `_eeschema.kiface` and capture pointer pairs at `AddConnectionTo()`.
 For the duplicate-pin branch, capture the post-`UpdatePins()` `m_pins` order, library-pin binding,
 and the selected child for each explicit jumper number alongside the resulting per-sheet adjacency.
-Keep `CONNECTION_SUBGRAPH` and consumers staged until native identity and adjacency are compared. Do
+Keep affected consumer migrations staged while behavior-changing identity gaps remain open. Do
 not spend an open-ended interval on a full KiCad dependency build without a scoped cost/benefit review.
 
-#### Timing decision and dead-end prevention (2026-12-12)
-
-**Decision: keep graph ownership as an active near-term workstream, but do not begin a broad
-`CONNECTION_SUBGRAPH` cutover until the owner evidence supports it.** The current reduced graph
-already serves ERC, net naming, and export. Deferring all graph work lets duplicated ownership grow
-and makes an identity or occurrence correction more expensive. Making the cache authoritative now,
-without native item-level comparison, risks spreading a plausible but divergent model through those
-consumers. The balanced choice is to resolve the highest architectural uncertainty first, then move
-through the gates in small, reviewable changes.
-
-The bounded evidence-access spike is **complete**: installed KiCad CLI/QA sources cannot expose
-native `ConnectedItems(sheet)` adjacency, and the local `qa_eeschema` build is not configured; its
-first configure attempt stopped at missing GLM, with wxWidgets development dependencies also
-absent. Do not repeat that configure attempt or start installing/building the full dependency stack
-without first identifying a smaller target and estimating its cost. The native harness and artifact
-search is complete for this environment: no installed `qa_eeschema` binary or executable adjacency
-harness was found. Continue source-backed owner review plus Rust regressions, keeping Gate 1
-explicitly open; do not repeat the search without a new lead. A review of the KiCad source checkout
-found direct owner tests in `qa/tests/eeschema/test_update_items_connectivity.cpp` and
-`test_issue23058_jumper_pin_groups.cpp`, but those require the unavailable QA build. This is a
-bounded fallback, not permission to call output-level agreement direct owner proof or to leave the
-graph owner indefinitely deferred.
-
-### Work-now versus defer rule
-
-| Work | Decision | Why / condition to change the decision |
-| --- | --- | --- |
-| Item identity, occurrence scoping, and `ConnectedItems(sheet)` branch semantics | Work now only where a unit closes a named source/fixture gap or changes the evidence route | These decisions determine whether the cache can represent KiCad's actual owners; discovering a flaw after consumer migration creates broad rework. Avoid repeating source review that cannot change the gate result. |
-| Native diagnostic access | Blocked for the current machine state; reopen only on a changed permission/tool/build route | Direct adjacency is unresolved high-risk evidence. LLDB was denied by macOS, and no installed QA binary or alternate harness was found. Avoid repeating the same attempts; any new path must name the target, dependencies, expected evidence, and effort first. |
-| `buildItemSubGraphs()` / `AddItem()` as authoritative and ERC/export cutover | Defer until Gate 1 passes; then proceed immediately | Porting now couples cache, identity, and membership failures and risks cementing a wrong owner. Pull the specific routine forward sooner only when a reproduced parity issue or planned feature depends on it; do not call the result authoritative or migrate unrelated consumers until its gate passes. |
-| `Absorb()` and driver mutation sequence | Defer until Gate 2 membership passes | Its state transitions depend on correct per-item membership. Starting earlier obscures whether failures come from adjacency or absorption. |
-| Independent parser, library, loader, or report work | Continue between graph units when independent | This preserves project progress while native evidence is blocked. Do not add a new consumer or duplicate graph ownership on the reduced path. |
-
-**Near-term allocation:** Gate 1 stays on the active return queue, but it is not the immediate task
-while the evidence route is unchanged. Each graph work unit is limited to one reviewable upstream branch cluster, one concrete
-diagnostic/fixture task, or one source/model correction. The next useful unit should audit a named
-`updateItemConnectivity()` branch only if it can identify a missing local owner/branch, produce a
-focused regression, or make the native comparison task more concrete. Record the required owner
-identities and occurrence inputs. A Rust regression is local evidence, not native adjacency proof.
-End the unit with one explicit result: source/local branch agreement plus its remaining native gap;
-the exact unresolved observation and a viable next route; or a source/model mismatch to fix.
-
-If the unit cannot change the evidence state because native adjacency is unobservable, pause graph
-implementation at that boundary and take an independent backlog item that adds no graph consumer or
-duplicate graph owner. Keep Gate 1 at the top of the return queue, but do not spend consecutive
-work units re-reading already-reviewed branches without a specific uncertainty to resolve. Reassess
-after at most two independent feature commits, and sooner whenever a trigger below occurs. Resume
-graph work immediately when a repeatable native diagnostic/build artifact becomes available, a
-focused comparison exposes a mismatch, or an active parity feature would otherwise depend on
-reduced graph facts. Do not repeat searches on the same machine state for `qa_eeschema`, LLDB access,
-or an existing harness; a new attempt needs a changed tool/permission/build route and a named
-expected artifact. Any proposed KiCad build or dependency installation must first state its narrow
-target, prerequisite list, expected owner-level output, and a rough cost bound so its evidence value
-can be compared with independent feature work.
-
-This bounds the cost of deferral: the project can make independent progress, while identity,
-occurrence, and adjacency remain explicit prerequisites rather than assumptions that migrate into
-more consumers. The two-commit check is a scheduling limit, not a parity waiver: if the next planned
-feature crosses an unfinished graph boundary, pull its prerequisite forward before that feature.
-Reassess graph priority at each completed work unit and whenever one of the reopen triggers occurs.
-
-**Dead-end checks before each expansion:** confirm the next owner can represent distinct child pins
-and sheet occurrences; identify the upstream routine and state lifecycle being ported; name a focused
-fixture and the expected owner-level observation; and state what result would fail the gate. If any
-of these is unknown, spend the next unit closing that specific discovery gap instead of expanding
-consumers. At each gate, record the evidence, remaining mismatch, and next decision here. A missing
-native tool is a visible limitation, not a pass and not a reason to block all independent work.
-
-With the initial and alternate-path searches closed, use this allocation rule:
-
-- If a practical native comparison path exists, prioritize Gate 1 next and compare occurrence and
-  item identity plus adjacency membership. Start Gate 2 as soon as Gate 1 passes; do not insert an
-  unrelated multi-feature detour between gates.
-- If native observation is blocked or disproportionate, complete at most the bounded source/fixture
-  unit described above, then work on independent backlog items that do not add graph consumers or
-  another owner of graph facts. Recheck after at most two feature commits, return to graph work at
-  the next concrete evidence opportunity, and pull it forward immediately if a reproduced parity
-  gap or planned feature depends on the missing owner.
-- Do not broaden the cache or label it authoritative while evidence is unavailable. Source-mapped
-  tests and CLI netlist/ERC agreement remain useful regression checks, but they are not a substitute
-  for direct adjacency evidence.
-
-This gives the project a deliberate stop point before a costly tooling investment, while preventing
-the architectural risk from becoming invisible or indefinitely deferred. The native-access search
-is complete for the current environment; do not repeat it on the same machine state. Reassess at
-each gate and whenever a reopen trigger above occurs, and record the evidence that changed the
-decision.
-
-| Risk if delayed | Early signal / check | Response before it becomes expensive |
-| --- | --- | --- |
-| Screen items, child pins, or reused-screen occurrences collapse to the wrong graph identity | Native item-level membership differs, or the diagnostic cannot name each occurrence and child item | Fix the identity model at Gate 1; retain the reduced graph only as an oracle |
-| Cache adjacency looks right in Rust fixtures but differs in KiCad branches or ordering-sensitive mutations | Source-mapped tests pass while direct owner data is unavailable; CLI netlists match only transitively | Keep Gate 1 open; compare adjacency sets first and investigate native order where it affects later state |
-| Building KiCad QA becomes a disproportionate prerequisite | Configure/build requires a large dependency set beyond the identified GLM/wxWidgets gap | Stop before a full environment investment; evaluate a minimal test target, a diagnostic in another existing native harness, or a reproducible external CI/build artifact |
-| More consumers make a later owner correction a coordinated rewrite | A planned task adds new point-scan ownership or a second source of graph facts | Pull forward only the required owner routine and dependency; do not extend reduced ownership |
-| Graph work starves independent project progress | A graph step is waiting on tooling or has no new source/fixture evidence | Pause graph implementation, complete independent parser/library/report items that do not add graph consumers, and check Gate 1 again after at most two feature commits |
-
-Revisit this balance when a concrete native build route appears and at every gate. If a repeatable
-native diagnostic becomes available, prioritize the focused Gate 1 comparison immediately. Until
-then, continue only source-backed branch work with a named gap and regression fixture; do not spend
-open-ended effort searching for another native observation path. If the owner model fails a focused
-comparison, revise it before Gate 2. If it passes, move directly to membership and
-`AddItem()` semantics. At no point should matching final netlists, ERC totals, or Rust-only tests be
-used to claim direct owner parity.
-
-**Pull-forward / stop-and-replan triggers:** move the required graph gate ahead of unrelated work
-before adding a consumer that needs connected-item membership, occurrence identity, absorption,
-driver ownership, or graph-owned netclass facts; before expanding the reduced carrier to support
-another feature; or when a focused native/CLI differential reveals a graph-dependent mismatch.
-Pause implementation and replan the owner model if a required upstream item cannot be represented
-without collapsing child pins or sheet occurrences, if two local paths begin deriving the same
-graph fact, or if a gate fails twice for different unexplained reasons. Record the smallest missing
-owner/state and a fixture that distinguishes candidate models before adding more code. Continue
-independent work only while each change stays above existing graph facts and does not make the later
-owner replacement more coupled.
+KiCad QA sources include `qa/tests/eeschema/test_update_items_connectivity.cpp` and
+`test_issue23058_jumper_pin_groups.cpp`. Use a scoped native build or runnable artifact for
+specific unresolved cases. Earlier configure and debugger failures identify prerequisites for
+those routes.
 
 ### Port sequence and acceptance gates
 
@@ -1283,15 +1026,15 @@ owner replacement more coupled.
    cache to create subgraphs. Point snapshots and geometric component scans cannot stand in for
    this cache because an item's connected-item set is not the same thing as all points in its
    geometric component.
-   **Gate:** branch tests cover each exercised connection type and disconnected/overlap cases;
-   reused-screen occurrences remain distinct; same-number and stacked pin objects remain
-   individually addressable; compare owner identities, native pointer-ordered `ConnectedItems()` vectors, and repeated-pointer
-   removal, not only component totals. Keep the current
-   label UUID-to-screen-item lookup as a label-only projection until the richer item identity
-   lands.
+   **Gate:** source mapping and focused tests establish occurrence-scoped owner identity,
+   repeated-object deduplication, and adjacency for the supported branches. Audit downstream
+   uses of order and test permutations for suspected order dependencies. Compare native
+   binding or effective order where a concrete behavior-changing case remains unresolved.
+   Accept arbitrary ordering differences only when their lack of effect is established.
+   Final ERC and netlist agreement alone cannot establish item-level parity.
 2. Port `CONNECTION_GRAPH::buildItemSubGraphs()` and `CONNECTION_SUBGRAPH::AddItem()` over that
-   per-item cache. Make live subgraph membership authoritative. Verify that a reused screen can
-   share schematic items while each sheet occurrence retains its own item connections and
+   per-item cache. Use explicit adjacency fixtures while Gate 1 cases are unresolved. Verify
+   that a reused screen can share schematic items while each sheet occurrence retains its own item connections and
    membership. Keep the reduced membership as a temporary differential oracle.
    **Gate:** compare item membership and connection-code assignment by occurrence against KiCad
    before routing additional consumers through the live owner.

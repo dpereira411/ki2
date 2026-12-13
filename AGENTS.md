@@ -47,13 +47,27 @@ Strategic rule:
 4. Do not treat passing tests, a clean tree, or a successful commit as completion.
 5. After a completed work unit, continue directly into the next backlog item unless the backlog is
    exhausted or a real blocker exists.
-6. If a blocker is real, record the concrete unblock path in `PARITY_BACKLOG.md`.
+6. If a blocker is real, record the concrete unblock path in `PARITY_BACKLOG.md`. When the
+   active goal includes resolving that blocker, execute the next authorized unblock step.
 7. When strict ERC/net naming/export parity is the active goal, connection-graph parity is a
    primary workstream, not a side task.
 8. If the current direction is becoming transitional churn, change course toward the cleaner
    upstream-shaped path.
 9. After a successful work-unit commit, push that commit upstream before continuing unless a real
    blocker prevents pushing.
+
+## Graph Ports and Native Evidence
+
+Port source-defined owner behavior and test it while native diagnostics are unavailable.
+Preserve distinct child identity, occurrence context, repeated-object deduplication, and
+ordering that affects a branch or result. Trace order-dependent callers and test alternate
+orders. Use native observation for specific unresolved behavior that affects parity.
+
+An open acceptance case blocks the affected production migration. Port and test later
+routines with explicit inputs while that case is open. Record the unresolved behavior,
+fixture, and concrete evidence needed in `PARITY_BACKLOG.md`. When native evidence is
+needed, execute a scoped QA build or artifact route within the goal's authorization.
+Record the revision, commands, prerequisites, and results.
 
 ## Touched Function Rule
 
