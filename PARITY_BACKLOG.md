@@ -130,7 +130,11 @@ This file is the authoritative execution backlog for parity work in this reposit
   `unconnected-(R7-Pad1)`, yet upstream ERC does not flag it — its subgraph apparently
   reaches the wire/label at the pin segment root, a native pin-segment connectivity
   detail in the Gate 1 class; label_dangling there is fixed by counting bus segments as
-  label connections in `label_is_dangling_on_component`); `test_hier_renaming` now matches fully. The earlier
+  label connections in `label_is_dangling_on_component`). Minimal repro (R7 + pin-2 wire +
+  NET_2 label extracted from the fixture) is flagged `pin_not_connected` by upstream too, so
+  the full-file suppression is a subgraph absorption/cache interaction (same Gate-1 identity
+  class as the reannotate duplicate-pin residual), not pin geometry — the local and upstream
+  pin transforms and netlists agree pin 1 is the free pin; `test_hier_renaming` now matches fully. The earlier
   count comparison on 2026-12-12 found that local footprint-filter mismatch findings were incorrectly
   reported as footprint-link issues; KiCad's footprint_filter rule defaults to Ignore. The local
   rule now has its own identity and honors that default plus project overrides. On video, this
