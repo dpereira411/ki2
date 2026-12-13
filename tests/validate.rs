@@ -33782,3 +33782,92 @@ fn cli_python_bom_excludes_excluded_from_bom_components() {
     let _ = fs::remove_file(path);
     let _ = fs::remove_file(output_path);
 }
+
+
+#[test]
+fn cli_bom_variant_excludes_variant_excluded_from_bom() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_bom_variant_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("root.kicad_sch");
+    let child_path = dir.join("child.kicad_sch");
+    let output_path = root_path.with_extension("csv");
+
+    let child_src = r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "72000000-0000-0000-0000-000000000101")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "~" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1))))))))
+  (symbol
+    (lib_id "Device:R")
+    (uuid "72000000-0000-0000-0000-000000000102")
+    (property "Reference" "R?")
+    (property "Value" "seed")
+    (property "Footprint" "seed-footprint")
+    (instances
+      (project "demo"
+        (path "/72000000-0000-0000-0000-000000000111/72000000-0000-0000-0000-000000000112"
+          (reference "R1")
+          (unit 1)
+          (value "10k")
+          (footprint "Resistor_SMD:R_0603")
+          (variant
+            (name "ALT")
+            (dnp yes)
+            (in_bom no))))))
+)"#;
+    let root_src = r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "72000000-0000-0000-0000-000000000111")
+  (paper "A4")
+  (sheet
+    (at 0 0)
+    (size 10 10)
+    (uuid "72000000-0000-0000-0000-000000000112")
+    (property "Sheetname" "A")
+    (property "Sheetfile" "child.kicad_sch"))
+  (sheet_instances
+    (path "" (page "1"))
+    (path "/72000000-0000-0000-0000-000000000112" (page "1")))
+)"#;
+
+    fs::write(&root_path, root_src).expect("write root");
+    fs::write(&child_path, child_src).expect("write child");
+
+    let output = Command::new(ki2_binary())
+        .args(["bom", root_path.to_str().expect("path string")])
+        .output()
+        .expect("run ki2 bom default");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report = fs::read_to_string(&output_path).expect("read default bom");
+    assert!(report.contains("\"R1\",\"10k\""), "{report}");
+
+    let output = Command::new(ki2_binary())
+        .args([
+            "bom",
+            root_path.to_str().expect("path string"),
+            "--variant",
+            "ALT",
+        ])
+        .output()
+        .expect("run ki2 bom variant");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report = fs::read_to_string(&output_path).expect("read variant bom");
+    assert!(!report.contains("R1"), "{report}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
