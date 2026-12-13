@@ -508,6 +508,23 @@ This file is the authoritative execution backlog for parity work in this reposit
   Next evidence: LLDB capture of DUN marker creation order on _5
   (SCH_MARKER ctor filtered to ERCE_DIFFERENT_UNIT_NET) to get ground
   truth m_nets iteration order for validating a simulator.
+  Captured (2026-12-13, re-signed kicad-cli under LLDB, SCH_MARKER ctor
+  breakpoint filtered by caller frame): DUN markers created in pin
+  order 7, 6, 8, 4, 3, 2, 5, 1 at trigger positions (1371600,927100),
+  (1219200,952500), (1549400,838200), (1549400,990600), (914400,901700),
+  (914400,952500), (1219200,901700), (1066800,927100) — i.e. m_nets
+  iteration triggers on _1 nets in code order 12, 20, 22, 24, 14, 16,
+  18, 10, with each plain net encountered before its _1 pair.
+  Simulator search against this oracle: wx hash is libc++
+  std::hash<wstring> (CityHash64 over UTF-32LE bytes; wx/string.h
+  forwards to it), key hash = that ^ netcode*19937. The modern libc++
+  __do_rehash/__node_insert_unique_perform scheme fails the synthetic
+  pair; the classic bucket-begin scheme with CityHash satisfies all
+  8 pair constraints + synthetic but not the trigger sequence, so
+  insertion order into m_nets (m_driver_subgraphs order after
+  processSubGraphs mutations) and/or exact growth mechanics remain
+  unidentified. Do not land a fitted simulator without the
+  m_driver_subgraphs insertion sequence from the same LLDB session.
   (lib 118 vs native 117, endpoints 186 vs 187, footprint 21 vs 20):
   root relink pass count (3 vs 4) was experimentally ruled out, so the
   root-mode simulated tree shape still differs from upstream's.
