@@ -485,8 +485,10 @@ impl ScreenItemIndex {
 }
 
 /// Return screen symbol indices in the projected order of KiCad's initial
-/// screen index and the two `UpdateLocalLibSymbolLinks()` reinsertion passes
-/// on the CLI load path (parser, then helper loader).
+/// screen index and the three `UpdateLocalLibSymbolLinks()` reinsertion passes
+/// on the CLI load path (parser, file loader, then helper loader — the last
+/// after symbol-instance application, so its rectangles use applied field
+/// values; verified against native EE_RTREE rectangles captured under LLDB).
 /// Text extents for some schematic items are still approximations, so the
 /// projected order can still diverge from native `EE_RTREE` traversal on
 /// multi-unit `tstamps` ordering (see PARITY_BACKLOG.md).
@@ -514,6 +516,13 @@ fn build_screen_rtree(screen: &Screen) -> ScreenRTree {
         .iter()
         .map(|item| indexed_item_rect(item, false))
         .collect::<Vec<_>>();
+    // The helper-loader pass runs after UpdateSymbolInstanceData, so symbol
+    // rectangles there use instance-applied field values instead of file values
+    let applied_rects = screen
+        .items
+        .iter()
+        .map(|item| indexed_item_rect_inner(item, false, true))
+        .collect::<Vec<_>>();
     for (index, rect) in initial_rects.iter().copied().enumerate() {
         // KiCad calls UpdateLocalLibSymbolLinks before resolveGroups. Group
         // objects are appended to the screen (and therefore the R-tree) only
@@ -525,12 +534,16 @@ fn build_screen_rtree(screen: &Screen) -> ScreenRTree {
         }
     }
 
-    // Upstream runs this remove/reinsert pass twice on the CLI load path: once at the end of
-    // `SCH_IO_KICAD_SEXPR_PARSER::ParseSchematic()` and again in
-    // `EESCHEMA_HELPERS::LoadSchematic()`. Each pass replays symbol reinsertion in the tree's
-    // current traversal order, so the second pass starts from the first pass's reshaped tree.
+    // Upstream runs this remove/reinsert pass three times on the CLI load path:
+    // at the end of `SCH_IO_KICAD_SEXPR_PARSER::ParseSchematic()`, in
+    // `SCH_FILE_IO::LoadSchematicFile()` (files-io.cpp), and again in
+    // `EESCHEMA_HELPERS::LoadSchematic()`. The first two passes still see file
+    // field values; symbol instances are applied between the second and third
+    // passes, so only the helper pass reinserts with applied values. Each pass
+    // replays symbol reinsertion in the tree's current traversal order, so every
+    // pass starts from the previous pass's reshaped tree.
     let mut current_rects = initial_rects.clone();
-    for _ in 0..2 {
+    for pass_rects in [&linked_rects, &linked_rects, &applied_rects] {
         let symbols_now = tree
             .iter()
             .into_iter()
@@ -538,8 +551,8 @@ fn build_screen_rtree(screen: &Screen) -> ScreenRTree {
             .collect::<Vec<_>>();
         for index in symbols_now {
             tree.remove(current_rects[index], index);
-            tree.insert(linked_rects[index], index);
-            current_rects[index] = linked_rects[index];
+            tree.insert(pass_rects[index], index);
+            current_rects[index] = pass_rects[index];
         }
     }
 
@@ -559,6 +572,10 @@ fn build_screen_rtree(screen: &Screen) -> ScreenRTree {
 // effective loaded widths remain reduced projections, though item types and group insertion timing
 // match the KiCad enum and parser sequence
 fn indexed_item_rect(item: &SchItem, before_library_link: bool) -> Rect {
+    indexed_item_rect_inner(item, before_library_link, false)
+}
+
+fn indexed_item_rect_inner(item: &SchItem, before_library_link: bool, applied_values: bool) -> Rect {
     if let Some((line, is_bus)) = match item {
         SchItem::Wire(line) => Some((line, false)),
         SchItem::Bus(line) => Some((line, true)),
@@ -720,6 +737,8 @@ fn indexed_item_rect(item: &SchItem, before_library_link: bool) -> Rect {
             69,
             if before_library_link {
                 symbol_initial_bounds(value)
+            } else if applied_values {
+                symbol_bounds_with(value, false)
             } else {
                 symbol_bounds(value)
             },
@@ -1558,7 +1577,27 @@ fn shown_property_name(name: &str) -> &str {
 }
 
 fn symbol_bounds(symbol: &Symbol) -> Option<Bounds> {
-    let symbol = symbol_with_file_field_values(symbol);
+    symbol_bounds_with(symbol, true)
+}
+
+// upstream: SCH_SYMBOL::doGetBoundingBox on the helper-loader relink pass, after
+//   SCH_SHEET_LIST::UpdateSymbolInstanceData has applied instance field values
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: with restore_file_values=false the loader-applied symbol state is
+//   used as-is (occurrence base snapshot ignored); upstream at that point has
+//   instance-applied fields but not yet later occurrence refreshes
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn symbol_bounds_with(symbol: &Symbol, restore_file_values: bool) -> Option<Bounds> {
+    let restored;
+    let symbol = if restore_file_values {
+        restored = symbol_with_file_field_values(symbol);
+        &restored
+    } else {
+        symbol
+    };
     let mut bounds: Option<Bounds> = None;
     let unit = symbol.unit.unwrap_or(1);
     let body_style = symbol.body_style.unwrap_or(1);
