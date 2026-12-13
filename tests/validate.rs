@@ -34179,3 +34179,61 @@ fn cli_bom_wildcard_includes_template_field_names() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_netlist_root_sheetfile_is_relative_to_cwd_without_project() {
+    let path = temp_schematic(
+        "cli_netlist_root_sheetfile",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "ki2")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "~" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1))))))))
+  (symbol
+    (lib_id "Device:R")
+    (at 0 0 0)
+    (property "Reference" "R1" (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "10k" (at 0 0 0) (effects (font (size 1 1))))))"#,
+    );
+    let report_path = path.with_extension("xml");
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            path.to_str().expect("path string"),
+            "--format",
+            "xml",
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report = fs::read_to_string(&report_path).expect("read netlist");
+
+    fn components(path: &Path) -> Vec<String> {
+        path.components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect()
+    }
+    let target = components(&fs::canonicalize(&path).expect("canonical schematic"));
+    let cwd = components(&env::current_dir().expect("cwd"));
+    let mut common = 0;
+    while common < target.len().min(cwd.len()) && target[common] == cwd[common] {
+        common += 1;
+    }
+    let mut expected: Vec<String> = vec!["..".to_string(); cwd.len() - common];
+    expected.extend(target[common..].iter().cloned());
+    let expected = expected.join("/");
+    assert!(
+        report.contains(&format!("<property name=\"Sheetfile\" value=\"{expected}\"/>")),
+        "expected Sheetfile={expected} in:\n{report}"
+    );
+
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(report_path);
+}

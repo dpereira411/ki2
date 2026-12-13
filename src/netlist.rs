@@ -529,7 +529,19 @@ fn collect_parent_sheet_properties(
     project: &SchematicProject,
     sheet_path: &crate::loader::LoadedSheetPath,
 ) -> Vec<(String, String)> {
-    let fields = match crate::loader::root_sheet_fields(sheet_path) {
+    let fields = match crate::loader::root_sheet_fields(
+        sheet_path,
+        project
+            .project
+            .as_ref()
+            .and_then(|settings| settings.path.parent())
+            .or_else(|| {
+                project
+                    .project_local_settings
+                    .as_ref()
+                    .and_then(|settings| settings.path.parent())
+            }),
+    ) {
         Some(fields) => fields,
         None => match resolved_sheet_text_state(
             &project.schematics,

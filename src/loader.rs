@@ -4617,26 +4617,100 @@ fn find_sheet_for_loaded_path<'a>(
 // parity_status: partial
 // local_kind: local-only-transitional
 // divergence: upstream owns a real root `SCH_SHEET` whose constructor creates empty Sheetname /
-//   Sheetfile fields and whose file name is made relative to the project path; the local loader
-//   keeps no root sheet object, so its fields are synthesized from the root file name only
+//   Sheetfile fields and whose file name is made relative to the project path
+//   (relPath.MakeRelativeTo( Project().GetProjectPath() )); the local loader keeps no root
+//   sheet object, so its fields are synthesized here. Relative computation is lexical
+//   without wxFileName volume/symlink handling; project path comes from the loaded companion
+//   project when present, otherwise the process cwd (KiCad's dummy-project path)
 // local_only_reason: the loaded hierarchy has no root `Sheet` item to read fields from
 // replaced_by: a loader-owned root sheet object
 // remove_when: `LoadedSheetPath` resolves the root to a real sheet with fields
-pub(crate) fn root_sheet_fields(loaded_path: &LoadedSheetPath) -> Option<Vec<Property>> {
+pub(crate) fn root_sheet_fields(
+    loaded_path: &LoadedSheetPath,
+    project_dir: Option<&std::path::Path>,
+) -> Option<Vec<Property>> {
     if !loaded_path.instance_path.is_empty() {
         return None;
     }
 
-    let file_name = loaded_path
-        .schematic_path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let file_name = root_sheet_file_name(&loaded_path.schematic_path, project_dir);
 
     Some(vec![
         Property::new(PropertyKind::SheetName, String::new()),
         Property::new(PropertyKind::SheetFile, file_name),
     ])
+}
+
+// upstream: wxFileName::MakeRelativeTo() lexical form
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: no volume/symlink resolution beyond absolutizing against cwd
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn root_sheet_file_name(schematic_path: &std::path::Path, project_dir: Option<&std::path::Path>) -> String {
+    fn absolutize(path: &std::path::Path) -> std::path::PathBuf {
+        if let Ok(canonical) = std::fs::canonicalize(path) {
+            return canonical;
+        }
+        let base = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .unwrap_or_else(|_| std::path::PathBuf::from("."))
+                .join(path)
+        };
+        let mut normalized = std::path::PathBuf::new();
+        for component in base.components() {
+            match component {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    normalized.pop();
+                }
+                other => normalized.push(other.as_os_str()),
+            }
+        }
+        normalized
+    }
+
+    let target = absolutize(schematic_path);
+    let Some(base) = project_dir
+        .map(absolutize)
+        .or_else(|| std::env::current_dir().ok().map(|cwd| absolutize(&cwd)))
+    else {
+        return target
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+    };
+
+    let target_parts: Vec<String> = target
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    let base_parts: Vec<String> = base
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+
+    let mut common = 0;
+    while common < target_parts.len().min(base_parts.len())
+        && target_parts[common] == base_parts[common]
+    {
+        common += 1;
+    }
+
+    let mut parts: Vec<String> = Vec::new();
+    for _ in common..base_parts.len() {
+        parts.push("..".to_string());
+    }
+    parts.extend(target_parts[common..].iter().cloned());
+
+    if parts.is_empty() {
+        String::new()
+    } else {
+        parts.join("/")
+    }
 }
 
 pub(crate) fn resolved_sheet_text_state(
