@@ -25,10 +25,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   MergeSubgraph inputs with tests for same-name/secondary merges, bus links, and
   power-pin secondary matching). Production consumers still use reduced absorption
   until the native adjacency comparison passes. Native adjacency capture status:
-  EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints);
-  ConnectedItems/AddConnectionTo capture attempts hang with no output and were
-  terminated — retry only with a narrower diagnostic (e.g. ignore-count-limited
-  hits or a QA harness build). Downstream order audit: the cache `by_item` vectors
+  EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints).
+  AddConnectionTo capture works only with a hit limit (unbounded hits hang under
+  LLDB Python callbacks); on the jumper fixture it shows exactly one pin-pin
+  adjacency pair, between the first serialized "1" child and first "2" child
+  (UUIDs read from object memory), confirming GetPin first-by-number linking
+  natively. ConnectedItems return-vector capture still hangs (return-breakpoint
+  creation inside callbacks deadlocks) — retry only with a narrower diagnostic.
+  Downstream order audit: the cache `by_item` vectors
   currently have no production readers (tests only), so placeholder ordering cannot
   affect current ERC/netlist outputs; it becomes load-bearing at Gate 2 cutover.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
