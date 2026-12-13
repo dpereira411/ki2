@@ -373,9 +373,13 @@ This file is the authoritative execution backlog for parity work in this reposit
   i.e. EE_RTREE iterator pruning, not library linking. Ki2 iterates loader items directly;
   matching requires ERC marker/symbol iteration through the simulated EE_RTREE OfType
   traversal. Ignored regression `cli_erc_bus_pci_standalone_matches_native_lib_issue_count`
-  (119 local vs 117 native standalone) tracks this. The five extra local wire endpoints are
-  the same iteration-owner class (upstream omission at `ConnectedItems(sheet)`/`m_items`
-  still not directly observed). Do not suppress by UUID; matching this requires reproducing native
+  (119 local vs 117 native standalone) tracks this. Ki2's `ScreenRTree::overlapping`
+  (exhaustive DFS over the verified-identical tree rects) finds all four probed marker
+  rects in both wire variants, so the omission is specific to upstream's stack
+  `Iterator::FindNextData` descent/pruning interplay with the post-ERC tree shape, not
+  rect accuracy alone; porting that iterator verbatim is the remaining step. The five extra
+  local wire endpoints are the same iteration-owner class (upstream omission at
+  `ConnectedItems(sheet)`/`m_items` still not directly observed). Do not suppress by UUID; matching this requires reproducing native
   R-tree rects/order (see the `tstamps` blocker above).
   Continue investigating
   unconnected endpoints at marker/item identity level before adding suppression. A fresh KiCad
