@@ -66,6 +66,24 @@ pub struct Screen {
     pub items: Vec<SchItem>,
     pub sheet_instances: Vec<SheetInstance>,
     pub symbol_instances: Vec<SymbolInstance>,
+    // upstream: SCHEMATIC_SETTINGS::m_TextOffsetRatio (drawing.text_offset_ratio),
+    // carried on the screen as the local stand-in for the schematic attached to
+    // the KiCad screen during parsing; the loader stamps the project value.
+    // parity_status: partial
+    // local_kind: local-only-transitional
+    // divergence: only this drawing setting is carried; the full settings object
+    //   does not exist locally yet
+    // local_only_reason: screen R-tree bounds (SCH_TEXT::GetTextOffset) need the
+    //   project ratio before a live SCHEMATIC_SETTINGS owner exists
+    // replaced_by: native SCHEMATIC_SETTINGS on the parsed schematic
+    // remove_when: screen indexing reads settings from the live schematic owner
+    pub text_offset_ratio: f64,
+    // True only for the project root sheet's screen. Upstream's CLI load
+    // runs one more UpdateLocalLibSymbolLinks() pass over child screens
+    // than over the root screen (native EE_RTREE insert sequences in
+    // complex_hierarchy_shared: root initial + 3 relinks, children
+    // initial + 4 relinks); the loader stamps this after loading.
+    pub is_root_screen: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

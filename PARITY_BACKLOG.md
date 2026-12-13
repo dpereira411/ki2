@@ -41,7 +41,11 @@ This file is the authoritative execution backlog for parity work in this reposit
   Full-corpus rerun: `test_multiunit_reannotate_5` is now byte-identical
   and `complex_hierarchy_shared` dropped from 8 to 4 differing lines (the
   same 1371/136d adjacent swap at both occurrences); `kicadsexpr` is now
-  30/31 (see the strict-netlist item below). R-tree algorithm itself
+  30/31 (see the strict-netlist item below). Update: the screen-rectangle
+  unit was later restored and finished (per-type pen widths, project
+  text-offset ratio, hier-label spin derivation, extra linked relink pass
+  for non-root screens), bringing the corpus to 31/31 byte-identical in both
+  `kicadsexpr` and XML membership. R-tree algorithm itself
   matches upstream header
   (PickBranch/PickSeeds/ChoosePartition audited identical).
   Gate 2 port landed (`build_item_subgraphs` over the cache, explicit-adjacency
@@ -338,19 +342,21 @@ This file is the authoritative execution backlog for parity work in this reposit
   `CONNECTION_SUBGRAPH::GetNetName()` empty names, so they consume net codes exactly like
   `generateBusAliasMembers()` and no longer shift later nets.
 - [ ] Resolve remaining strict netlist parity gaps. Latest full comparison (2026-12-13, after
-  the library-rectangle end-corner fix in `lib_draw_bounds`): 31/31 projects match
-  KiCad XML net names and pin membership (unchanged); 30/31 full `kicadsexpr` files are
-  byte-identical. `test_multiunit_reannotate_5` now matches byte-for-byte (562 lines) and
-  `complex_hierarchy_shared` is down to 4 differing lines (one adjacent 1371/136d
-  `tstamps` swap at each of its two sheet occurrences). The rectangle fix also supersedes the
-  earlier "extra 2426 IU native field height" characterization in the Resume section: the
-  missing edge was the library rectangle end corner, not text height.
+  the screen-rectangle unit was restored and finished): 31/31 projects match KiCad XML
+  net names and pin membership, and 31/31 full `kicadsexpr` files are byte-identical.
+  The last diff (`complex_hierarchy_shared` 1371/136d `tstamps` swap) closed with the
+  per-type EE_RTREE rectangle fixes (no-connect/sheet pen widths, project text-offset
+  ratio, hier-label spin derivation) and the extra linked relink pass for non-root
+  screens; see the resolved Blockers entry. The rectangle end-corner fix also supersedes
+  the earlier "extra 2426 IU native field height" characterization in the Resume
+  section: the missing edge was the library rectangle end corner, not text height.
   `video` now matches byte-for-byte (34,327 lines), including net-code ordering. The six escaped
   slash mismatches were caused by decoding net names in the XML text adapter shared with the
   S-expression formatter, plus unescaped slash characters in generated pin-default names. XML
   still decodes those names; S-expression output now preserves KiCad's `{slash}` representation.
-  After the rectangle end-corner fix, the only remaining full-format diff is the
-  `tstamps` ordering in `complex_hierarchy_shared` (4 lines).
+  After the rectangle end-corner fix, the only remaining full-format diff was the
+  `tstamps` ordering in `complex_hierarchy_shared` (4 lines), since closed by the
+  finished screen-rectangle unit (see Blockers).
   A full differential rerun on 2026-12-13 after the bus-entry `GetBus()` tolerance fix confirms
   XML net names and pin membership at 31/31 and `kicadsexpr` at 29/31; the focused residual diffs
   remain 8 lines and 6 lines respectively, with no new project mismatch.
@@ -1194,26 +1200,20 @@ order as well as output.
 
 ## Blockers
 
-Screen R-tree rectangle fidelity for `tstamps` ordering (parked 2026-12-13):
-- blocker:
-  - `complex_hierarchy_shared` still differs by 4 `kicadsexpr` lines (one adjacent
-    1371/136d `tstamps` swap at each of two occurrences; corpus otherwise 30/31). Closing
-    it requires exact native `EE_RTREE` rectangles for every item type on the shared
-    screen (labels, sheets, no-connects, symbols), which is screen-index fidelity in a
-    different context from the connection-graph gates below; per direction, this is
-    deferred rather than finished before moving on. Native capture evidence gathered
-    before parking identified three concrete local divergences (no-connect pen width is
-    the schematic default line width, not 1 IU; `SCH_SHEET::GetPenWidth()` returns a
-    tiny set border width instead of a 0.1524 mm floor; label/hier-label text offset
-    must use project `drawing.text_offset_ratio`, here 0.3 not the 0.15 default, and
-    hier-label spin must derive from angle+justify like `GetSpinStyle()`).
-- unblock path:
-  1. restore the parked WIP (`git stash list`, "parked screen-rtree rect unit":
-     pen-width fixes and `text_offset_ratio` plumbing through loader/`Screen`/
-     `label_bounds`; hier-label spin derivation not yet applied)
-  2. rerun the LLDB EE_RTREE capture diff (re-signed kicad-cli copy; insert call-site
-     rects + per-pointer object memory for UUID identity) against the local projection
-  3. fix remaining per-type bounds, rerun the 31-project `kicadsexpr` comparison to 31/31
+Screen R-tree rectangle fidelity for `tstamps` ordering (resolved 2026-12-13):
+- The parked unit was restored and finished: no-connect pen is the schematic
+  default line width (`SCH_NO_CONNECT::GetPenWidth()` once attached),
+  `SCH_SHEET::GetPenWidth()` returns a set border width even when sub-mil,
+  label/hier-label text offset uses project `drawing.text_offset_ratio`
+  (plumbed loader → `Screen.text_offset_ratio` → `label_bounds`), hier-label
+  spin derives from angle+justify (`SCH_LABEL_BASE::GetSpinStyle()`), and
+  non-root screens replay one extra linked `UpdateLocalLibSymbolLinks` pass
+  (native insert sequences: root initial + 3 relinks, children initial + 4).
+  All native rectangles and per-symbol insert sequences now match the local
+  projection on `complex_hierarchy_shared`, and the full 31-project
+  `kicadsexpr` corpus is byte-identical (31/31), as is XML membership.
+  The type-axis values remain a uniform -1 from `KICAD_T` counting, which is
+  ordering-invariant (identical relative gaps) and does not affect traversal.
 
 Netclass ownership in the live connection graph:
 - blocker:

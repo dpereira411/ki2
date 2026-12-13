@@ -75,16 +75,17 @@ Allowed `local_kind` values:
     - `src/screen_rtree.rs::field_bounds_tests::shown_field_name_contributes_to_schematic_field_bounds`
     - `src/screen_rtree.rs::field_bounds_tests::italic_center_and_right_justification_match_eda_text_box_offset`
     - `src/screen_rtree.rs::rtree_type_axis_tests::library_rectangle_bounds_include_parser_end_corner`
-    - strict `kicadsexpr` comparison: `test_multiunit_reannotate_5` byte-identical (562 lines);
-      `complex_hierarchy_shared` down to 4 differing lines (one adjacent 1371/136d swap ×2)
-  blocker: linked symbol bounds still have reduced text/library geometry projections, and duplicate
-    unit traversal differs on one QA fixture (`complex_hierarchy_shared`). The projection now
-    replays both CLI-load `UpdateLocalLibSymbolLinks()` passes (parser + helper loader) and unions
-    the library-rectangle `end` corner (parser stores start in `points`, end in `end`) in
-    `lib_draw_bounds`, which closed `test_multiunit_reannotate_5` and halved the shared-fixture
-    diff. Remaining gap is in the projected `SCH_FIELD`/linked-symbol rectangles for the
-    1371/136d R pair. Unblock: native rectangle capture via a KiCad QA
-    harness (same blocker as Gate 1), then diff against the projection.
+    - strict `kicadsexpr` comparison: 31/31 projects byte-identical (both full-format and
+      XML membership), including `complex_hierarchy_shared` (2455 lines) after the
+      screen-rectangle unit finished; native EE_RTREE rectangles and per-symbol insert
+      sequences captured under LLDB all match the local projection
+  blocker: linked symbol bounds still have reduced text/library geometry projections in
+    unexercised niches (marked-up text, outline fonts, legacy arc fixup), but no
+    remaining corpus-visible traversal divergence. The projection replays the CLI-load
+    `UpdateLocalLibSymbolLinks()` passes (root: parser + file-loader + helper with
+    applied values last; non-root screens: one extra linked pass, matching native
+    insert sequences) and unions the library-rectangle `end` corner in
+    `lib_draw_bounds`.
   notes: item-type coordinates now map to KiCad's `KICAD_T` values; group insertion uses the empty
     box indexed before parser-side membership resolution; shown field names contribute to field
     bounds, generated names use the token-body display form, and shape boxes include the integer

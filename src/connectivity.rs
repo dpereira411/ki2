@@ -50912,6 +50912,8 @@ mod tests {
                 parse_warnings: Vec::new(),
                 bus_aliases: Vec::new(),
                 lib_symbols: Vec::new(),
+                text_offset_ratio: 0.15,
+                is_root_screen: false,
                 items: vec![
                     SchItem::Label(label),
                     SchItem::Wire(crate::model::Line {

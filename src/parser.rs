@@ -1472,6 +1472,8 @@ impl KiCadSchematicParser {
                 items: Vec::new(),
                 sheet_instances: Vec::new(),
                 symbol_instances: Vec::new(),
+                text_offset_ratio: 0.15,
+                is_root_screen: false,
             },
             pending_groups: Vec::new(),
         }

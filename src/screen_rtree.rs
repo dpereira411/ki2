@@ -485,13 +485,14 @@ impl ScreenItemIndex {
 }
 
 /// Return screen symbol indices in the projected order of KiCad's initial
-/// screen index and the three `UpdateLocalLibSymbolLinks()` reinsertion passes
+/// screen index and the `UpdateLocalLibSymbolLinks()` reinsertion passes
 /// on the CLI load path (parser, file loader, then helper loader — the last
 /// after symbol-instance application, so its rectangles use applied field
-/// values; verified against native EE_RTREE rectangles captured under LLDB).
-/// Text extents for some schematic items are still approximations, so the
-/// projected order can still diverge from native `EE_RTREE` traversal on
-/// multi-unit `tstamps` ordering (see PARITY_BACKLOG.md).
+/// values; non-root screens get one extra linked pass). Verified against
+/// native EE_RTREE rectangles and insert sequences captured under LLDB on
+/// complex_hierarchy_shared: all item rectangles and per-symbol insert
+/// sequences match, and the full 31-project kicadsexpr corpus is
+/// byte-identical.
 pub(crate) fn symbol_iteration_order(screen: &Screen) -> Vec<usize> {
     build_screen_rtree(screen)
         .iter()
@@ -509,19 +510,19 @@ fn build_screen_rtree(screen: &Screen) -> ScreenRTree {
     let initial_rects = screen
         .items
         .iter()
-        .map(|item| indexed_item_rect(item, true))
+        .map(|item| indexed_item_rect_inner(item, true, false, screen.text_offset_ratio))
         .collect::<Vec<_>>();
     let linked_rects = screen
         .items
         .iter()
-        .map(|item| indexed_item_rect(item, false))
+        .map(|item| indexed_item_rect_inner(item, false, false, screen.text_offset_ratio))
         .collect::<Vec<_>>();
     // The helper-loader pass runs after UpdateSymbolInstanceData, so symbol
     // rectangles there use instance-applied field values instead of file values
     let applied_rects = screen
         .items
         .iter()
-        .map(|item| indexed_item_rect_inner(item, false, true))
+        .map(|item| indexed_item_rect_inner(item, false, true, screen.text_offset_ratio))
         .collect::<Vec<_>>();
     for (index, rect) in initial_rects.iter().copied().enumerate() {
         // KiCad calls UpdateLocalLibSymbolLinks before resolveGroups. Group
@@ -534,16 +535,24 @@ fn build_screen_rtree(screen: &Screen) -> ScreenRTree {
         }
     }
 
-    // Upstream runs this remove/reinsert pass three times on the CLI load path:
-    // at the end of `SCH_IO_KICAD_SEXPR_PARSER::ParseSchematic()`, in
+    // Upstream runs this remove/reinsert pass three times on the CLI load path
+    // for the root screen: at the end of
+    // `SCH_IO_KICAD_SEXPR_PARSER::ParseSchematic()`, in
     // `SCH_FILE_IO::LoadSchematicFile()` (files-io.cpp), and again in
-    // `EESCHEMA_HELPERS::LoadSchematic()`. The first two passes still see file
-    // field values; symbol instances are applied between the second and third
-    // passes, so only the helper pass reinserts with applied values. Each pass
-    // replays symbol reinsertion in the tree's current traversal order, so every
-    // pass starts from the previous pass's reshaped tree.
+    // `EESCHEMA_HELPERS::LoadSchematic()`. Non-root screens get one extra
+    // linked pass in native insert sequences (child sheets are parsed again
+    // during recursive sheet loading), for four relinks total. The first
+    // passes still see file field values; symbol instances are applied
+    // before the final helper pass, which reinserts with applied values.
+    // Each pass replays symbol reinsertion in the tree's current traversal
+    // order, so every pass starts from the previous pass's reshaped tree.
     let mut current_rects = initial_rects.clone();
-    for pass_rects in [&linked_rects, &linked_rects, &applied_rects] {
+    let passes: &[&Vec<Rect>] = if screen.is_root_screen {
+        &[&linked_rects, &linked_rects, &applied_rects]
+    } else {
+        &[&linked_rects, &linked_rects, &linked_rects, &applied_rects]
+    };
+    for pass_rects in passes {
         let symbols_now = tree
             .iter()
             .into_iter()
@@ -572,10 +581,16 @@ fn build_screen_rtree(screen: &Screen) -> ScreenRTree {
 // effective loaded widths remain reduced projections, though item types and group insertion timing
 // match the KiCad enum and parser sequence
 fn indexed_item_rect(item: &SchItem, before_library_link: bool) -> Rect {
-    indexed_item_rect_inner(item, before_library_link, false)
+    // Standalone screens carry the SCHEMATIC_SETTINGS default ratio.
+    indexed_item_rect_inner(item, before_library_link, false, 0.15)
 }
 
-fn indexed_item_rect_inner(item: &SchItem, before_library_link: bool, applied_values: bool) -> Rect {
+fn indexed_item_rect_inner(
+    item: &SchItem,
+    before_library_link: bool,
+    applied_values: bool,
+    text_offset_ratio: f64,
+) -> Rect {
     if let Some((line, is_bus)) = match item {
         SchItem::Wire(line) => Some((line, false)),
         SchItem::Bus(line) => Some((line, true)),
@@ -690,7 +705,7 @@ fn indexed_item_rect_inner(item: &SchItem, before_library_link: bool, applied_va
                 LabelKind::Hierarchical => 66,
                 LabelKind::Directive => 68,
             };
-            (kind, label_bounds(value))
+            (kind, label_bounds(value, text_offset_ratio))
         }
         SchItem::Text(value) => (
             if matches!(value.kind, crate::model::TextKind::TextBox) {
@@ -867,9 +882,12 @@ fn index_pen_width(item: &SchItem) -> f64 {
         SchItem::Polyline(value) => stroke_width(value.stroke.as_ref()),
         SchItem::TextBox(value) => stroke_width(value.stroke.as_ref()),
         SchItem::Shape(value) => stroke_width(value.stroke.as_ref()),
-        // EE_RTREE inserts no-connect markers while the parsed screen has no
-        // owning schematic yet, so SCH_NO_CONNECT::GetPenWidth() returns 1 IU.
-        SchItem::NoConnect(_) => 1.0 / IU_PER_MM,
+        // upstream: SCH_NO_CONNECT::GetPenWidth() returns the schematic's
+        // m_DefaultLineWidth (6 mil default) once the screen is attached to
+        // its schematic, which the CLI load path does before parsing items;
+        // the 1 IU fallback only applies to a detached screen. Native
+        // EE_RTREE rectangles captured under LLDB show the 1524 IU pen.
+        SchItem::NoConnect(_) => 0.1524,
         SchItem::BusEntry(value) => value
             .stroke
             .as_ref()
@@ -881,7 +899,16 @@ fn index_pen_width(item: &SchItem) -> f64 {
         }
         SchItem::Label(value) => text_pen_width(value.effects.as_ref()),
         SchItem::Text(value) => text_pen_width(value.effects.as_ref()),
-        SchItem::Sheet(value) => value.border_width.max(0.1524),
+        // upstream: SCH_SHEET::GetPenWidth() returns the border width when
+        // set (even a sub-mil value such as 0.0006 mm), otherwise the
+        // schematic default line width.
+        SchItem::Sheet(value) => {
+            if value.border_width > 0.0 {
+                value.border_width
+            } else {
+                0.1524
+            }
+        }
     }
 }
 
@@ -909,7 +936,31 @@ fn text_pen_width(effects: Option<&crate::model::TextEffects>) -> f64 {
     f64::from(base.min(max_width).max(0)) / IU_PER_MM
 }
 
-fn label_bounds(label: &crate::model::Label) -> Option<Bounds> {
+// upstream: SCH_LABEL_BASE::GetSpinStyle()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: local angles are normalized to 0/90 by the parser, so a
+//   serialized 270-degree label reads as vertical here (upstream compares
+//   against ANGLE_VERTICAL exactly); the stored Label::spin (derived from
+//   the normalized angle alone at parse time) is not used for bounds
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn derived_label_spin(label: &crate::model::Label) -> crate::model::LabelSpin {
+    let vertical = label.angle.rem_euclid(360.0).rem_euclid(180.0) == 90.0;
+    let right = matches!(
+        label.effects.as_ref().map(|e| e.h_justify),
+        Some(crate::model::TextHJustify::Right)
+    );
+    match (vertical, right) {
+        (true, true) => crate::model::LabelSpin::Bottom,
+        (true, false) => crate::model::LabelSpin::Up,
+        (false, true) => crate::model::LabelSpin::Left,
+        (false, false) => crate::model::LabelSpin::Right,
+    }
+}
+
+fn label_bounds(label: &crate::model::Label, text_offset_ratio: f64) -> Option<Bounds> {
     let text = text_bounds(label.at, &label.text, label.effects.as_ref(), label.visible)?;
     let text_height = label
         .effects
@@ -917,7 +968,7 @@ fn label_bounds(label: &crate::model::Label) -> Option<Bounds> {
         .and_then(|effects| effects.font_size)
         .unwrap_or([1.27, 1.27])[1];
     let pen = text_pen_width(label.effects.as_ref());
-    let text_offset = text_height * 0.15;
+    let text_offset = text_height * text_offset_ratio;
     let mut bounds = match label.kind {
         LabelKind::Local => {
             let shifted = Bounds {
@@ -944,14 +995,14 @@ fn label_bounds(label: &crate::model::Label) -> Option<Bounds> {
             let height = text_height + pen + text_offset;
             let length = (text.max_x - text.min_x) + height;
             let anchor = label.at;
-            let delta = match label.spin {
+            let delta = match derived_label_spin(label) {
                 crate::model::LabelSpin::Left => [-length, height],
                 crate::model::LabelSpin::Up => [height, -length],
                 crate::model::LabelSpin::Right => [length, height],
                 crate::model::LabelSpin::Bottom => [height, length],
             };
             let dangling = 0.3048;
-            let origin = match label.spin {
+            let origin = match derived_label_spin(label) {
                 crate::model::LabelSpin::Left => [anchor[0] + dangling, anchor[1] - height * 0.5],
                 crate::model::LabelSpin::Up => [anchor[0] - height * 0.5, anchor[1] + dangling],
                 crate::model::LabelSpin::Right => [anchor[0] - dangling, anchor[1] - height * 0.5],
@@ -964,7 +1015,7 @@ fn label_bounds(label: &crate::model::Label) -> Option<Bounds> {
             let half_height = text_height * 0.5 + margin;
             let x = (text.max_x - text.min_x) + 2.0 * margin + pen + 3.0 / IU_PER_MM;
             let y = half_height + pen + 3.0 / IU_PER_MM;
-            let rotation = match label.spin {
+            let rotation = match derived_label_spin(label) {
                 crate::model::LabelSpin::Right => 0.0,
                 crate::model::LabelSpin::Up => 90.0,
                 crate::model::LabelSpin::Left => 180.0,
@@ -999,7 +1050,7 @@ fn label_bounds(label: &crate::model::Label) -> Option<Bounds> {
 
     if matches!(label.kind, LabelKind::Local | LabelKind::Global) {
         let offset = text_offset + pen;
-        let delta = match label.spin {
+        let delta = match derived_label_spin(label) {
             crate::model::LabelSpin::Up | crate::model::LabelSpin::Bottom => [-offset, 0.0],
             _ => [0.0, -offset],
         };
@@ -2176,11 +2227,13 @@ mod integer_transform_tests {
 #[cfg(test)]
 mod rtree_type_axis_tests {
     use super::{
-        arc_bounds_from_center, indexed_item_rect, lib_draw_bounds, pin_decoration_bounds,
+        arc_bounds_from_center, derived_label_spin, index_pen_width, indexed_item_rect,
+        label_bounds, lib_draw_bounds, pin_decoration_bounds,
     };
     use crate::model::{
-        BusEntry, Fill, FillType, Group, Junction, Label, LabelKind, LibDrawItem, Line, LineKind,
-        NoConnect, SchItem, Shape, ShapeKind, Stroke,
+        BusEntry, Fill, FillType, Group, Junction, Label, LabelKind, LabelSpin, LibDrawItem,
+        Line, LineKind, NoConnect, SchItem, Shape, ShapeKind, Sheet, Stroke, TextEffects,
+        TextHJustify,
     };
 
     #[test]
@@ -2217,14 +2270,68 @@ mod rtree_type_axis_tests {
     }
 
     #[test]
-    fn no_connect_index_bounds_use_parser_time_one_iu_pen_width() {
+    fn no_connect_index_bounds_use_default_line_width_pen() {
+        // upstream: SCH_NO_CONNECT::GetPenWidth() returns the schematic
+        // m_DefaultLineWidth (1524 IU) once the screen is attached during
+        // CLI load; delta = (1524 + 12192) / 2 = 6858, plus the full pen
+        // EE_RTREE inflation = 8382 IU half-width. Verified against native
+        // EE_RTREE rectangles captured under LLDB on complex_hierarchy_shared.
         let mut no_connect = NoConnect::new();
         no_connect.at = [1.234567, 2.0];
 
         let rect = indexed_item_rect(&SchItem::NoConnect(no_connect), false);
 
-        assert_eq!(rect.min, [57, 6_249, 13_903]);
-        assert_eq!(rect.max, [57, 18_443, 26_097]);
+        assert_eq!(rect.min, [57, 3_964, 11_618]);
+        assert_eq!(rect.max, [57, 20_728, 28_382]);
+    }
+
+    #[test]
+    fn sheet_index_pen_width_uses_set_border_width() {
+        // upstream: SCH_SHEET::GetPenWidth() returns a set border width even
+        // when sub-mil (fixture sheet stroke is 0.0006 mm = 6 IU), otherwise
+        // the schematic default line width.
+        let mut sheet = Sheet::new();
+        sheet.border_width = 0.0006;
+        assert_eq!(index_pen_width(&SchItem::Sheet(sheet)), 0.0006);
+
+        let sheet = Sheet::new();
+        assert_eq!(index_pen_width(&SchItem::Sheet(sheet)), 0.1524);
+    }
+
+    #[test]
+    fn hier_label_spin_derives_from_angle_and_justify() {
+        // upstream: SCH_LABEL_BASE::GetSpinStyle() — horizontal + right
+        // justify is LEFT (the stored spin from the normalized angle alone
+        // would say RIGHT for a serialized 180-degree label).
+        let mut label = Label::new(LabelKind::Hierarchical, "IN".to_string());
+        label.at = [127.0, 72.39];
+        label.angle = 0.0;
+        label.effects = Some(TextEffects {
+            font_size: Some([1.27, 1.27]),
+            h_justify: TextHJustify::Right,
+            ..TextEffects::default()
+        });
+        assert_eq!(derived_label_spin(&label), LabelSpin::Left);
+
+        label.angle = 90.0;
+        assert_eq!(derived_label_spin(&label), LabelSpin::Bottom);
+    }
+
+    #[test]
+    fn label_bounds_use_project_text_offset_ratio() {
+        // upstream: SCH_LABEL::GetBodyBoundingBox() offsets by
+        // SCH_TEXT::GetTextOffset() = KiROUND(ratio * size.y) with the
+        // project drawing.text_offset_ratio (0.3 in complex_hierarchy_shared).
+        let mut label = Label::new(LabelKind::Local, "PIEZO_OUT".to_string());
+        label.at = [254.0, 109.22];
+        label.effects = Some(TextEffects {
+            font_size: Some([1.524, 1.524]),
+            ..TextEffects::default()
+        });
+        let at_default = label_bounds(&label, 0.15).expect("label bounds");
+        let at_project = label_bounds(&label, 0.3).expect("label bounds");
+        let shift_iu = (at_default.min_y - at_project.min_y) * 10_000.0;
+        assert_eq!(shift_iu.round() as i32, 2_286);
     }
 
     #[test]

@@ -247,6 +247,8 @@ pub struct LoadedSchematicSettings {
     pub bom_presets: Vec<crate::bom::BomPreset>,
     pub bom_fmt_presets: Vec<crate::bom::BomFormat>,
     pub template_field_names: Vec<String>,
+    // upstream: SCHEMATIC_SETTINGS::m_TextOffsetRatio (drawing.text_offset_ratio)
+    pub text_offset_ratio: f64,
 }
 
 impl Default for LoadedSchematicSettings {
@@ -265,6 +267,7 @@ impl Default for LoadedSchematicSettings {
             bom_presets: Vec::new(),
             bom_fmt_presets: Vec::new(),
             template_field_names: Vec::new(),
+            text_offset_ratio: 0.15,
         }
     }
 }
@@ -579,6 +582,12 @@ impl LoadedProjectSettings {
             // replaced_by: none
             // remove_when: none
             if let Some(drawing) = schematic_json.get("drawing").and_then(Value::as_object) {
+                // upstream: SCHEMATIC_SETTINGS drawing.text_offset_ratio PARAM
+                // (range 0..2, default 0.15), read by SCH_TEXT::GetTextOffset()
+                if let Some(ratio) = drawing.get("text_offset_ratio").and_then(Value::as_f64) {
+                    schematic.text_offset_ratio = ratio.clamp(0.0, 2.0);
+                }
+
                 const MANDATORY: [&str; 5] =
                     ["Reference", "Value", "Footprint", "Datasheet", "Description"];
                 if let Some(field_names) =
@@ -1431,6 +1440,17 @@ pub fn load_schematic_tree(root: &Path) -> Result<LoadResult, Error> {
     loader.update_all_screen_references(&sheet_paths, &schematic_settings);
     snapshot_sheet_occurrence_bases(&mut loader.schematics);
     snapshot_symbol_occurrence_bases(&mut loader.schematics);
+    // upstream: the parsed SCHEMATIC carries SCHEMATIC_SETTINGS into every
+    // screen during KiCad's load, so SCH_TEXT::GetTextOffset() sees the
+    // project ratio at R-tree insert time; stamp the loaded value likewise.
+    let text_offset_ratio = project
+        .as_ref()
+        .map(|project| project.schematic.text_offset_ratio)
+        .unwrap_or(0.15);
+    for schematic in &mut loader.schematics {
+        schematic.screen.text_offset_ratio = text_offset_ratio;
+        schematic.screen.is_root_screen = schematic.path == root_path;
+    }
     Ok(LoadResult {
         root_path,
         project,
