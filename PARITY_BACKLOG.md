@@ -491,6 +491,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   matches native (`NET_B and NET_A`, verified with kicad-cli), because
   upstream encounter order is the unordered_map hash order. Fixing
   this needs Gate-1 subgraph processing order (R-tree traversal).
+  Adapter-order measurement (2026-12-13): _5's root sheet goes through
+  the cache adapter rename loop (downstream loop never sees the V+
+  subgraphs); merged order for the three V+ subgraphs is screen items
+  6, 7, 11, so item 6's copy keeps the plain name. Upstream's
+  m_driver_subgraphs order (buildItemSubGraphs over R-tree-traversed
+  m_items) puts the db06 copy first. Ordering adapter build groups by
+  traversal rank is the Gate-1 fix; it also feeds code assignment, so
+  it must be validated against the full corpus, not tuned locally.
   (lib 118 vs native 117, endpoints 186 vs 187, footprint 21 vs 20):
   root relink pass count (3 vs 4) was experimentally ruled out, so the
   root-mode simulated tree shape still differs from upstream's.
