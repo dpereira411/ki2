@@ -150,7 +150,20 @@ This file is the authoritative execution backlog for parity work in this reposit
   plus pending/bus-member name sync, with absorption skipped) was
   reverted: it perturbed net-code ordering in test_hier_renaming and
   broke issue18119/issue18299 ERC fixtures and video PCRD escaping.
-  Downstream absorption/promotion naming remains authoritative. Native adjacency capture status:
+  Downstream absorption/promotion naming remains authoritative. Update:
+  live propagation now consumes hierarchy-chain bus-neighbor recurse
+  targets with clone-back (upstream recurse inside
+  propagate_bus_neighbors), runs stale-member replay before
+  bus-parent-member refresh, skips the hierarchy self-clone for the
+  best handle (upstream self-clone on the shared connection object),
+  and clones bus members into the effective chosen-driver connection
+  when it is a distinct handle. Residuals measured against upstream
+  net-code assertions: issue18119 J4 stays /BUS1 (code 11) instead of
+  GND (code 1) — replay reaches the root bus member but the clone
+  into J4's subgraph does not survive later hierarchy/bus refreshes
+  re-deriving /BUS1 from the label snapshot; issue18299 test1:b
+  (/bbb, code 5) and test2:b (/c.b, code 3) remain split instead of
+  sharing the stale-replayed bus-member net. Native adjacency capture status:
   EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints).
   AddConnectionTo capture works only with a hit limit (unbounded hits hang under
   LLDB Python callbacks); on the jumper fixture it shows exactly one pin-pin

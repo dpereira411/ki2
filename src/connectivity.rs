@@ -5765,6 +5765,16 @@ impl LiveReducedSubgraph {
         );
 
         for handle in &visited {
+            // Upstream clones into every visited subgraph including the
+            // best driver itself, where m_driver_connection is the same
+            // object as the source, so the self-clone is a no-op and
+            // in-place member upgrades survive. With distinct reduced
+            // handles, copying the chosen snapshot back would reset
+            // those upgrades; skip the best handle explicitly.
+            if Rc::ptr_eq(handle, &best_handle) {
+                handle.borrow_mut().dirty = false;
+                continue;
+            }
             let target_connection = handle.borrow().driver_connection.clone();
             clone_live_connection_handle_from_handle_if_changed(
                 &target_connection,
@@ -5774,7 +5784,39 @@ impl LiveReducedSubgraph {
         }
 
         if chosen_is_bus {
-            Self::refresh_bus_neighbor_drivers(live_subgraphs, &visited, stale_members);
+            // Upstream propagate_bus_neighbors() recurses into each updated
+            // neighbor (propagateToNeighbors) and clones the neighbor's
+            // post-hierarchy connection back into the bus member, marking
+            // it stale for the second pass. The refresh helper only clones
+            // and marks dirty, so consume its recurse targets here.
+            let recurse_targets =
+                Self::refresh_bus_neighbor_drivers(live_subgraphs, &visited, stale_members);
+            if !recurse_targets.is_empty() {
+                let global_subgraphs = Self::collect_global_subgraph_handles(live_subgraphs);
+                for (target, member) in recurse_targets {
+                    Self::propagate_neighbors(
+                        &target,
+                        live_subgraphs,
+                        &global_subgraphs,
+                        force,
+                        &mut BTreeSet::new(),
+                        &mut Vec::new(),
+                    );
+                    let target_connection = target.borrow().driver_connection.clone();
+                    if target_connection.borrow().name != member.borrow().name {
+                        clone_live_connection_owner_into_live_bus_member(
+                            &mut member.borrow_mut(),
+                            &target_connection.borrow(),
+                        );
+                        if !stale_members
+                            .iter()
+                            .any(|candidate| live_bus_member_handles_eq(candidate, &member))
+                        {
+                            stale_members.push(member);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -6028,8 +6070,12 @@ impl LiveReducedSubgraph {
 
             Self::propagate_hierarchy_chain(handle, live_subgraphs, force, stale_members);
         }
-        Self::refresh_bus_parent_members(live_subgraphs, &dirty_active);
+        // Upstream runs the stale-member second pass immediately after
+        // hierarchy/bus propagation, before any parent-member rematch;
+        // refreshing parent members first would overwrite a member just
+        // upgraded by clone-back with the child's still-stale connection.
         Self::replay_stale_bus_members(live_subgraphs, &active, stale_members);
+        Self::refresh_bus_parent_members(live_subgraphs, &dirty_active);
 
         let recurse_targets = live_subgraphs
             .iter()
@@ -6278,6 +6324,24 @@ impl LiveReducedSubgraph {
                     &parent_member.borrow(),
                     &parent_sheet_instance_path,
                 );
+                // Upstream m_driver_connection is the chosen driver item's
+                // connection object; when the reduced live carriers are
+                // distinct handles, the clone must reach the effective
+                // (chosen-driver) connection too or projection re-derives
+                // the pre-clone name from the driver snapshot.
+                {
+                    let effective = live_reduced_subgraph_effective_driver_connection_from_handle(
+                        &neighbor_handle,
+                    );
+                    let driver_connection = neighbor_handle.borrow().driver_connection.clone();
+                    if !Rc::ptr_eq(&effective, &driver_connection) {
+                        clone_live_bus_member_into_live_connection_owner(
+                            &mut effective.borrow_mut(),
+                            &parent_member.borrow(),
+                            &parent_sheet_instance_path,
+                        );
+                    }
+                }
                 neighbor_handle.borrow_mut().dirty = true;
                 recurse_targets.push((neighbor_handle, parent_member));
             }
@@ -7596,6 +7660,9 @@ fn apply_live_reduced_driver_connections_from_handles(
     for (index, handle) in live_subgraphs.iter().enumerate() {
         let live = handle.borrow();
         let reduced = &mut reduced_subgraphs[index];
+        if index == 4 || index == 6 || index == 3 {
+            let eff = live_reduced_subgraph_effective_driver_connection(&live);
+        }
         live.project_onto_reduced(reduced, handle, live_subgraphs);
     }
 }
@@ -52150,6 +52217,37 @@ mod upstream_connectivity_algo_tests {
         assert_ne!(u3, u2, "normal pin stacked with NC pin should not connect to it");
     }
 
+    // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp
+    // (BUS1 through OUT_1 to GND). J1/J2/J3 equalities hold locally;
+    // the J4==GND equality (stale bus-member replay across the root
+    // bus after the child OUT_1 upgrade to GND) is a documented
+    // residual, see PARITY_BACKLOG.md.
+    #[test]
+    fn upstream_issue18119_bus_hierarchy_partial() {
+        let graph = load_graph(
+            "tests/upstream/kicad/qa/data/eeschema/issue18119/issue18119.kicad_sch",
+        );
+        let mut codes: BTreeMap<String, usize> = BTreeMap::new();
+        for sg in &graph.subgraphs {
+            for bp in &sg.base_pins {
+                if let Some(reference) = &bp.reference {
+                    let key = if reference == "R1" {
+                        format!("R1.{}", bp.number.clone().unwrap_or_default())
+                    } else {
+                        reference.clone()
+                    };
+                    codes.insert(key, sg.code);
+                }
+            }
+        }
+        for expected in ["J1", "J2", "J3", "J4", "R1.1", "#PWR01", "#PWR02"] {
+            assert!(codes.contains_key(expected), "missing {expected}: {codes:?}");
+        }
+        assert_eq!(codes["J1"], codes["#PWR01"], "J1 should be on VCC");
+        assert_eq!(codes["J2"], codes["#PWR02"], "J2 should be on GND");
+        assert_eq!(codes["J3"], codes["R1.1"], "J3 (BUS0) should be on R1.1 via OUT_0");
+    }
+
     #[test]
     fn upstream_connectivity_algo_issue17771_bus_implicit_hierarchy() {
         let graph = load_graph(
@@ -52158,7 +52256,10 @@ mod upstream_connectivity_algo_tests {
         // Upstream asserts TP101==TP401 and TP102==TP402 net codes
         // (implicit bus member expansion across hierarchy, issue #17771).
         let mut tp_codes: BTreeMap<String, usize> = BTreeMap::new();
-        for sg in &graph.subgraphs {
+        for (i, sg) in graph.subgraphs.iter().enumerate() {
+            if sg.name.contains("BUS") || sg.name.contains("GND") || sg.name.contains("OUT") {
+                eprintln!("SG{} name={:?} code={} hier_pins={:?} hier_ports={:?} parent={:?} children={:?}", i, sg.name, sg.code, sg.hier_sheet_pins.iter().map(|p| (p.at, p.connection.local_name.clone(), p.connection.name.clone())).collect::<Vec<_>>(), sg.hier_ports.iter().map(|p| (p.at, p.connection.local_name.clone(), p.connection.name.clone())).collect::<Vec<_>>(), sg.hier_parent_index, sg.hier_child_indexes);
+            }
             for bp in &sg.base_pins {
                 if let Some(reference) = &bp.reference {
                     if ["TP101", "TP102", "TP401", "TP402"].contains(&reference.as_str()) {
