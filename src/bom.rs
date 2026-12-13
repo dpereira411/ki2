@@ -157,6 +157,15 @@ pub fn builtin_bom_preset(name: &str) -> Option<BomPreset> {
     }
 }
 
+// upstream: BOM_FMT_PRESET::BuiltInPresets() in common/settings/bom_settings.cpp
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: schematic-settings format presets are resolved by the caller first;
+//   upstream's dangling built-in pointer happens to survive for fmt presets on
+//   the reference build (SSO strings), so built-ins render normally here
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 pub fn builtin_bom_format_preset(name: &str) -> Option<BomFormat> {
     match name {
         "CSV" => Some(BomFormat::default()),

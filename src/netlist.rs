@@ -948,6 +948,13 @@ fn base_pin_excluded_from_bom(
     !symbol_in_bom(project, sheet_path, symbol)
 }
 
+// upstream: NETLIST_EXPORTER_XML::makeListOfNets (non-BOM branch)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: see collect_xml_nets_for_bom
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 pub fn collect_xml_nets(project: &SchematicProject, for_board: bool) -> Vec<NetlistNet> {
     collect_xml_nets_for_bom(project, for_board, false, false)
 }

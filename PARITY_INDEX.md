@@ -182,9 +182,10 @@ Allowed `local_kind` values:
   evidence:
     - sampled checks such as `check_duplicate_sheet_names`, `check_missing_units`, and
       `check_missing_netclasses` already carry inline parity comments
-  blocker: header coverage is not yet systematic across all public/local helpers in `src/erc.rs`
-  notes: audit result is not "ERC lacks comments"; the real gap is uneven coverage and no compact
-    ledger of which remaining ERC helpers are still undocumented debt
+    - 2026-12-13 audit: all 33 public `check_*` functions in `src/erc.rs` and the public
+      `src/netlist.rs`/`src/bom.rs` entrypoints carry upstream headers
+  blocker: fuller bus/power subgraph coverage and exact marker attachment; header coverage
+    is complete for public checks, remaining debt is in private helpers touched case-by-case
 
 - upstream: EESCHEMA_JOBS_HANDLER::JobExportBom / FIELDS_EDITOR_GRID_DATA_MODEL (BOM export)
   local: `src/bom.rs`, `ki2 bom` in `src/main.rs`
