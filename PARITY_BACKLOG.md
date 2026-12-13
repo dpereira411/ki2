@@ -494,11 +494,20 @@ This file is the authoritative execution backlog for parity work in this reposit
   Adapter-order measurement (2026-12-13): _5's root sheet goes through
   the cache adapter rename loop (downstream loop never sees the V+
   subgraphs); merged order for the three V+ subgraphs is screen items
-  6, 7, 11, so item 6's copy keeps the plain name. Upstream's
-  m_driver_subgraphs order (buildItemSubGraphs over R-tree-traversed
-  m_items) puts the db06 copy first. Ordering adapter build groups by
-  traversal rank is the Gate-1 fix; it also feeds code assignment, so
-  it must be validated against the full corpus, not tuned locally.
+  6, 7, 11. Copy assignment actually matches upstream (db06 plain,
+  3f20 `_1` — the rename loop suffixes the first-processed subgraph
+  when the name class is non-unique, and ki2's adapter does the same);
+  the remaining divergence is purely `TestMultUnitPinConflicts`
+  encounter order: upstream iterates the libc++ `unordered_map`
+  m_nets (wxString hash ^ netcode*19937, incremental prime-bucket
+  growth), ki2 iterates inventories in file order. Native encounter
+  order always triggers on the `_1` copy in _5 (7/7 pairs) and on
+  NET_B in the synthetic fixture; offline policy search over
+  djb2 variants × growth policies × within-bucket orders found no
+  simulator satisfying all 8 constraints, so do not fit one blind.
+  Next evidence: LLDB capture of DUN marker creation order on _5
+  (SCH_MARKER ctor filtered to ERCE_DIFFERENT_UNIT_NET) to get ground
+  truth m_nets iteration order for validating a simulator.
   (lib 118 vs native 117, endpoints 186 vs 187, footprint 21 vs 20):
   root relink pass count (3 vs 4) was experimentally ruled out, so the
   root-mode simulated tree shape still differs from upstream's.
