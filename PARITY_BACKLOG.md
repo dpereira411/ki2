@@ -385,7 +385,11 @@ This file is the authoritative execution backlog for parity work in this reposit
   despite identical symbol ordering on the tstamps fixtures). Reproducing therefore
   requires field items in `build_screen_rtree` (with tstamps re-verification), ERC-time
   marker inserts in upstream order, and the verbatim stack iterator for report iteration,
-  not rect accuracy alone. The five extra
+  not rect accuracy alone. Root-tree dump at `visitMarkers` entry (exact variant) shows a
+  single leaf with 7 branches including both symbol-position markers (type 56, identical
+  rects), and the marker is never removed after `Append` in either variant; marker object
+  dumps show no excluded-flag byte difference in the first 512 bytes. The precise
+  iterator/set branch that drops it remains unidentified without DWARF. The five extra
   local wire endpoints are the same iteration-owner class (upstream omission at
   `ConnectedItems(sheet)`/`m_items` still not directly observed). Do not suppress by UUID; matching this requires reproducing native
   R-tree rects/order (see the `tstamps` blocker above).
