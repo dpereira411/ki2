@@ -142,7 +142,15 @@ This file is the authoritative execution backlog for parity work in this reposit
   the production resolver; skipping downstream absorption for adopted
   sheets was attempted and reverted again (hierarchical renaming and
   multi-pin power identity depend on downstream absorption/promotion
-  interactions the adapter does not yet replicate). Native adjacency capture status:
+  interactions the adapter does not yet replicate). Update: adapter
+  power-pin driver names now use per-pin names (matching
+  `reduced_power_pin_driver_text`), so adapter secondary absorption
+  merges multi-pin power symbols like downstream; a promotion-at-pending
+  attempt (parent-pending name resolution in the adapter-first resolver
+  plus pending/bus-member name sync, with absorption skipped) was
+  reverted: it perturbed net-code ordering in test_hier_renaming and
+  broke issue18119/issue18299 ERC fixtures and video PCRD escaping.
+  Downstream absorption/promotion naming remains authoritative. Native adjacency capture status:
   EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints).
   AddConnectionTo capture works only with a hit limit (unbounded hits hang under
   LLDB Python callbacks); on the jumper fixture it shows exactly one pin-pin

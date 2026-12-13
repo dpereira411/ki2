@@ -1919,16 +1919,45 @@ pub(crate) fn merge_inputs_from_cache(
                 Some(SchItem::Label(label)) => label.text.clone(),
                 _ => String::new(),
             },
-            ConnectionItemIdentity::SymbolPin { .. } => occurrence
-                .connection_names
-                .get(&item)
-                .cloned()
-                .or_else(|| occurrence.default_net_names.get(&item).cloned().flatten())
-                // upstream SCH_PIN::GetDefaultNetName() always yields a name
-                // (generated from reference/pin when unannotated); a unique
-                // placeholder preserves the no-absorption property for pins
-                // whose projected default name is unavailable locally.
-                .unwrap_or_else(|| format!("Net-({})", item_index_key(item))),
+            ConnectionItemIdentity::SymbolPin {
+                screen_item_index,
+                pin_index,
+            } => {
+                // Reduced power-pin driver names use the per-pin name
+                // (see reduced_power_pin_driver_text), so adapter
+                // secondary-driver matching must use the same text or
+                // multi-pin power symbols will not absorb like the
+                // downstream processSubGraphs pass.
+                if occurrence.global_power_pins.contains(&item) {
+                    if let Some(SchItem::Symbol(symbol)) =
+                        schematic.screen.items.get(screen_item_index)
+                    {
+                        if let Some(pin) = projected_symbol_pin_info(symbol)
+                            .iter()
+                            .find(|p| p.pin_index == pin_index)
+                        {
+                            if let Some(name) = pin
+                                .name
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|name| !name.is_empty() && *name != "~")
+                            {
+                                return name.to_string();
+                            }
+                        }
+                    }
+                }
+                occurrence
+                    .connection_names
+                    .get(&item)
+                    .cloned()
+                    .or_else(|| occurrence.default_net_names.get(&item).cloned().flatten())
+                    // upstream SCH_PIN::GetDefaultNetName() always yields a name
+                    // (generated from reference/pin when unannotated); a unique
+                    // placeholder preserves the no-absorption property for pins
+                    // whose projected default name is unavailable locally.
+                    .unwrap_or_else(|| format!("Net-({})", item_index_key(item)))
+            }
             ConnectionItemIdentity::SheetPin {
                 screen_item_index,
                 pin_index,
