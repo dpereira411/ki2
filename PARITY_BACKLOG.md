@@ -1125,6 +1125,10 @@ unit tests currently assert membership, not vector order. The installed `kicad-c
 `SCH_ITEM::AddConnectionTo`, `SCH_ITEM::ConnectedItems`, and `SCH_SYMBOL::UpdatePins`, but carries
 no DWARF type information and no app-bundled `.dSYM` is present. LLDB launch was denied by macOS
 with `attach failed (Not allowed to attach to process)`; the QA executable also remains unavailable.
+A bounded re-check on 2026-12-13 (LLDB batch launch of the installed `kicad-cli` against
+`CONNECTION_GRAPH::ercCheckNoConnects` in `_eeschema.kiface`) hit the same denial before process
+creation, so the permission state is unchanged and this route stays closed until macOS permits
+debugserver launches.
 
 The local projection now deduplicates repeated projected identities while retaining distinct objects.
 It orders them by stable local identity solely as a deterministic placeholder; this is not native

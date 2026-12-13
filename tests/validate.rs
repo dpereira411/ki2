@@ -34261,6 +34261,7 @@ fn erc_legacy_lib_symbol_mismatch_classifies_like_upstream() {
             "F3 \"\" 0 0 30 H V C CNN\n",
             "DRAW\n",
             "S -40 -100 40 100 0 1 10 N\n",
+            "T 0 100 100 50 1 0 1 \"hidden-note\"\n",
             "X ~ 1 0 150 50 D 60 60 1 1 P\n",
             "X ~ 2 0 -150 50 U 60 60 1 1 P\n",
             "ENDDRAW\n",

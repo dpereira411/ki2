@@ -345,10 +345,10 @@ pub fn load_flattened_symbol_library_symbol(
 //   eeschema/sch_io/kicad_legacy/sch_io_kicad_legacy_lib_cache.cpp
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: invisible legacy texts (which upstream carries as unnamed SCH_FIELDs) are
-//   dropped instead of becoming nameless fields; arc angle mapping follows MapAnglesV6 but
-//   angles are stored as degrees; stroke style maps legacy SOLID to the local Default style;
-//   global app-settings templates do not apply to library loading here
+// divergence: arc angle mapping follows MapAnglesV6 but angles are stored as degrees;
+//   stroke style maps legacy SOLID to the local Solid style; invisible texts are dropped
+//   (upstream carries them as unnamed SCH_FIELDs, which the sexpr writer drops on save —
+//   reload rejects (property "" ...), verified against kicad-cli)
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -661,8 +661,10 @@ fn parse_legacy_symbol_library(raw: &str) -> Option<Vec<LibSymbol>> {
                     if draw_line.is_empty() || draw_line.starts_with('#') {
                         continue;
                     }
-                    let item = parse_legacy_draw_entry(&mut LegacyCursor::new(draw_line))?;
-                    flat_items.push(item);
+                    match parse_legacy_draw_entry(&mut LegacyCursor::new(draw_line))? {
+                        LegacyDrawResult::Item(item) => flat_items.push(item),
+                        LegacyDrawResult::Skip => {}
+                    }
                 }
                 continue;
             }
@@ -872,7 +874,12 @@ fn parse_legacy_field(symbol: &mut LibSymbol, line: &str) -> Option<()> {
     Some(())
 }
 
-fn parse_legacy_draw_entry(cursor: &mut LegacyCursor) -> Option<LibDrawItem> {
+enum LegacyDrawResult {
+    Item(LibDrawItem),
+    Skip,
+}
+
+fn parse_legacy_draw_entry(cursor: &mut LegacyCursor) -> Option<LegacyDrawResult> {
     let head = *cursor.chars.first()?;
     match head {
         'S' => {
@@ -892,7 +899,7 @@ fn parse_legacy_draw_entry(cursor: &mut LegacyCursor) -> Option<LibDrawItem> {
             if !cursor.at_eol() {
                 item.fill = legacy_fill(cursor.parse_char());
             }
-            Some(item)
+            Some(LegacyDrawResult::Item(item))
         }
         'C' => {
             cursor.pos = 1;
@@ -909,7 +916,7 @@ fn parse_legacy_draw_entry(cursor: &mut LegacyCursor) -> Option<LibDrawItem> {
             if !cursor.at_eol() {
                 item.fill = legacy_fill(cursor.parse_char());
             }
-            Some(item)
+            Some(LegacyDrawResult::Item(item))
         }
         'A' => {
             cursor.pos = 1;
@@ -965,7 +972,7 @@ fn parse_legacy_draw_entry(cursor: &mut LegacyCursor) -> Option<LibDrawItem> {
             item.arc_end_angle = Some(angle2 as f64 / 10.0);
             item.stroke = Some(legacy_stroke(thickness));
             item.fill = fill;
-            Some(item)
+            Some(LegacyDrawResult::Item(item))
         }
         'P' => {
             cursor.pos = 1;
@@ -988,7 +995,7 @@ fn parse_legacy_draw_entry(cursor: &mut LegacyCursor) -> Option<LibDrawItem> {
             if !cursor.at_eol() {
                 item.fill = legacy_fill(cursor.parse_char());
             }
-            Some(item)
+            Some(LegacyDrawResult::Item(item))
         }
         'B' => {
             cursor.pos = 1;
@@ -1011,9 +1018,9 @@ fn parse_legacy_draw_entry(cursor: &mut LegacyCursor) -> Option<LibDrawItem> {
             if !cursor.at_eol() {
                 item.fill = legacy_fill(cursor.parse_char());
             }
-            Some(item)
+            Some(LegacyDrawResult::Item(item))
         }
-        'X' => parse_legacy_pin(cursor),
+        'X' => parse_legacy_pin(cursor).map(LegacyDrawResult::Item),
         'T' => parse_legacy_text(cursor),
         _ => None,
     }
@@ -1160,7 +1167,7 @@ fn parse_legacy_pin(cursor: &mut LegacyCursor) -> Option<LibDrawItem> {
     Some(item)
 }
 
-fn parse_legacy_text(cursor: &mut LegacyCursor) -> Option<LibDrawItem> {
+fn parse_legacy_text(cursor: &mut LegacyCursor) -> Option<LegacyDrawResult> {
     cursor.pos = 1;
     let angle_tenths = cursor.parse_int()?;
     let x = cursor.parse_int()?;
@@ -1180,12 +1187,9 @@ fn parse_legacy_text(cursor: &mut LegacyCursor) -> Option<LibDrawItem> {
         text = text.replace("''", "\"");
     }
 
-    // Invisible legacy texts become unnamed SCH_FIELDs upstream; the reduced
-    // model drops them (see header divergence).
+    // upstream loadText(): invisible texts become unnamed SCH_FIELDs; the
+    //   style/justify tail is parsed on the shared EDA_TEXT base either way
     let visible = hide == 0;
-    if !visible {
-        return Some(LibDrawItem::new("text", unit, body_style));
-    }
 
     let mut effects = TextEffects::default();
     effects.font_size = Some([legacy_mils_to_mm(size), legacy_mils_to_mm(size)]);
@@ -1216,12 +1220,20 @@ fn parse_legacy_text(cursor: &mut LegacyCursor) -> Option<LibDrawItem> {
         }
     }
 
+    if !visible {
+        // upstream loadText() makes an unnamed SCH_FIELD; the sexpr writer
+        // drops unnamed fields on save (reload rejects (property "" ...)),
+        // so embedded copies never carry them — skip the item entirely,
+        // matching what a saved embedded copy would contain
+        return Some(LegacyDrawResult::Skip);
+    }
+
     let mut item = LibDrawItem::new("text", unit, body_style);
     item.at = Some([legacy_mils_to_mm(x), -legacy_mils_to_mm(y)]);
     item.angle = Some(angle_tenths as f64 / 10.0);
     item.text = Some(text);
     item.effects = Some(effects);
-    Some(item)
+    Some(LegacyDrawResult::Item(item))
 }
 
 // upstream: none
