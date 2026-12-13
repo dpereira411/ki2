@@ -48,15 +48,18 @@ This file is the authoritative execution backlog for parity work in this reposit
   tests); Gate 3 port landed (`Absorb` + processSubGraphs merge loop over explicit
   MergeSubgraph inputs with tests for same-name/secondary merges, bus links, and
   power-pin secondary matching). The cutover adapter `merge_inputs_from_cache` now
-  builds MergeSubgraph inputs from the ConnectedItems cache (chosen-driver priority
-  approximation, derived driver/secondary names, bus-neighbor links from
-  `connected_bus_items`); segmented differential on bundled fixtures shows pre-merge
-  build partitions equal to DSU components and post-merge unions name-consistent
-  (production keeps same-name subgraphs separate by name, so partition equality
-  against production entries is not the post-merge oracle). Production consumers
-  still use reduced absorption until the native adjacency comparison passes;
-  bus-neighbor/parent linking through the adapter and driver-ranking parity remain
-  open. Native adjacency capture status:
+  builds MergeSubgraph inputs from the ConnectedItems cache (derived
+  driver/secondary names, bus-neighbor/parent links from `connected_bus_items`);
+  segmented differential on bundled fixtures shows pre-merge build partitions
+  equal to DSU components and post-merge unions name-consistent (production
+  keeps same-name subgraphs separate by name, so partition equality against
+  production entries is not the post-merge oracle). `ResolveDrivers()` ranking
+  is now ported into the adapter (priority tiers, strong-set filtering, PIN
+  exclusion for excluded-from-netlist symbols, bus-superset / power-parent /
+  output-sheet-pin / "-Pad" / alphabetical candidate ordering) with a focused
+  ranking regression. Production consumers still use reduced absorption until
+  the native adjacency comparison passes; wiring the adapter into production
+  graph construction remains the next step. Native adjacency capture status:
   EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints).
   AddConnectionTo capture works only with a hit limit (unbounded hits hang under
   LLDB Python callbacks); on the jumper fixture it shows exactly one pin-pin

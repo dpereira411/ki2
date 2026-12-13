@@ -1881,11 +1881,12 @@ pub(crate) fn merge_subgraphs(
 //   GetNameForDriver() names) feeding processSubGraphs()
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: chosen-driver ranking is a local priority approximation (label,
-//   then global-power pin, then sheet pin, then first remaining driver)
-//   instead of upstream ResolveDrivers() candidate ordering; bus neighbor /
-//   parent links from m_connected_bus_item are not populated yet, so bus
-//   linking in merge_subgraphs is not exercised through this adapter
+// divergence: ResolveDrivers() candidate ordering is ported (priority tiers,
+//   bus-superset, power-parent, output-sheet-pin, "-Pad" quality, then name),
+//   but m_drivers iteration uses local identity order instead of native
+//   pointer order and annotation/excluded-from-netlist checks use the reduced
+//   symbol carriers; bus neighbor/parent links come from the cache's
+//   connected_bus_items map rather than live m_connected_bus_item state
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -1893,8 +1894,9 @@ pub(crate) fn merge_inputs_from_cache(
     occurrence: &ConnectedItemsForOccurrence,
     built: &[BuiltItemSubgraph],
     schematic: &Schematic,
-    sheet_instance_path: &str,
+    sheet_path: &crate::loader::LoadedSheetPath,
 ) -> Vec<MergeSubgraph> {
+    let sheet_instance_path = &sheet_path.instance_path;
     fn type_code(ty: ReducedProjectConnectionType) -> i32 {
         match ty {
             ReducedProjectConnectionType::None => 0,
@@ -1956,6 +1958,124 @@ pub(crate) fn merge_inputs_from_cache(
         }
     }
 
+    // Projected pins per symbol parent, for ResolveDrivers() electrical-type
+    // and power-parent checks on this sheet occurrence.
+    let projected_by_parent: BTreeMap<usize, Vec<ProjectedSymbolPin>> = schematic
+        .screen
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| match item {
+            SchItem::Symbol(symbol) => {
+                Some((index, projected_symbol_pin_info_for_sheet(symbol, sheet_path)))
+            }
+            _ => None,
+        })
+        .collect();
+    let symbol_ref = |parent_index: usize| -> (bool, bool, bool, bool) {
+        // (annotated, excluded_from_board, in_netlist, reference_starts_with_hash)
+        match schematic.screen.items.get(parent_index) {
+            Some(SchItem::Symbol(symbol)) => {
+                let reference = symbol
+                    .properties
+                    .iter()
+                    .find(|p| p.kind == crate::model::PropertyKind::SymbolReference)
+                    .map(|p| p.value.clone())
+                    .unwrap_or_default();
+                (
+                    !reference.contains('?'),
+                    !symbol.on_board,
+                    symbol.in_bom,
+                    reference.starts_with('#'),
+                )
+            }
+            _ => (false, false, false, false),
+        }
+    };
+    let is_power_parent = |parent_index: usize| -> (bool, bool) {
+        match schematic.screen.items.get(parent_index) {
+            Some(SchItem::Symbol(symbol)) => match &symbol.lib_symbol {
+                Some(lib) => (lib.power, lib.local_power),
+                None => (false, false),
+            },
+            _ => (false, false),
+        }
+    };
+    // upstream: SCH_CONNECTION::IsDriver() (driver eligibility collected by
+    //   CONNECTION_SUBGRAPH::AddItem into m_drivers) combined with
+    //   CONNECTION_SUBGRAPH::GetDriverPriority() tiers:
+    //   NONE=0 PIN=1 SHEET_PIN=2 HIER_LABEL=3 LOCAL_LABEL=4
+    //   LOCAL_POWER_PIN=5 GLOBAL_POWER_PIN=6 GLOBAL=7
+    let driver_priority = |item: ConnectionItemIdentity| -> (bool, i32) {
+        match item {
+            ConnectionItemIdentity::SheetPin { .. } => (true, 2),
+            ConnectionItemIdentity::ScreenItem {
+                screen_item_index,
+            } => match schematic.screen.items.get(screen_item_index) {
+                Some(SchItem::Label(label)) => match label.kind {
+                    crate::model::LabelKind::Hierarchical => (true, 3),
+                    crate::model::LabelKind::Local => (true, 4),
+                    crate::model::LabelKind::Global => (true, 7),
+                    crate::model::LabelKind::Directive => (false, 0),
+                },
+                _ => (false, 0),
+            },
+            ConnectionItemIdentity::SymbolPin {
+                screen_item_index,
+                pin_index,
+            } => {
+                let projected = projected_by_parent
+                    .get(&screen_item_index)
+                    .and_then(|pins| pins.iter().find(|p| p.pin_index == pin_index));
+                let electrical = projected.and_then(|p| p.electrical_type.as_deref());
+                let (_global_parent, local_parent) = is_power_parent(screen_item_index);
+                let is_global = occurrence.global_power_pins.contains(&item);
+                let is_local = !is_global
+                    && electrical == Some("power_in")
+                    && local_parent;
+                let (annotated, excluded_from_board, _in_netlist, hash_ref) =
+                    symbol_ref(screen_item_index);
+                let is_driver = is_global || is_local || annotated;
+                let priority = if is_global {
+                    6
+                } else if is_local {
+                    5
+                } else if excluded_from_board || hash_ref {
+                    0
+                } else {
+                    1
+                };
+                (is_driver, priority)
+            }
+        }
+    };
+    let bus_members_of = |item: ConnectionItemIdentity| -> Vec<String> {
+        match item {
+            ConnectionItemIdentity::ScreenItem {
+                screen_item_index,
+            } => match schematic.screen.items.get(screen_item_index) {
+                Some(SchItem::Label(label)) => {
+                    reduced_bus_vector_members(&label.text).unwrap_or_default()
+                }
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    };
+    let is_bus_connection = |item: ConnectionItemIdentity| -> bool {
+        occurrence
+            .connection_types
+            .get(&item)
+            .is_some_and(|ty| {
+                matches!(
+                    ty,
+                    ReducedProjectConnectionType::Bus
+                        | ReducedProjectConnectionType::BusGroup
+                )
+            })
+            || !bus_members_of(item).is_empty()
+    };
+
     let code_of: BTreeMap<ConnectionItemIdentity, i32> = built
         .iter()
         .flat_map(|sg| sg.items.iter().map(|item| (*item, sg.code)))
@@ -1964,28 +2084,143 @@ pub(crate) fn merge_inputs_from_cache(
     built
         .iter()
         .map(|sg| {
-            let is_label = |item: &ConnectionItemIdentity| {
-                matches!(item, ConnectionItemIdentity::ScreenItem { screen_item_index }
-                    if matches!(schematic.screen.items.get(*screen_item_index), Some(SchItem::Label(_))))
-            };
-            let chosen_driver = sg
-                .drivers
+            // upstream: CONNECTION_SUBGRAPH::ResolveDrivers() over the
+            //   AddItem-collected m_drivers (IsDriver items in this subgraph)
+            let all_drivers: Vec<ConnectionItemIdentity> = sg
+                .items
                 .iter()
                 .copied()
-                .find(|d| is_label(d) && !derived_name(occurrence, schematic, *d).is_empty())
-                .or_else(|| {
-                    sg.drivers
-                        .iter()
-                        .find(|d| occurrence.global_power_pins.contains(d))
-                        .copied()
-                })
-                .or_else(|| {
-                    sg.drivers
-                        .iter()
-                        .find(|d| matches!(d, ConnectionItemIdentity::SheetPin { .. }))
-                        .copied()
-                })
-                .or_else(|| sg.drivers.first().copied());
+                .filter(|item| driver_priority(*item).0)
+                .collect();
+            let mut highest_priority = -1i32;
+            let mut candidates: Vec<ConnectionItemIdentity> = Vec::new();
+            let mut strong_drivers: Vec<ConnectionItemIdentity> = Vec::new();
+            for item in &all_drivers {
+                let priority = driver_priority(*item).1;
+                if priority == 1 {
+                    let parent = item.screen_item_index();
+                    if !symbol_ref(parent).2 {
+                        // PIN candidates from excluded-from-netlist symbols
+                        // are skipped entirely (upstream continue).
+                        continue;
+                    }
+                }
+                if priority >= 3 {
+                    strong_drivers.push(*item);
+                }
+                if priority > highest_priority {
+                    candidates.clear();
+                    candidates.push(*item);
+                    highest_priority = priority;
+                } else if !candidates.is_empty() && priority == highest_priority {
+                    candidates.push(*item);
+                }
+            }
+            let strong_driver = highest_priority >= 3;
+            let multiple_drivers = strong_drivers.len() > 1;
+            let drivers: Vec<ConnectionItemIdentity> = if strong_driver {
+                strong_drivers.clone()
+            } else {
+                all_drivers.clone()
+            };
+            let chosen_driver = if candidates.is_empty() {
+                if strong_driver { None } else { drivers.first().copied() }
+            } else {
+                let mut ranked = candidates.clone();
+                ranked.sort_by(|a, b| {
+                    let (a, b) = (*a, *b);
+                    // 1. Prefer bus supersets over subsets.
+                    if is_bus_connection(a) && is_bus_connection(b) {
+                        let am = bus_members_of(a);
+                        let bm = bus_members_of(b);
+                        let a_sub_b = am.iter().all(|m| bm.contains(m));
+                        let b_sub_a = bm.iter().all(|m| am.contains(m));
+                        if b_sub_a && !a_sub_b {
+                            return std::cmp::Ordering::Less;
+                        }
+                        if !b_sub_a && a_sub_b {
+                            return std::cmp::Ordering::Greater;
+                        }
+                    }
+                    // 2. Prefer pins on power symbols (global, then local).
+                    if let (
+                        ConnectionItemIdentity::SymbolPin {
+                            screen_item_index: pa,
+                            ..
+                        },
+                        ConnectionItemIdentity::SymbolPin {
+                            screen_item_index: pb,
+                            ..
+                        },
+                    ) = (a, b)
+                    {
+                        let (ag, al) = is_power_parent(pa);
+                        let (bg, bl) = is_power_parent(pb);
+                        if ag != bg {
+                            return if ag {
+                                std::cmp::Ordering::Less
+                            } else {
+                                std::cmp::Ordering::Greater
+                            };
+                        }
+                        if al != bl {
+                            return if al {
+                                std::cmp::Ordering::Less
+                            } else {
+                                std::cmp::Ordering::Greater
+                            };
+                        }
+                    }
+                    // 3. Prefer output sheet pins over input sheet pins.
+                    if let (
+                        ConnectionItemIdentity::SheetPin {
+                            screen_item_index: pa,
+                            pin_index: ia,
+                        },
+                        ConnectionItemIdentity::SheetPin {
+                            screen_item_index: pb,
+                            pin_index: ib,
+                        },
+                    ) = (a, b)
+                    {
+                        let shape_of =
+                            |parent: usize, pin: usize| match schematic.screen.items.get(parent) {
+                                Some(SchItem::Sheet(sheet)) => {
+                                    sheet.pins.get(pin).map(|p| p.shape)
+                                }
+                                _ => None,
+                            };
+                        let (sa, sb) = (shape_of(pa, ia), shape_of(pb, ib));
+                        if sa != sb {
+                            let a_out =
+                                sa == Some(crate::model::SheetPinShape::Output);
+                            let b_out =
+                                sb == Some(crate::model::SheetPinShape::Output);
+                            if a_out != b_out {
+                                return if a_out {
+                                    std::cmp::Ordering::Less
+                                } else {
+                                    std::cmp::Ordering::Greater
+                                };
+                            }
+                        }
+                    }
+                    // 4/5. Avoid "-Pad" names, then alphabetical.
+                    let a_name = derived_name(occurrence, schematic, a);
+                    let b_name = derived_name(occurrence, schematic, b);
+                    let a_low = a_name.contains("-Pad");
+                    let b_low = b_name.contains("-Pad");
+                    if a_low != b_low {
+                        return if a_low {
+                            std::cmp::Ordering::Greater
+                        } else {
+                            std::cmp::Ordering::Less
+                        };
+                    }
+                    a_name.cmp(&b_name)
+                });
+                ranked.first().copied()
+            };
             let driver_connection = chosen_driver.map_or(
                 MergeConnection {
                     short_name: String::new(),
@@ -1995,8 +2230,7 @@ pub(crate) fn merge_inputs_from_cache(
                 },
                 |d| connection_for(occurrence, schematic, d),
             );
-            let secondary_connections = sg
-                .items
+            let secondary_connections = drivers
                 .iter()
                 .copied()
                 .filter(|item| Some(*item) != chosen_driver)
@@ -2005,8 +2239,7 @@ pub(crate) fn merge_inputs_from_cache(
                     (!conn.short_name.is_empty()).then_some((item, conn))
                 })
                 .collect();
-            let driver_names = sg
-                .drivers
+            let driver_names = drivers
                 .iter()
                 .filter_map(|d| {
                     let name = derived_name(occurrence, schematic, *d);
@@ -2014,6 +2247,8 @@ pub(crate) fn merge_inputs_from_cache(
                 })
                 .collect();
             let mut bus_neighbors: BTreeMap<String, std::collections::BTreeSet<i32>> =
+                BTreeMap::new();
+            let mut bus_parents: BTreeMap<String, std::collections::BTreeSet<i32>> =
                 BTreeMap::new();
             for item in &sg.items {
                 if let Some(bus_item) = occurrence.connected_bus_items.get(item) {
@@ -2025,31 +2260,33 @@ pub(crate) fn merge_inputs_from_cache(
                     }
                 }
             }
+            for (entry_item, bus_item) in &occurrence.connected_bus_items {
+                if sg.items.contains(bus_item) {
+                    if let Some(entry_code) = code_of.get(entry_item) {
+                        bus_parents
+                            .entry(derived_name(occurrence, schematic, *entry_item))
+                            .or_default()
+                            .insert(*entry_code);
+                    }
+                }
+            }
             MergeSubgraph {
                 code: sg.code,
                 sheet: sheet_instance_path.to_string(),
                 items: sg.items.clone(),
-                drivers: sg.drivers.clone(),
+                drivers: drivers.clone(),
                 chosen_driver,
                 driver_connection,
-                strong_driver: sg.drivers.iter().any(|d| {
-                    matches!(
-                        d,
-                        ConnectionItemIdentity::SymbolPin { .. }
-                            | ConnectionItemIdentity::SheetPin { .. }
-                    ) || is_label(d)
-                }),
-                multiple_drivers: sg.drivers.len() > 1,
+                strong_driver,
+                multiple_drivers,
                 secondary_connections,
                 driver_names,
-                power_pin_drivers: sg
-                    .drivers
+                power_pin_drivers: drivers
                     .iter()
                     .copied()
                     .filter(|d| occurrence.global_power_pins.contains(d))
                     .collect(),
-                sheet_pin_drivers: sg
-                    .drivers
+                sheet_pin_drivers: drivers
                     .iter()
                     .copied()
                     .filter(|d| matches!(d, ConnectionItemIdentity::SheetPin { .. }))
@@ -2058,7 +2295,7 @@ pub(crate) fn merge_inputs_from_cache(
                 absorbed_by: None,
                 absorbed_codes: std::collections::BTreeSet::new(),
                 bus_neighbors,
-                bus_parents: BTreeMap::new(),
+                bus_parents,
             }
         })
         .collect()
@@ -28015,7 +28252,7 @@ mod tests {
                     &occurrence,
                     &built,
                     sch,
-                    &sheet_path.instance_path,
+                    sheet_path,
                 );
                 let _invalidated = super::merge_subgraphs(
                     &mut merged,
@@ -28095,6 +28332,174 @@ mod tests {
                 }
             }
         }
+    }
+
+    // upstream: CONNECTION_SUBGRAPH::ResolveDrivers() priority tiers and
+    //   candidate ranking (bus superset, power-parent pins, output sheet
+    //   pins, "-Pad" name quality, alphabetical)
+    #[test]
+    fn merge_inputs_from_cache_resolve_drivers_ranking() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let path = env::temp_dir().join(format!(
+            "ki2_resolve_drivers_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        fs::write(
+            &path,
+            r##"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (paper "A4")
+  (lib_symbols
+    (symbol "testlib:REG" (pin_names (offset 0))
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1.27 1.27))))
+      (property "Value" "REG" (id 1) (at 0 0 0) (effects (font (size 1.27 1.27))))
+      (symbol "REG_1_1"
+        (pin passive line (at 0 0 0) (length 1.27)
+          (name "P" (effects (font (size 1.27 1.27))))
+          (number "1" (effects (font (size 1.27 1.27)))))))
+    (symbol "testlib:PWRREG" (power) (pin_names (offset 0))
+      (property "Reference" "Z" (id 0) (at 0 0 0) (effects (font (size 1.27 1.27))))
+      (property "Value" "PWRREG" (id 1) (at 0 0 0) (effects (font (size 1.27 1.27))))
+      (symbol "PWRREG_1_1"
+        (pin passive line (at 0 0 0) (length 1.27)
+          (name "P" (effects (font (size 1.27 1.27))))
+          (number "1" (effects (font (size 1.27 1.27)))))))
+    (symbol "testlib:GPWR" (power) (pin_names (offset 0))
+      (property "Reference" "#PWR" (id 0) (at 0 0 0) (effects (font (size 1.27 1.27))))
+      (property "Value" "VCC" (id 1) (at 0 0 0) (effects (font (size 1.27 1.27))))
+      (symbol "GPWR_1_1"
+        (pin power_in line (at 0 0 0) (length 1.27)
+          (name "VCC" (effects (font (size 1.27 1.27))))
+          (number "1" (effects (font (size 1.27 1.27))))))))
+  (symbol (lib_id "testlib:REG") (at 100 100 0) (unit 1)
+    (uuid "10000000-0000-4000-8000-000000000001")
+    (property "Reference" "R1" (at 100 100 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "REG" (at 100 100 0) (effects (font (size 1.27 1.27)))))
+  (label "LOC" (at 100 100 0) (effects (font (size 1.27 1.27)))
+    (uuid "10000000-0000-4000-8000-000000000002"))
+  (symbol (lib_id "testlib:REG") (at 200 100 0) (unit 1)
+    (uuid "10000000-0000-4000-8000-000000000003")
+    (property "Reference" "R2" (at 200 100 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "REG" (at 200 100 0) (effects (font (size 1.27 1.27)))))
+  (hierarchical_label "HIER" (shape input) (at 200 100 0) (effects (font (size 1.27 1.27)))
+    (uuid "10000000-0000-4000-8000-000000000004"))
+  (label "LOC2" (at 200 100 0) (effects (font (size 1.27 1.27)))
+    (uuid "10000000-0000-4000-8000-000000000005"))
+  (symbol (lib_id "testlib:GPWR") (at 300 100 0) (unit 1)
+    (uuid "10000000-0000-4000-8000-000000000006")
+    (property "Reference" "#PWR01" (at 300 100 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "VCC" (at 300 100 0) (effects (font (size 1.27 1.27)))))
+  (global_label "GLOB" (shape input) (at 300 100 0) (effects (font (size 1.27 1.27)))
+    (uuid "10000000-0000-4000-8000-000000000007"))
+  (symbol (lib_id "testlib:PWRREG") (at 400 100 0) (unit 1)
+    (uuid "10000000-0000-4000-8000-000000000008")
+    (property "Reference" "Z9" (at 400 100 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "PWRREG" (at 400 100 0) (effects (font (size 1.27 1.27)))))
+  (symbol (lib_id "testlib:REG") (at 400 100 0) (unit 1)
+    (uuid "10000000-0000-4000-8000-000000000009")
+    (property "Reference" "A1" (at 400 100 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "REG" (at 400 100 0) (effects (font (size 1.27 1.27)))))
+  (wire (pts (xy 590 110) (xy 610 110))
+    (stroke (width 0) (type default))
+    (uuid "10000000-0000-4000-8000-00000000000a"))
+  (sheet (at 600 100) (size 20 20)
+    (stroke (width 0.1524) (type default))
+    (uuid "10000000-0000-4000-8000-00000000000b")
+    (property "Sheet name" "SUB" (id 0) (at 600 100 0) (effects (font (size 1.27 1.27))))
+    (property "Sheet file" "sub.kicad_sch" (id 1) (at 600 100 0) (effects (font (size 1.27 1.27))))
+    (pin "AAA" input (at 600 110 0) (effects (font (size 1.27 1.27))) (uuid "10000000-0000-4000-8000-00000000000c"))
+    (pin "ZZZ" output (at 600 110 0) (effects (font (size 1.27 1.27))) (uuid "10000000-0000-4000-8000-00000000000d")))
+  (sheet_instances (path "/" (page "1")))
+)"##,
+        )
+        .expect("write schematic");
+
+        let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
+        let sheet_path = crate::loader::LoadedSheetPath {
+            schematic_path: path.clone(),
+            instance_path: "/root".to_string(),
+            symbol_path: "/root".to_string(),
+            sheet_uuid: None,
+            sheet_name: None,
+            page: Some("1".to_string()),
+            sheet_number: 1,
+            sheet_count: 1,
+        };
+        let schematics = std::slice::from_ref(&schematic);
+        let sheet_paths = std::slice::from_ref(&sheet_path);
+        let graph_inputs = super::ReducedProjectGraphInputs {
+            schematics,
+            sheet_paths,
+            project: None,
+            current_variant: None,
+        };
+        let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
+        let occurrence =
+            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index);
+        let built = super::build_item_subgraphs(
+            &occurrence,
+            &|_| true,
+            &|_| false,
+        );
+        let merged = super::merge_inputs_from_cache(&occurrence, &built, &schematic, &sheet_path);
+
+        let item_index = |pred: &dyn Fn(&crate::model::SchItem) -> bool| {
+            schematic
+                .screen
+                .items
+                .iter()
+                .position(pred)
+                .expect("fixture item")
+        };
+        let label_id = |text: &str| {
+            super::ConnectionItemIdentity::ScreenItem {
+                screen_item_index: item_index(&|item| {
+                    matches!(item, crate::model::SchItem::Label(l) if l.text == text)
+                }),
+            }
+        };
+        let pin_id = |reference: &str| {
+            let parent = item_index(&|item| {
+                matches!(item, crate::model::SchItem::Symbol(s)
+                    if s.properties.iter().any(|p| p.kind == crate::model::PropertyKind::SymbolReference && p.value == reference))
+            });
+            super::ConnectionItemIdentity::SymbolPin {
+                screen_item_index: parent,
+                pin_index: 0,
+            }
+        };
+        let sheet_pin_id = |index: usize| {
+            let parent = item_index(&|item| matches!(item, crate::model::SchItem::Sheet(_)));
+            super::ConnectionItemIdentity::SheetPin {
+                screen_item_index: parent,
+                pin_index: index,
+            }
+        };
+        let chosen_for = |marker: super::ConnectionItemIdentity| {
+            merged
+                .iter()
+                .find(|sg| sg.items.contains(&marker))
+                .map(|sg| (sg.chosen_driver, sg.driver_connection.short_name.clone()))
+                .unwrap_or_else(|| panic!("no subgraph for {marker:?}"))
+        };
+
+        // G1: local label (LOCAL_LABEL) beats regular pin (PIN).
+        assert_eq!(chosen_for(pin_id("R1")), (Some(label_id("LOC")), "LOC".to_string()));
+        // G2: local label beats hierarchical label.
+        assert_eq!(chosen_for(pin_id("R2")), (Some(label_id("LOC2")), "LOC2".to_string()));
+        // G3: global label (GLOBAL) beats global power pin.
+        assert_eq!(chosen_for(pin_id("#PWR01")), (Some(label_id("GLOB")), "GLOB".to_string()));
+        // G4: power-parent pin (Z9) beats regular pin (A1) at the same tier.
+        assert_eq!(chosen_for(pin_id("A1")).0, Some(pin_id("Z9")));
+        // G5: output sheet pin beats input sheet pin at the same tier.
+        assert_eq!(chosen_for(sheet_pin_id(0)).0, Some(sheet_pin_id(1)));
+
+        let _ = fs::remove_file(&path);
     }
 
     // upstream: SCH_LABEL_BASE::UpdateDanglingState() WIRE_END segment branch
