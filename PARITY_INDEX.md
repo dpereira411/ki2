@@ -159,22 +159,20 @@ Allowed `local_kind` values:
   status: partial
   local_kind: upstream-native
   evidence:
-    - `tests/erc_lib_symbol_mismatch.rs::cli_erc_bus_pci_standalone_matches_native_lib_issue_count`
-      (117 native-matching lib issues standalone; dangling endpoint and symbol position have
-      equal squared length 7600791250000 so the ordered set discards the later markers)
+    - `tests/erc_lib_symbol_mismatch.rs::cli_erc_bus_pci_standalone_lib_issue_count_root_mode_divergence`
+      (standalone root mode: ki2 118 vs native 117, tracked divergence; full-video and
+      reannotate counts exact under traversal order — dangling endpoint and symbol position
+      have equal squared length 7600791250000 so the ordered set discards the later markers)
     - LLDB CompareMarkers call-pair capture on the ddmin repro (lib marker compared only
       against the dangling marker in the exact-wire variant)
-  blocker: insertion order is upstream post-ERC R-tree OfType traversal; ki2 approximates
-    with (y,x,serialized), leaving one swapped pair in full video (lib at (302.26,217.17)
-    kept natively, dropped locally; partner endpoint kept locally, dropped natively).
-    Same-position equivalence needs serialized-string/occurrence identity ki2 lacks.
-    The upstream iterator is ported (`screen_rtree.rs::overlapping_upstream`, validated
-    against DFS on a synthetic split tree) but driving the filter from ki2's simulated
-    traversal inverts the bus_pci pairs (lib rank 99 before dangling endpoint rank 327,
-    opposite to native) even with all position-carrying markers threaded (label
-    connectivity, multiple-driver conflicts, footprint links) and inserts sorted into
-    upstream RunErc phases: the simulated tree shape itself diverges for this screen
-    (Gate 1 class). Threading alone fixed standalone footprint-link/pin_not_driven counts.
+  blocker: insertion order is simulated post-ERC R-tree OfType traversal
+    (`screen_rtree.rs::overlapping_upstream`, validated against DFS on a synthetic split
+    tree; inserts phase-ordered by upstream RunErc sequence). Exact on full video
+    (1656=1656 all categories) and test_multiunit_reannotate base (45=45). Remaining:
+    standalone bus_pci in root mode diverges (lib 118 vs native 117; relink pass count
+    ruled out — root-mode simulated tree shape, Gate 1 class), reannotate_5
+    different_unit_net +1, and same-position equivalence needs serialized-string/
+    occurrence identity ki2 lacks.
   notes: only diagnostics carrying marker position/identity participate; squared lengths use
     wrapping i32 dot product mirroring VECTOR2<int> operator* overflow
 

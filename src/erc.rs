@@ -475,9 +475,29 @@ fn marker_iu_from_point_key(at: crate::connectivity::PointKey) -> (i32, i32) {
 }
 
 fn apply_marker_equivalence_filter(
-    _project: &SchematicProject,
+    project: &SchematicProject,
     diagnostics: Vec<Diagnostic>,
 ) -> Vec<Diagnostic> {
+    // upstream: ERC_TESTER::RunErc() marker creation phases, then
+    //   CONNECTION_GRAPH::RunERC() per-subgraph check order within phase 0
+    fn marker_creation_phase(code: &str) -> u8 {
+        match code {
+            "erc-multiple-net-names"
+            | "erc-bus-to-net-conflict"
+            | "erc-bus-to-bus-entry-conflict"
+            | "erc-bus-to-bus-conflict"
+            | "erc-wire-dangling"
+            | "erc-unconnected-wire-endpoint"
+            | "erc-pin-not-connected"
+            | "erc-no-connect-connected"
+            | "erc-label-dangling"
+            | "erc-isolated-pin-label" => 0,
+            "erc-pin-to-pin" | "erc-pin-not-driven" | "erc-power-pin-not-driven" => 1,
+            "erc-lib-symbol-issues" | "erc-lib-symbol-mismatch" => 2,
+            "erc-footprint-link-issues" => 3,
+            _ => 4,
+        }
+    }
     fn len2(pos: (i32, i32)) -> i32 {
         pos.0
             .wrapping_mul(pos.0)
@@ -508,29 +528,71 @@ fn apply_marker_equivalence_filter(
         }
     }
     let mut dropped: BTreeSet<usize> = BTreeSet::new();
-    for (_path, indexes) in &groups {
+    for (path, indexes) in &groups {
         if indexes.len() < 2 {
             continue;
         }
-        // Upstream insertion order is report-side R-tree OfType traversal
-        // over the post-ERC tree (marker inserts included). Ki2's simulated
-        // traversal on bus_pci places the #FLG076 lib marker (rank 99, with
-        // all position-carrying markers inserted in RunErc phase order)
-        // before its dangling-endpoint partner (rank 327), opposite to the
-        // native LLDB capture: the simulated tree shape diverges from
-        // upstream's post-ERC tree for this screen (Gate 1 class).
-        // (y, x, serialized) order matches the measured standalone pairs.
-        // See PARITY_BACKLOG.md FLG076 entry.
-        let mut order: Vec<usize> = indexes.clone();
-        order.sort_by(|a, b| {
-            let da = &diagnostics[*a];
-            let db = &diagnostics[*b];
-            let pa = da.marker_position_iu.unwrap();
-            let pb = db.marker_position_iu.unwrap();
-            pa.1.cmp(&pb.1)
-                .then_with(|| pa.0.cmp(&pb.0))
-                .then_with(|| serialized(da, pa).cmp(&serialized(db, pb)))
-        });
+        // Upstream insertion order into orderedMarkers is the report-side
+        // EE_RTREE OfType(SCH_MARKER_T) traversal over the post-ERC tree
+        // (ERC markers inserted in upstream creation order). Reproduce it
+        // with the simulated screen tree: insert this screen's markers in
+        // RunErc phase order (stable within a phase), with the exact
+        // upstream marker box ([55,pos]..[55,pos+19500]).
+        let mut order: Vec<usize> = {
+            let schematic = path.as_ref().and_then(|path| {
+                project
+                    .schematics
+                    .iter()
+                    .find(|schematic| &schematic.path == path)
+            });
+            match schematic {
+                Some(schematic) => {
+                    let mut insert_order: Vec<usize> = indexes.clone();
+                    insert_order.sort_by_key(|diag_index| {
+                        marker_creation_phase(diagnostics[*diag_index].code)
+                    });
+                    let item_count = schematic.screen.items.len();
+                    let index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
+                    let inserts: Vec<(crate::screen_rtree::Rect, usize)> = insert_order
+                        .iter()
+                        .enumerate()
+                        .map(|(ordinal, diag_index)| {
+                            let (x, y) =
+                                diagnostics[*diag_index].marker_position_iu.unwrap();
+                            (
+                                crate::screen_rtree::Rect {
+                                    min: [55, x, y],
+                                    max: [55, x + 19_500, y + 19_500],
+                                },
+                                item_count + ordinal,
+                            )
+                        })
+                        .collect();
+                    let traversal = index.traversal_with_inserts(
+                        &inserts,
+                        crate::screen_rtree::Rect {
+                            min: [55, i32::MIN, i32::MIN],
+                            max: [55, i32::MAX, i32::MAX],
+                        },
+                    );
+                    let mut ordered: Vec<usize> = traversal
+                        .iter()
+                        .filter_map(|data| data.checked_sub(item_count))
+                        .map(|ordinal| insert_order[ordinal])
+                        .collect();
+                    for diag_index in &insert_order {
+                        if !ordered.contains(diag_index) {
+                            ordered.push(*diag_index);
+                        }
+                    }
+                    ordered
+                }
+                None => indexes.clone(),
+            }
+        };
+        if order.len() < 2 {
+            order = indexes.clone();
+        }
         let mut kept: Vec<usize> = Vec::new();
         for diag_index in order {
             let diag = &diagnostics[diag_index];
@@ -761,6 +823,10 @@ struct SymbolOccurrence {
     /// (lib unit number, electrical type) for every graphical lib pin;
     /// unit 0 pins are common to all units (LIB_SYMBOL::GetGraphicalPins).
     lib_graphical_pins: Vec<(i32, String)>,
+    at: [f64; 2],
+    uuid: Option<String>,
+    sheet_ordinal: usize,
+    traversal_rank: usize,
 }
 
 fn parse_text_assertion(text: &str) -> Option<(Severity, String)> {
@@ -820,7 +886,7 @@ fn resolved_property_value(properties: &[Property], token: &str) -> Option<Strin
 fn collect_symbol_occurrences(project: &SchematicProject) -> Vec<SymbolOccurrence> {
     let mut occurrences = Vec::new();
 
-    for sheet_path in &project.sheet_paths {
+    for (sheet_ordinal, sheet_path) in project.sheet_paths.iter().enumerate() {
         let Some(schematic) = project
             .schematics
             .iter()
@@ -829,7 +895,18 @@ fn collect_symbol_occurrences(project: &SchematicProject) -> Vec<SymbolOccurrenc
             continue;
         };
 
-        for item in &schematic.screen.items {
+        // upstream: SCH_SHEET_PATH::GetMultiUnitSymbols() walks
+        //   Items().OfType(SCH_SYMBOL_T) in R-tree traversal order; the
+        //   reference list's first entry (base_ref) is the first symbol in
+        //   that order per sheet.
+        let traversal_ranks: BTreeMap<usize, usize> =
+            crate::screen_rtree::symbol_iteration_order(&schematic.screen)
+                .into_iter()
+                .enumerate()
+                .map(|(rank, item_index)| (item_index, rank))
+                .collect();
+
+        for (item_index, item) in schematic.screen.items.iter().enumerate() {
             let SchItem::Symbol(symbol) = item else {
                 continue;
             };
@@ -877,6 +954,13 @@ fn collect_symbol_occurrences(project: &SchematicProject) -> Vec<SymbolOccurrenc
                 unit: symbol.unit,
                 lib_unit_count,
                 lib_graphical_pins,
+                at: symbol.at,
+                uuid: symbol.uuid.clone(),
+                sheet_ordinal,
+                traversal_rank: traversal_ranks
+                    .get(&item_index)
+                    .copied()
+                    .unwrap_or(usize::MAX),
             });
         }
     }
@@ -1199,8 +1283,13 @@ pub fn check_lib_symbol_mismatches(project: &SchematicProject) -> Vec<Diagnostic
                     span: None,
                     line: None,
                     column: None,
-                    marker_position_iu: None,
-                    marker_identity: None,
+                    marker_position_iu: Some(marker_iu(symbol.at)),
+                    marker_identity: Some(
+                        symbol
+                            .uuid
+                            .clone()
+                            .unwrap_or_else(|| symbol.lib_id.clone()),
+                    ),
                 });
             }
         }
@@ -2004,6 +2093,13 @@ pub fn check_missing_units(project: &SchematicProject) -> Vec<Diagnostic> {
             .first()
             .map(|occurrence| occurrence.schematic_path.clone());
 
+        // upstream: TestMissingUnits() markers sit at
+        //   refList.GetItem(0).GetSymbol()->GetPosition(), i.e. the first
+        //   occurrence in sheet order + R-tree traversal order
+        let base_occurrence = occurrences
+            .iter()
+            .min_by_key(|occurrence| (occurrence.sheet_ordinal, occurrence.traversal_rank));
+
         let report = |diagnostics: &mut Vec<Diagnostic>,
                       code: &'static str,
                       severity: Severity,
@@ -2017,8 +2113,13 @@ pub fn check_missing_units(project: &SchematicProject) -> Vec<Diagnostic> {
                 span: None,
                 line: None,
                 column: None,
-                marker_position_iu: None,
-                marker_identity: None,
+                marker_position_iu: base_occurrence.map(|occurrence| marker_iu(occurrence.at)),
+                marker_identity: base_occurrence.map(|occurrence| {
+                    occurrence
+                        .uuid
+                        .clone()
+                        .unwrap_or_else(|| occurrence.reference.clone())
+                }),
             });
         };
 

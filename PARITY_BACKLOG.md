@@ -466,6 +466,24 @@ This file is the authoritative execution backlog for parity work in this reposit
   native 1656 (lib 369, footprint 149, endpoints 1001 — the same swapped
   pair at (302.26,217.17) now also drops that symbol's footprint marker,
   whose position collides with the kept endpoint partner).
+  Third attempt (2026-12-13, traversal adopted): with missing-unit markers
+  threaded at the base reference occurrence (sheet ordinal + R-tree
+  traversal rank, upstream `refList.GetItem(0)`) and lib-mismatch markers
+  threaded at symbol positions, the equivalence filter now drives its
+  insertion order from simulated post-ERC traversal (phase-ordered
+  inserts). Results: full video **exact** (1656 total; lib 370, footprint
+  150, endpoints 1000, label-dangling 134, multiple-net-names 2 — the
+  swapped pair is fixed); `test_multiunit_reannotate` base **exact**
+  (45=45, all categories — the U2C pin-8 suppression is the
+  squared-length collision with U99B's lib-mismatch marker at
+  (1295400,1193800), bisected by fixture-deletion probes);
+  `test_multiunit_reannotate_5` improves to 57 vs 56 (only
+  different_unit_net +1 remains). Standalone bus_pci as root diverges
+  (lib 118 vs native 117, endpoints 186 vs 187, footprint 21 vs 20):
+  root relink pass count (3 vs 4) was experimentally ruled out, so the
+  root-mode simulated tree shape still differs from upstream's.
+  `cli_erc_bus_pci_standalone_matches_native_lib_issue_count` renamed to
+  `..._root_mode_divergence` asserting the current 118.
   Continue investigating
   unconnected endpoints at marker/item identity level before adding suppression. A fresh KiCad
   10.0.0 JSON report groups all endpoint markers under the root sheet, so its reported sheet path
