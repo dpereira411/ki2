@@ -61,8 +61,13 @@ This file is the authoritative execution backlog for parity work in this reposit
   construction at the components seam: `cache_derived_connection_components`
   regroups DSU member lists by the pre-merge cache partition per sheet
   occurrence and is adopted only when the universe-restricted partitions match
-  the DSU components exactly (otherwise DSU is kept; bus_connection child
-  sheets fall back pending bus-entry `m_connected_bus_item` linking).
+  the DSU components exactly (otherwise DSU is kept). Bus-entry interior
+  membership now also passes at the helper level: post-merge bus-linked
+  groups (via `connected_bus_items` neighbor/parent links, mirroring
+  `m_connected_bus_item` + `processSubGraphs` bus linking) equal the unsplit
+  DSU components on all `bus_connection` screens; the production loop still
+  falls back when `split_bus_wires` is set, pending downstream bus-item
+  derivation from cache members.
   Post-merge regrouping was tried and reverted after it changed
   `legacy_power` ERC outcomes (3 → 2 power-pin-not-driven findings):
   downstream pending-subgraph absorption by name remains authoritative.

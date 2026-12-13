@@ -9273,13 +9273,16 @@ fn connection_item_member_at(
 // parity_status: partial
 // local_kind: upstream-native
 // divergence: cache-derived components regroup the DSU components' member
-//   lists by the pre-merge cache build partition and are only adopted when
-//   the universe-restricted partitions match exactly; otherwise the DSU
-//   components are kept (bus-entry interior membership via
-//   m_connected_bus_item + bus links is not yet modeled as cache edges, so
-//   bus_connection child sheets fall back). Post-merge regrouping was tried
-//   and reverted: it changed legacy_power ERC outcomes because downstream
-//   pending-subgraph absorption by name is still the production authority.
+//   lists by the pre-merge cache build partition (level A) or, for bus-entry
+//   interior membership, by post-merge bus-linked groups (level B, via
+//   connected_bus_items neighbor/parent links mirroring
+//   m_connected_bus_item + processSubGraphs bus linking); adopted only when
+//   the corresponding universe-restricted partitions match the DSU oracle
+//   exactly, otherwise DSU components are kept. The production loop also
+//   skips this helper when split_bus_wires is set. Post-merge regrouping
+//   without bus linking was tried and reverted: it changed legacy_power ERC
+//   outcomes because downstream pending-subgraph absorption by name is
+//   still the production authority.
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -9359,10 +9362,84 @@ fn cache_derived_connection_components(
         })
         .filter(|g: &BTreeSet<usize>| !g.is_empty())
         .collect();
+    let (mut merged_groups, mut merged_identities) = (merged_groups, merged_identities);
     if built_group_set != dsu_groups {
-        return None;
+        // Level B gate: bus-entry interior membership joins entry and bus
+        // subgraphs through m_connected_bus_item bus-neighbor links (not
+        // raw ConnectedItems edges), so compare DSU against the post-merge
+        // bus-linked union instead of the pre-merge build partition.
+        let mut merged = merge_inputs_from_cache(occurrence, &built, schematic, sheet_path);
+        let _ = merge_subgraphs(&mut merged, &is_driver, &|_drivers, sg| sg.chosen_driver);
+        let live_codes: BTreeSet<i32> = merged
+            .iter()
+            .filter(|sg| !sg.absorbed)
+            .map(|sg| sg.code)
+            .collect();
+        let mut code_parent: BTreeMap<i32, i32> =
+            live_codes.iter().map(|c| (*c, *c)).collect();
+        fn find_code(map: &mut BTreeMap<i32, i32>, x: i32) -> i32 {
+            let p = *map.get(&x).unwrap_or(&x);
+            if p == x {
+                x
+            } else {
+                let r = find_code(map, p);
+                map.insert(x, r);
+                r
+            }
+        }
+        for sg in &merged {
+            if sg.absorbed {
+                continue;
+            }
+            for links in sg.bus_neighbors.values().chain(sg.bus_parents.values()) {
+                for other in links {
+                    if !live_codes.contains(other) {
+                        continue;
+                    }
+                    let ra = find_code(&mut code_parent, sg.code);
+                    let rb = find_code(&mut code_parent, *other);
+                    if ra != rb {
+                        code_parent.insert(rb, ra);
+                    }
+                }
+            }
+        }
+        let mut linked_by_root: BTreeMap<i32, BTreeSet<ConnectionItemIdentity>> = BTreeMap::new();
+        for sg in &merged {
+            if sg.absorbed {
+                continue;
+            }
+            let root = find_code(&mut code_parent, sg.code);
+            linked_by_root
+                .entry(root)
+                .or_default()
+                .extend(sg.items.iter().copied());
+        }
+        let linked_identities: Vec<BTreeSet<ConnectionItemIdentity>> = linked_by_root
+            .into_values()
+            .filter(|items| {
+                items
+                    .iter()
+                    .any(|id| universe.contains(&id.screen_item_index()))
+            })
+            .collect();
+        let linked_groups: BTreeSet<BTreeSet<usize>> = linked_identities
+            .iter()
+            .map(|items| {
+                items
+                    .iter()
+                    .map(|id| id.screen_item_index())
+                    .filter(|parent| universe.contains(parent))
+                    .collect()
+            })
+            .filter(|g: &BTreeSet<usize>| !g.is_empty())
+            .collect();
+        if linked_groups != dsu_groups {
+            return None;
+        }
+        merged_groups = linked_groups.into_iter().collect();
+        merged_identities = linked_identities;
     }
-    let _ = &merged_groups;
 
     let mut synthesized: Vec<ConnectionComponent> = Vec::new();
     for (group, identities) in merged_groups.iter().zip(merged_identities.iter()) {
@@ -28716,8 +28793,8 @@ mod tests {
         }
 
         // Bus-connection child sheets group bus entries through
-        // m_connected_bus_item + bus links, which raw cache components do
-        // not model, so the helper must decline (production falls back).
+        // m_connected_bus_item bus-neighbor links; adoption is via the
+        // post-merge bus-linked partition (level B gate).
         let path = std::path::Path::new(
             "tests/upstream/kicad/qa/data/eeschema/netlists/bus_connection/bus_connection.kicad_sch",
         );
@@ -28742,7 +28819,9 @@ mod tests {
         let screen_index = crate::screen_rtree::ScreenItemIndex::new(&sch.screen);
         let occurrence =
             super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index);
-        let (dsu_components, _) = super::collect_reduced_graph_connection_components(sch);
+        // Unsplit DSU components are the bus-linked oracle; the production
+        // loop only consults this helper when split_bus_wires is false.
+        let dsu_components = super::collect_connection_components(sch);
         assert!(
             super::cache_derived_connection_components(
                 &occurrence,
@@ -28750,8 +28829,8 @@ mod tests {
                 sheet_path,
                 &dsu_components,
             )
-            .is_none(),
-            "bus-entry child sheet must fall back to DSU components"
+            .is_some(),
+            "bus-entry child sheet adopts via bus-linked merged partition"
         );
     }
 
