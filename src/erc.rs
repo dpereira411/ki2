@@ -808,24 +808,69 @@ fn erc_compare_f64_bits(value: f64) -> u64 {
     }
 }
 
-// Upstream parity: reduced local analogue for `LIB_SYMBOL::Compare(..., ERC)` on exercised
-// symbol-library mismatch checks. This is not a 1:1 KiCad compare yet because the Rust tree still
-// projects onto a reduced structural signature instead of the live C++ compare flags, but it now
-// drops parser-only carrier noise such as property IDs, ordinals, and default text-effect
-// scaffolding while preserving the exercised ERC-visible symbol shape, draw items, and property
-// values.
+// upstream: LIB_SYMBOL::Compare(...) with COMPARE_FLAGS::EQUALITY|ERC (as passed by
+//   ERC_TESTER::TestLibSymbolIssues) + SCH_FIELD::compare/SCH_ITEM::compare field branch
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: reduced structural signature instead of live compare flags; fields are matched
+//   by identity (kind for mandatory, name for user fields) as multisets regardless of ordinal
+//   order and across the local properties/field-item carriers, comparing text (case-sensitive
+//   under EQUALITY), privacy, and position — the LIB_SYMBOL field loop calls
+//   SCH_ITEM::compare directly, so SKIP_TST_POS from SCH_FIELD::compare does not apply and
+//   position is compared. SCH_TEXT drawings are excluded like upstream. Shape/pin signatures
+//   remain exact-bit instead of EDA_SHAPE::Compare's 2-IU epsilon.
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 fn erc_lib_symbols_match(lhs: &LibSymbol, rhs: &LibSymbol) -> bool {
-    let property_signature = |property: &Property| {
-        format!(
-            "{:?}|{:?}|{:?}|{:?}|{:?}",
-            property.key,
-            property.value,
-            property.kind,
-            property.is_private,
-            property
-                .at
-                .map(|at| [erc_compare_f64_bits(at[0]), erc_compare_f64_bits(at[1])]),
-        )
+    // upstream LIB_SYMBOL::Compare field loop: mandatory fields are matched by id
+    // (GetField(id)), user fields by name (GetField(name)); ordinal order does not matter.
+    // The local carriers split this set: the legacy parser keeps every field in
+    // `properties`, while the sexpr parser keeps mandatory fields there and user
+    // fields as "field" draw items — unify both carriers into one signature set.
+    let field_signatures = |symbol: &LibSymbol| -> Vec<String> {
+        let at_signature = |at: Option<[f64; 2]>| {
+            at.map(|at| [erc_compare_f64_bits(at[0]), erc_compare_f64_bits(at[1])])
+        };
+        let mut signatures: Vec<String> = symbol
+            .properties
+            .iter()
+            .map(|property| {
+                let identity = if property.kind.is_mandatory() {
+                    format!("kind:{:?}", property.kind)
+                } else {
+                    format!("key:{:?}", property.key)
+                };
+                format!(
+                    "{identity}|{:?}|{:?}|{:?}",
+                    property.value,
+                    property.is_private,
+                    at_signature(property.at),
+                )
+            })
+            .collect();
+        signatures.extend(
+            symbol
+                .units
+                .iter()
+                .flat_map(|unit| unit.draw_items.iter())
+                .filter(|item| item.kind == "field")
+                .map(|item| {
+                    // "field" items are always user fields in the sexpr carrier
+                    // (mandatory fields remain properties); field_id there holds
+                    // the file ordinal, not the field kind
+                    let identity =
+                        format!("key:{:?}", item.name.as_deref().unwrap_or_default());
+                    format!(
+                        "{identity}|{:?}|{:?}|{:?}",
+                        item.text.as_deref().unwrap_or_default(),
+                        item.is_private,
+                        at_signature(item.at),
+                    )
+                }),
+        );
+        signatures.sort();
+        signatures
     };
     let draw_item_signature = |draw_item: &crate::model::LibDrawItem| {
         let position = draw_item
@@ -902,29 +947,30 @@ fn erc_lib_symbols_match(lhs: &LibSymbol, rhs: &LibSymbol) -> bool {
         && lhs.fp_filters_specified == rhs.fp_filters_specified
         && lhs.fp_filters == rhs.fp_filters
         && lhs.locked_units == rhs.locked_units
-        && lhs.properties.len() == rhs.properties.len()
-        && lhs
-            .properties
-            .iter()
-            .map(property_signature)
-            .eq(rhs.properties.iter().map(property_signature))
+        && field_signatures(lhs) == field_signatures(rhs)
         && lhs.units.len() == rhs.units.len()
         && lhs
             .units
             .iter()
             .zip(&rhs.units)
             .all(|(lhs_unit, rhs_unit)| {
+                // upstream LIB_SYMBOL::Compare separates drawings into shapes, pins, and
+                // fields and never compares SCH_TEXT drawings; fields are compared above,
+                // so compare only shape/pin items here
+                let compared_items = |unit: &crate::model::LibSymbolUnit| -> Vec<_> {
+                    unit.draw_items
+                        .iter()
+                        .filter(|item| {
+                            !matches!(item.kind.as_str(), "field" | "text" | "text_box")
+                        })
+                        .map(draw_item_signature)
+                        .collect()
+                };
                 lhs_unit.name == rhs_unit.name
                     && lhs_unit.unit_number == rhs_unit.unit_number
                     && lhs_unit.body_style == rhs_unit.body_style
                     && lhs_unit.unit_name == rhs_unit.unit_name
-                    && lhs_unit.draw_item_kinds == rhs_unit.draw_item_kinds
-                    && lhs_unit.draw_items.len() == rhs_unit.draw_items.len()
-                    && lhs_unit
-                        .draw_items
-                        .iter()
-                        .map(draw_item_signature)
-                        .eq(rhs_unit.draw_items.iter().map(draw_item_signature))
+                    && compared_items(lhs_unit) == compared_items(rhs_unit)
             })
 }
 

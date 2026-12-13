@@ -34552,3 +34552,100 @@ fn legacy_lib_quoted_text_matches_upstream_parsing() {
     let _ = fs::remove_file(path);
     let _ = fs::remove_file(lib_path);
 }
+
+#[test]
+fn erc_lib_symbol_fields_match_by_identity_not_order_or_carrier() {
+    // upstream LIB_SYMBOL::Compare (EQUALITY|ERC) matches fields by id/name, not
+    // ordinal order, and does not compare SCH_TEXT drawings. The legacy parser
+    // keeps user fields in `properties`; the sexpr parser puts them in "field"
+    // draw items. Swapped user-field order plus a differing library text must
+    // not produce a lib_symbol_mismatch (verified against kicad-cli ERC).
+    let dir = env::temp_dir().join(format!(
+        "ki2_field_order_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    fs::write(
+        dir.join("test.lib"),
+        concat!(
+            "EESchema-LIBRARY Version 2.4\n",
+            "#encoding utf-8\n",
+            "#\n# R\n#\n",
+            "DEF R R 0 0 N Y 1 F N\n",
+            "F0 \"R\" 80 0 50 V V C CNN\n",
+            "F1 \"R\" 0 0 50 V V C CNN\n",
+            "F2 \"\" -70 0 30 V V C CNN\n",
+            "F3 \"\" 0 0 30 H V C CNN\n",
+            "F4 \"aval\" 0 0 50 H V C CNN \"AA\"\n",
+            "F5 \"bval\" 0 0 50 H V C CNN \"BB\"\n",
+            "DRAW\n",
+            "S -40 -100 40 100 0 1 10 N\n",
+            "T 0 100 100 50 0 0 1 \"note-a\"\n",
+            "X ~ 1 0 150 50 D 60 60 1 1 P\n",
+            "X ~ 2 0 -150 50 U 60 60 1 1 P\n",
+            "ENDDRAW\n",
+            "ENDDEF\n",
+            "#\n#End Library\n",
+        ),
+    )
+    .expect("write legacy lib");
+    fs::write(
+        dir.join("sym-lib-table"),
+        "(sym_lib_table (lib (name \"testlib\")(type Legacy)(uri ${KIPRJMOD}/test.lib)(options \"\")(descr \"\")))",
+    )
+    .expect("write sym lib table");
+    let sch_path = dir.join("root.kicad_sch");
+    fs::write(
+        &sch_path,
+        r#"(kicad_sch
+  (version 20230121)
+  (generator "eeschema")
+  (uuid "11111111-1111-1111-1111-111111111111")
+  (paper "A4")
+  (lib_symbols
+    (symbol "testlib:R" (pin_numbers hide) (pin_names (offset 0))
+      (property "Reference" "R" (id 0) (at 2.032 0 90) (effects (font (size 1.27 1.27))))
+      (property "Value" "R" (id 1) (at 0 0 90) (effects (font (size 1.27 1.27))))
+      (property "Footprint" "" (id 2) (at -1.778 0 90) (effects (font (size 0.762 0.762))))
+      (property "Datasheet" "" (id 3) (at 0 0 0) (effects (font (size 0.762 0.762))))
+      (property "Description" "" (id 4) (at 0 0 0) (hide yes) (effects (font (size 1.27 1.27))))
+      (property "BB" "bval" (id 6) (at 0 0 0) (effects (font (size 1.27 1.27))))
+      (property "AA" "aval" (id 5) (at 0 0 0) (effects (font (size 1.27 1.27))))
+      (symbol "R_0_1"
+        (text "note-b" (at 0 0 0) (effects (font (size 1.27 1.27))))
+        (rectangle (start -1.016 -2.54) (end 1.016 2.54)
+          (stroke (width 0.254) (type solid)) (fill (type none))))
+      (symbol "R_1_1"
+        (pin passive line (at 0 3.81 270) (length 1.27)
+          (name "~" (effects (font (size 1.524 1.524))))
+          (number "1" (effects (font (size 1.524 1.524)))))
+        (pin passive line (at 0 -3.81 90) (length 1.27)
+          (name "~" (effects (font (size 1.524 1.524))))
+          (number "2" (effects (font (size 1.524 1.524))))))))
+  (symbol
+    (lib_id "testlib:R")
+    (at 20 50 0)
+    (unit 1)
+    (property "Reference" "R1" (at 20 48 0) (effects (font (size 1 1))))
+    (property "Value" "10k" (at 20 52 0) (effects (font (size 1 1)))))
+  (sheet_instances
+    (path "/" (page "1"))))"#,
+    )
+    .expect("write schematic");
+    fs::write(dir.join("root.kicad_pro"), "{\"meta\": {\"version\": 1}}")
+        .expect("write project");
+
+    let loaded = load_schematic_tree(&sch_path).expect("load schematic");
+    let project = SchematicProject::from_load_result(loaded);
+    let diagnostics = erc::run(&project);
+    let mismatches: Vec<_> = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "erc-lib-symbol-mismatch")
+        .collect();
+    assert!(mismatches.is_empty(), "{diagnostics:#?}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
