@@ -1624,6 +1624,274 @@ pub(crate) fn build_item_subgraphs(
     subgraphs
 }
 
+// upstream: CONNECTION_SUBGRAPH::Absorb() + CONNECTION_GRAPH::processSubGraphs()
+//   merge loop (connections_to_check / add_connections_to_check) and the
+//   invalidated-subgraph driver reselection that follows it
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: operates on explicit MergeSubgraph inputs instead of live
+//   CONNECTION_SUBGRAPH objects; driver reselection is supplied by the caller
+//   (production cutover will pass the ResolveDrivers ranking), and connection
+//   de-duplication uses (tag, name, bus-ness) keys instead of shared-pointer
+//   identity. Net-code assignment after reselection is not ported here.
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct MergeConnection {
+    pub(crate) short_name: String,
+    pub(crate) is_bus: bool,
+    pub(crate) type_code: i32,
+    pub(crate) members: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct MergeSubgraph {
+    pub(crate) code: i32,
+    pub(crate) sheet: String,
+    pub(crate) items: std::collections::BTreeSet<ConnectionItemIdentity>,
+    pub(crate) drivers: Vec<ConnectionItemIdentity>,
+    pub(crate) chosen_driver: Option<ConnectionItemIdentity>,
+    pub(crate) driver_connection: MergeConnection,
+    pub(crate) strong_driver: bool,
+    pub(crate) multiple_drivers: bool,
+    // getDefaultConnection() results for non-chosen items, keyed by item
+    pub(crate) secondary_connections: Vec<(ConnectionItemIdentity, MergeConnection)>,
+    // GetNameForDriver() / power-pin default net names, keyed by driver item
+    pub(crate) driver_names: BTreeMap<ConnectionItemIdentity, String>,
+    pub(crate) power_pin_drivers: std::collections::BTreeSet<ConnectionItemIdentity>,
+    pub(crate) sheet_pin_drivers: std::collections::BTreeSet<ConnectionItemIdentity>,
+    pub(crate) absorbed: bool,
+    pub(crate) absorbed_by: Option<i32>,
+    pub(crate) absorbed_codes: std::collections::BTreeSet<i32>,
+    pub(crate) bus_neighbors: BTreeMap<String, std::collections::BTreeSet<i32>>,
+    pub(crate) bus_parents: BTreeMap<String, std::collections::BTreeSet<i32>>,
+}
+
+impl MergeSubgraph {
+    fn absorb(
+        &mut self,
+        other_code: i32,
+        others: &mut BTreeMap<i32, MergeSubgraph>,
+        is_driver: &dyn Fn(&ConnectionItemIdentity) -> bool,
+    ) {
+        let other = others.get_mut(&other_code).expect("absorb target exists");
+        let other_items: Vec<ConnectionItemIdentity> = other.items.iter().copied().collect();
+        for item in other_items {
+            self.items.insert(item);
+            if is_driver(&item) && !self.drivers.contains(&item) {
+                self.drivers.push(item);
+            }
+        }
+        self.absorbed_codes.insert(other_code);
+        self.absorbed_codes.extend(other.absorbed_codes.iter().copied());
+        self.bus_neighbors
+            .extend(other.bus_neighbors.iter().map(|(k, v)| (k.clone(), v.clone())));
+        self.bus_parents
+            .extend(other.bus_parents.iter().map(|(k, v)| (k.clone(), v.clone())));
+        self.multiple_drivers |= other.multiple_drivers;
+        let absorbed_descendants: Vec<i32> = other.absorbed_codes.iter().copied().collect();
+        other.absorbed = true;
+        other.chosen_driver = None;
+        // set_absorbed_by(other), recursively over its absorbed set
+        let mut stack = vec![other_code];
+        while let Some(code) = stack.pop() {
+            if let Some(child) = others.get_mut(&code) {
+                child.absorbed_by = Some(self.code);
+                stack.extend(child.absorbed_codes.iter().copied());
+            }
+        }
+        let _ = absorbed_descendants;
+    }
+}
+
+pub(crate) fn merge_subgraphs(
+    subgraphs: &mut Vec<MergeSubgraph>,
+    is_driver: &dyn Fn(&ConnectionItemIdentity) -> bool,
+    resolve_chosen_driver: &dyn Fn(&[ConnectionItemIdentity], &MergeSubgraph) -> Option<ConnectionItemIdentity>,
+) -> Vec<i32> {
+    let mut by_code: BTreeMap<i32, MergeSubgraph> =
+        subgraphs.drain(..).map(|sg| (sg.code, sg)).collect();
+    let order: Vec<i32> = by_code.keys().copied().collect();
+    let mut invalidated: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
+
+    for code in &order {
+        let (sheet, strong) = {
+            let sg = &by_code[code];
+            (sg.sheet.clone(), sg.strong_driver && !sg.absorbed)
+        };
+        if !strong {
+            continue;
+        }
+        let candidate_codes: Vec<i32> = by_code
+            .values()
+            .filter(|candidate| {
+                !candidate.absorbed
+                    && candidate.strong_driver
+                    && candidate.code != *code
+                    && candidate.sheet == sheet
+            })
+            .map(|candidate| candidate.code)
+            .collect();
+
+        // connections_to_check entries: (tag, connection); tag enforces the
+        // pointer-identity de-duplication upstream performs on shared_ptrs
+        let mut to_check: Vec<(String, MergeConnection)> = Vec::new();
+        let mut checked: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        {
+            let sg = &by_code[code];
+            to_check.push(("self".to_string(), sg.driver_connection.clone()));
+        }
+        let mut add_connections_to_check = |sg_code: i32,
+                                            by_code: &BTreeMap<i32, MergeSubgraph>,
+                                            to_check: &mut Vec<(String, MergeConnection)>| {
+            let Some(sg) = by_code.get(&sg_code) else {
+                return;
+            };
+            for (item, connection) in &sg.secondary_connections {
+                if Some(*item) == sg.chosen_driver {
+                    continue;
+                }
+                if connection.type_code != sg.driver_connection.type_code {
+                    continue;
+                }
+                if connection.short_name == sg.driver_connection.short_name {
+                    continue;
+                }
+                to_check.push((
+                    format!("sg{sg_code}:{}", item_index_key(*item)),
+                    connection.clone(),
+                ));
+            }
+        };
+        add_connections_to_check(*code, &by_code, &mut to_check);
+
+        let mut index = 0;
+        while index < to_check.len() {
+            let (tag, member) = to_check[index].clone();
+            index += 1;
+            if !checked.insert(tag) {
+                continue;
+            }
+            if member.is_bus {
+                for member_name in &member.members {
+                    to_check.push((
+                        format!("busmember:{member_name}"),
+                        MergeConnection {
+                            short_name: member_name.clone(),
+                            is_bus: false,
+                            type_code: 0,
+                            members: Vec::new(),
+                        },
+                    ));
+                }
+            }
+            let test_name = member.short_name.clone();
+            for candidate_code in &candidate_codes {
+                let (candidate_absorbed, matched) = {
+                    let Some(candidate) = by_code.get(candidate_code) else {
+                        continue;
+                    };
+                    if candidate.absorbed || *candidate_code == *code {
+                        continue;
+                    }
+                    let mut matched =
+                        candidate.driver_connection.short_name == test_name;
+                    if !matched && candidate.multiple_drivers {
+                        for driver in &candidate.drivers {
+                            if Some(*driver) == candidate.chosen_driver {
+                                continue;
+                            }
+                            if candidate.sheet_pin_drivers.contains(driver) {
+                                continue;
+                            }
+                            if candidate.power_pin_drivers.contains(driver) {
+                                if candidate.driver_names.get(driver) == Some(&test_name) {
+                                    matched = true;
+                                    break;
+                                }
+                            } else if candidate.driver_names.get(driver) == Some(&test_name) {
+                                matched = true;
+                                break;
+                            }
+                        }
+                    }
+                    (candidate.absorbed, matched)
+                };
+                if candidate_absorbed || !matched {
+                    continue;
+                }
+                let (self_is_bus, candidate_is_bus, same_type) = {
+                    let sg = &by_code[code];
+                    let candidate = &by_code[candidate_code];
+                    (
+                        sg.driver_connection.is_bus,
+                        candidate.driver_connection.is_bus,
+                        sg.driver_connection.type_code
+                            == candidate.driver_connection.type_code,
+                    )
+                };
+                if self_is_bus && !candidate_is_bus {
+                    let sg = by_code.get_mut(code).expect("self subgraph");
+                    sg.bus_neighbors
+                        .entry(test_name.clone())
+                        .or_default()
+                        .insert(*candidate_code);
+                    let candidate = by_code.get_mut(candidate_code).expect("candidate");
+                    candidate
+                        .bus_parents
+                        .entry(test_name.clone())
+                        .or_default()
+                        .insert(*code);
+                } else if (!self_is_bus && !candidate_is_bus) || same_type {
+                    add_connections_to_check(*candidate_code, &by_code, &mut to_check);
+                    // absorb via code-keyed map without holding two borrows
+                    let mut target = by_code.remove(code).expect("self subgraph");
+                    target.absorb(*candidate_code, &mut by_code, is_driver);
+                    by_code.insert(*code, target);
+                    invalidated.insert(*code);
+                }
+            }
+        }
+    }
+
+    // Reselect drivers on invalidated, non-absorbed subgraphs (upstream
+    // ResolveDrivers() after invalidation); net-code assignment is left to
+    // the production cutover.
+    for code in &invalidated {
+        let Some(sg) = by_code.get(code) else {
+            continue;
+        };
+        if sg.absorbed {
+            continue;
+        }
+        let chosen = resolve_chosen_driver(&sg.drivers.clone(), sg);
+        if let Some(sg) = by_code.get_mut(code) {
+            sg.chosen_driver = chosen;
+        }
+    }
+
+    let invalidated: Vec<i32> = invalidated.into_iter().collect();
+    *subgraphs = by_code.into_values().collect();
+    invalidated
+}
+
+fn item_index_key(item: ConnectionItemIdentity) -> String {
+    match item {
+        ConnectionItemIdentity::ScreenItem {
+            screen_item_index,
+        } => format!("s{screen_item_index}"),
+        ConnectionItemIdentity::SymbolPin {
+            screen_item_index,
+            pin_index,
+        } => format!("p{screen_item_index}:{pin_index}"),
+        ConnectionItemIdentity::SheetPin {
+            screen_item_index,
+            pin_index,
+        } => format!("h{screen_item_index}:{pin_index}"),
+    }
+}
+
 pub(crate) struct ReducedProjectGraphInputs<'a> {
     pub(crate) schematics: &'a [Schematic],
     pub(crate) sheet_paths: &'a [LoadedSheetPath],
@@ -27013,6 +27281,134 @@ mod tests {
         assert_eq!(subgraphs[1].items, BTreeSet::from([item(3), pin(4, 0)]));
         assert!(subgraphs[1].drivers.is_empty());
         assert!(subgraphs[1].has_no_connect);
+    }
+
+    #[test]
+    fn merge_subgraphs_absorbs_same_name_and_secondary_drivers() {
+        use std::collections::{BTreeMap, BTreeSet};
+        fn item(index: usize) -> super::ConnectionItemIdentity {
+            super::ConnectionItemIdentity::ScreenItem {
+                screen_item_index: index,
+            }
+        }
+        fn pin(index: usize, pin_index: usize) -> super::ConnectionItemIdentity {
+            super::ConnectionItemIdentity::SymbolPin {
+                screen_item_index: index,
+                pin_index,
+            }
+        }
+        fn conn(name: &str) -> super::MergeConnection {
+            super::MergeConnection {
+                short_name: name.to_string(),
+                is_bus: false,
+                type_code: 0,
+                members: Vec::new(),
+            }
+        }
+        fn subgraph(
+            code: i32,
+            items: &[super::ConnectionItemIdentity],
+            drivers: &[super::ConnectionItemIdentity],
+            driver_name: &str,
+        ) -> super::MergeSubgraph {
+            super::MergeSubgraph {
+                code,
+                sheet: "/".to_string(),
+                items: items.iter().copied().collect(),
+                drivers: drivers.to_vec(),
+                chosen_driver: drivers.first().copied(),
+                driver_connection: conn(driver_name),
+                strong_driver: true,
+                multiple_drivers: drivers.len() > 1,
+                secondary_connections: Vec::new(),
+                driver_names: BTreeMap::new(),
+                power_pin_drivers: BTreeSet::new(),
+                sheet_pin_drivers: BTreeSet::new(),
+                absorbed: false,
+                absorbed_by: None,
+                absorbed_codes: BTreeSet::new(),
+                bus_neighbors: BTreeMap::new(),
+                bus_parents: BTreeMap::new(),
+            }
+        }
+        let is_driver = |_: &super::ConnectionItemIdentity| true;
+        let resolve = |drivers: &[super::ConnectionItemIdentity],
+                       _sg: &super::MergeSubgraph|
+         -> Option<super::ConnectionItemIdentity> { drivers.first().copied() };
+
+        // same-name merge: B absorbed into A, items unioned, B marked absorbed
+        let mut subgraphs = vec![
+            subgraph(1, &[item(0), pin(1, 0)], &[pin(1, 0)], "SIG"),
+            subgraph(2, &[item(2), pin(3, 0)], &[pin(3, 0)], "SIG"),
+            subgraph(3, &[item(4)], &[item(4)], "OTHER"),
+        ];
+        let invalidated = super::merge_subgraphs(&mut subgraphs, &is_driver, &resolve);
+        let by_code: BTreeMap<i32, &super::MergeSubgraph> =
+            subgraphs.iter().map(|sg| (sg.code, sg)).collect();
+        assert!(by_code[&2].absorbed);
+        assert_eq!(by_code[&2].absorbed_by, Some(1));
+        assert!(by_code[&1].items.contains(&item(2)));
+        assert!(by_code[&1].absorbed_codes.contains(&2));
+        assert_eq!(by_code[&1].chosen_driver, Some(pin(1, 0)));
+        assert!(!by_code[&3].absorbed);
+        assert_eq!(invalidated, vec![1]);
+
+        // secondary-driver merge: A's secondary label connection "OTHER"
+        // matches B's driver name
+        let mut subgraphs = vec![
+            subgraph(1, &[item(0), pin(1, 0), item(2)], &[pin(1, 0)], "SIG"),
+            subgraph(2, &[item(3), pin(4, 0)], &[pin(4, 0)], "OTHER"),
+        ];
+        subgraphs[0].secondary_connections = vec![(item(2), conn("OTHER"))];
+        super::merge_subgraphs(&mut subgraphs, &is_driver, &resolve);
+        let by_code: BTreeMap<i32, &super::MergeSubgraph> =
+            subgraphs.iter().map(|sg| (sg.code, sg)).collect();
+        assert!(by_code[&2].absorbed, "secondary-name merge absorbs");
+
+        // bus neighbor link instead of absorb: bus driver A, net candidate B
+        // matching bus member name
+        let mut subgraphs = vec![
+            subgraph(1, &[item(0)], &[item(0)], "BUSX"),
+            subgraph(2, &[item(1)], &[item(1)], "SIG"),
+        ];
+        subgraphs[0].driver_connection = super::MergeConnection {
+            short_name: "BUSX".to_string(),
+            is_bus: true,
+            type_code: 0,
+            members: vec!["SIG".to_string()],
+        };
+        super::merge_subgraphs(&mut subgraphs, &is_driver, &resolve);
+        let by_code: BTreeMap<i32, &super::MergeSubgraph> =
+            subgraphs.iter().map(|sg| (sg.code, sg)).collect();
+        assert!(!by_code[&2].absorbed, "bus/net match links, never absorbs");
+        assert_eq!(
+            by_code[&1].bus_neighbors.get("SIG"),
+            Some(&BTreeSet::from([2]))
+        );
+        assert_eq!(by_code[&2].bus_parents.get("SIG"), Some(&BTreeSet::from([1])));
+
+        // candidate secondary matching: sheet-pin drivers are skipped, but a
+        // power-pin secondary whose default name matches test_name merges
+        let mut subgraphs = vec![
+            subgraph(1, &[item(0)], &[item(0)], "SIG"),
+            subgraph(2, &[item(1), pin(2, 0), pin(3, 0)], &[pin(2, 0), pin(3, 0)], "MAIN"),
+        ];
+        subgraphs[1].multiple_drivers = true;
+        subgraphs[1].sheet_pin_drivers.insert(pin(2, 0));
+        subgraphs[1].power_pin_drivers.insert(pin(3, 0));
+        subgraphs[1]
+            .driver_names
+            .insert(pin(2, 0), "SIG".to_string());
+        subgraphs[1]
+            .driver_names
+            .insert(pin(3, 0), "SIG".to_string());
+        super::merge_subgraphs(&mut subgraphs, &is_driver, &resolve);
+        let by_code: BTreeMap<i32, &super::MergeSubgraph> =
+            subgraphs.iter().map(|sg| (sg.code, sg)).collect();
+        assert!(
+            by_code[&2].absorbed,
+            "power-pin secondary default name merges (sheet pin skipped)"
+        );
     }
 
     #[test]
