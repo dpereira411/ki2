@@ -94,6 +94,18 @@ Allowed `local_kind` values:
     `ITALIC_TILT` offset. Pre-20230122 library three-point arc center fixup, marked-up text, outline
     font selection, and resolved field text remain unmodeled.
 
+- upstream: CONNECTION_GRAPH::buildItemSubGraphs / CONNECTION_SUBGRAPH::AddItem / Absorb + processSubGraphs merge loop
+  local: `src/connectivity.rs::{build_item_subgraphs,merge_subgraphs,merge_inputs_from_cache}`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - `connectivity::tests::build_item_subgraphs_assigns_codes_in_encounter_order_over_explicit_adjacency`
+    - `connectivity::tests::merge_subgraphs_absorbs_same_name_and_secondary_drivers`
+    - `connectivity::tests::gate2_adapter_segmented_build_and_merge_on_upstream_fixtures`
+    - `connectivity::tests::connected_items_cache_matches_dsu_components_on_upstream_fixtures`
+  blocker: adapter not yet wired into production graph construction; chosen-driver ranking is a local priority approximation, bus-neighbor/parent linking through the adapter is incomplete, and native pointer-ordered ConnectedItems vectors remain a placeholder ordering
+  notes: segmented differential shows pre-merge build partitions equal DSU components on bundled fixtures and post-merge survivors are unions of build groups with name-consistent absorptions; production keeps same-name subgraphs separate by name, so post-merge partition equality against production entries is not the oracle
+
 - upstream: CONNECTION_GRAPH::GetNetMap / GetSubgraphForItem / FindSubgraphByName family
   local: `src/connectivity.rs` shared graph-owner entrypoints
   status: partial
