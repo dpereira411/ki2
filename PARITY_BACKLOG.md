@@ -111,10 +111,11 @@ This file is the authoritative execution backlog for parity work in this reposit
   `power_pin_not_driven` (and `different_unit_net` on `_5`) from one duplicated-placement pin
   (bisected to the first duplicate U2 unit-3 pin 8, which upstream does not flag);
   `complex_hierarchy` emits
-  `lib_symbol_issues` where upstream emits `lib_symbol_mismatch` (74, same count; local
-  loader is `.kicad_sym`-only while the fixture library is legacy `.lib`, so symbols report
-  not-found instead of compare-mismatch — unblock by porting the legacy lib parser
-  `SCH_IO_KICAD_LEGACY::parseLibSymbol`). Footprint-link counts now match after treating a
+  `lib_symbol_issues` where upstream emits `lib_symbol_mismatch` is fixed by the legacy
+  `.lib` parser port (`SCH_IO_KICAD_LEGACY_LIB_CACHE::LoadPart` shape in
+  `load_flattened_symbol_library_symbol`): `complex_hierarchy` ERC counts now match fully
+  (110=110) — remaining legacy conversion divergences are documented on the parser
+  (invisible texts dropped, stroke style SOLID vs embedded DEFAULT driving mismatch).
   nonexistent library directory as NO_LIBRARY and de-duplicating reused-screen symbols by
   (schematic, symbol UUID, message); `noconnects` misses one `wire_dangling` (legacy
   `IsAnnotated` instance-matching divergence documented on

@@ -266,6 +266,22 @@ pub fn load_flattened_symbol_library_symbol(
         path: path.to_path_buf(),
         source,
     })?;
+
+    // upstream: SCH_IO_KICAD_LEGACY_LIB_CACHE::LoadPart() dispatch by library format
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: format detection is by file header text instead of the typed
+    //   library-table row type; parse errors collapse to Ok(None) like the
+    //   adapter's null-symbol result instead of throwing IO_ERROR
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    let trimmed = raw.trim_start();
+    if trimmed.starts_with("EESchema-LIBRARY") || raw.contains("\nDEF ") {
+        return Ok(parse_legacy_flattened_symbol_library_symbol(
+            path, &raw, lib_nickname, item_name,
+        ));
+    }
     let mut extracted = Vec::<String>::new();
     let mut current_name = Some(item_name.to_string());
     let mut visited = std::collections::BTreeSet::new();
@@ -320,6 +336,892 @@ pub fn load_flattened_symbol_library_symbol(
                 symbol
             })
         })
+}
+
+
+// upstream: SCH_IO_KICAD_LEGACY_LIB_CACHE::LoadPart() / loadAliases() / loadField() /
+//   loadDrawEntries() / loadPin() / loadArc() / loadCircle() / loadRect() / loadPolyLine() /
+//   loadBezier() / loadText() / loadFootprintFilters() in
+//   eeschema/sch_io/kicad_legacy/sch_io_kicad_legacy_lib_cache.cpp
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: invisible legacy texts (which upstream carries as unnamed SCH_FIELDs) are
+//   dropped instead of becoming nameless fields; arc angle mapping follows MapAnglesV6 but
+//   angles are stored as degrees; stroke style maps legacy SOLID to the local Default style;
+//   global app-settings templates do not apply to library loading here
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn parse_legacy_flattened_symbol_library_symbol(
+    path: &Path,
+    raw: &str,
+    lib_nickname: &str,
+    item_name: &str,
+) -> Option<LibSymbol> {
+    let symbols = parse_legacy_symbol_library(raw)?;
+    let symbol_index: std::collections::HashMap<String, LibSymbol> = symbols
+        .into_iter()
+        .map(|symbol| (symbol.lib_id.clone(), symbol))
+        .collect();
+    let mut cache = std::collections::HashMap::new();
+    let mut flattened = KiCadSchematicParser::flatten_local_lib_symbol(
+        item_name,
+        &symbol_index,
+        &mut cache,
+        &mut std::collections::BTreeSet::new(),
+    )?;
+    let _ = path;
+    flattened.lib_id = format!("{lib_nickname}:{item_name}");
+    Some(flattened)
+}
+
+fn legacy_mils_to_mm(mils: i64) -> f64 {
+    // Integer-mils values land exactly on 4-decimal mm values; computing via
+    // integer arithmetic keeps the f64 identical to parsing the decimal form.
+    (mils * 254) as f64 / 10000.0
+}
+
+struct LegacyCursor {
+    chars: Vec<char>,
+    pos: usize,
+}
+
+impl LegacyCursor {
+    fn new(text: &str) -> Self {
+        Self {
+            chars: text.chars().collect(),
+            pos: 0,
+        }
+    }
+
+    fn skip_ws(&mut self) {
+        while self.pos < self.chars.len() && self.chars[self.pos].is_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    fn at_eol(&mut self) -> bool {
+        self.skip_ws();
+        self.pos >= self.chars.len()
+    }
+
+    fn parse_int(&mut self) -> Option<i64> {
+        self.skip_ws();
+        let start = self.pos;
+        if self.pos < self.chars.len() && (self.chars[self.pos] == '-' || self.chars[self.pos] == '+')
+        {
+            self.pos += 1;
+        }
+        let digits_start = self.pos;
+        while self.pos < self.chars.len() && self.chars[self.pos].is_ascii_digit() {
+            self.pos += 1;
+        }
+        if self.pos == digits_start {
+            return None;
+        }
+        self.chars[start..self.pos]
+            .iter()
+            .collect::<String>()
+            .parse()
+            .ok()
+    }
+
+    fn parse_char(&mut self) -> Option<char> {
+        self.skip_ws();
+        let ch = *self.chars.get(self.pos)?;
+        self.pos += 1;
+        Some(ch)
+    }
+
+    fn parse_token(&mut self) -> Option<String> {
+        self.skip_ws();
+        let start = self.pos;
+        while self.pos < self.chars.len() && !self.chars[self.pos].is_whitespace() {
+            self.pos += 1;
+        }
+        if self.pos == start {
+            return None;
+        }
+        Some(self.chars[start..self.pos].iter().collect())
+    }
+
+    fn parse_quoted(&mut self) -> Option<String> {
+        self.skip_ws();
+        if self.chars.get(self.pos) != Some(&'"') {
+            return None;
+        }
+        self.pos += 1;
+        let mut out = String::new();
+        while self.pos < self.chars.len() {
+            let ch = self.chars[self.pos];
+            self.pos += 1;
+            match ch {
+                '"' => return Some(out),
+                '\\' => {
+                    let escaped = *self.chars.get(self.pos)?;
+                    self.pos += 1;
+                    match escaped {
+                        'n' => out.push('\n'),
+                        'r' => out.push('\r'),
+                        't' => out.push('\t'),
+                        other => out.push(other),
+                    }
+                }
+                other => out.push(other),
+            }
+        }
+        None
+    }
+}
+
+fn legacy_overbar(text: String) -> String {
+    // Reuse the parser instance converter (same routine family as the sexpr pin path).
+    KiCadSchematicParser::new(
+        std::path::PathBuf::from("legacy.lib"),
+        String::new(),
+        Vec::new(),
+    )
+    .convert_old_overbar_notation(text)
+}
+
+fn legacy_fill_type(token: char) -> Option<crate::model::FillType> {
+    match token {
+        'N' => Some(crate::model::FillType::None),
+        'f' => Some(crate::model::FillType::Background),
+        'F' => Some(crate::model::FillType::Color),
+        _ => None,
+    }
+}
+
+fn legacy_stroke(mils: i64) -> crate::model::Stroke {
+    // upstream load*() constructs STROKE_PARAMS( width, LINE_STYLE::SOLID );
+    // embedded sexpr copies without an explicit stroke type keep DEFAULT (-1),
+    // so EDA_SHAPE::Compare reports a style difference for legacy shapes
+    let mut stroke = crate::model::Stroke::new();
+    stroke.width = Some(legacy_mils_to_mm(mils));
+    stroke.style = crate::model::StrokeStyle::Solid;
+    stroke
+}
+
+fn legacy_fill(token: Option<char>) -> Option<crate::model::Fill> {
+    let fill_type = legacy_fill_type(token?)?;
+    let mut fill = crate::model::Fill::new();
+    fill.fill_type = fill_type;
+    Some(fill)
+}
+
+fn parse_legacy_symbol_library(raw: &str) -> Option<Vec<LibSymbol>> {
+    let lines: Vec<&str> = raw.lines().collect();
+    let mut major_version = 2i64;
+    let mut minor_version = 0i64;
+    if let Some(first) = lines.first() {
+        let mut parts = first.split_whitespace();
+        if parts.next() == Some("EESchema-LIBRARY") {
+            if let Some(version) = parts.find(|part| *part != "Version") {
+                let mut split = version.split('.');
+                major_version = split.next().and_then(|v| v.parse().ok()).unwrap_or(2);
+                minor_version = split.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+            }
+        }
+    }
+
+    let mut symbols: Vec<LibSymbol> = Vec::new();
+    let mut index = 0usize;
+
+    while index < lines.len() {
+        let line = lines[index].trim_end();
+        index += 1;
+
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if !line.starts_with("DEF ") {
+            continue;
+        }
+
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        // tokens[0] == "DEF"; upstream requires at least 8 tokens after it.
+        if tokens.len() < 9 {
+            return None;
+        }
+        let raw_name = tokens[1];
+        let prefix = tokens[2].to_string();
+        let _pin_count = tokens[3];
+        let pin_name_offset: i64 = tokens[4].parse().ok()?;
+        if !matches!(tokens[5], "Y" | "N") || !matches!(tokens[6], "Y" | "N") {
+            return None;
+        }
+        let show_pin_numbers = tokens[5] == "Y";
+        let show_pin_names = tokens[6] == "Y";
+        let unit_count: usize = tokens[7].parse::<i64>().ok()?.max(1) as usize;
+        let locked_token = tokens[8];
+        let locked_units = if (1..=2).contains(&major_version) && minor_version <= 2 {
+            false
+        } else if locked_token == "L" {
+            true
+        } else if locked_token == "F" || locked_token == "0" {
+            false
+        } else {
+            return None;
+        };
+        let power_token = tokens.get(9).copied();
+
+        let unescaped = crate::string_utils::unescape_string_netname(raw_name);
+        let (symbol_name, value_hidden_by_name) = if unescaped.is_empty() {
+            ("~".to_string(), false)
+        } else if let Some(stripped) = unescaped.strip_prefix('~') {
+            (stripped.to_string(), true)
+        } else {
+            (unescaped, false)
+        };
+
+        let mut symbol = LibSymbol::new(symbol_name.clone());
+        symbol.pin_name_offset = Some(legacy_mils_to_mm(pin_name_offset));
+        symbol.show_pin_numbers = show_pin_numbers;
+        symbol.show_pin_names = show_pin_names;
+        symbol.locked_units = locked_units;
+        match power_token {
+            Some("P") => {
+                symbol.power = true;
+                symbol.local_power = false;
+            }
+            Some("N") | None => {}
+            Some(_) => return None,
+        }
+
+        // Reference field text comes from the DEF prefix before F0 overrides it.
+        if let Some(reference) = symbol
+            .properties
+            .iter_mut()
+            .find(|property| property.kind == PropertyKind::SymbolReference)
+        {
+            if prefix == "~" {
+                reference.value.clear();
+                reference.visible = false;
+            } else {
+                reference.value.clone_from(&prefix);
+            }
+        }
+        if value_hidden_by_name {
+            if let Some(value) = symbol
+                .properties
+                .iter_mut()
+                .find(|property| property.kind == PropertyKind::SymbolValue)
+            {
+                value.visible = false;
+            }
+        }
+
+        let mut flat_items: Vec<LibDrawItem> = Vec::new();
+        let mut aliases: Vec<LibSymbol> = Vec::new();
+        let mut saw_enddef = false;
+
+        while index < lines.len() {
+            let body_line = lines[index].trim_end();
+            index += 1;
+
+            if body_line.starts_with('#') || body_line.is_empty() {
+                continue;
+            }
+            if body_line.starts_with("Ti ") || body_line == "Ti" {
+                continue;
+            }
+            if body_line.starts_with("ALIAS") {
+                for alias_name in body_line["ALIAS".len()..].split_whitespace() {
+                    let alias_name = crate::string_utils::unescape_string_netname(alias_name);
+                    let mut alias = LibSymbol::new(alias_name.clone());
+                    alias.extends = Some(symbol_name.clone());
+                    for property in &mut alias.properties {
+                        if let Some(parent_property) = symbol
+                            .properties
+                            .iter()
+                            .find(|candidate| candidate.kind == property.kind)
+                        {
+                            *property = parent_property.clone();
+                        }
+                        if property.kind == PropertyKind::SymbolValue {
+                            property.value.clone_from(&alias_name);
+                        }
+                    }
+                    aliases.push(alias);
+                }
+                continue;
+            }
+            if body_line.starts_with('F') && body_line[1..].chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                parse_legacy_field(&mut symbol, body_line)?;
+                continue;
+            }
+            if body_line.starts_with("DRAW") {
+                while index < lines.len() {
+                    let draw_line = lines[index].trim_end();
+                    index += 1;
+                    if draw_line.starts_with("ENDDRAW") {
+                        break;
+                    }
+                    if draw_line.is_empty() || draw_line.starts_with('#') {
+                        continue;
+                    }
+                    let item = parse_legacy_draw_entry(&mut LegacyCursor::new(draw_line))?;
+                    flat_items.push(item);
+                }
+                continue;
+            }
+            if body_line.starts_with("$FPLIST") {
+                symbol.fp_filters_specified = true;
+                while index < lines.len() {
+                    let filter_line = lines[index].trim();
+                    index += 1;
+                    if filter_line.starts_with("$ENDFPLIST") {
+                        break;
+                    }
+                    if !filter_line.is_empty() {
+                        symbol.fp_filters.push(filter_line.to_string());
+                    }
+                }
+                continue;
+            }
+            if body_line.starts_with("ENDDEF") {
+                saw_enddef = true;
+                break;
+            }
+            return None;
+        }
+
+        if !saw_enddef {
+            return None;
+        }
+
+        symbol.has_demorgan = flat_items.iter().any(|item| item.body_style > 1);
+        let body_style_count = if symbol.has_demorgan { 2 } else { 1 };
+
+        let mut units: Vec<LibSymbolUnit> = Vec::new();
+        for unit in 1..=unit_count {
+            for body_style in 1..=body_style_count {
+                let mut items: Vec<LibDrawItem> = flat_items
+                    .iter()
+                    .filter(|item| {
+                        (item.unit_number == 0 || item.unit_number == unit as i32)
+                            && (item.body_style == 0 || item.body_style == body_style as i32)
+                    })
+                    .cloned()
+                    .collect();
+                items.sort_by(|left, right| left.cmp_kicad_draw_order(right));
+                let draw_item_kinds = items.iter().map(|item| item.kind.clone()).collect();
+                units.push(LibSymbolUnit {
+                    name: format!("{}_{}_{}", symbol.name, unit, body_style),
+                    unit_number: unit as i32,
+                    body_style: body_style as i32,
+                    unit_name: None,
+                    draw_item_kinds,
+                    draw_items: items,
+                });
+            }
+        }
+        if units.is_empty() {
+            units.push(LibSymbolUnit {
+                name: format!("{}_1_1", symbol.name),
+                unit_number: 1,
+                body_style: 1,
+                unit_name: None,
+                draw_item_kinds: Vec::new(),
+                draw_items: Vec::new(),
+            });
+        }
+        symbol.units = units;
+
+        symbols.push(symbol);
+        symbols.extend(aliases);
+    }
+
+    if symbols.is_empty() {
+        None
+    } else {
+        Some(symbols)
+    }
+}
+
+fn parse_legacy_field(symbol: &mut LibSymbol, line: &str) -> Option<()> {
+    let mut cursor = LegacyCursor::new(&line[1..]);
+    let legacy_id = cursor.parse_int()?;
+    if legacy_id < 0 {
+        return None;
+    }
+    let kind = match legacy_id {
+        0 => Some(PropertyKind::SymbolReference),
+        1 => Some(PropertyKind::SymbolValue),
+        2 => Some(PropertyKind::SymbolFootprint),
+        3 => Some(PropertyKind::SymbolDatasheet),
+        _ => None,
+    };
+
+    let mut text = cursor.parse_quoted()?;
+    if kind == Some(PropertyKind::SymbolValue) {
+        text = text.replace('"', "{dblquote}");
+    }
+    if text == "~" {
+        text.clear();
+    } else {
+        text = legacy_overbar(text);
+    }
+
+    let x = cursor.parse_int()?;
+    let y = cursor.parse_int()?;
+    let size = cursor.parse_int()?;
+    let orient = cursor.parse_char()?;
+    let angle = match orient {
+        'H' => 0.0,
+        'V' => 90.0,
+        _ => return None,
+    };
+    let visible_char = cursor.parse_char()?;
+    let visible = match visible_char {
+        'V' => true,
+        'I' => false,
+        _ => return None,
+    };
+
+    let mut effects = TextEffects::default();
+    effects.font_size = Some([legacy_mils_to_mm(size), legacy_mils_to_mm(size)]);
+
+    if !cursor.at_eol() {
+        // Optional justification + attributes tail; a quoted field name for
+        // user fields follows instead when the next char is a quote.
+        let save = cursor.pos;
+        let next = cursor.chars.get(cursor.pos).copied();
+        if next != Some('"') {
+            let h_ch = cursor.parse_char()?;
+            effects.h_justify = match h_ch {
+                'C' => TextHJustify::Center,
+                'L' => TextHJustify::Left,
+                'R' => TextHJustify::Right,
+                _ => return None,
+            };
+            let attributes = cursor.parse_token()?;
+            let attr_chars: Vec<char> = attributes.chars().collect();
+            if attr_chars.len() != 1 && attr_chars.len() != 3 {
+                return None;
+            }
+            effects.v_justify = match attr_chars[0] {
+                'C' => TextVJustify::Center,
+                'B' => TextVJustify::Bottom,
+                'T' => TextVJustify::Top,
+                _ => return None,
+            };
+            if attr_chars.len() == 3 {
+                match attr_chars[1] {
+                    'I' => effects.italic = true,
+                    'N' => {}
+                    _ => return None,
+                }
+                match attr_chars[2] {
+                    'B' => effects.bold = true,
+                    'N' => {}
+                    _ => return None,
+                }
+            }
+        } else {
+            cursor.pos = save;
+        }
+    }
+
+    let at = [legacy_mils_to_mm(x), -legacy_mils_to_mm(y)];
+
+    if let Some(kind) = kind {
+        let property = symbol
+            .properties
+            .iter_mut()
+            .find(|property| property.kind == kind)?;
+        property.value.clone_from(&text);
+        if kind == PropertyKind::SymbolValue {
+            property.value.clone_from(&symbol.name);
+        }
+        property.at = Some(at);
+        property.angle = Some(angle);
+        property.visible = visible;
+        property.effects = Some(effects);
+        property.has_effects = true;
+        return Some(());
+    }
+
+    // User field: optional quoted field name after the attributes.
+    if cursor.at_eol() || cursor.chars.get(cursor.pos) != Some(&'"') {
+        return Some(());
+    }
+    let field_name = cursor.parse_quoted()?;
+    if field_name.is_empty() {
+        return Some(());
+    }
+    let mut candidate = field_name.clone();
+    let mut suffix = 0;
+    while symbol
+        .properties
+        .iter()
+        .any(|property| property.key == candidate)
+    {
+        suffix += 1;
+        candidate = format!("{field_name}_{suffix}");
+    }
+    let mut property = Property::new(PropertyKind::User, text);
+    property.key = candidate;
+    property.at = Some(at);
+    property.angle = Some(angle);
+    property.visible = visible;
+    property.effects = Some(effects);
+    property.has_effects = true;
+    symbol.properties.push(property);
+    Some(())
+}
+
+fn parse_legacy_draw_entry(cursor: &mut LegacyCursor) -> Option<LibDrawItem> {
+    let head = *cursor.chars.first()?;
+    match head {
+        'S' => {
+            cursor.pos = 1;
+            let x1 = cursor.parse_int()?;
+            let y1 = cursor.parse_int()?;
+            let x2 = cursor.parse_int()?;
+            let y2 = cursor.parse_int()?;
+            let unit = cursor.parse_int()? as i32;
+            let body_style = cursor.parse_int()? as i32;
+            let thickness = cursor.parse_int()?;
+            let mut item = LibDrawItem::new("rectangle", unit, body_style);
+            item.points = vec![[legacy_mils_to_mm(x1), -legacy_mils_to_mm(y1)]];
+            item.end = Some([legacy_mils_to_mm(x2), -legacy_mils_to_mm(y2)]);
+            item.radius = None;
+            item.stroke = Some(legacy_stroke(thickness));
+            if !cursor.at_eol() {
+                item.fill = legacy_fill(cursor.parse_char());
+            }
+            Some(item)
+        }
+        'C' => {
+            cursor.pos = 1;
+            let cx = cursor.parse_int()?;
+            let cy = cursor.parse_int()?;
+            let radius = cursor.parse_int()?;
+            let unit = cursor.parse_int()? as i32;
+            let body_style = cursor.parse_int()? as i32;
+            let thickness = cursor.parse_int()?;
+            let mut item = LibDrawItem::new("circle", unit, body_style);
+            item.points = vec![[legacy_mils_to_mm(cx), -legacy_mils_to_mm(cy)]];
+            item.radius = Some(legacy_mils_to_mm(radius));
+            item.stroke = Some(legacy_stroke(thickness));
+            if !cursor.at_eol() {
+                item.fill = legacy_fill(cursor.parse_char());
+            }
+            Some(item)
+        }
+        'A' => {
+            cursor.pos = 1;
+            let cx = cursor.parse_int()?;
+            let cy = cursor.parse_int()?;
+            let radius_mils = cursor.parse_int()?;
+            let mut angle1 = cursor.parse_int()?;
+            let mut angle2 = cursor.parse_int()?;
+            let unit = cursor.parse_int()? as i32;
+            let body_style = cursor.parse_int()? as i32;
+            let thickness = cursor.parse_int()?;
+            let center = [legacy_mils_to_mm(cx), -legacy_mils_to_mm(cy)];
+            let radius = legacy_mils_to_mm(radius_mils);
+            let mut fill = None;
+            let mut explicit_ends = None;
+            if !cursor.at_eol() {
+                fill = legacy_fill(cursor.parse_char());
+            }
+            if !cursor.at_eol() {
+                let sx = cursor.parse_int()?;
+                let sy = cursor.parse_int()?;
+                let ex = cursor.parse_int()?;
+                let ey = cursor.parse_int()?;
+                explicit_ends = Some((
+                    [legacy_mils_to_mm(sx), -legacy_mils_to_mm(sy)],
+                    [legacy_mils_to_mm(ex), -legacy_mils_to_mm(ey)],
+                ));
+            }
+            angle1 = ((angle1 % 3600) + 3600) % 3600;
+            angle2 = ((angle2 % 3600) + 3600) % 3600;
+            let (mut start, mut end) = match explicit_ends {
+                Some((start, end)) => (start, end),
+                None => {
+                    let rotate = |angle_tenths: i64| -> [f64; 2] {
+                        let radians = (angle_tenths as f64 / 10.0).to_radians();
+                        let (sin, cos) = radians.sin_cos();
+                        [
+                            center[0] + radius * cos,
+                            center[1] + radius * sin,
+                        ]
+                    };
+                    (rotate(angle1), rotate(angle2))
+                }
+            };
+            if legacy_map_angles_v6(&mut angle1, &mut angle2) {
+                std::mem::swap(&mut start, &mut end);
+            }
+            let mut item = LibDrawItem::new("arc", unit, body_style);
+            item.points = vec![end, start];
+            item.arc_center = Some(center);
+            item.radius = Some(radius);
+            item.arc_start_angle = Some(angle1 as f64 / 10.0);
+            item.arc_end_angle = Some(angle2 as f64 / 10.0);
+            item.stroke = Some(legacy_stroke(thickness));
+            item.fill = fill;
+            Some(item)
+        }
+        'P' => {
+            cursor.pos = 1;
+            let count = cursor.parse_int()?;
+            if count < 0 {
+                return None;
+            }
+            let unit = cursor.parse_int()? as i32;
+            let body_style = cursor.parse_int()? as i32;
+            let thickness = cursor.parse_int()?;
+            let mut points = Vec::new();
+            for _ in 0..count {
+                let x = cursor.parse_int()?;
+                let y = cursor.parse_int()?;
+                points.push([legacy_mils_to_mm(x), -legacy_mils_to_mm(y)]);
+            }
+            let mut item = LibDrawItem::new("polyline", unit, body_style);
+            item.points = points;
+            item.stroke = Some(legacy_stroke(thickness));
+            if !cursor.at_eol() {
+                item.fill = legacy_fill(cursor.parse_char());
+            }
+            Some(item)
+        }
+        'B' => {
+            cursor.pos = 1;
+            let count = cursor.parse_int()?;
+            if count != 4 {
+                return None;
+            }
+            let unit = cursor.parse_int()? as i32;
+            let body_style = cursor.parse_int()? as i32;
+            let thickness = cursor.parse_int()?;
+            let mut points = Vec::new();
+            for _ in 0..4 {
+                let x = cursor.parse_int()?;
+                let y = cursor.parse_int()?;
+                points.push([legacy_mils_to_mm(x), -legacy_mils_to_mm(y)]);
+            }
+            let mut item = LibDrawItem::new("bezier", unit, body_style);
+            item.points = points;
+            item.stroke = Some(legacy_stroke(thickness));
+            if !cursor.at_eol() {
+                item.fill = legacy_fill(cursor.parse_char());
+            }
+            Some(item)
+        }
+        'X' => parse_legacy_pin(cursor),
+        'T' => parse_legacy_text(cursor),
+        _ => None,
+    }
+}
+
+fn legacy_map_angles_v6(angle1: &mut i64, angle2: &mut i64) -> bool {
+    // upstream: MapAnglesV6() in sch_io_kicad_legacy_lib_cache.cpp (tenths of a degree)
+    let to_radians = |deg: i64| deg as f64 * std::f64::consts::PI / 1800.0;
+    let to_tenths = |rad: f64| -> i64 {
+        let normalized = ((rad * 1800.0 / std::f64::consts::PI).round() as i64).rem_euclid(3600);
+        normalized
+    };
+
+    let delta = *angle2 - *angle1;
+    if delta >= 1800 {
+        *angle1 -= 1;
+        *angle2 += 1;
+    }
+
+    for which in 0..2 {
+        let angle = if which == 0 { &mut *angle1 } else { &mut *angle2 };
+        let rad = to_radians(*angle);
+        let y = -rad.sin();
+        let x = rad.cos();
+        *angle = to_tenths(y.atan2(x));
+    }
+
+    let mut swap = false;
+    if *angle2 < *angle1 {
+        *angle2 += 3600;
+    }
+    if *angle2 - *angle1 > 1800 {
+        std::mem::swap(angle1, angle2);
+        *angle1 = (*angle1).rem_euclid(3600);
+        *angle2 = (*angle2).rem_euclid(3600);
+        if *angle2 < *angle1 {
+            *angle2 += 3600;
+        }
+        swap = true;
+    }
+    if delta >= 1800 {
+        *angle1 += 1;
+        *angle2 -= 1;
+    }
+    swap
+}
+
+fn parse_legacy_pin(cursor: &mut LegacyCursor) -> Option<LibDrawItem> {
+    cursor.pos = 1;
+    let name_token = cursor.parse_token()?;
+    let number_token = cursor.parse_token()?;
+    let x = cursor.parse_int()?;
+    let y = cursor.parse_int()?;
+    let length = cursor.parse_int()?;
+    let orient = cursor.parse_char()?;
+    let number_text_size = cursor.parse_int()?;
+    let name_text_size = cursor.parse_int()?;
+    let unit = cursor.parse_int()? as i32;
+    let body_style = cursor.parse_int()? as i32;
+    let type_char = cursor.parse_char()?;
+
+    let electrical_type = match type_char {
+        'I' => "input",
+        'O' => "output",
+        'B' => "bidirectional",
+        'T' => "tri_state",
+        'P' => "passive",
+        'U' => "unspecified",
+        'W' => "power_in",
+        'w' => "power_out",
+        'C' => "open_collector",
+        'E' => "open_emitter",
+        'N' => "no_connect",
+        _ => return None,
+    };
+    let angle = match orient {
+        'U' => 90.0,
+        'D' => 270.0,
+        'L' => 180.0,
+        'R' => 0.0,
+        _other => {
+            if _other == ' ' {
+                0.0
+            } else {
+                return None;
+            }
+        }
+    };
+
+    let (graphic_shape, visible) = if cursor.at_eol() {
+        ("line".to_string(), true)
+    } else {
+        let flags_token = cursor.parse_token()?;
+        let mut flags = 0u32;
+        let mut visible = true;
+        for ch in flags_token.chars().rev() {
+            match ch {
+                '~' => {}
+                'N' => visible = false,
+                'I' => flags |= 1 << 0,
+                'C' => flags |= 1 << 1,
+                'L' => flags |= 1 << 2,
+                'V' => flags |= 1 << 3,
+                'F' => flags |= 1 << 4,
+                'X' => flags |= 1 << 5,
+                _ => return None,
+            }
+        }
+        let shape = match flags {
+            0 => "line",
+            1 => "inverted",
+            2 => "clock",
+            3 => "inverted_clock",
+            4 => "input_low",
+            6 => "clock_low",
+            8 => "output_low",
+            16 => "edge_clock_high",
+            32 => "non_logic",
+            _ => return None,
+        };
+        (shape.to_string(), visible)
+    };
+
+    let mut item = LibDrawItem::new("pin", unit, body_style);
+    item.at = Some([legacy_mils_to_mm(x), -legacy_mils_to_mm(y)]);
+    item.angle = Some(angle);
+    item.length = Some(legacy_mils_to_mm(length));
+    item.name = Some(legacy_overbar(name_token));
+    item.number = Some(legacy_overbar(number_token));
+    item.electrical_type = Some(electrical_type.to_string());
+    item.graphic_shape = Some(graphic_shape);
+    item.visible = visible;
+    item.name_effects = Some(TextEffects {
+        font_size: Some([legacy_mils_to_mm(name_text_size), legacy_mils_to_mm(name_text_size)]),
+        ..TextEffects::default()
+    });
+    item.number_effects = Some(TextEffects {
+        font_size: Some([
+            legacy_mils_to_mm(number_text_size),
+            legacy_mils_to_mm(number_text_size),
+        ]),
+        ..TextEffects::default()
+    });
+    Some(item)
+}
+
+fn parse_legacy_text(cursor: &mut LegacyCursor) -> Option<LibDrawItem> {
+    cursor.pos = 1;
+    let angle_tenths = cursor.parse_int()?;
+    let x = cursor.parse_int()?;
+    let y = cursor.parse_int()?;
+    let size = cursor.parse_int()?;
+    let hide = cursor.parse_int()?;
+    let unit = cursor.parse_int()? as i32;
+    let body_style = cursor.parse_int()? as i32;
+
+    let mut text = if cursor.chars.get(cursor.pos) == Some(&'"') {
+        let quoted = cursor.parse_quoted()?;
+        legacy_overbar(quoted)
+    } else {
+        cursor.parse_token()?.replace('~', " ")
+    };
+    if !text.is_empty() {
+        text = text.replace("''", "\"");
+    }
+
+    // Invisible legacy texts become unnamed SCH_FIELDs upstream; the reduced
+    // model drops them (see header divergence).
+    let visible = hide == 0;
+    if !visible {
+        return Some(LibDrawItem::new("text", unit, body_style));
+    }
+
+    let mut effects = TextEffects::default();
+    effects.font_size = Some([legacy_mils_to_mm(size), legacy_mils_to_mm(size)]);
+
+    if !cursor.at_eol() {
+        let style = cursor.parse_token()?;
+        if style == "Italic" {
+            effects.italic = true;
+        } else if style != "Normal" {
+            return None;
+        }
+        if cursor.parse_int()? > 0 {
+            effects.bold = true;
+        }
+        if !cursor.at_eol() {
+            effects.h_justify = match cursor.parse_char()? {
+                'L' => TextHJustify::Left,
+                'C' => TextHJustify::Center,
+                'R' => TextHJustify::Right,
+                _ => return None,
+            };
+            effects.v_justify = match cursor.parse_char()? {
+                'T' => TextVJustify::Top,
+                'C' => TextVJustify::Center,
+                'B' => TextVJustify::Bottom,
+                _ => return None,
+            };
+        }
+    }
+
+    let mut item = LibDrawItem::new("text", unit, body_style);
+    item.at = Some([legacy_mils_to_mm(x), -legacy_mils_to_mm(y)]);
+    item.angle = Some(angle_tenths as f64 / 10.0);
+    item.text = Some(text);
+    item.effects = Some(effects);
+    Some(item)
 }
 
 // upstream: none

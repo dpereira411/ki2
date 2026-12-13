@@ -34237,3 +34237,96 @@ fn cli_netlist_root_sheetfile_is_relative_to_cwd_without_project() {
     let _ = fs::remove_file(path);
     let _ = fs::remove_file(report_path);
 }
+
+#[test]
+fn erc_legacy_lib_symbol_mismatch_classifies_like_upstream() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_legacy_lib_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    fs::write(
+        dir.join("test.lib"),
+        concat!(
+            "EESchema-LIBRARY Version 2.4\n",
+            "#encoding utf-8\n",
+            "#\n# R\n#\n",
+            "DEF R R 0 0 N Y 1 F N\n",
+            "F0 \"R\" 80 0 50 V V C CNN\n",
+            "F1 \"R\" 0 0 50 V V C CNN\n",
+            "F2 \"\" -70 0 30 V V C CNN\n",
+            "F3 \"\" 0 0 30 H V C CNN\n",
+            "DRAW\n",
+            "S -40 -100 40 100 0 1 10 N\n",
+            "X ~ 1 0 150 50 D 60 60 1 1 P\n",
+            "X ~ 2 0 -150 50 U 60 60 1 1 P\n",
+            "ENDDRAW\n",
+            "ENDDEF\n",
+            "#\n#End Library\n",
+        ),
+    )
+    .expect("write legacy lib");
+    fs::write(
+        dir.join("sym-lib-table"),
+        "(sym_lib_table (lib (name \"testlib\")(type Legacy)(uri ${KIPRJMOD}/test.lib)(options \"\")(descr \"\")))",
+    )
+    .expect("write sym lib table");
+    let sch_path = dir.join("root.kicad_sch");
+    fs::write(
+        &sch_path,
+        r#"(kicad_sch
+  (version 20230121)
+  (generator "eeschema")
+  (uuid "11111111-1111-1111-1111-111111111111")
+  (paper "A4")
+  (lib_symbols
+    (symbol "testlib:R" (pin_numbers hide) (pin_names (offset 0))
+      (property "Reference" "R" (id 0) (at 2.032 0 90) (effects (font (size 1.27 1.27))))
+      (property "Value" "R" (id 1) (at 0 0 90) (effects (font (size 1.27 1.27))))
+      (property "Footprint" "" (id 2) (at -1.778 0 90) (effects (font (size 0.762 0.762))))
+      (property "Datasheet" "" (id 3) (at 0 0 0) (effects (font (size 0.762 0.762))))
+      (symbol "R_0_1"
+        (rectangle (start -1.016 -2.54) (end 1.016 2.54) (stroke (width 0.254))))
+      (symbol "R_1_1"
+        (pin passive line (at 0 3.81 270) (length 1.27)
+          (name "~" (effects (font (size 1.524 1.524))))
+          (number "1" (effects (font (size 1.524 1.524)))))
+        (pin passive line (at 0 -3.81 90) (length 1.27)
+          (name "~" (effects (font (size 1.524 1.524))))
+          (number "2" (effects (font (size 1.524 1.524))))))))
+  (symbol
+    (lib_id "testlib:R")
+    (at 20 50 0)
+    (unit 1)
+    (property "Reference" "R1" (at 20 48 0) (effects (font (size 1 1))))
+    (property "Value" "10k" (at 20 52 0) (effects (font (size 1 1)))))
+  (sheet_instances
+    (path "/" (page "1"))))"#,
+    )
+    .expect("write schematic");
+    fs::write(dir.join("root.kicad_pro"), "{\"meta\": {\"version\": 1}}")
+        .expect("write project");
+
+    let loaded = load_schematic_tree(&sch_path).expect("load schematic");
+    let project = SchematicProject::from_load_result(loaded);
+    let diagnostics = erc::run(&project);
+    let mismatches: Vec<_> = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "erc-lib-symbol-mismatch")
+        .collect();
+    let issues: Vec<_> = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "erc-lib-symbol-issues")
+        .collect();
+    assert_eq!(mismatches.len(), 1, "{diagnostics:#?}");
+    assert_eq!(
+        mismatches[0].message,
+        "Symbol 'R' doesn't match copy in library 'testlib'"
+    );
+    assert!(issues.is_empty(), "{diagnostics:#?}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
