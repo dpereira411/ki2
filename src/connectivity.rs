@@ -5803,7 +5803,9 @@ impl LiveReducedSubgraph {
                         &mut Vec::new(),
                     );
                     let target_connection = target.borrow().driver_connection.clone();
-                    if target_connection.borrow().name != member.borrow().name {
+                    if target_connection.borrow().name != member.borrow().name
+                        && target_connection.borrow().name != member.borrow().full_local_name
+                    {
                         clone_live_connection_owner_into_live_bus_member(
                             &mut member.borrow_mut(),
                             &target_connection.borrow(),
@@ -6043,7 +6045,9 @@ impl LiveReducedSubgraph {
             );
 
             let target_connection = target.borrow().driver_connection.clone();
-            if target_connection.borrow().name != member.borrow().name {
+            if target_connection.borrow().name != member.borrow().name
+                && target_connection.borrow().name != member.borrow().full_local_name
+            {
                 clone_live_connection_owner_into_live_bus_member(
                     &mut member.borrow_mut(),
                     &target_connection.borrow(),
@@ -52218,12 +52222,9 @@ mod upstream_connectivity_algo_tests {
     }
 
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp
-    // (BUS1 through OUT_1 to GND). J1/J2/J3 equalities hold locally;
-    // the J4==GND equality (stale bus-member replay across the root
-    // bus after the child OUT_1 upgrade to GND) is a documented
-    // residual, see PARITY_BACKLOG.md.
+    // (BUS1 through OUT_1 to GND via stale bus-member replay).
     #[test]
-    fn upstream_issue18119_bus_hierarchy_partial() {
+    fn upstream_issue18119_bus_hierarchy() {
         let graph = load_graph(
             "tests/upstream/kicad/qa/data/eeschema/issue18119/issue18119.kicad_sch",
         );
@@ -52246,6 +52247,51 @@ mod upstream_connectivity_algo_tests {
         assert_eq!(codes["J1"], codes["#PWR01"], "J1 should be on VCC");
         assert_eq!(codes["J2"], codes["#PWR02"], "J2 should be on GND");
         assert_eq!(codes["J3"], codes["R1.1"], "J3 (BUS0) should be on R1.1 via OUT_0");
+        assert_eq!(
+            codes["J4"], codes["#PWR02"],
+            "J4 (BUS1) should be on GND via OUT_1 stale bus-member replay"
+        );
+    }
+
+    // Upstream: qa/tests/eeschema/test_issue18299_bus_member_rename.cpp
+    // (label "b" in test1/test2 sub-sheets share one net through the
+    // bus {a} member rename stale replay).
+    #[test]
+    fn upstream_issue18299_bus_member_rename() {
+        let path = std::path::Path::new(
+            "tests/upstream/kicad/qa/data/eeschema/issue18299/issue18299.kicad_sch",
+        );
+        let loaded = crate::loader::load_schematic_tree(path).expect("load fixture");
+        let sheet_names: BTreeMap<String, String> = loaded
+            .sheet_paths
+            .iter()
+            .filter_map(|sp| {
+                sp.sheet_name
+                    .as_ref()
+                    .map(|name| (sp.instance_path.clone(), name.clone()))
+            })
+            .collect();
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let graph = project.reduced_project_net_graph(false);
+        let mut label_codes: BTreeMap<String, usize> = BTreeMap::new();
+        for sg in &graph.subgraphs {
+            let Some(sheet_name) = sheet_names.get(&sg.sheet_instance_path) else {
+                continue;
+            };
+            if sg
+                .label_links
+                .iter()
+                .any(|link| link.connection.local_name == "b")
+            {
+                label_codes.insert(format!("{sheet_name}:b"), sg.code);
+            }
+        }
+        assert_eq!(
+            label_codes.get("test1:b"),
+            label_codes.get("test2:b"),
+            "test1:b and test2:b should share a net code: {label_codes:?}"
+        );
+        assert!(label_codes.contains_key("test1:b"), "missing test1:b: {label_codes:?}");
     }
 
     #[test]

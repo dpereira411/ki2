@@ -157,13 +157,15 @@ This file is the authoritative execution backlog for parity work in this reposit
   bus-parent-member refresh, skips the hierarchy self-clone for the
   best handle (upstream self-clone on the shared connection object),
   and clones bus members into the effective chosen-driver connection
-  when it is a distinct handle. Residuals measured against upstream
-  net-code assertions: issue18119 J4 stays /BUS1 (code 11) instead of
-  GND (code 1) — replay reaches the root bus member but the clone
-  into J4's subgraph does not survive later hierarchy/bus refreshes
-  re-deriving /BUS1 from the label snapshot; issue18299 test1:b
-  (/bbb, code 5) and test2:b (/c.b, code 3) remain split instead of
-  sharing the stale-replayed bus-member net. Native adjacency capture status:
+  when it is a distinct handle. Update: stale clone-back now compares
+  full member names (target name against both member name and full name,
+  matching upstream `Name()` semantics); spurious stale entries whose
+  local name differed only by the leading slash previously overwrote
+  genuine upgrades during replay. With that fix both measured
+  residuals close: issue18119 J4 takes the GND code and issue18299
+  test1:b/test2:b share one net code (regressions
+  `upstream_issue18119_bus_hierarchy` and
+  `upstream_issue18299_bus_member_rename`). Native adjacency capture status:
   EE_RTREE rectangle capture works (entry + InsertRect call-site breakpoints).
   AddConnectionTo capture works only with a hit limit (unbounded hits hang under
   LLDB Python callbacks); on the jumper fixture it shows exactly one pin-pin
