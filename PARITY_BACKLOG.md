@@ -373,11 +373,15 @@ This file is the authoritative execution backlog for parity work in this reposit
   i.e. EE_RTREE iterator pruning, not library linking. Ki2 iterates loader items directly;
   matching requires ERC marker/symbol iteration through the simulated EE_RTREE OfType
   traversal. Ignored regression `cli_erc_bus_pci_standalone_matches_native_lib_issue_count`
-  (119 local vs 117 native standalone) tracks this. Ki2's `ScreenRTree::overlapping`
-  (exhaustive DFS over the verified-identical tree rects) finds all four probed marker
-  rects in both wire variants, so the omission is specific to upstream's stack
-  `Iterator::FindNextData` descent/pruning interplay with the post-ERC tree shape, not
-  rect accuracy alone; porting that iterator verbatim is the remaining step. The five extra
+  (119 local vs 117 native standalone) tracks this. Follow-up LLDB: the lib marker is never
+  `SerializeToString`-compared during `visitMarkers` in the exact variant (only wire markers
+  are), and `ERC_SETTINGS::GetSeverity(32)` is never queried inside provider frames there,
+  while the moved variant queries it — the marker is not yielded by the report-side
+  `OfType(SCH_MARKER_T)` iteration at all. Upstream performs 14 `EE_RTREE::insert` calls
+  before report time on the minimal file (tree splits; ki2's probe tree had 6 items in a
+  single leaf and its exhaustive DFS found all markers in both variants), so reproducing
+  requires the verbatim stack iterator over the upstream-shaped post-ERC tree (marker
+  inserts during ERC included), not rect accuracy alone. The five extra
   local wire endpoints are the same iteration-owner class (upstream omission at
   `ConnectedItems(sheet)`/`m_items` still not directly observed). Do not suppress by UUID; matching this requires reproducing native
   R-tree rects/order (see the `tstamps` blocker above).
