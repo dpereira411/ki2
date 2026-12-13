@@ -21,9 +21,12 @@ This file is the authoritative execution backlog for parity work in this reposit
   EE_RTREE rectangles for reannotate_5/complex_hierarchy_shared captured. The
   systematic 2787 IU deltas were implicit-field visibility: upstream SCH_FIELD ctor
   defaults visible=true, so absent Footprint/Datasheet/Description fields merge
-  empty-text boxes into symbol bounds — local defaults now match (symbol rect
-  diffs on complex_hierarchy_shared dropped 45 -> 16; the remaining diffs are
-  translated rectangles on child-sheet symbols, under investigation).
+  empty-text boxes into symbol bounds — local defaults now match. Field bounds
+  now apply the symbol TRANSFORM direction like SCH_FIELD::GetBoundingBox
+  (text-angle minus symbol-angle composition corrected): symbol rect diffs on
+  complex_hierarchy_shared dropped 45 -> 4 pairs (270-degree body transform and a
+  1213 IU 180-degree delta remain), and the tstamps diff shrank to one adjacent
+  pair swap (1371/136d) whose own rectangles now match native exactly.
   Gate 2 port landed (`build_item_subgraphs` over the cache, explicit-adjacency
   tests); Gate 3 port landed (`Absorb` + processSubGraphs merge loop over explicit
   MergeSubgraph inputs with tests for same-name/secondary merges, bus links, and
