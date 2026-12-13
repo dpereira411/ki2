@@ -9031,11 +9031,13 @@ fn update_item_connectivity(
         members.dedup_by_key(|member| member.source_item);
         let at = [f64::from_bits(key.0), f64::from_bits(key.1)];
         let point_line_candidates = screen_index.overlapping_at(60, at);
+        // upstream: SCH_LINE* busLine = screen->GetBus(point) uses the default
+        // zero accuracy, so SCH_LINE::HitTest adds only GetPenWidth()/2.
         let bus_at_point = point_line_candidates.iter().any(|index| {
             let Some(item) = schematic.screen.items.get(*index) else {
                 return false;
             };
-            matches!(item, SchItem::Bus(_)) && line_item_hit_test_with_accuracy(item, at, 1)
+            matches!(item, SchItem::Bus(_)) && line_item_hit_test_with_accuracy(item, at, 0)
         });
 
         for member in &members {
@@ -9046,7 +9048,7 @@ fn update_item_connectivity(
                 if let Some(bus_item) = point_line_candidates.iter().find_map(|item_index| {
                     let item = schematic.screen.items.get(*item_index)?;
                     match item {
-                        SchItem::Bus(_) if line_item_hit_test_with_accuracy(item, at, 1) => {
+                        SchItem::Bus(_) if line_item_hit_test_with_accuracy(item, at, 0) => {
                             Some(ConnectionItemIdentity::ScreenItem {
                                 screen_item_index: *item_index,
                             })
@@ -27519,6 +27521,116 @@ mod tests {
             }
         }
         assert_eq!(subgraphs.iter().map(|sg| sg.code).collect::<Vec<_>>(), vec![1, 2]);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    // upstream: CONNECTION_GRAPH::updateItemConnectivity() bus pre-scan
+    //   (SCH_LINE* busLine = screen->GetBus(point)) and the bus-entry
+    //   connected-bus-item assignment that follows it
+    #[test]
+    fn update_item_connectivity_bus_prescan_uses_getbus_zero_accuracy() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let path = env::temp_dir().join(format!(
+            "ki2_bus_prescan_accuracy_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        // Bus pen is the 0.3048 mm default (3048 IU, half = 1524 IU). The first
+        // bus entry and junction sit 1525 IU from the bus line (one IU outside
+        // the zero-accuracy GetBus threshold); the second entry sits exactly
+        // 1524 IU away (on the threshold, inclusive in TestSegmentHit).
+        fs::write(
+            &path,
+            r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (paper "A4")
+  (lib_symbols)
+  (bus
+    (pts (xy 0 10) (xy 20 10))
+    (stroke (width 0) (type default))
+    (uuid "10000000-0000-0000-0000-000000000001"))
+  (bus_entry
+    (at 10 10.1525)
+    (size 0 1.27)
+    (uuid "10000000-0000-0000-0000-000000000002"))
+  (bus_entry
+    (at 15 10.1524)
+    (size 0 1.27)
+    (uuid "10000000-0000-0000-0000-000000000003"))
+  (junction (at 10 10.1525) (diameter 1.016))
+  (sheet_instances (path "/" (page "1")))
+)
+"#,
+        )
+        .expect("write schematic");
+
+        let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
+        let sheet_path = crate::loader::LoadedSheetPath {
+            schematic_path: path.clone(),
+            instance_path: "/root".to_string(),
+            symbol_path: "/root".to_string(),
+            sheet_uuid: None,
+            sheet_name: None,
+            page: Some("1".to_string()),
+            sheet_number: 1,
+            sheet_count: 1,
+        };
+        let schematics = std::slice::from_ref(&schematic);
+        let sheet_paths = std::slice::from_ref(&sheet_path);
+        let graph_inputs = super::ReducedProjectGraphInputs {
+            schematics,
+            sheet_paths,
+            project: None,
+            current_variant: None,
+        };
+        let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
+        let occurrence =
+            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index);
+
+        let entry_at = |at: [f64; 2]| {
+            let index = schematic
+                .screen
+                .items
+                .iter()
+                .position(|item| {
+                    matches!(item, crate::model::SchItem::BusEntry(entry) if entry.at == at)
+                })
+                .expect("fixture bus entry");
+            super::ConnectionItemIdentity::ScreenItem {
+                screen_item_index: index,
+            }
+        };
+        let outside_entry = entry_at([10.0, 10.1525]);
+        let inside_entry = entry_at([15.0, 10.1524]);
+        let junction_index = schematic
+            .screen
+            .items
+            .iter()
+            .position(|item| {
+                matches!(item, crate::model::SchItem::Junction(j) if j.at == [10.0, 10.1525])
+            })
+            .expect("fixture junction");
+        let junction = super::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: junction_index,
+        };
+
+        assert!(
+            !occurrence.connected_bus_items.contains_key(&outside_entry),
+            "entry one IU outside the GetBus threshold must not gain a connected bus item"
+        );
+        assert!(
+            occurrence.connected_bus_items.contains_key(&inside_entry),
+            "entry exactly on the GetBus threshold connects to the bus"
+        );
+        assert!(
+            !occurrence.bus_junctions.contains(&junction),
+            "junction one IU outside the GetBus threshold stays off the bus layer"
+        );
 
         let _ = fs::remove_file(&path);
     }

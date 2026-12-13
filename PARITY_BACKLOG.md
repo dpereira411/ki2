@@ -895,7 +895,12 @@ groundwork only, not a passed item-cache gate, until the identities and adjacenc
 KiCad's cache on focused fixtures. A focused source-mapped propagation matrix now covers the
 `SCH_LINE`, `SCH_PIN`, `SCH_BUS_WIRE_ENTRY`, and default `SCH_ITEM` propagation branches; it is
 Rust-side branch coverage and does not replace execution of KiCad's owner or the direct Gate 1
-differential.
+differential. The bus pre-scan in the same pass used `HitTest` accuracy 1 where upstream
+`GetBus(point)` uses the default zero accuracy (only `GetPenWidth()/2` added); both local
+sites now use accuracy 0, with a boundary regression at exactly `pen/2` vs `pen/2 + 1` IU
+(`update_item_connectivity_bus_prescan_uses_getbus_zero_accuracy`, verified to fail at
+accuracy 1). The parked `tstamps` screen-rectangle unit is recorded under Blockers;
+Gate 1/2 production cutover remains the active queue item.
 
 Current cache boundary: `ReducedProjectNetGraph` stores the first per-occurrence adjacency pass,
 per-item connection types, projected default pin names, initialized global-power names, and the
