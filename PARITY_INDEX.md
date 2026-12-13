@@ -73,6 +73,7 @@ Allowed `local_kind` values:
     - `src/screen_rtree.rs::rtree_type_axis_tests::indexed_type_axis_matches_kicad_item_types_and_group_append_box`
     - `src/screen_rtree.rs::rtree_type_axis_tests::pin_decoration_font_size_is_converted_from_internal_units_to_mm`
     - `src/screen_rtree.rs::field_bounds_tests::shown_field_name_contributes_to_schematic_field_bounds`
+    - `src/screen_rtree.rs::field_bounds_tests::italic_center_and_right_justification_match_eda_text_box_offset`
     - strict `kicadsexpr` comparison on `complex_hierarchy_shared` and
       `test_multiunit_reannotate_5`
   blocker: linked symbol bounds still have reduced text/library geometry projections, and duplicate
@@ -82,8 +83,9 @@ Allowed `local_kind` values:
     bounds, generated names use the token-body display form, and shape boxes include the integer
     half-stroke from `EDA_SHAPE::getBoundingBox()` before `EE_RTREE` adds the full pen width;
     three-point and legacy-center arcs include the swept cardinal extrema from
-    `EDA_SHAPE::computeArcBBox()`; pre-20230122 library three-point arc center fixup and resolved
-    field text remain unmodeled
+    `EDA_SHAPE::computeArcBBox()`; centered/right-justified italic text uses the upstream
+    `ITALIC_TILT` offset. Pre-20230122 library three-point arc center fixup, marked-up text, outline
+    font selection, and resolved field text remain unmodeled.
 
 - upstream: CONNECTION_GRAPH::GetNetMap / GetSubgraphForItem / FindSubgraphByName family
   local: `src/connectivity.rs` shared graph-owner entrypoints

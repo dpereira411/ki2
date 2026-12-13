@@ -1354,6 +1354,14 @@ fn shape_bbox_stroke_margin(width_mm: f64) -> f64 {
     f64::from(ki_round(width_mm.max(0.0) * IU_PER_MM) / 2) / IU_PER_MM
 }
 
+// upstream: EDA_TEXT::GetTextBox() horizontal justification adjustment
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: stroke-font text metrics still use a fixed ASCII advance table and do not parse
+//   KiCad markup or select embedded/outline fonts
+// local_only_reason: projects parsed text bounds into the screen R-tree before live text owners exist
+// replaced_by: EDA_TEXT::GetTextBox() on live schematic text and symbol-field objects
+// remove_when: screen indexing uses the native-shaped text owner and font metrics
 fn text_bounds(
     at: [f64; 2],
     text: &str,
@@ -1410,14 +1418,21 @@ fn text_bounds(
     let line_extent_y = glyph_extent_y + 2 * inflate;
     let fudge = ki_round(f64::from(line_extent_y) * 0.17);
     let height = line_extent_y + interline + fudge;
+    let italic_offset = italic_text_offset(effects, size_y);
 
     let (left, right) = match effects.map(|effects| effects.h_justify).unwrap_or_default() {
         crate::model::TextHJustify::Left => (0, width),
-        crate::model::TextHJustify::Right => (-width, 0),
+        crate::model::TextHJustify::Right => {
+            let left = -(width - italic_offset);
+            (left, left + width)
+        }
         // EDA_TEXT::GetTextBox positions centered text using integer division,
         // not a half-IU floating offset. Keep the same quantization here: a
         // one-IU edge difference can change R-tree split and traversal order.
-        crate::model::TextHJustify::Center => (-width / 2, width - width / 2),
+        crate::model::TextHJustify::Center => {
+            let left = -((width - italic_offset) / 2);
+            (left, left + width)
+        }
     };
     let (top, bottom) = match effects.map(|effects| effects.v_justify).unwrap_or_default() {
         crate::model::TextVJustify::Top => (-fudge, height - fudge),
@@ -1436,6 +1451,22 @@ fn text_bounds(
             f64::from(at_y + bottom) / IU_PER_MM,
         ],
     ])
+}
+
+// upstream: EDA_TEXT::GetTextBox() italicOffset calculation
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: font height is taken from the reduced parsed text effects
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn italic_text_offset(effects: Option<&crate::model::TextEffects>, size_y: i32) -> i32 {
+    if effects.is_some_and(|effects| effects.italic) {
+        // KiCad's `ITALIC_TILT` is 1/8; GetTextBox applies it to the vertical font size.
+        ki_round(f64::from(size_y) / 8.0)
+    } else {
+        0
+    }
 }
 
 fn stroke_text_width(text: &str, size_x: i32) -> i32 {
@@ -1998,8 +2029,8 @@ mod table_bounds_tests {
 
 #[cfg(test)]
 mod field_bounds_tests {
-    use super::{property_bounds_at, shown_property_name, text_bounds};
-    use crate::model::{Property, PropertyKind, TextEffects};
+    use super::{IU_PER_MM, ki_round, property_bounds_at, shown_property_name, text_bounds};
+    use crate::model::{Property, PropertyKind, TextEffects, TextHJustify};
 
     #[test]
     fn shown_field_name_contributes_to_schematic_field_bounds() {
@@ -2027,6 +2058,31 @@ mod field_bounds_tests {
             "EXCLUDE_FROM_BOM"
         );
         assert_eq!(shown_property_name("${invalid-name}"), "${invalid-name}");
+    }
+
+    #[test]
+    fn italic_center_and_right_justification_match_eda_text_box_offset() {
+        let mut effects = TextEffects {
+            font_size: Some([1.27, 1.27]),
+            italic: true,
+            ..TextEffects::default()
+        };
+
+        for justify in [TextHJustify::Center, TextHJustify::Right] {
+            effects.h_justify = justify;
+            let bounds =
+                text_bounds([0.0, 0.0], "R", Some(&effects), true).expect("visible text bounds");
+            let width = ki_round((bounds.max_x - bounds.min_x) * IU_PER_MM);
+            let italic_offset = ki_round(12_700.0 / 8.0);
+            let expected_left = match justify {
+                TextHJustify::Center => -((width - italic_offset) / 2),
+                TextHJustify::Right => -(width - italic_offset),
+                TextHJustify::Left => unreachable!(),
+            };
+
+            assert_eq!(ki_round(bounds.min_x * IU_PER_MM), expected_left);
+            assert_eq!(ki_round(bounds.max_x * IU_PER_MM), expected_left + width);
+        }
     }
 }
 

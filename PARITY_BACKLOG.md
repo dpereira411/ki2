@@ -228,9 +228,9 @@ This file is the authoritative execution backlog for parity work in this reposit
   order. `SCH_SCREEN::UpdateLocalLibSymbolLinks()` also reads symbols in the initial R-tree order,
   removes them one by one, and reinserts them after relinking. The Rust exporter now ports the
   three-dimensional R-tree insertion, split, removal, and traversal behavior, projects screen-item
-  bounds from parsed geometry, and uses that walk to order duplicate units. KiCad's stroke-font
-  text metrics and per-item R-tree pen-width inflation are now ported; symbol-field and label bounds
-  also follow their upstream bounding-box paths more closely. The focused U1/U99 QA
+  bounds from parsed geometry, and uses that walk to order duplicate units. The exercised default
+  stroke-font metrics and per-item R-tree pen-width inflation are projected; symbol-field and label
+  bounds also follow their upstream bounding-box paths more closely. The focused U1/U99 QA
   regression passes, and full comparison improved from 26/31 to 29/31 byte-identical files; the
   formerly divergent `test_multiunit_reannotate`, `_4`, and `_same_value` now match. The projected
   screen-item bounds still differ from KiCad's exact item bounding boxes. On 2026-12-12, the initial
@@ -278,9 +278,11 @@ This file is the authoritative execution backlog for parity work in this reposit
   shown/marked-up text with its effective pen and style flags, while the local projection uses a
   fixed stroke-glyph width table and does not model all font/markup states. The target duplicate
   units use plain field strings, so this general gap does not yet explain either ordering diff.
-  No geometry change is justified without comparable native per-item rectangles or a focused source
-  case that distinguishes the bounds. Do not repeat this high-level source walk; reopen on that
-  evidence, otherwise continue independent parity work.
+  A focused source case found that `EDA_TEXT::GetTextBox()` offsets centered and right-justified
+  italic text by `KiROUND(fontSize.y * ITALIC_TILT)`; the local projection now matches that branch.
+  The two full-format diffs are unchanged, so this correction does not explain their ordering. Do
+  not repeat the high-level bounds walk; reopen only with comparable native per-item rectangles or
+  another source case that distinguishes the candidate bounds, otherwise continue independent work.
 
   On 2026-12-12, free schematic text boxes were corrected to rotate by their stored angle using the
   two-corner `RotatePoint` path in `SCH_TEXT::GetBoundingBox()`. This source-based bounds correction
