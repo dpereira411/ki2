@@ -51,7 +51,13 @@ This file is the authoritative execution backlog for parity work in this reposit
   cache invariants (local order remains the identity placeholder). Local cache
   adjacency on the same jumper fixture matches the native pairs set-for-set
   (wire/pin/label links and the single C1<->C3 jumper pair, identities confirmed
-  by UUIDs read from native object memory). Downstream
+  by UUIDs read from native object memory). Native buildItemSubGraphs
+  first-build capture on the jumper fixture (AddItem entry, m_code at object
+  offset 48): codes 1-4 in encounter order pinTop1, pinTop2, pinBot2, pinBot1
+  with per-pin wire/label groups; labels at wire endpoints do not appear as
+  separate AddItem entries in that build and the jumper pair is not yet merged
+  (absorption is a later phase), so Gate 2 membership comparisons must segment
+  by build and phase. Downstream
   order audit stands: no production reader of cache order exists yet.
   Downstream order audit: the cache `by_item` vectors
   currently have no production readers (tests only), so placeholder ordering cannot
