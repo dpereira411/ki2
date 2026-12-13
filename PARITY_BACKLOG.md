@@ -407,8 +407,8 @@ This file is the authoritative execution backlog for parity work in this reposit
   bounds regression. The full Rust suite passes (483 unit and 586 validation tests); full QA netlist
   comparisons remain 31/31 for XML names/pin membership and 29/31 byte-identical S-expression
   files. The focused timestamp diffs remain exactly 8 and 6 lines, so this general field-bounds
-  correction does not explain them. Generated localized field names and resolved field text remain
-  reduced projections.
+  correction does not explain them. Generated field names now use the token-body display form;
+  resolved field-value text and the remaining screen/library geometry still use reduced projections.
 
   Follow-up lifecycle review confirms this pin-box branch matches at index construction: schematic
   parsing calls `UpdateLocalLibSymbolLinks()` before `resolveGroups()`, `SCH_SYMBOL::SetLibSymbol()`

@@ -1108,14 +1108,14 @@ fn property_bounds(property: &Property) -> Option<Bounds> {
 // upstream: SCH_FIELD::GetBoundingBox() -> EDA_TEXT::GetTextBox() -> GetShownText(true)
 // parity_status: partial
 // local_kind: local-only-transitional
-// divergence: uses reduced text metrics and the property's canonical key; generated localized
-//   display names and live schematic/variant text resolution remain unmodeled
+// divergence: uses reduced text metrics and projected field-value text; live schematic/variant
+//   text resolution remains unmodeled
 // local_only_reason: projects the field rectangles used by the parsed-screen R-tree
 // replaced_by: native SCH_FIELD and EDA_TEXT bounds during screen indexing
 // remove_when: the local screen index uses live schematic field objects
 fn property_bounds_at(property: &Property, at: [f64; 2]) -> Option<Bounds> {
     let text = if property.show_name {
-        format!("{}: {}", property.key, property.value)
+        format!("{}: {}", shown_property_name(&property.key), property.value)
     } else {
         property.value.clone()
     };
@@ -1129,6 +1129,31 @@ fn property_bounds_at(property: &Property, at: [f64; 2]) -> Option<Bounds> {
         rotate_corner([bounds.min_x, bounds.min_y]),
         rotate_corner([bounds.max_x, bounds.max_y]),
     ])
+}
+
+// upstream: SCH_FIELD::GetShownName() and GetGeneratedFieldDisplayName()
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: projects the generated token name but does not apply any future localized display
+//   mapping
+// local_only_reason: supplies the field-name prefix used by EDA_TEXT::GetTextBox()
+// replaced_by: live SCH_FIELD::GetShownName()
+// remove_when: field bounds are computed from native field objects
+fn shown_property_name(name: &str) -> &str {
+    let Some(token) = name
+        .strip_prefix("${")
+        .and_then(|name| name.strip_suffix('}'))
+    else {
+        return name;
+    };
+    if token
+        .chars()
+        .all(|character| character == '_' || character.is_alphanumeric())
+    {
+        token
+    } else {
+        name
+    }
 }
 
 fn symbol_bounds(symbol: &Symbol) -> Option<Bounds> {
@@ -1591,7 +1616,7 @@ mod table_bounds_tests {
 
 #[cfg(test)]
 mod field_bounds_tests {
-    use super::{property_bounds_at, text_bounds};
+    use super::{property_bounds_at, shown_property_name, text_bounds};
     use crate::model::{Property, PropertyKind, TextEffects};
 
     #[test]
@@ -1610,6 +1635,16 @@ mod field_bounds_tests {
             shown.max_x - shown.min_x,
             upstream_text.max_x - upstream_text.min_x
         );
+    }
+
+    #[test]
+    fn generated_field_name_prefix_uses_kicad_display_token() {
+        assert_eq!(shown_property_name("${DNP}"), "DNP");
+        assert_eq!(
+            shown_property_name("${EXCLUDE_FROM_BOM}"),
+            "EXCLUDE_FROM_BOM"
+        );
+        assert_eq!(shown_property_name("${invalid-name}"), "${invalid-name}");
     }
 }
 
