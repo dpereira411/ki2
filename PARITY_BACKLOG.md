@@ -220,11 +220,12 @@ This file is the authoritative execution backlog for parity work in this reposit
   `--exclude-dnp`, generated/attribute fields, wildcard and `__`-hidden fields, format
   presets/delimiters, and ref-range shorthand all match `kicad-cli sch export bom` byte-for-byte
   on the `video` and `bus_connection` fixtures (default, grouped, TSV/Semicolons, filter,
-  sort-by-reference). Schematic-settings presets (`bom_presets`/`bom_fmt_presets` in the
-  project file) are loaded and match upstream. Remaining BOM divergences: built-in `--preset`
-  names render empty output locally to match upstream 10.0.0's dangling-pointer lookup in
-  `JobExportBom`; template field names from schematic settings are not loaded (affects only
-  the `*` wildcard); `--sort-field Value` diverges only inside equal-compare groups
+  sort-by-reference). Schematic-settings presets (`bom_presets`/`bom_fmt_presets`) and template
+  field names (`drawing.field_names`) are loaded from the project file and match upstream.
+  Remaining BOM divergences: built-in `--preset` names render empty output locally to match
+  upstream 10.0.0's dangling-pointer lookup in `JobExportBom`; global app-settings template
+  field names are not merged (project list only); `--sort-field Value` diverges only inside
+  equal-compare groups
   (`22uF`/`22uH`) because upstream `std::sort` permutes equal keys from its pointer-sorted symbol
   list while the local sort is stable; `--sort-asc` is a bare boolean flag upstream
   (`--sort-asc=false` crashes with `bad_any_cast`, reproduced as exit 255).

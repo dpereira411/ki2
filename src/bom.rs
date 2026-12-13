@@ -397,6 +397,39 @@ fn collect_bom_refs<'a>(project: &'a SchematicProject) -> Vec<BomRef<'a>> {
     refs
 }
 
+
+// upstream: SCH_SYMBOL::ResolveTextVar() attribute tokens (${DNP} and friends),
+//   reached through FIELDS_EDITOR_GRID_DATA_MODEL::getFieldShownText()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: sheet-path-level flags are not consulted
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn attribute_shown_text(
+    project: &SchematicProject,
+    bom_ref: &BomRef<'_>,
+    field_name: &str,
+) -> String {
+    let flag = match field_name {
+        "${DNP}" => BomFlag::Dnp,
+        "${EXCLUDE_FROM_BOM}" => BomFlag::ExcludedFromBom,
+        "${EXCLUDE_FROM_BOARD}" => BomFlag::ExcludedFromBoard,
+        "${EXCLUDE_FROM_SIM}" => BomFlag::ExcludedFromSim,
+        _ => return String::new(),
+    };
+    if symbol_flag_for_variant(project, bom_ref.symbol, bom_ref.sheet_path, flag) {
+        match flag {
+            BomFlag::Dnp => "DNP".to_string(),
+            BomFlag::ExcludedFromBom => "Excluded from BOM".to_string(),
+            BomFlag::ExcludedFromBoard => "Excluded from board".to_string(),
+            BomFlag::ExcludedFromSim => "Excluded from simulation".to_string(),
+        }
+    } else {
+        String::new()
+    }
+}
+
 // upstream: FIELDS_EDITOR_GRID_DATA_MODEL::updateDataStoreSymbolField() stored-value
 //   branch (field present, non-private) plus GetValue() variable expansion
 // parity_status: partial
@@ -431,64 +464,7 @@ fn field_present_and_value(
         return None;
     }
 
-    project.resolved_symbol_property_value(
-        bom_ref.sheet_path,
-        bom_ref.symbol,
-        field_name,
-    )
-}
-
-fn is_mandatory_field_present(
-    project: &SchematicProject,
-    bom_ref: &BomRef<'_>,
-    field_name: &str,
-) -> bool {
-    let state = crate::loader::resolved_symbol_text_state(
-        bom_ref.symbol,
-        &bom_ref.sheet_path.instance_path,
-        project.current_variant(),
-    );
-    let canonical = field_name.to_ascii_uppercase();
-    state.properties.iter().any(|property| {
-        let key = if property.kind.is_mandatory() {
-            property.kind.canonical_key().to_ascii_uppercase()
-        } else {
-            property.key.to_ascii_uppercase()
-        };
-        key == canonical
-    })
-}
-
-// upstream: SCH_SYMBOL::ResolveTextVar() attribute tokens (${DNP} and friends),
-//   reached through FIELDS_EDITOR_GRID_DATA_MODEL::getFieldShownText()
-// parity_status: partial
-// local_kind: upstream-native
-// divergence: sheet-path-level flags are not consulted
-// local_only_reason: none
-// replaced_by: none
-// remove_when: none
-fn attribute_shown_text(
-    project: &SchematicProject,
-    bom_ref: &BomRef<'_>,
-    field_name: &str,
-) -> String {
-    let flag = match field_name {
-        "${DNP}" => BomFlag::Dnp,
-        "${EXCLUDE_FROM_BOM}" => BomFlag::ExcludedFromBom,
-        "${EXCLUDE_FROM_BOARD}" => BomFlag::ExcludedFromBoard,
-        "${EXCLUDE_FROM_SIM}" => BomFlag::ExcludedFromSim,
-        _ => return String::new(),
-    };
-    if symbol_flag_for_variant(project, bom_ref.symbol, bom_ref.sheet_path, flag) {
-        match flag {
-            BomFlag::Dnp => "DNP".to_string(),
-            BomFlag::ExcludedFromBom => "Excluded from BOM".to_string(),
-            BomFlag::ExcludedFromBoard => "Excluded from board".to_string(),
-            BomFlag::ExcludedFromSim => "Excluded from simulation".to_string(),
-        }
-    } else {
-        String::new()
-    }
+    project.resolved_symbol_property_value(bom_ref.sheet_path, bom_ref.symbol, field_name)
 }
 
 // upstream: FIELDS_EDITOR_GRID_DATA_MODEL::GetValue( group, col, ..., resolveVars, listMixedValues )
@@ -514,18 +490,9 @@ fn group_field_value(
     let mut field_value = String::new();
 
     for (index, bom_ref) in refs.iter().enumerate() {
-        let present = if is_attribute_field(field_name) {
-            true
-        } else if is_generated_field(field_name) {
-            true
-        } else {
-            is_mandatory_field_present(project, bom_ref, field_name)
-        };
-
-        if !present {
-            return INDETERMINATE_STATE.to_string();
-        }
-
+        // updateDataStoreSymbolField() stores "" for fields a symbol does not
+        // carry (every preset column is populated for every ref when added),
+        // so a missing field exports as empty on the CLI path.
         let value = if is_attribute_field(field_name) {
             if resolve_vars {
                 attribute_shown_text(project, bom_ref, field_name)
@@ -1134,6 +1101,32 @@ fn bom_model_field_names(project: &SchematicProject) -> Vec<String> {
         }
     }
     names.extend(user_fields);
+
+    // upstream: JobExportBom template-field AddColumn pass (names not already
+    //   present as user fields; AddColumn dedups against every earlier column)
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: global app-settings templates are not merged
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: app-settings templates gain a local carrier
+    let template_names = project
+        .project
+        .as_ref()
+        .map(|settings| settings.schematic.template_field_names.clone())
+        .filter(|names| !names.is_empty())
+        .or_else(|| {
+            project
+                .project_local_settings
+                .as_ref()
+                .map(|settings| settings.schematic.template_field_names.clone())
+        })
+        .unwrap_or_default();
+    for name in template_names {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
 
     names
 }

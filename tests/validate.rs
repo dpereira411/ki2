@@ -34083,3 +34083,100 @@ fn cli_bom_uses_schematic_settings_presets() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_bom_wildcard_includes_template_field_names() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_bom_template_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let sch_path = dir.join("var.kicad_sch");
+    let output_path = dir.join("out.csv");
+    fs::write(
+        &sch_path,
+        r#"(kicad_sch
+  (version 20230121)
+  (generator "eeschema")
+  (uuid "11111111-1111-1111-1111-111111111111")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "~" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1))))))))
+  (symbol
+    (lib_id "Device:R")
+    (uuid "22222222-2222-2222-2222-222222222222")
+    (at 20 50 0)
+    (property "Reference" "R1" (at 20 48 0) (effects (font (size 1 1))))
+    (property "Value" "10k" (at 20 52 0) (effects (font (size 1 1))))
+    (property "Tolerance" "1%" (at 20 54 0) (effects (font (size 1 1)))))
+  (sheet_instances
+    (path "/" (page "1"))))"#,
+    )
+    .expect("write schematic");
+    fs::write(
+        dir.join("var.kicad_pro"),
+        r#"{
+  "meta": {"version": 1},
+  "schematic": {
+    "drawing": {
+      "field_names": [
+        {"name": "Tolerance", "visible": true, "url": false},
+        {"name": "ZZZ", "visible": true, "url": false},
+        {"name": "Value", "visible": true, "url": false}
+      ]
+    }
+  }
+}"#,
+    )
+    .expect("write project");
+
+    let output = Command::new(ki2_binary())
+        .args([
+            "bom",
+            sch_path.to_str().expect("path string"),
+            "--fields",
+            "Reference,Tolerance",
+            "--output",
+            output_path.to_str().expect("output string"),
+        ])
+        .output()
+        .expect("run ki2 bom template field");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = fs::read_to_string(&output_path).expect("read bom");
+    assert_eq!(
+        report,
+        "\"Reference\",\"Tolerance\"\n\"R1\",\"1%\"\n"
+    );
+
+    let output = Command::new(ki2_binary())
+        .args([
+            "bom",
+            sch_path.to_str().expect("path string"),
+            "--fields",
+            "Reference,*",
+            "--output",
+            output_path.to_str().expect("output string"),
+        ])
+        .output()
+        .expect("run ki2 bom wildcard");
+    assert!(output.status.success());
+    let report = fs::read_to_string(&output_path).expect("read wildcard bom");
+    assert!(report.contains("\"Tolerance\""), "{report}");
+    assert!(report.contains("\"ZZZ\""), "{report}");
+    assert!(report.contains("\"1%\""), "{report}");
+
+    let _ = fs::remove_dir_all(&dir);
+}

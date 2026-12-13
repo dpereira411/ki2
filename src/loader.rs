@@ -246,6 +246,7 @@ pub struct LoadedSchematicSettings {
     pub erc_rule_severities: BTreeMap<String, LoadedErcSeverity>,
     pub bom_presets: Vec<crate::bom::BomPreset>,
     pub bom_fmt_presets: Vec<crate::bom::BomFormat>,
+    pub template_field_names: Vec<String>,
 }
 
 impl Default for LoadedSchematicSettings {
@@ -263,6 +264,7 @@ impl Default for LoadedSchematicSettings {
             erc_rule_severities: BTreeMap::new(),
             bom_presets: Vec::new(),
             bom_fmt_presets: Vec::new(),
+            template_field_names: Vec::new(),
         }
     }
 }
@@ -393,6 +395,51 @@ impl LoadedProjectSettings {
             // local_only_reason: none
             // replaced_by: none
             // remove_when: none
+            // upstream: SCHEMATIC_SETTINGS drawing.field_names PARAM_LAMBDA loader
+            //   (TEMPLATE_FIELDNAME entries; mandatory names rejected, duplicates
+            //   overwritten in place by AddTemplateFieldName)
+            // parity_status: partial
+            // local_kind: upstream-native
+            // divergence: global app-settings templates are not merged (no local
+            //   app-settings carrier); only the project list is read
+            // local_only_reason: none
+            // replaced_by: none
+            // remove_when: none
+            if let Some(drawing) = schematic_json.get("drawing").and_then(Value::as_object) {
+                if let Some(field_names) =
+                    drawing.get("field_names").and_then(Value::as_array)
+                {
+                    const MANDATORY: [&str; 5] =
+                        ["Reference", "Value", "Footprint", "Datasheet", "Description"];
+                    for entry in field_names {
+                        let Some(entry) = entry.as_object() else {
+                            continue;
+                        };
+                        if !entry.contains_key("name")
+                            || !entry.contains_key("url")
+                            || !entry.contains_key("visible")
+                        {
+                            continue;
+                        }
+                        let Some(name) = entry.get("name").and_then(Value::as_str) else {
+                            continue;
+                        };
+                        if MANDATORY.contains(&name) {
+                            continue;
+                        }
+                        if let Some(existing) = schematic
+                            .template_field_names
+                            .iter_mut()
+                            .find(|existing| existing.as_str() == name)
+                        {
+                            *existing = name.to_string();
+                        } else {
+                            schematic.template_field_names.push(name.to_string());
+                        }
+                    }
+                }
+            }
+
             if let Some(presets) = schematic_json.get("bom_presets").and_then(Value::as_array) {
                 for preset in presets {
                     let Some(preset) = preset.as_object() else {
