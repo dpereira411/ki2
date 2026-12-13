@@ -264,11 +264,15 @@ This file is the authoritative execution backlog for parity work in this reposit
   against their projected rectangles, then repeat for the shared-sheet resistor group.
 
   Follow-up source review found that `LIB_SYMBOL::GetBodyBoundingBox()` merges each graphic item's
-  `GetBoundingBox()`, and `SCH_SHAPE::getBoundingBox()` does not include stroke width. The projected
-  symbol-body bounds had incorrectly inflated library circles, polylines, arcs, and rectangles by
-  half their stroke. This has been corrected as a general source-backed bounds fix. The focused
-  `test_multiunit_reannotate_5` and `complex_hierarchy_shared` exports still show the same respective
-  timestamp-order differences, so the shape margin was not the deciding rectangle for either walk.
+  `GetBoundingBox()`. An audit on 2026-12-13 corrected an earlier source-reading error here:
+  `SCH_SHAPE::GetBoundingBox()` delegates to `EDA_SHAPE::getBoundingBox()`, which inflates by
+  `max(0, GetWidth()) / 2` in integer IU; `EE_RTREE::insert()` then separately adds the item's full
+  pen width. The projection had omitted the first inflation for schematic shapes and library graphic
+  shapes. Both paths now include the integer half-width before the R-tree inflation, with a 3-IU
+  regression that checks truncation. The fresh QA rerun remains XML 31/31 and `kicadsexpr` 29/31;
+  the same 8-line `complex_hierarchy_shared` and 6-line `test_multiunit_reannotate_5` timestamp-order
+  differences remain. This correction does not change the separate arc-geometry approximation or
+  resolve those diffs, confirming that this margin was not the deciding rectangle for either walk.
   The linked symbol's `SCH_PIN` box path was checked through the end of
   `PIN_LAYOUT_CACHE::GetPinBoundingBox()`: the pin pen contributes zero, but KiCad still adds one IU
   of safety margin. That margin remains in the projection. Build and touched-file rustfmt checks

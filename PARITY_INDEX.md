@@ -79,7 +79,9 @@ Allowed `local_kind` values:
     unit traversal differs on two QA fixtures
   notes: item-type coordinates now map to KiCad's `KICAD_T` values; group insertion uses the empty
     box indexed before parser-side membership resolution; shown field names contribute to field
-    bounds, generated names use the token-body display form, and resolved field text remains unmodeled
+    bounds, generated names use the token-body display form, and shape boxes include the integer
+    half-stroke from `EDA_SHAPE::getBoundingBox()` before `EE_RTREE` adds the full pen width;
+    resolved field text remains unmodeled
 
 - upstream: CONNECTION_GRAPH::GetNetMap / GetSubgraphForItem / FindSubgraphByName family
   local: `src/connectivity.rs` shared graph-owner entrypoints

@@ -693,7 +693,14 @@ fn indexed_item_rect(item: &SchItem, before_library_link: bool) -> Rect {
             } else {
                 50
             };
-            (kind, shape_bounds(value.points.as_slice(), value.radius))
+            (
+                kind,
+                shape_bounds(
+                    value.points.as_slice(),
+                    value.radius,
+                    stroke_width(value.stroke.as_ref()),
+                ),
+            )
         }
         SchItem::Symbol(value) => (
             69,
@@ -979,9 +986,14 @@ fn label_bounds(label: &crate::model::Label) -> Option<Bounds> {
     Some(bounds)
 }
 
-fn shape_bounds(points: &[[f64; 2]], radius: Option<f64>) -> Option<Bounds> {
-    // SCH_SHAPE::GetBoundingBox is geometric; EE_RTREE applies the full pen
-    // width separately when it inserts the item.
+// upstream: SCH_SHAPE::GetBoundingBox() -> EDA_SHAPE::getBoundingBox()
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: arc geometry and source integer coordinates remain reduced projections
+// local_only_reason: reconstructs parsed shape bounds before native screen ownership exists
+// replaced_by: native SCH_SHAPE bounds during screen indexing
+// remove_when: parsed shapes are indexed from native schematic objects
+fn shape_bounds(points: &[[f64; 2]], radius: Option<f64>, stroke_width: f64) -> Option<Bounds> {
     let mut bounds = Bounds::from_points(points.iter().copied())?;
     if let Some(radius) = radius {
         let center = points.first().copied().unwrap_or([0.0, 0.0]);
@@ -990,7 +1002,15 @@ fn shape_bounds(points: &[[f64; 2]], radius: Option<f64>) -> Option<Bounds> {
             [center[0] + radius, center[1] + radius],
         ])?);
     }
-    Some(bounds)
+    Some(bounds.inflate(shape_bbox_stroke_margin(stroke_width)))
+}
+
+// upstream: EDA_SHAPE::getBoundingBox()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: width is reconstructed from parsed millimeters instead of native IU
+fn shape_bbox_stroke_margin(width_mm: f64) -> f64 {
+    f64::from(ki_round(width_mm.max(0.0) * IU_PER_MM) / 2) / IU_PER_MM
 }
 
 fn text_bounds(
@@ -1271,8 +1291,16 @@ fn symbol_bounds_from_body(symbol: &Symbol, mut bounds: Bounds) -> Option<Bounds
     Some(bounds)
 }
 
+// upstream: LIB_SYMBOL::GetBodyBoundingBox() -> SCH_SHAPE::GetBoundingBox()
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: arc geometry and text/font bounds remain reduced projections
+// local_only_reason: projects library drawing bounds into the parsed symbol body
+// replaced_by: native LIB_SYMBOL::GetBodyBoundingBox during screen indexing
+// remove_when: symbol bounds are indexed from native library symbol objects
 fn lib_draw_bounds(item: &LibDrawItem) -> Option<Bounds> {
     let stroke = stroke_width(item.stroke.as_ref()) * 0.5;
+    let shape_stroke = shape_bbox_stroke_margin(stroke_width(item.stroke.as_ref()));
     match item.kind.as_str() {
         "circle" => {
             let center = item.at.or_else(|| item.points.first().copied())?;
@@ -1281,11 +1309,12 @@ fn lib_draw_bounds(item: &LibDrawItem) -> Option<Bounds> {
                 [center[0] - radius, center[1] - radius],
                 [center[0] + radius, center[1] + radius],
             ])
+            .map(|bounds| bounds.inflate(shape_stroke))
         }
-        // KiCad's SCH_SHAPE::GetBoundingBox returns geometric extents here;
-        // line width is not included in the box used by LIB_SYMBOL body bounds.
-        "rectangle" | "polyline" | "bezier" => Bounds::from_points(item.points.iter().copied()),
-        "arc" => Bounds::from_points(item.points.iter().copied()),
+        "rectangle" | "polyline" | "bezier" | "arc" => {
+            Bounds::from_points(item.points.iter().copied())
+                .map(|bounds| bounds.inflate(shape_stroke))
+        }
         "pin" => {
             let at = item.at?;
             // Library pin coordinates and their serialized orientation use
@@ -1324,7 +1353,8 @@ fn lib_draw_bounds(item: &LibDrawItem) -> Option<Bounds> {
             )
             .map(|bounds| bounds.inflate(stroke))
         }
-        _ => Bounds::from_points(item.points.iter().copied()),
+        _ => Bounds::from_points(item.points.iter().copied())
+            .map(|bounds| bounds.inflate(shape_stroke)),
     }
 }
 
@@ -1664,10 +1694,10 @@ mod integer_transform_tests {
 
 #[cfg(test)]
 mod rtree_type_axis_tests {
-    use super::{indexed_item_rect, pin_decoration_bounds};
+    use super::{indexed_item_rect, lib_draw_bounds, pin_decoration_bounds};
     use crate::model::{
         BusEntry, Group, Junction, Label, LabelKind, LibDrawItem, Line, LineKind, NoConnect,
-        SchItem, Stroke,
+        SchItem, Shape, ShapeKind, Stroke,
     };
 
     #[test]
@@ -1736,6 +1766,35 @@ mod rtree_type_axis_tests {
 
         assert_eq!(rect.min, [58, 10_059, 17_713]);
         assert_eq!(rect.max, [58, 44_633, 62_287]);
+    }
+
+    #[test]
+    fn schematic_shape_bounds_include_integer_half_stroke_before_rtree_pen() {
+        let mut shape = Shape::new(ShapeKind::Rectangle);
+        shape.points = vec![[0.0, 0.0], [1.0, 1.0]];
+        let mut stroke = Stroke::new();
+        stroke.width = Some(0.0003);
+        shape.stroke = Some(stroke);
+
+        let rect = indexed_item_rect(&SchItem::Shape(shape), false);
+
+        // 3 IU raw width adds 1 IU to SCH_SHAPE::GetBoundingBox(), then
+        // EE_RTREE::insert adds the full 3 IU pen width.
+        assert_eq!(rect.min, [50, -4, -4]);
+        assert_eq!(rect.max, [50, 10_004, 10_004]);
+    }
+
+    #[test]
+    fn library_shape_bounds_include_integer_half_stroke() {
+        let mut shape = LibDrawItem::new("rectangle", 1, 1);
+        shape.points = vec![[0.0, 0.0], [1.0, 1.0]];
+        let mut stroke = Stroke::new();
+        stroke.width = Some(0.0003);
+        shape.stroke = Some(stroke);
+
+        let bounds = lib_draw_bounds(&shape).expect("library rectangle bounds");
+
+        assert_eq!(bounds.integer_edges(), (-1, -1, 10_001, 10_001));
     }
 
     #[test]
