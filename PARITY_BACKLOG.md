@@ -26,13 +26,22 @@ This file is the authoritative execution backlog for parity work in this reposit
   (text-angle minus symbol-angle composition corrected): symbol rect diffs on
   complex_hierarchy_shared dropped 45 -> 5 pairs (body rotation direction also
   corrected to TRANSFORM +angle), and the tstamps diff shrank to one adjacent
-  pair swap (1371/136d) whose own rectangles now match native exactly. Remaining
+  pair swap (1371/136d). Remaining
   rectangle diffs by type: symbols 5 pairs, labels 5, sheets
-  3, no-connects 2 — the symbol deltas are a uniform 1213 IU on one edge
-  (1371 max_y native +11430 rel origin vs local +10217 from the Value field
-  box); body box proven identical via native capture, and upstream
-  GetTextAsGlyphs bbox height is exactly glyphSize.y, so the extra 2426 IU
-  native field height source is not yet identified. R-tree algorithm itself
+  3, no-connects 2 — the uniform 1213 IU symbol delta (1371 max_y native
+  +11430 rel origin vs local +10217) is now resolved: it was never field
+  height (upstream GetTextAsGlyphs bbox height is exactly glyphSize.y, as
+  audited). The local Value field box at +10217 was correct; the missing
+  +11430 edge is the R body rectangle (x extent ±1.016 mm + 0.127 mm
+  half-stroke), whose end corner the parser stores in `LibDrawItem.end`
+  while `lib_draw_bounds` only unioned `points` (the start corner),
+  collapsing the rectangle to one inflated point. `lib_draw_bounds` now
+  unions `end` for library rectangles like `SCH_SHAPE::GetBoundingBox`
+  (regression `library_rectangle_bounds_include_parser_end_corner`).
+  Full-corpus rerun: `test_multiunit_reannotate_5` is now byte-identical
+  and `complex_hierarchy_shared` dropped from 8 to 4 differing lines (the
+  same 1371/136d adjacent swap at both occurrences); `kicadsexpr` is now
+  30/31 (see the strict-netlist item below). R-tree algorithm itself
   matches upstream header
   (PickBranch/PickSeeds/ChoosePartition audited identical).
   Gate 2 port landed (`build_item_subgraphs` over the cache, explicit-adjacency
@@ -304,14 +313,20 @@ This file is the authoritative execution backlog for parity work in this reposit
 - [x] Preserve implicit bus-member subgraphs in the reduced net map with upstream
   `CONNECTION_SUBGRAPH::GetNetName()` empty names, so they consume net codes exactly like
   `generateBusAliasMembers()` and no longer shift later nets.
-- [ ] Resolve remaining strict netlist parity gaps. Latest full comparison: 31/31 projects match
-  KiCad XML net names and pin membership; 29/31 full `kicadsexpr` files are byte-identical.
+- [ ] Resolve remaining strict netlist parity gaps. Latest full comparison (2026-12-13, after
+  the library-rectangle end-corner fix in `lib_draw_bounds`): 31/31 projects match
+  KiCad XML net names and pin membership (unchanged); 30/31 full `kicadsexpr` files are
+  byte-identical. `test_multiunit_reannotate_5` now matches byte-for-byte (562 lines) and
+  `complex_hierarchy_shared` is down to 4 differing lines (one adjacent 1371/136d
+  `tstamps` swap at each of its two sheet occurrences). The rectangle fix also supersedes the
+  earlier "extra 2426 IU native field height" characterization in the Resume section: the
+  missing edge was the library rectangle end corner, not text height.
   `video` now matches byte-for-byte (34,327 lines), including net-code ordering. The six escaped
   slash mismatches were caused by decoding net names in the XML text adapter shared with the
   S-expression formatter, plus unescaped slash characters in generated pin-default names. XML
   still decodes those names; S-expression output now preserves KiCad's `{slash}` representation.
-  The only remaining full-format diffs are multi-unit `tstamps` ordering in
-  `complex_hierarchy_shared` and `test_multiunit_reannotate_5`.
+  After the rectangle end-corner fix, the only remaining full-format diff is the
+  `tstamps` ordering in `complex_hierarchy_shared` (4 lines).
   A full differential rerun on 2026-12-13 after the bus-entry `GetBus()` tolerance fix confirms
   XML net names and pin membership at 31/31 and `kicadsexpr` at 29/31; the focused residual diffs
   remain 8 lines and 6 lines respectively, with no new project mismatch.

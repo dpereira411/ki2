@@ -1744,7 +1744,19 @@ fn lib_draw_bounds(item: &LibDrawItem) -> Option<Bounds> {
                 .or_else(|| Bounds::from_points(item.points.iter().copied()));
             bounds.map(|bounds| bounds.inflate(shape_stroke))
         }
-        "rectangle" | "polyline" | "bezier" => Bounds::from_points(item.points.iter().copied())
+        "rectangle" => {
+            // The parser stores only the start corner in `points`; the end
+            // corner lives in `end` (parse_symbol_rectangle / legacy 'S').
+            // SCH_SHAPE::GetBoundingBox unions both corners before the
+            // half-stroke inflation, so omitting `end` collapses the box to
+            // a single inflated point.
+            let mut corners = item.points.clone();
+            if let Some(end) = item.end {
+                corners.push(end);
+            }
+            Bounds::from_points(corners.iter().copied()).map(|bounds| bounds.inflate(shape_stroke))
+        }
+        "polyline" | "bezier" => Bounds::from_points(item.points.iter().copied())
             .map(|bounds| bounds.inflate(shape_stroke)),
         "pin" => {
             let at = item.at?;
@@ -2266,6 +2278,24 @@ mod rtree_type_axis_tests {
         let bounds = lib_draw_bounds(&shape).expect("library rectangle bounds");
 
         assert_eq!(bounds.integer_edges(), (-1, -1, 10_001, 10_001));
+    }
+
+    #[test]
+    fn library_rectangle_bounds_include_parser_end_corner() {
+        // parse_symbol_rectangle stores the start in `points` and the end in
+        // `end`; SCH_SHAPE::GetBoundingBox unions both corners. The R-body
+        // rectangle from complex_hierarchy_shared: start (-1.016, 2.54),
+        // end (1.016, -2.54), stroke 0.254 mm (half-stroke 1270 IU).
+        let mut shape = LibDrawItem::new("rectangle", 0, 1);
+        shape.points = vec![[-1.016, 2.54]];
+        shape.end = Some([1.016, -2.54]);
+        let mut stroke = Stroke::new();
+        stroke.width = Some(0.254);
+        shape.stroke = Some(stroke);
+
+        let bounds = lib_draw_bounds(&shape).expect("library rectangle bounds");
+
+        assert_eq!(bounds.integer_edges(), (-11_430, -26_670, 11_430, 26_670));
     }
 
     #[test]

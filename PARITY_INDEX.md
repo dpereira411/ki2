@@ -74,13 +74,16 @@ Allowed `local_kind` values:
     - `src/screen_rtree.rs::rtree_type_axis_tests::pin_decoration_font_size_is_converted_from_internal_units_to_mm`
     - `src/screen_rtree.rs::field_bounds_tests::shown_field_name_contributes_to_schematic_field_bounds`
     - `src/screen_rtree.rs::field_bounds_tests::italic_center_and_right_justification_match_eda_text_box_offset`
-    - strict `kicadsexpr` comparison on `complex_hierarchy_shared` and
-      `test_multiunit_reannotate_5`
+    - `src/screen_rtree.rs::rtree_type_axis_tests::library_rectangle_bounds_include_parser_end_corner`
+    - strict `kicadsexpr` comparison: `test_multiunit_reannotate_5` byte-identical (562 lines);
+      `complex_hierarchy_shared` down to 4 differing lines (one adjacent 1371/136d swap ×2)
   blocker: linked symbol bounds still have reduced text/library geometry projections, and duplicate
-    unit traversal differs on two QA fixtures. The projection now replays both CLI-load
-    `UpdateLocalLibSymbolLinks()` passes (parser + helper loader); replaying the captured
-    rectangles through KiCad's C++ RTree still diverges, so the remaining gap is the projected
-    `SCH_FIELD`/linked-symbol rectangles. Unblock: native rectangle capture via a KiCad QA
+    unit traversal differs on one QA fixture (`complex_hierarchy_shared`). The projection now
+    replays both CLI-load `UpdateLocalLibSymbolLinks()` passes (parser + helper loader) and unions
+    the library-rectangle `end` corner (parser stores start in `points`, end in `end`) in
+    `lib_draw_bounds`, which closed `test_multiunit_reannotate_5` and halved the shared-fixture
+    diff. Remaining gap is in the projected `SCH_FIELD`/linked-symbol rectangles for the
+    1371/136d R pair. Unblock: native rectangle capture via a KiCad QA
     harness (same blocker as Gate 1), then diff against the projection.
   notes: item-type coordinates now map to KiCad's `KICAD_T` values; group insertion uses the empty
     box indexed before parser-side membership resolution; shown field names contribute to field
