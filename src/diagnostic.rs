@@ -30,6 +30,9 @@ pub struct Diagnostic {
     // for SHEETLIST_ERC_ITEMS_PROVIDER ordered-set equivalence filtering.
     pub marker_position_iu: Option<(i32, i32)>,
     pub marker_identity: Option<String>,
+    // RunERC subgraph-pass rank for phase-0 marker creation ordering
+    // (upstream CONNECTION_GRAPH::RunERC per-subgraph check sequence).
+    pub marker_subgraph_rank: Option<usize>,
 }
 
 impl Diagnostic {
@@ -43,6 +46,7 @@ impl Diagnostic {
             span: None,
             line: None,
             column: None,
+            marker_subgraph_rank: None,
             marker_position_iu: None,
             marker_identity: None,
         }
@@ -58,6 +62,7 @@ impl Diagnostic {
             span: None,
             line: None,
             column: None,
+            marker_subgraph_rank: None,
             marker_position_iu: None,
             marker_identity: None,
         }
@@ -76,6 +81,7 @@ impl Diagnostic {
             span: None,
             line: None,
             column: None,
+            marker_subgraph_rank: None,
             marker_position_iu: None,
             marker_identity: None,
         }
@@ -94,6 +100,7 @@ impl Diagnostic {
             span: None,
             line: None,
             column: None,
+            marker_subgraph_rank: None,
             marker_position_iu: None,
             marker_identity: None,
         }

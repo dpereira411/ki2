@@ -613,10 +613,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   is marker insertion order: ki2 now generates the same created
   counts per category as native in full mode (endpoints 1005, lib
   371, footprint 189 per-occurrence with same-position equivalence
-  dedup for non-sheet-specific duplicates, labels 134, multiple 2),
-  but inserts them check-by-check within the RunERC phase whereas
-  upstream interleaves per subgraph; a round-robin-by-generation
-  approximation was measured and does not flip the pair back.
+  dedup for non-sheet-specific duplicates, labels 134, multiple 2).
+  Phase-0 inserts now sort by threaded subgraph rank (inverted:
+  ki2 RunERC handles walk in reverse creation order) then upstream
+  check order within the subgraph; round-robin-by-generation was
+  also measured. Neither flips the full-mode pair back (standalone
+  stays exact only with the inverted rank). Remaining cause is
+  likely the ERC-time reinsert wave (resolved pens/rects at second
+  build) not modeled in ki2's load-time tree simulation.
   Gate 1 class. Junction/wire/bus-entry
   pen resolution now mirrors upstream project netclass widths
   (unset -> -1 propagated through BOX2I inflate semantics; 2-point
