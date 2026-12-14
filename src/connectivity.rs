@@ -15007,100 +15007,96 @@ fn collect_reduced_subgraph_local_membership(
         current_variant,
     );
     let wire_segments = collect_wire_segments(schematic);
-    let mut matched_label_items = BTreeSet::new();
-    let mut label_links =
-        connected_component
-            .members
-            .iter()
-            .filter_map(|member| {
-                if member.kind != ConnectionMemberKind::Label {
-                    return None;
-                }
+    // upstream: subgraph label links derive from the component's own
+    // label members by item identity, not a per-member screen scan
+    // matched back by point with a consumed set.
+    let mut label_members: Vec<(&ConnectionMember, usize)> = connected_component
+        .members
+        .iter()
+        .filter_map(|member| match member.source_item {
+            ConnectionItemIdentity::ScreenItem {
+                screen_item_index,
+            } if member.kind == ConnectionMemberKind::Label => {
+                Some((member, screen_item_index))
+            }
+            _ => None,
+        })
+        .collect();
+    label_members.sort_by_key(|(_, index)| *index);
+    label_members.dedup_by_key(|(_, index)| *index);
 
-                schematic
-                    .screen
-                    .items
-                    .iter()
-                    .enumerate()
-                    .find_map(|(source_item_index, item)| match item {
-                        SchItem::Label(label)
-                            if points_equal(label.at, member.at)
-                                && !matched_label_items.contains(&source_item_index) =>
-                        {
-                            matched_label_items.insert(source_item_index);
-                            let shown = crate::string_utils::escape_string_netname(
-                                &shown_label_text_without_connectivity(
-                                    schematics,
-                                    sheet_paths,
-                                    sheet_path,
-                                    project,
-                                    current_variant,
-                                    label,
-                                ),
-                            );
-                            let source = match label.kind {
-                                LabelKind::Global => ReducedNetNameSource::GlobalLabel,
-                                LabelKind::Local => ReducedNetNameSource::LocalLabel,
-                                LabelKind::Hierarchical => ReducedNetNameSource::HierarchicalLabel,
-                                LabelKind::Directive => return None,
-                            };
-                            let full_name =
-                                reduced_driver_full_name(&shown, source, &sheet_path_prefix);
-                            // KiCad unescapes before ConfigureFromLabel decides if text is a bus.
-                            let bus_text = crate::string_utils::unescape_string_netname(&shown);
-                            let text_is_bus = reduced_text_is_bus_in_connected_component(
-                                schematic,
-                                connected_component,
-                                &bus_text,
-                            );
-                            let members = if text_is_bus {
-                                let member_sheet_prefix = if label.kind == LabelKind::Global {
-                                    ""
-                                } else {
-                                    &sheet_path_prefix
-                                };
-                                collect_reduced_bus_member_objects_with_aliases(
-                                    bus_aliases,
-                                    &bus_text,
-                                    "",
-                                    member_sheet_prefix,
-                                    &mut BTreeSet::new(),
-                                )
-                            } else {
-                                Vec::new()
-                            };
+    let mut label_links = Vec::new();
+    for (member, source_item_index) in label_members {
+        let Some(SchItem::Label(label)) = schematic.screen.items.get(source_item_index) else {
+            continue;
+        };
+        if !points_equal(label.at, member.at) {
+            continue;
+        }
+        let shown = crate::string_utils::escape_string_netname(
+            &shown_label_text_without_connectivity(
+                schematics,
+                sheet_paths,
+                sheet_path,
+                project,
+                current_variant,
+                label,
+            ),
+        );
+        let source = match label.kind {
+            LabelKind::Global => ReducedNetNameSource::GlobalLabel,
+            LabelKind::Local => ReducedNetNameSource::LocalLabel,
+            LabelKind::Hierarchical => ReducedNetNameSource::HierarchicalLabel,
+            LabelKind::Directive => continue,
+        };
+        let full_name = reduced_driver_full_name(&shown, source, &sheet_path_prefix);
+        // KiCad unescapes before ConfigureFromLabel decides if text is a bus.
+        let bus_text = crate::string_utils::unescape_string_netname(&shown);
+        let text_is_bus =
+            reduced_text_is_bus_in_connected_component(schematic, connected_component, &bus_text);
+        let members = if text_is_bus {
+            let member_sheet_prefix = if label.kind == LabelKind::Global {
+                ""
+            } else {
+                &sheet_path_prefix
+            };
+            collect_reduced_bus_member_objects_with_aliases(
+                bus_aliases,
+                &bus_text,
+                "",
+                member_sheet_prefix,
+                &mut BTreeSet::new(),
+            )
+        } else {
+            Vec::new()
+        };
 
-                            Some(ReducedLabelLink {
-                                schematic_path: schematic.path.clone(),
-                                source_item_index,
-                                label_uuid: label.uuid.clone(),
-                                at: point_key(label.at),
-                                kind: label.kind,
-                                dangling: label_is_dangling_on_component(
-                                    schematic,
-                                    connected_component,
-                                    label.at,
-                                ),
-                                non_endpoint_wire_segment_count:
-                                    label_non_endpoint_wire_segment_count(&wire_segments, label.at),
-                                connection: ReducedProjectConnection {
-                                    net_code: 0,
-                                    connection_type: reduced_project_connection_type_from_text(
-                                        &shown,
-                                        text_is_bus,
-                                    ),
-                                    name: full_name.clone(),
-                                    local_name: shown,
-                                    full_local_name: full_name,
-                                    sheet_instance_path: sheet_path.instance_path.clone(),
-                                    members,
-                                },
-                            })
-                        }
-                        _ => None,
-                    })
-            })
-            .collect::<Vec<_>>();
+        label_links.push(ReducedLabelLink {
+            schematic_path: schematic.path.clone(),
+            source_item_index,
+            label_uuid: label.uuid.clone(),
+            at: point_key(label.at),
+            kind: label.kind,
+            dangling: label_is_dangling_on_component(
+                schematic,
+                connected_component,
+                label.at,
+            ),
+            non_endpoint_wire_segment_count: label_non_endpoint_wire_segment_count(
+                &wire_segments,
+                label.at,
+            ),
+            connection: ReducedProjectConnection {
+                net_code: 0,
+                connection_type: reduced_project_connection_type_from_text(&shown, text_is_bus),
+                name: full_name.clone(),
+                local_name: shown,
+                full_local_name: full_name,
+                sheet_instance_path: sheet_path.instance_path.clone(),
+                members,
+            },
+        });
+    }
     // upstream: pointer-ordered m_items set iteration (allocation order =
     // screen order for sequentially parsed items), as for wire/bus items.
     label_links.sort_by_key(|link| link.source_item_index);

@@ -436,6 +436,10 @@ This file is the authoritative execution backlog for parity work in this reposit
     membership (sheet-pin/hier-label links) likewise member-driven
     from SheetPin/hier-label members by source identity instead of
     a per-component screen scan matched by point; count-identical.
+    Label-link enumeration in local membership likewise member-driven
+    (Label members by source screen-item identity, point guard
+    retained) instead of per-member screen scan with a consumed
+    matched set; count-identical, netlist corpus byte-identical.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC
