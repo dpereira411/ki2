@@ -1712,6 +1712,10 @@ those routes.
     adoption criteria (prefer cache when DSU differs only by interior merges),
     not to DSU assignment. Probe: pin at bus interior + bus entry, no junction
     (native: pin unconnected singleton; ki2 pre-fix: joined to bus net).
+    Narrow variant (only BusEntry-only interior points disqualified) fixes
+    the probe membership but flips standalone adoption cascade (lib 118,
+    endpoints 186, footprint 21) and breaks the dangling-bus-entry test —
+    also rejected 2026-12-14.
 2. Port `CONNECTION_GRAPH::buildItemSubGraphs()` and `CONNECTION_SUBGRAPH::AddItem()` over that
    per-item cache. Use explicit adjacency fixtures while Gate 1 cases are unresolved. Verify
    that a reused screen can share schematic items while each sheet occurrence retains its own item connections and
