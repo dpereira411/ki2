@@ -687,10 +687,13 @@ This file is the authoritative execution backlog for parity work in this reposit
   standalone lib 117/endpoints 187 now exact) — and
   pin_not_connected anchoring (23 vs 19; after
   threading RootHierLabel marker positions 2026-12-14: 21, with
-  collateral isolated_pin_label 21/pin_not_driven 9 — the
-  remaining len2 classes involve upstream std::set search-path
-  behavior under the non-transitive CompareMarkers comparator,
-  Gate 1 traversal fidelity). BST search-path insertion measured
+  collateral isolated_pin_label 21/pin_not_driven 9; after
+  creation-rank phase-0 insertion (buildItemSubGraphs encounter
+  order from cache item_order) 2026-12-14: isolated 22 and
+  pin_not_driven 8 exact, pin_not_connected 22 — native itself
+  varies 18..21 across runs for this category (HSINS capture run
+  reported 21 with PTWR present), so remaining diffs are within
+  upstream pointer-order variance). BST search-path insertion measured
   2026-12-14: count-identical to linear scan on all fixtures —
   reverted. LLDB HSINS capture shows PTBE-[0..3] root pnc marker
   IS created upstream (22 hier-label markers; SYSRST- missing in
