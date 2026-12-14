@@ -8045,6 +8045,9 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
             Vec<ConnectionComponent>,
             Vec<[[f64; 2]; 2]>,
             Vec<[f64; 2]>,
+            Vec<usize>,
+            Vec<usize>,
+            bool,
         ),
     > = BTreeMap::new();
     for subgraph in reduced_subgraphs {
@@ -8063,13 +8066,23 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
             continue;
         };
 
-        let (components, wire_segments, junctions) = schematic_cache
+        let (
+            components,
+            wire_segments,
+            junctions,
+            directive_label_indices,
+            rule_area_indices,
+            has_netclass_fields,
+        ) = schematic_cache
             .entry(schematic.path.clone())
             .or_insert_with(|| {
                 (
                     collect_connection_components(schematic),
                     collect_wire_segments(schematic),
                     collect_reduced_junction_points(schematic),
+                    collect_reduced_directive_label_indices(schematic),
+                    collect_reduced_rule_area_indices(schematic),
+                    schematic_has_netclass_fields(schematic),
                 )
             });
 
@@ -8082,6 +8095,9 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
                 connection_component_in(components, at),
                 wire_segments,
                 junctions,
+                directive_label_indices,
+                rule_area_indices,
+                *has_netclass_fields,
                 |directive: &crate::model::Label| {
                     reduced_directive_netclass_value(inputs, sheet_path, directive)
                 },
@@ -8119,6 +8135,9 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
                     connection_component_in(components, at),
                     wire_segments,
                     junctions,
+                    directive_label_indices,
+                    rule_area_indices,
+                    *has_netclass_fields,
                     |directive: &crate::model::Label| {
                         if directive.kind != crate::model::LabelKind::Directive {
                             return None;
@@ -22097,6 +22116,9 @@ where
         connected_component.as_ref(),
         &wire_segments,
         &junctions,
+        &collect_reduced_directive_label_indices(schematic),
+        &collect_reduced_rule_area_indices(schematic),
+        schematic_has_netclass_fields(schematic),
         directive_netclass,
         label_netclass,
     )
@@ -22109,6 +22131,32 @@ fn collect_reduced_junction_points(schematic: &Schematic) -> Vec<[f64; 2]> {
         .iter()
         .filter_map(|item| match item {
             SchItem::Junction(junction) => Some(junction.at),
+            _ => None,
+        })
+        .collect()
+}
+
+fn collect_reduced_directive_label_indices(schematic: &Schematic) -> Vec<usize> {
+    schematic
+        .screen
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| match item {
+            SchItem::Label(label) if label.kind == LabelKind::Directive => Some(index),
+            _ => None,
+        })
+        .collect()
+}
+
+fn collect_reduced_rule_area_indices(schematic: &Schematic) -> Vec<usize> {
+    schematic
+        .screen
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| match item {
+            SchItem::Shape(shape) if shape.kind == ShapeKind::RuleArea => Some(index),
             _ => None,
         })
         .collect()
@@ -22129,6 +22177,9 @@ fn collect_reduced_netclasses_on_component<F, H>(
     connected_component: Option<&ConnectionComponent>,
     wire_segments: &[[[f64; 2]; 2]],
     junctions: &[[f64; 2]],
+    directive_label_indices: &[usize],
+    rule_area_indices: &[usize],
+    has_netclass_fields: bool,
     mut directive_netclass: F,
     mut label_netclass: H,
 ) -> BTreeSet<String>
@@ -22138,20 +22189,16 @@ where
 {
     let mut netclasses = BTreeSet::new();
 
-    if !schematic_has_netclass_fields(schematic) {
+    if !has_netclass_fields {
         return netclasses;
     }
 
     let connected_segments = connected_wire_segment_indices(wire_segments, junctions, at);
 
-    for item in &schematic.screen.items {
-        let SchItem::Label(label) = item else {
+    for index in directive_label_indices {
+        let Some(SchItem::Label(label)) = schematic.screen.items.get(*index) else {
             continue;
         };
-
-        if label.kind != LabelKind::Directive {
-            continue;
-        }
 
         let attached = if connected_segments.is_empty() {
             points_equal(label.at, at)
@@ -22167,27 +22214,23 @@ where
         }
     }
 
-    for item in &schematic.screen.items {
-        let SchItem::Shape(rule_area) = item else {
+    for index in rule_area_indices {
+        let Some(SchItem::Shape(rule_area)) = schematic.screen.items.get(*index) else {
             continue;
         };
 
-        if rule_area.kind != ShapeKind::RuleArea
-            || !rule_area_contains_connected_component(
-                rule_area,
-                at,
-                &wire_segments,
-                &connected_segments,
-            )
-        {
+        if !rule_area_contains_connected_component(
+            rule_area,
+            at,
+            wire_segments,
+            &connected_segments,
+        ) {
             continue;
         }
 
-        for item in &schematic.screen.items {
-            if let SchItem::Label(label) = item {
-                if label.kind == LabelKind::Directive
-                    && point_in_polygon(label.at, &rule_area.points)
-                {
+        for index in directive_label_indices {
+            if let Some(SchItem::Label(label)) = schematic.screen.items.get(*index) {
+                if point_in_polygon(label.at, &rule_area.points) {
                     netclasses.extend(directive_netclass(label));
                 }
             }
@@ -22245,6 +22288,9 @@ where
         connected_component.as_ref(),
         &wire_segments,
         &junctions,
+        &collect_reduced_directive_label_indices(schematic),
+        &collect_reduced_rule_area_indices(schematic),
+        schematic_has_netclass_fields(schematic),
         directive_netclass,
         shown_label_text,
         label_netclass,
@@ -22257,6 +22303,9 @@ fn resolve_reduced_netclass_on_component<F, G, H>(
     connected_component: Option<&ConnectionComponent>,
     wire_segments: &[[[f64; 2]; 2]],
     junctions: &[[f64; 2]],
+    directive_label_indices: &[usize],
+    rule_area_indices: &[usize],
+    has_netclass_fields: bool,
     mut directive_netclass: F,
     mut shown_label_text: G,
     mut label_netclass: H,
@@ -22266,7 +22315,7 @@ where
     G: FnMut(&Label) -> String,
     H: FnMut(&Label) -> Option<String>,
 {
-    if !schematic_has_netclass_fields(schematic) {
+    if !has_netclass_fields {
         return None;
     }
     let component_net_name = connected_component.and_then(|component| {
@@ -22282,12 +22331,10 @@ where
     });
     let connected_segments = connected_wire_segment_indices(wire_segments, junctions, at);
 
-    schematic
-        .screen
-        .items
+    directive_label_indices
         .iter()
-        .filter_map(|item| match item {
-            SchItem::Label(label) if label.kind == LabelKind::Directive => {
+        .filter_map(|index| match schematic.screen.items.get(*index) {
+            Some(SchItem::Label(label)) => {
                 if connected_segments.is_empty() {
                     points_equal(label.at, at).then_some(label)
                 } else {
@@ -22305,31 +22352,26 @@ where
         })
         .find_map(&mut directive_netclass)
         .or_else(|| {
-            schematic
-                .screen
-                .items
+            rule_area_indices
                 .iter()
-                .filter_map(|item| match item {
-                    SchItem::Shape(shape) if shape.kind == ShapeKind::RuleArea => Some(shape),
+                .filter_map(|index| match schematic.screen.items.get(*index) {
+                    Some(SchItem::Shape(shape)) => Some(shape),
                     _ => None,
                 })
                 .filter(|rule_area| {
                     rule_area_contains_connected_component(
                         rule_area,
                         at,
-                        &wire_segments,
+                        wire_segments,
                         &connected_segments,
                     )
                 })
                 .find_map(|rule_area| {
-                    schematic
-                        .screen
-                        .items
+                    directive_label_indices
                         .iter()
-                        .filter_map(|item| match item {
-                            SchItem::Label(label)
-                                if label.kind == LabelKind::Directive
-                                    && point_in_polygon(label.at, &rule_area.points) =>
+                        .filter_map(|index| match schematic.screen.items.get(*index) {
+                            Some(SchItem::Label(label))
+                                if point_in_polygon(label.at, &rule_area.points) =>
                             {
                                 Some(label)
                             }

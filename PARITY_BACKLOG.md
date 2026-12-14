@@ -462,6 +462,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     Netclass refresh sweep now computes components/segments/junctions
     once per schematic (on-component internal variants) instead of per
     subgraph point; collect-branch label scan member-driven; identical.
+    Directive/rule-area indices and netclass-fields flag likewise
+    hoisted per schematic into both netclass on-component variants;
+    identical.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC
