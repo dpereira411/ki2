@@ -10595,7 +10595,18 @@ fn update_item_connectivity(
     });
 
     for (key, mut members) in ordered_points {
-        members.sort_by_key(|member| member.source_item);
+        // upstream: connection_vec is sorted by SCH_ITEM* pointer
+        // (std::sort + remove_duplicates). For fresh parses allocation
+        // order follows file order, so pointer order is screen-index
+        // order (pins of a symbol allocated with it, in pin order).
+        members.sort_by_key(|member| {
+            let pin_index = match &member.source_item {
+                ConnectionItemIdentity::SymbolPin { pin_index, .. }
+                | ConnectionItemIdentity::SheetPin { pin_index, .. } => *pin_index,
+                ConnectionItemIdentity::ScreenItem { .. } => usize::MAX,
+            };
+            (member.source_item.screen_item_index(), pin_index)
+        });
         members.dedup_by_key(|member| member.source_item);
         let at = [f64::from_bits(key.0), f64::from_bits(key.1)];
         let point_line_candidates = screen_index.overlapping_at(60, at);
