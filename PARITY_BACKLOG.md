@@ -635,7 +635,12 @@ This file is the authoritative execution backlog for parity work in this reposit
   selective dirty-item reinsertion, not wholesale remove/reinsert.
   Non-root-only refupd wave (symbols+global labels+shapes after
   groups) also measured neutral for the flip (full stays 369,
-  everything else exact) — reverted.
+  everything else exact) — reverted. Ascending deduped-handle rank
+  (no inversion) also measured: _5/base/multinetclasses exact but
+  standalone composition breaks (isolated 21, pin_not_driven 9) and
+  full stays flipped — no rank basis derived from ki2's handle walk
+  satisfies all fixtures; true fix is Gate-1 subgraph creation
+  order in graph construction itself.
   Measured eliminations for the full-mode flip
   (2026-12-14): reverse-Vec insertion order flips full to exact but
   breaks _5/standalone composition (coincidence, rejected);
