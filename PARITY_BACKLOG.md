@@ -591,6 +591,16 @@ This file is the authoritative execution backlog for parity work in this reposit
   (lib 118 vs native 117, endpoints 186 vs 187, footprint 21 vs 20):
   root relink pass count (3 vs 4) was experimentally ruled out, so the
   root-mode simulated tree shape still differs from upstream's.
+  Further ruled out (2026-12-14): applied-values final pass (skipping
+  it for root screens changes nothing) and is_root_screen flagging
+  (confirmed true standalone). Ki2's populated diagnostic set for
+  bus_pci legitimately differs by mode (361 standalone vs 330 in
+  full hierarchy: isolated-pin labels connect via parent sheet pins
+  in full mode), so both trees are correct-by-construction per mode
+  yet traversal order of the FLG076 pair still flips only in root
+  mode — residual simulated-tree shape divergence on this large
+  screen (Gate 1 class; native rect capture for bus_pci would be
+  needed to localize the differing split).
   `cli_erc_bus_pci_standalone_matches_native_lib_issue_count` renamed to
   `..._root_mode_divergence` asserting the current 118.
   Continue investigating
