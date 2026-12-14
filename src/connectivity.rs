@@ -21252,6 +21252,44 @@ fn reduced_base_pins_are_stacked(lhs: &ReducedProjectBasePin, rhs: &ReducedProje
 // owner so reduced/live branches do not drift
 // replaced_by: fuller live `SCH_PIN` / `CONNECTION_SUBGRAPH` owner graph
 // remove_when: no-connect classification can deduplicate live pin owners directly
+// Live-owner form of reduced_base_pins_are_stacked over pin
+// payloads: the predicate reads only key/electrical_type, so no
+// projected pin snapshots (which clone both connections) are made.
+fn live_base_pins_are_stacked(lhs: &LiveReducedBasePin, rhs: &LiveReducedBasePin) -> bool {
+    let is_passive_or_nic = |electrical_type: &Option<String>| {
+        matches!(
+            electrical_type.as_deref(),
+            Some("passive") | Some("no_connect")
+        )
+    };
+    lhs.pin.key.sheet_instance_path == rhs.pin.key.sheet_instance_path
+        && lhs.pin.key.symbol_uuid == rhs.pin.key.symbol_uuid
+        && lhs.pin.key.name == rhs.pin.key.name
+        && (lhs.pin.electrical_type == rhs.pin.electrical_type
+            || is_passive_or_nic(&lhs.pin.electrical_type)
+            || is_passive_or_nic(&rhs.pin.electrical_type))
+        && lhs.pin.key.at == rhs.pin.key.at
+}
+
+fn live_unique_stacked_pin_count(pins: &[LiveReducedBasePinHandle]) -> usize {
+    let mut unique_pins = Vec::<&LiveReducedBasePinHandle>::new();
+
+    for pin in pins {
+        if unique_pins
+            .iter()
+            .any(|existing| {
+                live_base_pins_are_stacked(&existing.borrow(), &pin.borrow())
+            })
+        {
+            continue;
+        }
+
+        unique_pins.push(pin);
+    }
+
+    unique_pins.len()
+}
+
 fn reduced_unique_stacked_pin_count<'a>(
     pins: impl IntoIterator<Item = &'a ReducedProjectBasePin>,
 ) -> usize {
@@ -21423,7 +21461,6 @@ fn live_reduced_project_no_connect_marker_outcomes(
 
         // Unique counts are subgraph-constant (driver name fixed per
         // subgraph); compute once instead of per no-connect point.
-        let local_unique_pins = live_base_pin_handles_to_snapshots(&subgraph.base_pins);
         let local_unique_labels = subgraph
             .label_links
             .iter()
@@ -21441,22 +21478,17 @@ fn live_reduced_project_no_connect_marker_outcomes(
             .clone();
         let (unique_pin_count, unique_label_count) = if driver_name.is_empty() {
             (
-                reduced_unique_stacked_pin_count(local_unique_pins.iter()),
+                live_unique_stacked_pin_count(&subgraph.base_pins),
                 local_unique_labels.len(),
             )
         } else {
-            let unique_pin_count = reduced_unique_stacked_pin_count(
-                subgraphs_by_name
-                    .get(&driver_name)
-                    .into_iter()
-                    .flat_map(|neighbors| neighbors.iter())
-                    .flat_map(|neighbor| {
-                        let borrowed = neighbor.borrow();
-                        live_base_pin_handles_to_snapshots(&borrowed.base_pins)
-                    })
-                    .collect::<Vec<_>>()
-                    .iter(),
-            );
+            let neighbor_base_pins = subgraphs_by_name
+                .get(&driver_name)
+                .into_iter()
+                .flat_map(|neighbors| neighbors.iter())
+                .flat_map(|neighbor| neighbor.borrow().base_pins.clone())
+                .collect::<Vec<_>>();
+            let unique_pin_count = live_unique_stacked_pin_count(&neighbor_base_pins);
             let unique_label_count = subgraphs_by_name
                 .get(&driver_name)
                 .into_iter()

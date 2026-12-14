@@ -589,6 +589,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     identical measured. Subgraph equality's base-pin zip likewise
     compares live pin fields plus snapshot-only reference/visible/
     power/preserve flags instead of cloning both pin snapshots;
+    identical measured. No-connect unique-pin counts likewise read
+    live pin payloads directly instead of projected snapshots;
     identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
