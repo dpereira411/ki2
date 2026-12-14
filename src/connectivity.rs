@@ -2758,11 +2758,28 @@ fn cached_point_inputs(
     })
 }
 
-fn cached_connection_components(
+// Borrow-scoped cache access for pure component lookups: clones only
+// the matching component instead of the whole cached component vec.
+// The closure must be pure (no re-entrant cache access).
+fn with_cached_components<R>(
     schematic: &Schematic,
     sheet_path: Option<&LoadedSheetPath>,
-) -> Vec<ConnectionComponent> {
-    cached_point_inputs(schematic, sheet_path).components
+    f: impl FnOnce(&[ConnectionComponent]) -> R,
+) -> R {
+    let key = (
+        schematic.path.clone(),
+        sheet_path
+            .map(|path| path.instance_path.clone())
+            .unwrap_or_default(),
+        schematic_content_fingerprint(schematic),
+    );
+    REDUCED_COMPONENT_CACHE.with(|cache| {
+        if let Some(inputs) = cache.borrow().get(&key) {
+            return f(&inputs.components);
+        }
+        let inputs = cached_point_inputs(schematic, sheet_path);
+        f(&inputs.components)
+    })
 }
 
 fn connection_component_at_for_sheet(
@@ -2770,14 +2787,17 @@ fn connection_component_at_for_sheet(
     at: [f64; 2],
     sheet_path: Option<&LoadedSheetPath>,
 ) -> Option<ConnectionComponent> {
-    cached_connection_components(schematic, sheet_path)
-        .into_iter()
-        .find(|component| {
-            component
-                .members
-                .iter()
-                .any(|member| points_equal(member.at, at))
-        })
+    with_cached_components(schematic, sheet_path, |components| {
+        components
+            .iter()
+            .find(|component| {
+                component
+                    .members
+                    .iter()
+                    .any(|member| points_equal(member.at, at))
+            })
+            .cloned()
+    })
 }
 
 fn connection_component_for_symbol_pin(
@@ -2791,16 +2811,19 @@ fn connection_component_for_symbol_pin(
     // through live `SCH_PIN*` identity. The Rust tree still resolves against reduced connection
     // members instead of real pin items, but the fallback owner path now includes projected pin
     // number so stacked pins do not alias one another just because they share `(symbol UUID, at)`.
-    cached_connection_components(schematic, sheet_path)
-        .into_iter()
-        .find(|component| {
-            component.members.iter().any(|member| {
-                member.kind == ConnectionMemberKind::SymbolPin
-                    && member.symbol_uuid == symbol.uuid
-                    && points_equal(member.at, at)
-                    && (pin_number.is_none() || member.pin_number.as_deref() == pin_number)
+    with_cached_components(schematic, sheet_path, |components| {
+        components
+            .iter()
+            .find(|component| {
+                component.members.iter().any(|member| {
+                    member.kind == ConnectionMemberKind::SymbolPin
+                        && member.symbol_uuid == symbol.uuid
+                        && points_equal(member.at, at)
+                        && (pin_number.is_none() || member.pin_number.as_deref() == pin_number)
+                })
             })
-        })
+            .cloned()
+    })
 }
 
 // upstream: SCH_ITEM::GetPosition() integer-coordinate identity or none
