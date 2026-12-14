@@ -15291,22 +15291,49 @@ fn collect_reduced_subgraph_hierarchy_membership(
     let mut hier_sheet_pins = Vec::<ReducedHierSheetPinLink>::new();
     let mut hier_ports = Vec::<ReducedHierPortLink>::new();
 
-    for item in &schematic.screen.items {
-        match item {
-            SchItem::Sheet(sheet) => {
-                let Some(child_sheet_path) =
-                    child_sheet_path_for_sheet(sheet_paths, parent_sheet_path, sheet)
-                else {
-                    continue;
-                };
+    // upstream: subgraph hierarchy links derive from the component's own
+    // sheet-pin / hierarchical-label members, not a screen scan matched
+    // back by point. Member order = screen order, then pin order.
+    let mut sheet_pin_members: Vec<(&ConnectionMember, usize, usize)> = connected_component
+        .members
+        .iter()
+        .filter_map(|member| match member.source_item {
+            ConnectionItemIdentity::SheetPin {
+                screen_item_index,
+                pin_index,
+            } => Some((member, screen_item_index, pin_index)),
+            _ => None,
+        })
+        .collect();
+    sheet_pin_members.sort_by_key(|(_, index, pin_index)| (*index, *pin_index));
+    sheet_pin_members.dedup_by_key(|(_, index, pin_index)| (*index, *pin_index));
 
-                for pin in &sheet.pins {
-                    if !connected_component.members.iter().any(|member| {
-                        member.kind == ConnectionMemberKind::SheetPin
-                            && points_equal(member.at, pin.at)
-                    }) {
-                        continue;
-                    }
+    let mut child_sheet_path_cache: BTreeMap<usize, Option<String>> = BTreeMap::new();
+    for (member, sheet_index, pin_index) in sheet_pin_members {
+        let Some(SchItem::Sheet(sheet)) = schematic.screen.items.get(sheet_index) else {
+            continue;
+        };
+        let Some(pin) = sheet.pins.get(pin_index) else {
+            continue;
+        };
+        if !points_equal(member.at, pin.at) {
+            continue;
+        }
+        let child_sheet_path = {
+            let cached = child_sheet_path_cache
+                .entry(sheet_index)
+                .or_insert_with(|| {
+                    child_sheet_path_for_sheet(sheet_paths, parent_sheet_path, sheet)
+                        .map(|path| path.instance_path.clone())
+                });
+            // Resolve back to the LoadedSheetPath for shown-text helpers.
+            cached.as_ref().and_then(|instance_path| {
+                sheet_paths.iter().find(|path| path.instance_path == *instance_path)
+            })
+        };
+        let Some(child_sheet_path) = child_sheet_path else {
+            continue;
+        };
 
                     let shown = shown_sheet_pin_text(
                         schematics,
@@ -15347,54 +15374,66 @@ fn collect_reduced_subgraph_hierarchy_membership(
                             },
                         ),
                     });
-                }
-            }
-            SchItem::Label(label)
-                if label.kind == LabelKind::Hierarchical
-                    && connected_component.members.iter().any(|member| {
-                        member.kind == ConnectionMemberKind::Label
-                            && points_equal(member.at, label.at)
-                    }) =>
-            {
-                let shown = shown_label_text_without_connectivity(
-                    schematics,
-                    sheet_paths,
-                    parent_sheet_path,
-                    project,
-                    current_variant,
-                    label,
-                );
-                let full_name = reduced_driver_full_name(
-                    &shown,
-                    ReducedNetNameSource::HierarchicalLabel,
-                    &sheet_path_prefix,
-                );
+    }
 
-                hier_ports.push(ReducedHierPortLink {
-                    schematic_path: schematic.path.clone(),
-                    at: point_key(label.at),
-                    connection: build_reduced_project_connection(
-                        schematic,
-                        parent_sheet_path.instance_path.clone(),
-                        full_name.clone(),
-                        shown.clone(),
-                        full_name,
-                        if reduced_text_is_bus(schematic, &shown) {
-                            collect_reduced_bus_member_objects_with_aliases(
-                                bus_aliases,
-                                &shown,
-                                "",
-                                &sheet_path_prefix,
-                                &mut BTreeSet::new(),
-                            )
-                        } else {
-                            Vec::new()
-                        },
-                    ),
-                });
+    let mut hier_label_members: Vec<(&ConnectionMember, usize)> = connected_component
+        .members
+        .iter()
+        .filter_map(|member| match member.source_item {
+            ConnectionItemIdentity::ScreenItem {
+                screen_item_index,
+            } if member.kind == ConnectionMemberKind::Label => {
+                Some((member, screen_item_index))
             }
-            _ => {}
+            _ => None,
+        })
+        .collect();
+    hier_label_members.sort_by_key(|(_, index)| *index);
+    hier_label_members.dedup_by_key(|(_, index)| *index);
+
+    for (member, label_index) in hier_label_members {
+        let Some(SchItem::Label(label)) = schematic.screen.items.get(label_index) else {
+            continue;
+        };
+        if label.kind != LabelKind::Hierarchical || !points_equal(member.at, label.at) {
+            continue;
         }
+        let shown = shown_label_text_without_connectivity(
+            schematics,
+            sheet_paths,
+            parent_sheet_path,
+            project,
+            current_variant,
+            label,
+        );
+        let full_name = reduced_driver_full_name(
+            &shown,
+            ReducedNetNameSource::HierarchicalLabel,
+            &sheet_path_prefix,
+        );
+
+        hier_ports.push(ReducedHierPortLink {
+            schematic_path: schematic.path.clone(),
+            at: point_key(label.at),
+            connection: build_reduced_project_connection(
+                schematic,
+                parent_sheet_path.instance_path.clone(),
+                full_name.clone(),
+                shown.clone(),
+                full_name,
+                if reduced_text_is_bus(schematic, &shown) {
+                    collect_reduced_bus_member_objects_with_aliases(
+                        bus_aliases,
+                        &shown,
+                        "",
+                        &sheet_path_prefix,
+                        &mut BTreeSet::new(),
+                    )
+                } else {
+                    Vec::new()
+                },
+            ),
+        });
     }
 
     // upstream: pointer-ordered m_items set iteration (allocation order =
