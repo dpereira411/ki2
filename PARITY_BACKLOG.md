@@ -623,7 +623,15 @@ This file is the authoritative execution backlog for parity work in this reposit
   Footprint stays 21 under every variant: in native the endpoint
   traverses before both twins (same-leaf insertion order), in ki2
   the twins' leaf precedes the endpoint's — east-region leaf-split
-  divergence in the simulated tree (Gate 1 class).
+  divergence in the simulated tree (Gate 1 class). R-tree mechanics
+  audited vs upstream rtree.h 2026-12-14: PickBranch tie-breaks,
+  PickSeeds waste>=worst, ChoosePartition diff>biggestDiff with
+  count tie-break, DisconnectBranch swap-with-last, MAX/MIN 8/4 —
+  all match ki2. Builder refupd extra pass (symbols+global
+  labels+shapes after applied pass) measured: ERC counts neutral
+  everywhere (footprint still 21) but breaks _5 corpus kicadsexpr
+  byte-identity — rejected. Remaining divergence is insert-sequence
+  history (marker creation order / load waves), Gate 1.
   The same rect fixes flip the
   full-video pair the other way (lib 369, endpoints 1001): with
   rects now verified exact vs native (initial 888/888, linked
