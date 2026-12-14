@@ -614,12 +614,12 @@ This file is the authoritative execution backlog for parity work in this reposit
   counts per category as native in full mode (endpoints 1005, lib
   371, footprint 189 per-occurrence with same-position equivalence
   dedup for non-sheet-specific duplicates, labels 134, multiple 2).
-  Phase-0 inserts now sort by threaded subgraph rank (inverted:
-  ki2 RunERC handles walk in reverse creation order) then upstream
-  check order within the subgraph; round-robin-by-generation was
-  also measured. Neither flips the full-mode pair back (standalone
-  stays exact only with the inverted rank). Remaining cause is
-  likely the ERC-time reinsert wave (resolved pens/rects at second
+  Phase-0 inserts sort by upstream check order within the subgraph
+  (rank threading by subgraph was measured and reverted 2026-12-14:
+  inverted-rank ordering broke reannotate_5 to 58 with no full-mode
+  benefit, ascending broke standalone composition; round-robin by
+  generation also measured no flip). Remaining cause is likely the
+  ERC-time reinsert wave (resolved pens/rects at second
   build) not modeled in ki2's load-time tree simulation.
   Gate 1 class. Native bus_pci insert sequence in full mode also
   shows an UpdateAllScreenReferences remove/reinsert wave (119

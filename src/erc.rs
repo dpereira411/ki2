@@ -552,35 +552,7 @@ fn apply_marker_equivalence_filter(
                 Some(schematic) => {
                     let mut insert_order: Vec<usize> = indexes.clone();
                     insert_order.sort_by_key(|diag_index| {
-                        let diag = &diagnostics[*diag_index];
-                        let phase = marker_creation_phase(diag.code);
-                        // Within the RunERC phase upstream interleaves
-                        // checks per subgraph (multiple-drivers, bus
-                        // conflicts, floating, dangling endpoints,
-                        // no-connects, labels); sort phase-0 markers by
-                        // subgraph rank, then that check order.
-                        let subrank = match diag.code {
-                            "erc-multiple-net-names" => 0,
-                            "erc-bus-to-net-conflict" => 1,
-                            "erc-bus-to-bus-entry-conflict" => 2,
-                            "erc-bus-to-bus-conflict" => 3,
-                            "erc-wire-dangling" => 4,
-                            "erc-unconnected-wire-endpoint" => 5,
-                            "erc-pin-not-connected" | "erc-no-connect-connected" => 6,
-                            "erc-label-dangling" | "erc-isolated-pin-label" => 7,
-                            _ => 0,
-                        };
-                        // ki2 RunERC handles iterate in reverse subgraph
-                        // creation order (dedup walk), upstream RunERC
-                        // walks m_subgraphs in creation order: invert.
-                        let rank = if phase == 0 {
-                            diag.marker_subgraph_rank
-                                .map(|r| usize::MAX - r)
-                                .unwrap_or(usize::MAX)
-                        } else {
-                            0
-                        };
-                        (phase, rank, subrank)
+                        marker_creation_phase(diagnostics[*diag_index].code)
                     });
                     let item_count = schematic.screen.items.len();
                     let index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
@@ -896,7 +868,6 @@ fn text_assertion_diagnostic(
         span: None,
         line: None,
         column: None,
-        marker_subgraph_rank: None,
         marker_position_iu: None,
         marker_identity: None,
     }
@@ -1317,7 +1288,6 @@ pub fn check_lib_symbol_mismatches(project: &SchematicProject) -> Vec<Diagnostic
                     span: None,
                     line: None,
                     column: None,
-                    marker_subgraph_rank: None,
                     marker_position_iu: Some(marker_iu(symbol.at)),
                     marker_identity: Some(
                         symbol
@@ -1393,7 +1363,6 @@ pub fn check_lib_symbol_issues(project: &SchematicProject) -> Vec<Diagnostic> {
                 span: None,
                 line: None,
                 column: None,
-                marker_subgraph_rank: None,
                 marker_position_iu: Some(marker_iu(symbol.at)),
                 marker_identity: Some(symbol.uuid.clone().unwrap_or_else(|| symbol.lib_id.clone())),
             });
@@ -1413,7 +1382,6 @@ fn unresolved_variable_diagnostic(path: &std::path::Path, message: String) -> Di
         span: None,
         line: None,
         column: None,
-        marker_subgraph_rank: None,
         marker_position_iu: None,
         marker_identity: None,
     }
@@ -1874,7 +1842,6 @@ pub fn check_duplicate_sheet_names(project: &SchematicProject) -> Vec<Diagnostic
                     span: None,
                     line: None,
                     column: None,
-                    marker_subgraph_rank: None,
                     marker_position_iu: None,
                     marker_identity: None,
                 });
@@ -2030,7 +1997,6 @@ pub fn check_multiunit_footprints(project: &SchematicProject) -> Vec<Diagnostic>
                 span: None,
                 line: None,
                 column: None,
-                marker_subgraph_rank: None,
                 marker_position_iu: None,
                 marker_identity: None,
             });
@@ -2152,7 +2118,6 @@ pub fn check_missing_units(project: &SchematicProject) -> Vec<Diagnostic> {
                 span: None,
                 line: None,
                 column: None,
-                marker_subgraph_rank: None,
                 marker_position_iu: base_occurrence.map(|occurrence| marker_iu(occurrence.at)),
                 marker_identity: base_occurrence.map(|occurrence| {
                     occurrence
@@ -2290,7 +2255,6 @@ pub fn check_missing_netclasses(project: &SchematicProject) -> Vec<Diagnostic> {
                     span: None,
                     line: None,
                     column: None,
-                    marker_subgraph_rank: None,
                     marker_position_iu: None,
                     marker_identity: None,
                 });
@@ -2357,7 +2321,6 @@ pub fn check_label_multiple_wires(project: &SchematicProject) -> Vec<Diagnostic>
             span: None,
             line: None,
             column: None,
-            marker_subgraph_rank: None,
             marker_position_iu: None,
             marker_identity: None,
         });
@@ -2387,7 +2350,6 @@ pub fn check_four_way_junction(project: &SchematicProject) -> Vec<Diagnostic> {
             span: None,
             line: None,
             column: None,
-            marker_subgraph_rank: None,
             marker_position_iu: None,
             marker_identity: None,
         });
@@ -2427,7 +2389,6 @@ pub fn check_no_connect_pins(project: &SchematicProject) -> Vec<Diagnostic> {
             span: None,
             line: None,
             column: None,
-            marker_subgraph_rank: None,
             marker_position_iu: None,
             marker_identity: None,
         });
@@ -2470,7 +2431,6 @@ pub fn check_no_connect_markers(project: &SchematicProject) -> Vec<Diagnostic> {
                 span: None,
                 line: None,
                 column: None,
-                marker_subgraph_rank: None,
                 marker_position_iu: None,
                 marker_identity: None,
             }),
@@ -2485,7 +2445,6 @@ pub fn check_no_connect_markers(project: &SchematicProject) -> Vec<Diagnostic> {
                 span: None,
                 line: None,
                 column: None,
-                marker_subgraph_rank: None,
                 marker_position_iu: None,
                 marker_identity: None,
             }),
@@ -2493,7 +2452,6 @@ pub fn check_no_connect_markers(project: &SchematicProject) -> Vec<Diagnostic> {
                 diagnostic_path,
                 pin_at,
                 pin_identity,
-                subgraph_rank,
             } => diagnostics.push(Diagnostic {
                 severity: Severity::Error,
                 code: "erc-pin-not-connected",
@@ -2503,7 +2461,6 @@ pub fn check_no_connect_markers(project: &SchematicProject) -> Vec<Diagnostic> {
                 span: None,
                 line: None,
                 column: None,
-                marker_subgraph_rank: Some(subgraph_rank),
                 marker_position_iu: Some(marker_iu_from_point_key(pin_at)),
                 marker_identity: Some(pin_identity),
             }),
@@ -2543,7 +2500,6 @@ pub fn check_label_connectivity(project: &SchematicProject) -> Vec<Diagnostic> {
             span: None,
             line: None,
             column: None,
-            marker_subgraph_rank: Some(event.subgraph_rank),
             marker_position_iu: Some(marker_iu_from_point_key(event.at)),
             marker_identity: Some(event.identity),
         });
@@ -2571,7 +2527,6 @@ pub fn check_directive_labels(project: &SchematicProject) -> Vec<Diagnostic> {
             span: None,
             line: None,
             column: None,
-            marker_subgraph_rank: None,
             marker_position_iu: None,
             marker_identity: None,
         });
@@ -2605,7 +2560,6 @@ pub fn check_dangling_wire_endpoints(project: &SchematicProject) -> Vec<Diagnost
             span: None,
             line: None,
             column: None,
-            marker_subgraph_rank: Some(endpoint.subgraph_rank),
             marker_position_iu: Some(marker_iu_from_point_key(endpoint.at)),
             marker_identity: Some(endpoint.identity.clone()),
         });
@@ -2636,7 +2590,6 @@ pub fn check_floating_wires(project: &SchematicProject) -> Vec<Diagnostic> {
             span: None,
             line: None,
             column: None,
-            marker_subgraph_rank: Some(floating_wire.subgraph_rank),
             marker_position_iu: Some(marker_iu_from_point_key(floating_wire.at)),
             marker_identity: Some(floating_wire.identity),
         });
@@ -2676,7 +2629,6 @@ pub fn check_hierarchical_sheets(project: &SchematicProject) -> Vec<Diagnostic> 
                 span: None,
                 line: None,
                 column: None,
-                marker_subgraph_rank: None,
                 marker_position_iu: None,
                 marker_identity: None,
             }),
@@ -2692,7 +2644,6 @@ pub fn check_hierarchical_sheets(project: &SchematicProject) -> Vec<Diagnostic> 
                 span: None,
                 line: None,
                 column: None,
-                marker_subgraph_rank: None,
                 marker_position_iu: None,
                 marker_identity: None,
             }),
@@ -2710,7 +2661,6 @@ pub fn check_hierarchical_sheets(project: &SchematicProject) -> Vec<Diagnostic> 
                 span: None,
                 line: None,
                 column: None,
-                marker_subgraph_rank: None,
                 marker_position_iu: None,
                 marker_identity: None,
             }),
@@ -2728,7 +2678,6 @@ pub fn check_hierarchical_sheets(project: &SchematicProject) -> Vec<Diagnostic> 
                 span: None,
                 line: None,
                 column: None,
-                marker_subgraph_rank: None,
                 marker_position_iu: None,
                 marker_identity: None,
             }),
@@ -2760,7 +2709,6 @@ pub fn check_bus_to_net_conflicts(project: &SchematicProject) -> Vec<Diagnostic>
             span: None,
             line: None,
             column: None,
-            marker_subgraph_rank: None,
             marker_position_iu: None,
             marker_identity: None,
         });
@@ -2795,7 +2743,6 @@ pub fn check_bus_to_bus_conflicts(project: &SchematicProject) -> Vec<Diagnostic>
             span: None,
             line: None,
             column: None,
-            marker_subgraph_rank: None,
             marker_position_iu: None,
             marker_identity: None,
         });
@@ -2831,7 +2778,6 @@ pub fn check_bus_to_bus_entry_conflicts(project: &SchematicProject) -> Vec<Diagn
             span: None,
             line: None,
             column: None,
-            marker_subgraph_rank: None,
             marker_position_iu: None,
             marker_identity: None,
         });
@@ -3032,7 +2978,6 @@ pub fn check_pin_to_pin(project: &SchematicProject) -> Vec<Diagnostic> {
                 span: None,
                 line: None,
                 column: None,
-                marker_subgraph_rank: None,
                 marker_position_iu: Some(marker_iu(pin.at)),
                 marker_identity: Some(format!(
                     "{}#{}#{}",
@@ -3067,7 +3012,6 @@ pub fn check_pin_to_pin(project: &SchematicProject) -> Vec<Diagnostic> {
                 span: None,
                 line: None,
                 column: None,
-                marker_subgraph_rank: None,
                 marker_position_iu: Some(marker_iu(pin.at)),
                 marker_identity: Some(format!(
                     "{}#{}#{}",
@@ -3122,7 +3066,6 @@ pub fn check_driver_conflicts(project: &SchematicProject) -> Vec<Diagnostic> {
             span: None,
             line: None,
             column: None,
-            marker_subgraph_rank: Some(conflict.subgraph_rank),
             marker_position_iu: conflict
                 .secondary_at
                 .map(marker_iu_from_point_key),
@@ -3598,7 +3541,6 @@ pub fn check_mult_unit_pin_conflicts(project: &SchematicProject) -> Vec<Diagnost
                         span: None,
                         line: None,
                         column: None,
-                        marker_subgraph_rank: None,
                         marker_position_iu: Some(marker_iu_from_point_key(pin.key.at)),
                         marker_identity: Some(format!(
                             "{}#{}#{}",
@@ -3701,7 +3643,6 @@ pub fn check_duplicate_pin_nets(project: &SchematicProject) -> Vec<Diagnostic> {
                 span: None,
                 line: None,
                 column: None,
-                marker_subgraph_rank: None,
                 marker_position_iu: None,
                 marker_identity: None,
             });
@@ -3731,7 +3672,6 @@ pub fn check_single_global_labels(project: &SchematicProject) -> Vec<Diagnostic>
             span: None,
             line: None,
             column: None,
-            marker_subgraph_rank: None,
             marker_position_iu: None,
             marker_identity: None,
         });
@@ -3820,7 +3760,6 @@ pub fn check_similar_labels(project: &SchematicProject) -> Vec<Diagnostic> {
                     span: None,
                     line: None,
                     column: None,
-                    marker_subgraph_rank: None,
                     marker_position_iu: None,
                     marker_identity: None,
                 });
@@ -3880,7 +3819,6 @@ pub fn check_similar_labels(project: &SchematicProject) -> Vec<Diagnostic> {
                                 span: None,
                                 line: None,
                                 column: None,
-                                marker_subgraph_rank: None,
                                 marker_position_iu: None,
                                 marker_identity: None,
                             });
@@ -3921,7 +3859,6 @@ pub fn check_same_local_global_label(project: &SchematicProject) -> Vec<Diagnost
             span: None,
             line: None,
             column: None,
-            marker_subgraph_rank: None,
             marker_position_iu: None,
             marker_identity: None,
         })
@@ -3993,7 +3930,6 @@ pub fn check_footprint_filters(project: &SchematicProject) -> Vec<Diagnostic> {
                 span: None,
                 line: None,
                 column: None,
-                marker_subgraph_rank: None,
                 marker_position_iu: None,
                 marker_identity: None,
             });
@@ -4072,7 +4008,6 @@ pub fn check_footprint_link_issues(project: &SchematicProject) -> Vec<Diagnostic
                 span: None,
                 line: None,
                 column: None,
-                marker_subgraph_rank: None,
                 marker_position_iu: Some(marker_iu(symbol.at)),
                 marker_identity: Some(
                     symbol
@@ -4120,7 +4055,6 @@ pub fn check_stacked_pin_notation(project: &SchematicProject) -> Vec<Diagnostic>
                 span: None,
                 line: None,
                 column: None,
-                marker_subgraph_rank: None,
                 marker_position_iu: None,
                 marker_identity: None,
             });
@@ -4192,7 +4126,6 @@ pub fn check_ground_pins(project: &SchematicProject) -> Vec<Diagnostic> {
                 span: None,
                 line: None,
                 column: None,
-                marker_subgraph_rank: None,
                 marker_position_iu: None,
                 marker_identity: None,
             });
@@ -4254,7 +4187,6 @@ pub fn check_off_grid_endpoints(project: &SchematicProject) -> Vec<Diagnostic> {
                             span: None,
                             line: None,
                             column: None,
-                            marker_subgraph_rank: None,
                             marker_position_iu: None,
                             marker_identity: None,
                         });
@@ -4283,7 +4215,6 @@ pub fn check_off_grid_endpoints(project: &SchematicProject) -> Vec<Diagnostic> {
                             span: None,
                             line: None,
                             column: None,
-                            marker_subgraph_rank: None,
                             marker_position_iu: None,
                             marker_identity: None,
                         });
@@ -4304,7 +4235,6 @@ pub fn check_off_grid_endpoints(project: &SchematicProject) -> Vec<Diagnostic> {
                             span: None,
                             line: None,
                             column: None,
-                            marker_subgraph_rank: None,
                             marker_position_iu: None,
                             marker_identity: None,
                         });
@@ -4342,7 +4272,6 @@ pub fn check_off_grid_endpoints(project: &SchematicProject) -> Vec<Diagnostic> {
             span: None,
             line: None,
             column: None,
-            marker_subgraph_rank: None,
             marker_position_iu: None,
             marker_identity: None,
         });
@@ -4378,7 +4307,6 @@ pub fn check_field_name_whitespace(project: &SchematicProject) -> Vec<Diagnostic
                                 span: None,
                                 line: None,
                                 column: None,
-                                marker_subgraph_rank: None,
                                 marker_position_iu: None,
                                 marker_identity: None,
                             });
@@ -4402,7 +4330,6 @@ pub fn check_field_name_whitespace(project: &SchematicProject) -> Vec<Diagnostic
                                 span: None,
                                 line: None,
                                 column: None,
-                                marker_subgraph_rank: None,
                                 marker_position_iu: None,
                                 marker_identity: None,
                             });

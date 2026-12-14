@@ -16520,7 +16520,6 @@ pub(crate) struct ReducedProjectDriverConflict {
     pub(crate) diagnostic_path: Option<std::path::PathBuf>,
     pub(crate) secondary_at: Option<PointKey>,
     pub(crate) secondary_identity: String,
-    pub(crate) subgraph_rank: usize,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -16528,7 +16527,6 @@ pub(crate) struct ReducedProjectFloatingWire {
     pub(crate) diagnostic_path: Option<std::path::PathBuf>,
     pub(crate) at: PointKey,
     pub(crate) identity: String,
-    pub(crate) subgraph_rank: usize,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -16537,7 +16535,6 @@ pub(crate) struct ReducedProjectDanglingWireEndpoint {
     pub(crate) diagnostic_path: std::path::PathBuf,
     pub(crate) at: PointKey,
     pub(crate) identity: String,
-    pub(crate) subgraph_rank: usize,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -16556,7 +16553,6 @@ pub(crate) struct ReducedProjectLabelConnectivitySubgraph {
     pub(crate) has_local_hierarchy: bool,
     pub(crate) has_bus_member_hierarchy_route: bool,
     pub(crate) label_links: Vec<ReducedLabelLink>,
-    pub(crate) subgraph_rank: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16571,7 +16567,6 @@ pub(crate) struct ReducedProjectLabelConnectivityDiagnostic {
     pub(crate) diagnostic_path: std::path::PathBuf,
     pub(crate) at: PointKey,
     pub(crate) identity: String,
-    pub(crate) subgraph_rank: usize,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -16635,7 +16630,6 @@ pub(crate) struct ReducedProjectPinNotConnectedCandidate {
     pub(crate) pin_schematic_path: std::path::PathBuf,
     pub(crate) pin_at: PointKey,
     pub(crate) pin_identity: String,
-    pub(crate) subgraph_rank: usize,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -16646,7 +16640,6 @@ pub(crate) enum ReducedProjectNoConnectEvent {
         diagnostic_path: std::path::PathBuf,
         pin_at: PointKey,
         pin_identity: String,
-        subgraph_rank: usize,
     },
 }
 
@@ -17483,7 +17476,6 @@ pub(crate) fn reduced_project_subgraph_driver_conflict(
             .or_else(|| driver_identity_schematic_path(secondary_driver)),
         secondary_at,
         secondary_identity,
-        subgraph_rank: 0,
     })
 }
 
@@ -17588,7 +17580,6 @@ fn live_reduced_subgraph_driver_conflict(
             .or_else(|| driver_identity_schematic_path(&secondary_driver)),
         secondary_at,
         secondary_identity,
-        subgraph_rank: 0,
     })
 }
 
@@ -17755,26 +17746,18 @@ pub(crate) fn reduced_project_driver_conflicts(
     let mut conflicts = Vec::new();
 
     if !graph.live_subgraphs.is_empty() {
-        for (rank, subgraph) in live_reduced_project_run_erc_subgraph_handles(graph)
-            .into_iter()
-            .enumerate()
-        {
-            if let Some(mut conflict) = live_reduced_subgraph_driver_conflict(&subgraph) {
-                conflict.subgraph_rank = rank;
+        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph) {
+            if let Some(conflict) = live_reduced_subgraph_driver_conflict(&subgraph) {
                 conflicts.push(conflict);
             }
         }
     } else {
-        for (rank, index) in reduced_project_run_erc_subgraph_indexes(graph)
-            .into_iter()
-            .enumerate()
-        {
+        for index in reduced_project_run_erc_subgraph_indexes(graph) {
             let Some(subgraph) = graph.subgraphs.get(index) else {
                 continue;
             };
 
-            if let Some(mut conflict) = reduced_project_subgraph_driver_conflict(subgraph) {
-                conflict.subgraph_rank = rank;
+            if let Some(conflict) = reduced_project_subgraph_driver_conflict(subgraph) {
                 conflicts.push(conflict);
             }
         }
@@ -17834,7 +17817,6 @@ pub(crate) fn reduced_project_subgraph_floating_wire(
             .first()
             .map(|item| format!("wire:{:?}:{:?}:{:?}", item.schematic_path, item.start, item.end))
             .unwrap_or_default(),
-        subgraph_rank: 0,
     })
 }
 
@@ -17898,7 +17880,6 @@ fn live_reduced_subgraph_floating_wire(
                 format!("wire:{:?}:{:?}:{:?}", item.schematic_path, item.start, item.end)
             })
             .unwrap_or_default(),
-        subgraph_rank: 0,
     })
 }
 
@@ -17938,7 +17919,6 @@ pub(crate) fn reduced_project_subgraph_dangling_wire_endpoints(
                     "wire:{:?}:{:?}:{:?}",
                     wire_item.schematic_path, wire_item.start, wire_item.end
                 ),
-                subgraph_rank: 0,
             });
         }
     }
@@ -17995,7 +17975,6 @@ fn live_reduced_subgraph_dangling_wire_endpoints(
                     "wire:{:?}:{:?}:{:?}",
                     wire_item.schematic_path, wire_item.start, wire_item.end
                 ),
-                subgraph_rank: 0,
             });
         }
     }
@@ -18075,9 +18054,7 @@ pub(crate) fn reduced_project_label_connectivity_subgraphs(
 
     let mut label_subgraphs = Vec::new();
 
-    for (subgraph_rank, subgraph_index) in
-        reduced_project_run_erc_subgraph_indexes(graph).into_iter().enumerate()
-    {
+    for subgraph_index in reduced_project_run_erc_subgraph_indexes(graph) {
         let Some(subgraph) = graph.subgraphs.get(subgraph_index) else {
             continue;
         };
@@ -18144,7 +18121,6 @@ pub(crate) fn reduced_project_label_connectivity_subgraphs(
             has_local_hierarchy: aggregate_has_local_hierarchy,
             has_bus_member_hierarchy_route,
             label_links: subgraph.label_links.clone(),
-            subgraph_rank,
         });
     }
 
@@ -18194,7 +18170,6 @@ pub(crate) fn reduced_project_label_connectivity_diagnostics(
                         label.label_uuid.clone().unwrap_or_default(),
                         label.kind
                     ),
-                    subgraph_rank: label_subgraph.subgraph_rank,
                 });
                 continue;
             }
@@ -18214,7 +18189,6 @@ pub(crate) fn reduced_project_label_connectivity_diagnostics(
                         label.label_uuid.clone().unwrap_or_default(),
                         label.kind
                     ),
-                    subgraph_rank: label_subgraph.subgraph_rank,
                 });
             }
         }
@@ -18442,9 +18416,7 @@ fn live_reduced_project_label_connectivity_subgraphs(
     let mut label_subgraphs = Vec::new();
     let subgraphs_by_name = live_reduced_subgraphs_by_name(graph);
 
-    for (subgraph_rank, subgraph_handle) in
-        live_reduced_project_run_erc_subgraph_handles(graph).into_iter().enumerate()
-    {
+    for subgraph_handle in live_reduced_project_run_erc_subgraph_handles(graph) {
         let subgraph = subgraph_handle.borrow();
 
         if subgraph.label_links.is_empty() {
@@ -18511,7 +18483,6 @@ fn live_reduced_project_label_connectivity_subgraphs(
                 .iter()
                 .map(|label| live_reduced_label_link_snapshot(&label.borrow()))
                 .collect(),
-            subgraph_rank,
         });
     }
 
@@ -19269,7 +19240,7 @@ pub(crate) fn reduced_project_pin_not_connected_candidates(
 
     let mut candidates = Vec::new();
 
-    for (subgraph_rank, subgraph) in graph.subgraphs.iter().enumerate() {
+    for subgraph in &graph.subgraphs {
         if subgraph.has_no_connect
             || !subgraph.no_connect_points.is_empty()
             || subgraph.base_pins.is_empty()
@@ -19356,7 +19327,6 @@ pub(crate) fn reduced_project_pin_not_connected_candidates(
                     pin.number.clone().unwrap_or_default(),
                     pin.schematic_path.display()
                 ),
-                subgraph_rank,
             });
         }
 
@@ -19376,7 +19346,6 @@ pub(crate) fn reduced_project_pin_not_connected_candidates(
                             test_pin.number.clone().unwrap_or_default(),
                             test_pin.schematic_path.display()
                         ),
-                        subgraph_rank,
                     });
                 }
             }
@@ -19411,9 +19380,7 @@ fn live_reduced_project_pin_not_connected_candidates(
     // local_only_reason: none
     // replaced_by: none
     // remove_when: none
-    for (subgraph_rank, subgraph_handle) in
-        live_reduced_project_run_erc_subgraph_handles(graph).iter().enumerate()
-    {
+    for subgraph_handle in &live_reduced_project_run_erc_subgraph_handles(graph) {
         let subgraph = subgraph_handle.borrow();
 
         if subgraph.has_no_connect
@@ -19506,7 +19473,6 @@ fn live_reduced_project_pin_not_connected_candidates(
                     pin.number.clone().unwrap_or_default(),
                     pin.schematic_path.display()
                 ),
-                subgraph_rank,
             });
         }
 
@@ -19526,7 +19492,6 @@ fn live_reduced_project_pin_not_connected_candidates(
                             test_pin.number.clone().unwrap_or_default(),
                             test_pin.schematic_path.display()
                         ),
-                        subgraph_rank,
                     });
                 }
             }
@@ -19568,7 +19533,6 @@ pub(crate) fn reduced_project_no_connect_events(
             diagnostic_path: candidate.pin_schematic_path,
             pin_at: candidate.pin_at,
             pin_identity: candidate.pin_identity,
-            subgraph_rank: candidate.subgraph_rank,
         });
     }
 
@@ -19591,26 +19555,18 @@ pub(crate) fn reduced_project_dangling_wire_endpoint_events(
     let mut endpoints = Vec::new();
 
     if !graph.live_subgraphs.is_empty() {
-        for (rank, subgraph) in live_reduced_project_run_erc_subgraph_handles(graph)
-            .into_iter()
-            .enumerate()
-        {
-            for mut endpoint in live_reduced_subgraph_dangling_wire_endpoints(graph, &subgraph) {
-                endpoint.subgraph_rank = rank;
+        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph) {
+            for endpoint in live_reduced_subgraph_dangling_wire_endpoints(graph, &subgraph) {
                 endpoints.push(endpoint);
             }
         }
     } else {
-        for (rank, index) in reduced_project_run_erc_subgraph_indexes(graph)
-            .into_iter()
-            .enumerate()
-        {
+        for index in reduced_project_run_erc_subgraph_indexes(graph) {
             let Some(subgraph) = graph.subgraphs.get(index) else {
                 continue;
             };
 
-            for mut endpoint in reduced_project_subgraph_dangling_wire_endpoints(graph, subgraph) {
-                endpoint.subgraph_rank = rank;
+            for endpoint in reduced_project_subgraph_dangling_wire_endpoints(graph, subgraph) {
                 endpoints.push(endpoint);
             }
         }
@@ -19635,26 +19591,18 @@ pub(crate) fn reduced_project_floating_wire_events(
     let mut events = Vec::new();
 
     if !graph.live_subgraphs.is_empty() {
-        for (rank, subgraph) in live_reduced_project_run_erc_subgraph_handles(graph)
-            .into_iter()
-            .enumerate()
-        {
-            if let Some(mut event) = live_reduced_subgraph_floating_wire(&subgraph) {
-                event.subgraph_rank = rank;
+        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph) {
+            if let Some(event) = live_reduced_subgraph_floating_wire(&subgraph) {
                 events.push(event);
             }
         }
     } else {
-        for (rank, index) in reduced_project_run_erc_subgraph_indexes(graph)
-            .into_iter()
-            .enumerate()
-        {
+        for index in reduced_project_run_erc_subgraph_indexes(graph) {
             let Some(subgraph) = graph.subgraphs.get(index) else {
                 continue;
             };
 
-            if let Some(mut event) = reduced_project_subgraph_floating_wire(subgraph) {
-                event.subgraph_rank = rank;
+            if let Some(event) = reduced_project_subgraph_floating_wire(subgraph) {
                 events.push(event);
             }
         }
