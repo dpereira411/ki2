@@ -457,6 +457,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     symbol.unit-only projection; count-identical everywhere measured.
     Netclass-at component-label branch likewise member-driven by
     source identity (priority/text ordering unchanged); identical.
+    Netclass-at bus-member branch now caches shown text per label
+    (sort comparator recomputed it per comparison); identical.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC

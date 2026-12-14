@@ -22288,7 +22288,9 @@ where
         })
         .or_else(|| {
             let net_name = component_net_name.as_ref()?;
-            let mut labels = schematic
+            // Shown text + bus members computed once per label (the sort
+            // comparator previously recomputed shown text per comparison).
+            let mut labels: Vec<(&Label, String)> = schematic
                 .screen
                 .items
                 .iter()
@@ -22298,19 +22300,19 @@ where
                         let members = reduced_bus_members(schematic, &shown);
 
                         (!members.is_empty() && members.iter().any(|member| member == net_name))
-                            .then_some(label)
+                            .then_some((label, shown))
                     }
                     _ => None,
                 })
-                .collect::<Vec<_>>();
+                .collect();
 
-            labels.sort_by(|lhs, rhs| {
+            labels.sort_by(|(lhs, lhs_shown), (rhs, rhs_shown)| {
                 reduced_label_driver_priority(rhs)
                     .cmp(&reduced_label_driver_priority(lhs))
-                    .then_with(|| shown_label_text(lhs).cmp(&shown_label_text(rhs)))
+                    .then_with(|| lhs_shown.cmp(rhs_shown))
             });
 
-            labels.into_iter().find_map(&mut label_netclass)
+            labels.into_iter().find_map(|(label, _)| label_netclass(label))
         })
 }
 
