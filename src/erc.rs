@@ -183,6 +183,7 @@ fn reduced_pin_type_text(pin_type: ReducedPinType) -> &'static str {
 // local_only_reason: sorts the reduced pin contexts before local ERC mismatch ranking
 // replaced_by: live ERC_SCH_PIN_CONTEXT sort using StrNumCmp and its SCH_PIN fallback comparator
 // remove_when: pin sorting uses live pin owners and their upstream ordering
+#[cfg_attr(not(test), allow(dead_code))]
 fn reduced_str_num_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
 
@@ -240,6 +241,76 @@ fn reduced_str_num_cmp(a: &str, b: &str) -> std::cmp::Ordering {
             }
         }
     }
+}
+
+// Decorate-sort key form of reduced_str_num_cmp: digit runs key by
+// (normalized length, normalized digits) with the run's first digit
+// retained for digit-vs-non-digit char comparisons, matching the
+// comparator exactly (including equal numerics with different
+// leading zeros continuing the scan).
+#[derive(Clone)]
+enum StrNumChunk {
+    Char(char),
+    Num(char, String),
+}
+
+impl PartialEq for StrNumChunk {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (StrNumChunk::Char(a), StrNumChunk::Char(b)) => a == b,
+            (StrNumChunk::Num(_, a), StrNumChunk::Num(_, b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for StrNumChunk {}
+
+impl PartialOrd for StrNumChunk {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for StrNumChunk {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match (self, other) {
+            (StrNumChunk::Char(a), StrNumChunk::Char(b)) => a.cmp(b),
+            (StrNumChunk::Num(_, a), StrNumChunk::Num(_, b)) => {
+                a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+            }
+            (StrNumChunk::Num(first, _), StrNumChunk::Char(b)) => first.cmp(b),
+            (StrNumChunk::Char(a), StrNumChunk::Num(first, _)) => a.cmp(first),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct StrNumKey(Vec<StrNumChunk>);
+
+fn str_num_key(text: &str) -> StrNumKey {
+    let mut chunks = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch.is_ascii_digit() {
+            let first = ch;
+            let mut digits = String::new();
+            digits.push(ch);
+            while let Some(next) = chars.peek().copied() {
+                if !next.is_ascii_digit() {
+                    break;
+                }
+                digits.push(next);
+                chars.next();
+            }
+            let trimmed = digits.trim_start_matches('0');
+            let normalized = if trimmed.is_empty() { "0" } else { trimmed };
+            chunks.push(StrNumChunk::Num(first, normalized.to_string()));
+        } else {
+            chunks.push(StrNumChunk::Char(ch));
+        }
+    }
+    StrNumKey(chunks)
 }
 
 // Upstream parity: reduced local helper for the pin-owned context KiCad keeps on `SCH_PIN` items
@@ -3008,19 +3079,36 @@ pub fn check_pin_to_pin(project: &SchematicProject) -> Vec<Diagnostic> {
             continue;
         }
 
-        pins.sort_by(|lhs, rhs| {
-            let mut ordering = reduced_str_num_cmp(&lhs.reference, &rhs.reference);
-            if ordering == std::cmp::Ordering::Equal {
-                ordering = reduced_str_num_cmp(&lhs.pin_number, &rhs.pin_number);
-            }
-            if ordering == std::cmp::Ordering::Equal {
-                ordering = lhs.at[0].to_bits().cmp(&rhs.at[0].to_bits());
-            }
-            if ordering == std::cmp::Ordering::Equal {
-                ordering = lhs.at[1].to_bits().cmp(&rhs.at[1].to_bits());
-            }
-            ordering
+        // Decorate with natural-num keys computed once per pin
+        // instead of re-scanning both strings per comparison.
+        let mut decorated_pins: Vec<(
+            StrNumKey,
+            StrNumKey,
+            u64,
+            u64,
+            ReducedErcPinContext,
+        )> = pins
+            .into_iter()
+            .map(|pin| {
+                (
+                    str_num_key(&pin.reference),
+                    str_num_key(&pin.pin_number),
+                    pin.at[0].to_bits(),
+                    pin.at[1].to_bits(),
+                    pin,
+                )
+            })
+            .collect();
+        decorated_pins.sort_by(|lhs, rhs| {
+            lhs.0.cmp(&rhs.0)
+                .then_with(|| lhs.1.cmp(&rhs.1))
+                .then_with(|| lhs.2.cmp(&rhs.2))
+                .then_with(|| lhs.3.cmp(&rhs.3))
         });
+        let mut pins: Vec<ReducedErcPinContext> = decorated_pins
+            .into_iter()
+            .map(|(_reference, _pin_number, _at0, _at1, pin)| pin)
+            .collect();
         dedup_reused_screen_erc_pins(&mut pins);
 
         let is_power_net = pins
