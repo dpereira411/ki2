@@ -607,9 +607,23 @@ This file is the authoritative execution backlog for parity work in this reposit
   integer GetBodyBoundingBox arithmetic). Standalone now matches
   native on lib (117) and endpoints (187); footprint remains 21 vs
   native 20 — the extra marker is the (302.26,217.17) symbol's
-  footprint marker, the same-rect twin of its lib marker: ki2 drops
-  the lib twin by equivalence but keeps the footprint twin, whose
-  later insertion lands in a different leaf than upstream's.
+  footprint marker, the same-rect twin of its lib marker: ki2 keeps
+  both twins (lib traverses at filter ordinal ~310, footprint ~311)
+  and drops endpoint (3378200,1562100) at ~323 instead. Native
+  standalone winners by equivalence class: endpoint (3378200,1562100)
+  over W3 lib+footprint (len²=13852391650000), and lib #GND087
+  (546100,647700) over endpoint (342900,774700)
+  (len²=717740500000) — ki2 standalone keeps the endpoint there.
+  Root-wave/insertion variants measured 2026-12-14 (all filter-only):
+  symbols+lines wave (lib 118/endpoints 186, base breaks),
+  all-items root wave (lib 119/endpoints 185), lib/footprint
+  insertion in symbol-traversal order (118/186), reversed phase-0
+  insertion (breaks full flip + _5/base), reversed phase≥3 insertion
+  (118/186 standalone, full exact), root relink passes 3→4 (neutral).
+  Footprint stays 21 under every variant: in native the endpoint
+  traverses before both twins (same-leaf insertion order), in ki2
+  the twins' leaf precedes the endpoint's — east-region leaf-split
+  divergence in the simulated tree (Gate 1 class).
   The same rect fixes flip the
   full-video pair the other way (lib 369, endpoints 1001): with
   rects now verified exact vs native (initial 888/888, linked
