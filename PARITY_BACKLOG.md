@@ -67,11 +67,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   Refined same day: native floating markers at those junctions list
   ONLY the south+east stub wires — the west segment (to the U11 pin)
   is in a different upstream subgraph, while ki2 joins west+south+east
-  into one driverless subgraph (marker at the west start). The
-  separation point is the junction point group in
-  updateItemConnectivity for those specific junctions (layer/propagation
-  specifics vs the minimal repro, which joins); needs LLDB AddItem
-  membership capture at buildItemSubGraphs to localize exactly.
+  into one driverless subgraph (marker at the west start). LLDB
+  AddItem capture at buildItemSubGraphs (2026-12-14) shows upstream
+  DOES join west+south+east into one subgraph at build time (both
+  graph builds in the process), so the separation happens downstream
+  in processSubGraphs absorption/driver resolution (absorbed west
+  segment into the U11 net, south+east left driverless), not at the
+  junction point group. Standalone wire_dangling counts already
+  match (8=8); only marker positions/composition differ.
   Partial progress 2026-12-14: ercCheckMultipleDrivers secondary
   selection now follows upstream (first eligible driver in
   m_drivers pointer order instead of ki2's max-ranked pick), fixing
