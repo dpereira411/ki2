@@ -676,9 +676,15 @@ This file is the authoritative execution backlog for parity work in this reposit
   fires on driver-null regardless of pins). Result standalone:
   wire_dangling 8 generated, footprint-link 20 exact; remaining
   diffs are the #GND087 len2 pair (lib 116 vs 117, endpoints 188
-  vs 187), pin_not_connected anchoring (23 vs 19), and standalone
-  XML exporter net count (166 vs 141 — exporter unannotated
-  filter still field-based). Cache-builder annotated change was
+  vs 187) and pin_not_connected anchoring (23 vs 19). Standalone
+  XML exporter net count resolved 2026-12-14:
+  reduced/live is_net_map_driver now mirrors upstream
+  updateDirtySubgraphs directly (drivers list non-empty =
+  m_driver exists; the reference-text proxy was dropped) —
+  standalone XML is now membership-identical to native (141
+  nets); synthetic netlist/ERC fixtures gained instances sections
+  (modern files carry them; verified native also omits the net
+  for an instance-less fixture). Cache-builder annotated change was
   reverted: it dropped NC-pin singleton subgraphs from pin
   inventories (reduced_project_no_connect_pin_owner test).
   The same rect fixes flip the

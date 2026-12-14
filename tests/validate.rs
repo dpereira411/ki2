@@ -1473,6 +1473,7 @@ fn cli_netlist_uses_default_symbol_pin_net_name() {
         r#"(kicad_sch
   (version 20260306)
   (generator "ki2")
+  (uuid "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
   (paper "A4")
   (lib_symbols
     (symbol "Device:R"
@@ -1490,14 +1491,17 @@ fn cli_netlist_uses_default_symbol_pin_net_name() {
     (at 0 0 0)
     (unit 1)
     (property "Reference" "R1" (at 0 0 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (reference "R1") (unit 1))))
     (property "Value" "10k" (at 0 0 0) (effects (font (size 1 1)))))
   (symbol
     (lib_id "Device:R")
     (at 20 0 180)
     (unit 1)
     (property "Reference" "R2" (at 20 0 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (reference "R2") (unit 1))))
     (property "Value" "10k" (at 20 0 0) (effects (font (size 1 1)))))
-  (wire (pts (xy 10 0) (xy 20 0))))"#,
+  (wire (pts (xy 10 0) (xy 20 0)))  (sheet_instances (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (page "1")))
+)"#,
     );
     let report_path = path.with_extension("xml");
 
@@ -1644,6 +1648,7 @@ fn cli_netlist_marks_single_no_connect_nodes() {
         r#"(kicad_sch
   (version 20260306)
   (generator "ki2")
+  (uuid "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
   (paper "A4")
   (lib_symbols
     (symbol "Device:IN"
@@ -1657,8 +1662,10 @@ fn cli_netlist_marks_single_no_connect_nodes() {
     (lib_id "Device:IN")
     (at 0 0 0)
     (property "Reference" "U1" (at 0 0 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (reference "U1") (unit 1))))
     (property "Value" "IN" (at 0 0 0) (effects (font (size 1 1)))))
-  (no_connect (at 0 0)))"#,
+  (no_connect (at 0 0))  (sheet_instances (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (page "1")))
+)"#,
     );
     let report_path = path.with_extension("xml");
 
@@ -1687,6 +1694,7 @@ fn cli_netlist_marks_stacked_no_connect_nodes() {
         r#"(kicad_sch
   (version 20260306)
   (generator "ki2")
+  (uuid "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
   (paper "A4")
   (lib_symbols
     (symbol "Device:STACK"
@@ -1700,8 +1708,10 @@ fn cli_netlist_marks_stacked_no_connect_nodes() {
     (lib_id "Device:STACK")
     (at 0 0 0)
     (property "Reference" "U1" (at 0 0 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (reference "U1") (unit 1))))
     (property "Value" "STACK" (at 0 0 0) (effects (font (size 1 1)))))
-  (no_connect (at 0 0)))"#,
+  (no_connect (at 0 0))  (sheet_instances (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (page "1")))
+)"#,
     );
     let report_path = path.with_extension("xml");
 
@@ -2561,6 +2571,7 @@ fn cli_kicad_netlist_filters_excluded_board_symbols() {
     (uuid "73000000-0000-0000-0000-000000000010")
     (at 0 0 0)
     (property "Reference" "R1" (at 0 0 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/73000000-0000-0000-0000-000000000001" (reference "R1") (unit 1))))
     (property "Value" "10k" (at 0 0 0) (effects (font (size 1 1)))))
   (symbol
     (lib_id "Device:R")
@@ -2568,8 +2579,10 @@ fn cli_kicad_netlist_filters_excluded_board_symbols() {
     (at 5 0 0)
     (on_board no)
     (property "Reference" "R2" (at 5 0 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/73000000-0000-0000-0000-000000000001" (reference "R2") (unit 1))))
     (property "Value" "22k" (at 5 0 0) (effects (font (size 1 1)))))
-  (wire (pts (xy 0 0) (xy 5 0)) (stroke (width 0.2)) (uuid "73000000-0000-0000-0000-000000000020")))"#,
+  (wire (pts (xy 0 0) (xy 5 0)) (stroke (width 0.2)) (uuid "73000000-0000-0000-0000-000000000020"))  (sheet_instances (path "/73000000-0000-0000-0000-000000000001" (page "1")))
+)"#,
     )
     .expect("write schematic");
 
@@ -2939,6 +2952,7 @@ fn cli_netlist_prefers_non_pad_default_driver_names() {
         r#"(kicad_sch
   (version 20260306)
   (generator "ki2")
+  (uuid "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
   (paper "A4")
   (lib_symbols
     (symbol "Device:A"
@@ -2960,14 +2974,17 @@ fn cli_netlist_prefers_non_pad_default_driver_names() {
     (uuid "73000000-0000-0000-0000-000000000010")
     (at 0 0 0)
     (property "Reference" "A1" (at 0 0 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (reference "A1") (unit 1))))
     (property "Value" "A" (at 0 0 0) (effects (font (size 1 1)))))
   (symbol
     (lib_id "Device:Z")
     (uuid "73000000-0000-0000-0000-000000000011")
     (at 10 0 0)
     (property "Reference" "Z1" (at 10 0 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (reference "Z1") (unit 1))))
     (property "Value" "Z" (at 10 0 0) (effects (font (size 1 1)))))
-  (wire (pts (xy 0 0) (xy 10 0)) (stroke (width 0.2)) (uuid "73000000-0000-0000-0000-000000000020")))"#,
+  (wire (pts (xy 0 0) (xy 10 0)) (stroke (width 0.2)) (uuid "73000000-0000-0000-0000-000000000020"))  (sheet_instances (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (page "1")))
+)"#,
     );
 
     let report_path = path.with_extension("xml");
@@ -6453,12 +6470,19 @@ fn erc_reports_conflicting_pin_types_on_same_net() {
   (symbol
     (lib_id "Device:DRV")
     (at 0 0 0)
-    (uuid "73930000-0000-0000-0000-000000000002"))
+    (uuid "73930000-0000-0000-0000-000000000002")
+    (property "Reference" "U1" (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "X" (at 0 0 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/73930000-0000-0000-0000-000000000001" (reference "U1") (unit 1)))))
   (symbol
     (lib_id "Device:DRV")
     (at 10 0 0)
-    (uuid "73930000-0000-0000-0000-000000000003"))
+    (uuid "73930000-0000-0000-0000-000000000003")
+    (property "Reference" "U2" (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "X" (at 0 0 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/73930000-0000-0000-0000-000000000001" (reference "U2") (unit 1)))))
   (wire (pts (xy 0 0) (xy 10 0)))
+  (sheet_instances (path "/73930000-0000-0000-0000-000000000001" (page "1")))
 )"#,
     );
 
@@ -6979,12 +7003,19 @@ fn erc_uses_project_pin_map_overrides() {
   (symbol
     (lib_id "Device:DRV")
     (at 0 0 0)
-    (uuid "73930000-0000-0000-0000-000000000012"))
+    (uuid "73930000-0000-0000-0000-000000000012")
+    (property "Reference" "U1" (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "X" (at 0 0 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/73930000-0000-0000-0000-000000000011" (reference "U1") (unit 1)))))
   (symbol
     (lib_id "Device:DRV")
     (at 10 0 0)
-    (uuid "73930000-0000-0000-0000-000000000013"))
+    (uuid "73930000-0000-0000-0000-000000000013")
+    (property "Reference" "U2" (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "X" (at 0 0 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/73930000-0000-0000-0000-000000000011" (reference "U2") (unit 1)))))
   (wire (pts (xy 0 0) (xy 10 0)))
+  (sheet_instances (path "/73930000-0000-0000-0000-000000000011" (page "1")))
 )"#,
     )
     .expect("write schematic");
@@ -7158,12 +7189,19 @@ fn erc_reports_input_pins_without_driver() {
   (symbol
     (lib_id "Device:IN")
     (at 0 0 0)
-    (uuid "73940000-0000-0000-0000-000000000002"))
+    (uuid "73940000-0000-0000-0000-000000000002")
+    (property "Reference" "U1" (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "X" (at 0 0 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/73940000-0000-0000-0000-000000000001" (reference "U1") (unit 1)))))
   (symbol
     (lib_id "Device:IN")
     (at 10 0 0)
-    (uuid "73940000-0000-0000-0000-000000000003"))
+    (uuid "73940000-0000-0000-0000-000000000003")
+    (property "Reference" "U2" (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "X" (at 0 0 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/73940000-0000-0000-0000-000000000001" (reference "U2") (unit 1)))))
   (wire (pts (xy 0 0) (xy 10 0)))
+  (sheet_instances (path "/73940000-0000-0000-0000-000000000001" (page "1")))
 )"#,
     );
 
@@ -7203,12 +7241,19 @@ fn erc_reports_power_input_pins_without_power_driver() {
   (symbol
     (lib_id "Device:PWRIN")
     (at 0 0 0)
-    (uuid "73941000-0000-0000-0000-000000000002"))
+    (uuid "73941000-0000-0000-0000-000000000002")
+    (property "Reference" "U1" (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "X" (at 0 0 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/73941000-0000-0000-0000-000000000001" (reference "U1") (unit 1)))))
   (symbol
     (lib_id "Device:PWRIN")
     (at 10 0 0)
-    (uuid "73941000-0000-0000-0000-000000000003"))
+    (uuid "73941000-0000-0000-0000-000000000003")
+    (property "Reference" "U2" (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "X" (at 0 0 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/73941000-0000-0000-0000-000000000001" (reference "U2") (unit 1)))))
   (wire (pts (xy 0 0) (xy 10 0)))
+  (sheet_instances (path "/73941000-0000-0000-0000-000000000001" (page "1")))
 )"#,
     );
 

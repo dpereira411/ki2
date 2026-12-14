@@ -13224,17 +13224,13 @@ pub(crate) fn reduced_export_node_owner<'a>(
 //   unannotated symbols is treated as a non-driver, so its subgraph never enters the net map.
 // local_only_reason: none
 fn reduced_subgraph_is_net_map_driver(subgraph: &ReducedProjectSubgraphEntry) -> bool {
-    // KiCad's updateDirtySubgraphs() discards subgraphs without an `m_driver`, and
-    // SCH_CONNECTION::IsDriver() only lets a symbol pin drive when its symbol is annotated.
-    // The pins themselves remain in the graph for ERC and occurrence queries.
-    subgraph
-        .drivers
-        .iter()
-        .any(|driver| driver.kind != ReducedProjectDriverKind::Pin)
-        || subgraph
-            .nodes
-            .iter()
-            .any(|node| !node.reference.ends_with('?'))
+    // KiCad's updateDirtySubgraphs() discards subgraphs without an `m_driver`:
+    // GetNetMap() only contains driver subgraphs. m_driver exists iff
+    // ResolveDrivers() had candidates, i.e. m_drivers (SCH_CONNECTION::
+    // IsDriver()-eligible items — regular pins only when instance-annotated
+    // for the sheet path, gated at driver collection) is non-empty. The pins
+    // themselves remain in the graph for ERC and occurrence queries.
+    !subgraph.drivers.is_empty()
 }
 
 // upstream: CONNECTION_GRAPH::updateDirtySubgraphs net-map driver eligibility
@@ -13246,17 +13242,9 @@ fn reduced_subgraph_is_net_map_driver(subgraph: &ReducedProjectSubgraphEntry) ->
 // replaced_by: direct live `SCH_CONNECTION::IsDriver()` state on the final subgraph owner
 // remove_when: the live connection owner stores upstream driver eligibility directly
 fn live_reduced_subgraph_is_net_map_driver(subgraph: &LiveReducedSubgraph) -> bool {
-    subgraph
-        .drivers
-        .iter()
-        .any(|driver| driver.borrow().kind() != ReducedProjectDriverKind::Pin)
-        || subgraph.base_pins.iter().any(|pin| {
-            pin.borrow()
-                .pin
-                .reference
-                .as_deref()
-                .is_some_and(|reference| !reference.ends_with('?'))
-        })
+    // upstream: CONNECTION_GRAPH::updateDirtySubgraphs discards subgraphs
+    // without an m_driver; see reduced_subgraph_is_net_map_driver.
+    !subgraph.drivers.is_empty()
 }
 
 // upstream: CONNECTION_SUBGRAPH::GetNetName
@@ -24258,7 +24246,23 @@ mod tests {
     fn live_net_map_entries_read_live_driver_and_base_pin_owner() {
         let reduced_connection = test_net_connection("/OLD", "OLD", "/OLD", "");
         let live_connection = test_net_connection("/LIVE", "LIVE", "/LIVE", "");
-        let mut subgraph = test_net_subgraph(1, reduced_connection.clone(), Vec::new(), "");
+        // Net-map membership requires an m_driver (upstream
+        // updateDirtySubgraphs discards driver-less subgraphs); seed the
+        // pin driver matching the base pin below.
+        let pin_driver = ReducedProjectStrongDriver {
+            kind: ReducedProjectDriverKind::Pin,
+            priority: super::reduced_pin_driver_priority(),
+            connection: reduced_connection.clone(),
+            identity: Some(ReducedProjectDriverIdentity::SymbolPin {
+                schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+                sheet_instance_path: "U1".to_string(),
+                symbol_uuid: Some("PIN".to_string()),
+                at: PointKey(10, 20),
+                pin_number: Some("1".to_string()),
+            }),
+        };
+        let mut subgraph =
+            test_net_subgraph(1, reduced_connection.clone(), vec![pin_driver], "");
         subgraph.base_pins.push(test_base_pin(
             "U1",
             "PIN",
