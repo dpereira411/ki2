@@ -257,12 +257,16 @@ Allowed `local_kind` values:
   blocker: template visible/url flags are not carried locally (BOM column presence does not read
     them upstream either; global app-settings templates now merge in the loader). Built-in
     `--preset` names intentionally render empty to match upstream 10.0.0's dangling-pointer
-    preset lookup; `--sort-field Value` equivalence classes (e.g. `22uF`/`22uH`) still diverge
-    in row order: the libc++ `std::sort` permutation is emulated and verified
-    permutation-identical to system libc++ on tagged random inputs, input row order verified
-    identical via an all-equivalent-values probe, and pairwise comparator answers match
-    native — the residual permutation diff inside equivalence classes is unlocated
-    (possibly libc++ version skew in small-sort selection; Gate 1 class)
+    preset lookup. `--sort-field Value` equivalence classes (e.g. `22uF`/`22uH`) are
+    RESOLVED 2026-12-14: the libc++ `std::sort` permutation was emulated and verified
+    identical to system libc++ and to KiCad's built-in instantiation by disassembly;
+    the residual diff traced to screen R-tree input order — the CLI load churns each
+    screen's symbols once per sheet-path occurrence via
+    `UpdateAllScreenReferences` + `SCH_SCREEN::Update`, now modeled
+    occurrence-aware in `build_screen_rtree` (loader stamps
+    `Screen::sheet_path_occurrences`). Video `--sort-field Value` output is
+    byte-identical to native (regression
+    `cli_bom_sort_by_value_matches_native_equivalence_class_order`)
 
 - upstream: EESCHEMA_JOBS_HANDLER::JobExportPythonBom (legacy python-bom XML)
   local: `src/netlist.rs::render_reduced_python_bom_xml_netlist`, `ki2 python-bom` in `src/main.rs`

@@ -33952,6 +33952,63 @@ fn cli_bom_grouped_by_value_uses_ref_ranges() {
 }
 
 #[test]
+fn cli_bom_sort_by_value_matches_native_equivalence_class_order() {
+    // Regression: rows equivalent under ValueStringCompare modifiers
+    // ("22uF"/"22uH", "4,7uF"/"4.7uF", "2.2uF"/"2,2uH") are ordered only
+    // by libc++ std::sort instability over EE_RTREE traversal input
+    // order. The expected sequences below are native kicad-cli output
+    // for the upstream video fixture; they pin both the sort emulation
+    // and the occurrence-aware screen R-tree pass model
+    // (UpdateAllScreenReferences churn) that determines input order.
+    let path = support::upstream_fixture("netlists/video/video.kicad_sch");
+    let output_path = std::env::temp_dir().join("ki2_video_bom_value_sort.csv");
+    let output = Command::new(ki2_binary())
+        .args([
+            "bom",
+            path.to_str().expect("path string"),
+            "--sort-field",
+            "Value",
+            "--output",
+            output_path.to_str().expect("output path string"),
+        ])
+        .output()
+        .expect("run ki2 bom video");
+    assert!(
+        output.status.success(),
+        "bom must succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = fs::read_to_string(&output_path).expect("read bom");
+    let refs: Vec<&str> = report
+        .lines()
+        .skip(1)
+        .map(|line| line.split('"').nth(1).unwrap_or(""))
+        .collect();
+    let subsequence = |wanted: &[&str]| -> Vec<&str> {
+        refs.iter()
+            .copied()
+            .filter(|reference| wanted.contains(reference))
+            .collect()
+    };
+    assert_eq!(
+        subsequence(&["C42", "L1"]),
+        vec!["C42", "L1"],
+        "2.2u equivalence class order"
+    );
+    assert_eq!(
+        subsequence(&["C38", "C54", "C55", "C56", "C57", "C67", "C68", "C69"]),
+        vec!["C38", "C67", "C68", "C69", "C54", "C55", "C56", "C57"],
+        "4.7u equivalence class order"
+    );
+    assert_eq!(
+        subsequence(&["C51", "C52", "L2", "L3", "L4", "L5"]),
+        vec!["L5", "L4", "L3", "C51", "L2", "C52"],
+        "22u equivalence class order"
+    );
+    let _ = fs::remove_file(output_path);
+}
+
+#[test]
 fn cli_bom_exclude_dnp_drops_dnp_rows() {
     let path = temp_schematic("cli_bom_exclude_dnp", &bom_fixture());
     let output_path = path.with_extension("csv");

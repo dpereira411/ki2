@@ -1461,11 +1461,26 @@ pub fn load_schematic_tree(root: &Path) -> Result<LoadResult, Error> {
         }
         None => (1524, 3048),
     };
-    for schematic in &mut loader.schematics {
+    // upstream: helpers' `UpdateAllScreenReferences()` runs once per
+    // sheet-path occurrence, churning each occurrence's screen symbols
+    // in the R-tree; stamp the occurrence count each screen carries.
+    let mut occurrence_counts = vec![0usize; loader.schematics.len()];
+    for sheet_path in &sheet_paths {
+        let canonical = sheet_path
+            .schematic_path
+            .canonicalize()
+            .unwrap_or_else(|_| sheet_path.schematic_path.clone());
+        if let Some(index) = loader.loaded_by_canonical.get(&canonical) {
+            occurrence_counts[*index] += 1;
+        }
+    }
+    for (index, schematic) in loader.schematics.iter_mut().enumerate() {
         schematic.screen.text_offset_ratio = text_offset_ratio;
         schematic.screen.default_wire_width_iu = default_wire_width_iu;
         schematic.screen.default_bus_width_iu = default_bus_width_iu;
         schematic.screen.is_root_screen = schematic.path == root_path;
+        schematic.screen.sheet_path_occurrences =
+            occurrence_counts.get(index).copied().unwrap_or(0).max(1);
     }
     Ok(LoadResult {
         root_path,

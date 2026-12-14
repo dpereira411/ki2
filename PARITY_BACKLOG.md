@@ -4,6 +4,16 @@ This file is the authoritative execution backlog for parity work in this reposit
 
 ## Resume here
 
+- [x] BOM `--sort-field Value` equivalence-class order RESOLVED (2026-12-14):
+  root cause was screen R-tree input order, not the sort. Upstream CLI load
+  churns each screen's symbols once per sheet-path occurrence via
+  `SCH_SHEET_PATH::UpdateAllScreenReferences()` + `SCH_SCREEN::Update()`
+  (after parser-end and helper-loader `UpdateLocalLibSymbolLinks()` passes);
+  ki2 now stamps `Screen::sheet_path_occurrences` in the loader and replays
+  `[linked, linked] + [applied × occurrences]` in `build_screen_rtree`.
+  Video BOM `--sort-field Value` is byte-identical to native; regression
+  `cli_bom_sort_by_value_matches_native_equivalence_class_order`. Remaining
+  Gate 1 item below is unchanged.
 - [ ] Finish Gate 1's source port. Start with duplicate-number child binding in
   `SCH_SYMBOL::UpdatePins()` and explicit jumper selection through `GetPin(number)`.
   KiCad uses a pointer-ordered set when matching children and chooses the first matching

@@ -78,12 +78,18 @@ pub struct Screen {
     // replaced_by: native SCHEMATIC_SETTINGS on the parsed schematic
     // remove_when: screen indexing reads settings from the live schematic owner
     pub text_offset_ratio: f64,
-    // True only for the project root sheet's screen. Upstream's CLI load
-    // runs one more UpdateLocalLibSymbolLinks() pass over child screens
-    // than over the root screen (native EE_RTREE insert sequences in
-    // complex_hierarchy_shared: root initial + 3 relinks, children
-    // initial + 4 relinks); the loader stamps this after loading.
+    // True only for the project root sheet's screen; the loader stamps
+    // this after loading. (The ERC-time screen-index churn wave treats
+    // the root screen differently from child screens.)
     pub is_root_screen: bool,
+    // Number of sheet-path occurrences of this screen in the loaded
+    // hierarchy (`SCH_SHEET_LIST` entries naming this screen's file).
+    // Upstream's CLI load reinserts every symbol once per occurrence via
+    // `SCH_SHEET_PATH::UpdateAllScreenReferences()` +
+    // `SCH_SCREEN::Update()`, so the R-tree projection replays one
+    // applied-value pass per occurrence; the loader stamps this after
+    // building the hierarchy (parser default 1 for standalone screens).
+    pub sheet_path_occurrences: usize,
     // upstream: default netclass schematic wire/bus widths in IU
     // (NETCLASS::GetWireWidth()/GetBusWidth()); -1 when the loaded project
     // leaves them unset, which upstream propagates into pen resolution at

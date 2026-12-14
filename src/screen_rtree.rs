@@ -621,14 +621,14 @@ impl ScreenItemIndex {
 }
 
 /// Return screen symbol indices in the projected order of KiCad's initial
-/// screen index and the `UpdateLocalLibSymbolLinks()` reinsertion passes
-/// on the CLI load path (parser, file loader, then helper loader — the last
-/// after symbol-instance application, so its rectangles use applied field
-/// values; non-root screens get one extra linked pass). Verified against
-/// native EE_RTREE rectangles and insert sequences captured under LLDB on
-/// complex_hierarchy_shared: all item rectangles and per-symbol insert
-/// sequences match, and the full 31-project kicadsexpr corpus is
-/// byte-identical.
+/// screen index and the symbol remove/reinsert passes on the CLI load
+/// path: end-of-parse and helper-loader `UpdateLocalLibSymbolLinks()`
+/// (linked/file field values), then one applied-value pass per sheet-path
+/// occurrence (`UpdateAllScreenReferences` + `SCH_SCREEN::Update`).
+/// Verified against native EE_RTREE rectangles and insert sequences
+/// captured under LLDB on complex_hierarchy_shared (whose shared screens
+/// are churned once per occurrence), the 31-project kicadsexpr corpus,
+/// and the video BOM `--sort-field Value` equivalence-class order.
 pub(crate) fn symbol_iteration_order(screen: &Screen) -> Vec<usize> {
     build_screen_rtree(screen)
         .iter()
@@ -698,23 +698,26 @@ fn build_screen_rtree(screen: &Screen) -> ScreenRTree {
         }
     }
 
-    // Upstream runs this remove/reinsert pass three times on the CLI load path
-    // for the root screen: at the end of
-    // `SCH_IO_KICAD_SEXPR_PARSER::ParseSchematic()`, in
-    // `SCH_FILE_IO::LoadSchematicFile()` (files-io.cpp), and again in
-    // `EESCHEMA_HELPERS::LoadSchematic()`. Non-root screens get one extra
-    // linked pass in native insert sequences (child sheets are parsed again
-    // during recursive sheet loading), for four relinks total. The first
-    // passes still see file field values; symbol instances are applied
-    // before the final helper pass, which reinserts with applied values.
+    // Upstream CLI load (`EESCHEMA_HELPERS::LoadSchematic()`) replays symbol
+    // remove/reinsert passes in this order per screen:
+    //   1. `SCH_IO_KICAD_SEXPR_PARSER::ParseSchematic()` end-of-parse
+    //      `UpdateLocalLibSymbolLinks()` (linked/file field values);
+    //   2. the helpers loop `UpdateLocalLibSymbolLinks()` over all screens
+    //      (still linked/file values: instance application runs after it);
+    //   3. `SCH_SHEET_PATH::UpdateAllScreenReferences()` once per sheet-path
+    //      occurrence of this screen (loader stamps the count on the
+    //      screen): it rewrites each symbol's reference text from its
+    //      instance and `SCH_SCREEN::Update()` removes/reinserts it, so
+    //      these passes carry applied field values. A screen shared by
+    //      several sheet paths is churned once per path.
     // Each pass replays symbol reinsertion in the tree's current traversal
     // order, so every pass starts from the previous pass's reshaped tree.
     let mut current_rects = initial_rects.clone();
-    let passes: &[&Vec<Rect>] = if screen.is_root_screen {
-        &[&linked_rects, &linked_rects, &applied_rects]
-    } else {
-        &[&linked_rects, &linked_rects, &linked_rects, &applied_rects]
-    };
+    let mut passes: Vec<&Vec<Rect>> = vec![&linked_rects, &linked_rects];
+    for _ in 0..screen.sheet_path_occurrences.max(1) {
+        passes.push(&applied_rects);
+    }
+    let passes: &[&Vec<Rect>] = &passes;
     for pass_rects in passes {
         let symbols_now = tree
             .iter()

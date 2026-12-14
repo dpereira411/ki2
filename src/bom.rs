@@ -788,15 +788,14 @@ fn rebuild_rows<'a>(
 // upstream: libc++ __introsort (pdqsort-based std::sort in __algorithm/sort.h)
 // divergence: the sort below is a faithful port of the branching
 //   __introsort (verified permutation-identical to system libc++
-//   std::sort on tagged random inputs); rows are built in EE_RTREE
-//   symbol traversal order per sheet occurrence (verified identical
-//   input order via an all-equivalent-values probe), and pairwise
-//   ValueStringCompare answers match native on the displaced pairs.
-//   Remaining --sort-field Value divergence on video is confined to
-//   comparator-equivalence classes (e.g. "22uF" vs "22uH"): the exact
-//   permutation inside those classes still differs, likely a libc++
-//   version skew in small-sort/branchless selection between the SDK
-//   headers ported here and KiCad's built-in instantiations.
+//   std::sort on tagged random inputs and against KiCad's built-in
+//   instantiation by disassembly); rows are built in EE_RTREE symbol
+//   traversal order per sheet occurrence. The earlier
+//   `--sort-field Value` divergence inside comparator-equivalence
+//   classes (e.g. "22uF" vs "22uH") on video traced to the screen
+//   R-tree pass model (one applied pass per sheet-path occurrence,
+//   `UpdateAllScreenReferences`), not the sort: with that corrected,
+//   video BOM output is byte-identical to native.
 //   The depth-zero heap-sort fallback is approximated with a stable sort
 //   (unreachable for realistic row counts at depth 2*log2(n)).
 // local_only_reason: none
@@ -1227,10 +1226,10 @@ fn libcpp_sort<T: Clone, F: FnMut(&T, &T) -> bool>(values: &mut [T], comp: &mut 
 //   Keys equivalent under ValueStringCompare modifiers (e.g. "22uF" vs "22uH", both
 //   22e-6) are ordered upstream only by implementation-defined std::sort instability
 //   over data-model rows built in SCH_SHEET_PATH::GetSymbols EE_RTREE traversal
-//   order; the local stable sort keeps loader occurrence order instead, so
-//   --sort-field Value diverges inside such equivalence classes (video: the six
-//   22u rows). Unblock needs native EE_RTREE row order (Gate 1 class) plus the
-//   build's libc++ std::sort variant; do not emulate either blind.
+//   order; `libcpp_sort` above emulates that permutation, and with the
+//   occurrence-aware R-tree pass model the video `--sort-field Value`
+//   output (including the 22u equivalence class) is byte-identical to
+//   native.
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
