@@ -681,7 +681,13 @@ This file is the authoritative execution backlog for parity work in this reposit
   collateral isolated_pin_label 21/pin_not_driven 9 — the
   remaining len2 classes involve upstream std::set search-path
   behavior under the non-transitive CompareMarkers comparator,
-  Gate 1 traversal fidelity). Standalone
+  Gate 1 traversal fidelity). BST search-path insertion measured
+  2026-12-14: count-identical to linear scan on all fixtures —
+  reverted. Native creation seq (rect_run2) shows PTBE-[0..3]
+  root pnc marker is never created upstream at all (no insert at
+  its position), PTBURST- only one of isolated/pnc created;
+  mechanism unresolved (possible item-type/parse difference for
+  that bus hier label). Standalone
   XML exporter net count resolved 2026-12-14:
   reduced/live is_net_map_driver now mirrors upstream
   updateDirtySubgraphs directly (drivers list non-empty =
