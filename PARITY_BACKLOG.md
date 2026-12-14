@@ -520,7 +520,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     wire/bus segments, source-item alignment, junctions, and bus-entry
     flag likewise cached per schematic and shared; identical measured.
     DSU jumper grouping now indexes layered points by pin identity and
-    skips non-jumper symbols entirely; identical measured. Split-layer
+    skips non-jumper symbols entirely; identical measured. Connected-wire
+    label lookup likewise reuses cached point inputs; identical. Split-layer
     hit tests shortcut exact endpoint hits via endpoint sets; identical.
     DSU point->component assignment restructured to one pass per point
     (endpoint map + single interior scan); identical measured. DSU

@@ -21857,17 +21857,12 @@ pub(crate) fn reduced_connected_wire_label_full_names_at(
         return Vec::new();
     };
 
-    let wire_segments = collect_wire_segments(schematic);
-    let junctions = schematic
-        .screen
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            SchItem::Junction(junction) => Some(junction.at),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let connected_segments = connected_wire_segment_indices(&wire_segments, &junctions, at);
+    // Wire segments/junctions come from the shared fingerprint-cached
+    // point inputs (identical lists to the previous per-call scans).
+    let inputs = cached_point_inputs(schematic, Some(sheet_path));
+    let wire_segments = &inputs.wire_segments;
+    let junctions = &inputs.junctions;
+    let connected_segments = connected_wire_segment_indices(wire_segments, junctions, at);
     let sheet_path_prefix = reduced_net_name_sheet_path_prefix(
         schematics,
         sheet_paths,
