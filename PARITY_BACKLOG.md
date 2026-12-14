@@ -470,7 +470,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     occurrence-scoped: component lookup and candidate pins use the
     caller's sheet path; identical everywhere measured. At-point
     netclass wrappers likewise occurrence-scoped (loader passes
-    loaded_path); identical everywhere measured.
+    loaded_path); identical everywhere measured. Netclass refresh sweep
+    likewise occurrence-scoped (per-occurrence components in its cache,
+    sheet path threaded into on-component name resolution); identical.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC

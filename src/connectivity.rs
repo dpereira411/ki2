@@ -8051,7 +8051,7 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
     // per schematic instead of per point (connection_component_at and
     // segment collection previously ran per subgraph point).
     let mut schematic_cache: BTreeMap<
-        std::path::PathBuf,
+        (std::path::PathBuf, String),
         (
             Vec<ConnectionComponent>,
             Vec<[[f64; 2]; 2]>,
@@ -8085,10 +8085,15 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
             rule_area_indices,
             has_netclass_fields,
         ) = schematic_cache
-            .entry(schematic.path.clone())
+            .entry((schematic.path.clone(), sheet_path.instance_path.clone()))
             .or_insert_with(|| {
                 (
-                    collect_connection_components(schematic),
+                    collect_connection_components_with_options(
+                        schematic,
+                        true,
+                        Some(sheet_path),
+                    )
+                    .0,
                     collect_wire_segments(schematic),
                     collect_reduced_junction_points(schematic),
                     collect_reduced_directive_label_indices(schematic),
@@ -8143,6 +8148,7 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
                 resolve_reduced_netclass_on_component(
                     schematic,
                     at,
+                    Some(sheet_path),
                     connection_component_in(components, at),
                     wire_segments,
                     junctions,
@@ -22311,6 +22317,7 @@ where
     resolve_reduced_netclass_on_component(
         schematic,
         at,
+        sheet_path,
         connected_component.as_ref(),
         &wire_segments,
         &junctions,
@@ -22326,6 +22333,7 @@ where
 fn resolve_reduced_netclass_on_component<F, G, H>(
     schematic: &Schematic,
     at: [f64; 2],
+    sheet_path: Option<&LoadedSheetPath>,
     connected_component: Option<&ConnectionComponent>,
     wire_segments: &[[[f64; 2]; 2]],
     junctions: &[[f64; 2]],
@@ -22348,7 +22356,7 @@ where
         resolve_reduced_net_name_on_component(
             schematic,
             component,
-            None,
+            sheet_path,
             None,
             None,
             |label| shown_label_text(label),
