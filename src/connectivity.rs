@@ -16850,6 +16850,15 @@ fn live_reduced_project_subgraph_index_for_symbol_pin_snapshot(
         (None, Some((_, loose_index))) => return Some(*loose_index),
         (None, None) => {}
     }
+    if !(graph.live_symbol_pin_identities.strict.is_empty()
+        && graph.live_symbol_pin_identities.loose.is_empty())
+    {
+        // Both indexes are populated unconditionally per live base pin
+        // at graph construction, and the scan below matches on exactly
+        // the strict/loose key fields, so a double miss is final.
+        return None;
+    }
+    // Hand-built graphs without the cached indexes: scan.
     graph.live_subgraphs.iter().find_map(|subgraph| {
         let subgraph = subgraph.borrow();
         subgraph

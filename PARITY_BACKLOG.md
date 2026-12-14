@@ -507,7 +507,10 @@ This file is the authoritative execution backlog for parity work in this reposit
     fallback for hand-built graphs); identical measured. Live same-sheet
     pin endpoint-owner likewise scopes its index-miss path to the
     per-path range of live_base_pin_points (scan fallback for
-    hand-built graphs); identical measured. Sheet
+    hand-built graphs); identical measured. Live symbol-pin snapshot
+    lookup likewise stops at a strict/loose double miss when the
+    indexes are built (scan matches exactly those key fields; scan
+    fallback for hand-built graphs); identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
