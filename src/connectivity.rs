@@ -10893,6 +10893,36 @@ fn member_kind_for_line(item: &SchItem) -> ConnectionMemberKind {
 // four-way item-kind filter on the connectivity owner instead of making ERC inspect connection
 // snapshot internals. Remaining divergence is fuller live item ownership and exact marker
 // attachment.
+// Upstream parity: per-component analogue for the connectable-item
+// counting branch in `ERC_TESTER::TestFourWayJunction()` (per sheet
+// occurrence connMap over symbol pins, sheet pins, and wire/bus lines).
+// Counts component members at each point over the graph builder's final
+// per-occurrence components instead of a per-schematic snapshot scan.
+fn collect_reduced_subgraph_four_way_junction_points(
+    schematic: &Schematic,
+    connected_component: &ConnectionComponent,
+) -> Vec<ReducedFourWayJunctionPoint> {
+    let mut counts: BTreeMap<PointKey, usize> = BTreeMap::new();
+    for member in &connected_component.members {
+        if matches!(
+            member.kind,
+            ConnectionMemberKind::SymbolPin
+                | ConnectionMemberKind::SheetPin
+                | ConnectionMemberKind::Wire
+        ) {
+            *counts.entry(point_key(member.at)).or_default() += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .filter(|(_, count)| *count >= 4)
+        .map(|(at, _)| ReducedFourWayJunctionPoint {
+            schematic_path: schematic.path.clone(),
+            at,
+        })
+        .collect()
+}
+
 pub(crate) fn collect_reduced_four_way_junction_points(schematic: &Schematic) -> Vec<[f64; 2]> {
     collect_connection_points(schematic)
         .into_values()
@@ -11866,14 +11896,8 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             inputs.project,
             inputs.current_variant,
         );
-        four_way_junction_points.extend(
-            collect_reduced_four_way_junction_points(schematic)
-                .into_iter()
-                .map(|at| ReducedFourWayJunctionPoint {
-                    schematic_path: schematic.path.clone(),
-                    at: point_key(at),
-                }),
-        );
+        // four-way junction points are aggregated per final component
+        // below via collect_reduced_subgraph_four_way_junction_points.
         junction_endpoints.extend(schematic.screen.items.iter().filter_map(|item| match item {
             SchItem::Junction(junction) => Some(ReducedJunctionEndpoint {
                 schematic_path: schematic.path.clone(),
@@ -11934,6 +11958,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         for component in &components {
             dangling_directive_label_links
                 .extend(collect_reduced_subgraph_directive_label_links(
+                    schematic, component,
+                ));
+            four_way_junction_points
+                .extend(collect_reduced_subgraph_four_way_junction_points(
                     schematic, component,
                 ));
         }
