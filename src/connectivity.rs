@@ -2798,7 +2798,8 @@ fn cached_point_inputs(
             return inputs.clone();
         }
         let inputs = ReducedSchematicPointInputs {
-            components: collect_connection_components_with_options(schematic, true, sheet_path).0,
+            components: collect_connection_components_with_options(schematic, true, sheet_path, None)
+                .0,
             wire_segments: collect_wire_segments(schematic),
             junctions: collect_reduced_junction_points(schematic),
             directive_label_indices: collect_reduced_directive_label_indices(schematic),
@@ -8378,6 +8379,7 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
                         schematic,
                         true,
                         Some(sheet_path),
+                        None,
                     )
                     .0,
                     collect_wire_segments(schematic),
@@ -9975,6 +9977,7 @@ fn cache_derived_connection_components(
     sheet_path: &crate::loader::LoadedSheetPath,
     dsu_components: &[ConnectionComponent],
     oracle_components: &[ConnectionComponent],
+    point_snapshot: Option<&BTreeMap<PointKey, ConnectionPointSnapshot>>,
 ) -> Option<(Vec<ConnectionComponent>, Vec<MergeSubgraph>, bool)> {
     let is_driver = |item: &ConnectionItemIdentity| {
         matches!(
@@ -10184,7 +10187,15 @@ fn cache_derived_connection_components(
             // so split each bus-linked group's members by bus/wire layer
             // exactly as the DSU split does, then gate against the split
             // DSU constituents' parent partitions.
-            let snapshot = collect_connection_points_for_sheet(schematic, Some(sheet_path));
+            let owned_snapshot;
+            let snapshot = match point_snapshot {
+                Some(snapshot) => snapshot,
+                None => {
+                    owned_snapshot =
+                        collect_connection_points_for_sheet(schematic, Some(sheet_path));
+                    &owned_snapshot
+                }
+            };
             let wire_segments = collect_wire_segments(schematic);
             let bus_segments: Vec<[[f64; 2]; 2]> = schematic
                 .screen
@@ -10846,8 +10857,16 @@ fn update_item_connectivity(
     schematic: &Schematic,
     sheet_path: &LoadedSheetPath,
     screen_index: &crate::screen_rtree::ScreenItemIndex,
+    point_snapshot: Option<&BTreeMap<PointKey, ConnectionPointSnapshot>>,
 ) -> ConnectedItemsForOccurrence {
-    let point_snapshot = collect_connection_points_for_sheet(schematic, Some(sheet_path));
+    let owned_snapshot;
+    let point_snapshot = match point_snapshot {
+        Some(snapshot) => snapshot,
+        None => {
+            owned_snapshot = collect_connection_points_for_sheet(schematic, Some(sheet_path));
+            &owned_snapshot
+        }
+    };
     let mut point_members = point_snapshot
         .values()
         .map(|point| (point_key(point.at), point.members.clone()))
@@ -11397,24 +11416,33 @@ impl DisjointSet {
 // replaced_by: buildItemSubGraphs()/AddItem() over native ConnectedItems adjacency
 // remove_when: Gate 2 cutover replaces DSU grouping with live subgraph membership
 pub(crate) fn collect_connection_components(schematic: &Schematic) -> Vec<ConnectionComponent> {
-    collect_connection_components_with_options(schematic, true, None).0
+    collect_connection_components_with_options(schematic, true, None, None).0
 }
 
 fn collect_reduced_graph_connection_components(
     schematic: &Schematic,
     sheet_path: Option<&LoadedSheetPath>,
+    point_snapshot: Option<&BTreeMap<PointKey, ConnectionPointSnapshot>>,
 ) -> (Vec<ConnectionComponent>, bool) {
-    collect_connection_components_with_options(schematic, false, sheet_path)
+    collect_connection_components_with_options(schematic, false, sheet_path, point_snapshot)
 }
 
 fn collect_connection_components_with_options(
     schematic: &Schematic,
     include_bus_entry_segments: bool,
     sheet_path: Option<&LoadedSheetPath>,
+    point_snapshot: Option<&BTreeMap<PointKey, ConnectionPointSnapshot>>,
 ) -> (Vec<ConnectionComponent>, bool) {
     // The DSU oracle must be occurrence-scoped like the cache it gates:
     // projected pins (unit selection) come from this sheet occurrence.
-    let point_snapshot = collect_connection_points_for_sheet(schematic, sheet_path);
+    let owned_snapshot;
+    let point_snapshot = match point_snapshot {
+        Some(snapshot) => snapshot,
+        None => {
+            owned_snapshot = collect_connection_points_for_sheet(schematic, sheet_path);
+            &owned_snapshot
+        }
+    };
     let points = point_snapshot.values().cloned().collect::<Vec<_>>();
     let mut segments = collect_wire_segments(schematic);
     let wire_count = segments.len();
@@ -12317,9 +12345,12 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         let screen_index = screen_indexes
             .entry(schematic.path.clone())
             .or_insert_with(|| crate::screen_rtree::ScreenItemIndex::new(&schematic.screen));
+        // One occurrence point snapshot shared by the cache builder, DSU
+        // oracle, gate synthesis, and bus-entry wire-side selection.
+        let point_snapshot = collect_connection_points_for_sheet(schematic, Some(sheet_path));
         connected_items.by_occurrence.insert(
             sheet_path.instance_path.clone(),
-            update_item_connectivity(&inputs, schematic, sheet_path, screen_index),
+            update_item_connectivity(&inputs, schematic, sheet_path, screen_index, Some(&point_snapshot)),
         );
         let sheet_path_prefix = reduced_net_name_sheet_path_prefix(
             inputs.schematics,
@@ -12416,7 +12447,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         // below via collect_reduced_subgraph_directive_label_links.
 
         let (dsu_components, split_bus_wires) =
-            collect_reduced_graph_connection_components(schematic, Some(sheet_path));
+            collect_reduced_graph_connection_components(schematic, Some(sheet_path), Some(&point_snapshot));
         // Gate 2 cutover seam: when the cache-derived (build + merge)
         // partition over this occurrence's universe exactly matches the DSU
         // partition, production components come from the cache path;
@@ -12436,8 +12467,13 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     // Occurrence-scoped unsplit oracle (projected pins),
                     // matching the gate's occurrence universe.
                     unsplit =
-                        collect_connection_components_with_options(schematic, true, Some(sheet_path))
-                            .0;
+                        collect_connection_components_with_options(
+                            schematic,
+                            true,
+                            Some(sheet_path),
+                            Some(&point_snapshot),
+                        )
+                        .0;
                     &unsplit
                 } else {
                     &dsu_components
@@ -12448,6 +12484,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     sheet_path,
                     &dsu_components,
                     oracle,
+                    Some(&point_snapshot),
                 ) {
                     Some((derived, merged, variable_name_fallback)) => {
                         if !variable_name_fallback {
@@ -12513,10 +12550,8 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             components.iter().collect()
         };
         let has_netclass_fields = *has_netclass_fields_cached;
-        // upstream: connection points are gathered per sheet occurrence
-        // (projected pins); scope the bus-entry wire-side snapshot the
-        // same way instead of the unprojected schematic snapshot.
-        let point_snapshot = collect_connection_points_for_sheet(schematic, Some(sheet_path));
+        // Bus-entry wire-side snapshot is the shared occurrence snapshot
+        // computed above (projected pins).
         let bus_entry_wire_sides = schematic
             .screen
             .items
@@ -31662,7 +31697,7 @@ mod tests {
         let screen_index =
             crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
         let occurrence =
-            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index);
+            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index, None);
         let subgraphs = super::build_item_subgraphs(
             &occurrence,
             &|candidate| {
@@ -31764,7 +31799,7 @@ mod tests {
                     .expect("sheet path for schematic");
                 let screen_index = crate::screen_rtree::ScreenItemIndex::new(&sch.screen);
                 let occurrence =
-                    super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index);
+                    super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index, None);
 
                 let mut uf: BTreeMap<super::ConnectionItemIdentity, super::ConnectionItemIdentity> =
                     BTreeMap::new();
@@ -31869,7 +31904,7 @@ mod tests {
                     .expect("sheet path for schematic");
                 let screen_index = crate::screen_rtree::ScreenItemIndex::new(&sch.screen);
                 let occurrence =
-                    super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index);
+                    super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index, None);
                 let universe: BTreeSet<usize> = occurrence
                     .item_order
                     .iter()
@@ -32127,7 +32162,7 @@ mod tests {
         };
         let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
         let occurrence =
-            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index);
+            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index, None);
         let built = super::build_item_subgraphs(
             &occurrence,
             &|_| true,
@@ -32213,9 +32248,9 @@ mod tests {
                 .expect("sheet path");
             let screen_index = crate::screen_rtree::ScreenItemIndex::new(&sch.screen);
             let occurrence =
-                super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index);
+                super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index, None);
             let (dsu_components, split_bus_wires) =
-                super::collect_reduced_graph_connection_components(sch, Some(sheet_path));
+                super::collect_reduced_graph_connection_components(sch, Some(sheet_path), None);
             assert!(!split_bus_wires, "fixture screen unexpectedly splits bus wires");
             let derived = super::cache_derived_connection_components(
                 &occurrence,
@@ -32223,6 +32258,7 @@ mod tests {
                 sheet_path,
                 &dsu_components,
                 &dsu_components,
+                None,
             );
             assert!(
                 derived.is_some(),
@@ -32257,12 +32293,12 @@ mod tests {
             .expect("sheet path");
         let screen_index = crate::screen_rtree::ScreenItemIndex::new(&sch.screen);
         let occurrence =
-            super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index);
+            super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index, None);
         // Production wiring shape: reduced DSU components (bus-entry
         // segments excluded) as constituents, unsplit DSU components as
         // the bus-linked gate oracle.
         let (split_components, split_bus_wires) =
-            super::collect_reduced_graph_connection_components(sch, Some(sheet_path));
+            super::collect_reduced_graph_connection_components(sch, Some(sheet_path), None);
         assert!(!split_bus_wires, "fixture screen should not split bus wires");
         let dsu_components = super::collect_connection_components(sch);
         assert!(
@@ -32272,6 +32308,7 @@ mod tests {
                 sheet_path,
                 &split_components,
                 &dsu_components,
+                None,
             )
             .is_some(),
             "bus-entry child sheet adopts via bus-linked merged partition"
@@ -32335,7 +32372,7 @@ mod tests {
         };
         let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
         let occurrence =
-            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index);
+            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index, None);
 
         let id_of = |want_label: bool| {
             let index = schematic
@@ -32423,7 +32460,7 @@ mod tests {
         };
         let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
         let occurrence =
-            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index);
+            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index, None);
 
         let entry_at = |at: [f64; 2]| {
             let index = schematic
@@ -32536,7 +32573,7 @@ mod tests {
         };
         let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
         let cache =
-            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index);
+            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index, None);
 
         let pin_id = |pin_index: usize| super::ConnectionItemIdentity::SymbolPin {
             screen_item_index: 0,
@@ -32654,7 +32691,7 @@ mod tests {
         };
         let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
         let cache =
-            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index);
+            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index, None);
         let item_id = |index: usize| super::ConnectionItemIdentity::ScreenItem {
             screen_item_index: index,
         };
@@ -32775,6 +32812,7 @@ mod tests {
                 &schematic,
                 &sheet_path,
                 &screen_index,
+                None,
             );
             let pin0 = super::ConnectionItemIdentity::SymbolPin {
                 screen_item_index: 0,
@@ -38864,6 +38902,7 @@ mod tests {
             &cross_unit_schematic,
             &right_occurrence,
             &cross_unit_index,
+            None,
         );
         let inactive_unit_pin = super::ConnectionItemIdentity::SymbolPin {
             screen_item_index: 0,
@@ -38903,6 +38942,7 @@ mod tests {
             &active_unit_duplicate_schematic,
             &right_occurrence,
             &active_unit_duplicate_index,
+            None,
         );
         assert!(
             !active_unit_duplicate_cache
@@ -39023,7 +39063,7 @@ mod tests {
             (0..schematic.screen.items.len()).collect::<Vec<_>>()
         );
         let cache =
-            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index);
+            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index, None);
         let screen_item_ranks = indexed_items
             .into_iter()
             .enumerate()
@@ -39118,6 +39158,7 @@ mod tests {
             &power_schematic,
             &sheet_path,
             &power_screen_index,
+            None,
         );
         let power_pin_identity = super::ConnectionItemIdentity::SymbolPin {
             screen_item_index: 0,
@@ -39359,7 +39400,7 @@ mod tests {
             (0..schematic.screen.items.len()).collect::<Vec<_>>()
         );
         let connected =
-            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index);
+            super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index, None);
         let expected_item_order = indexed_order
             .into_iter()
             .filter(|index| {
@@ -39832,7 +39873,7 @@ mod tests {
         .expect("write schematic");
 
         let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
-        let (components, _) = super::collect_connection_components_with_options(&schematic, false, None);
+        let (components, _) = super::collect_connection_components_with_options(&schematic, false, None, None);
 
         let wire_item_index = schematic
             .screen
@@ -39905,7 +39946,7 @@ mod tests {
         .expect("write schematic");
 
         let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
-        let (components, _) = super::collect_connection_components_with_options(&schematic, false, None);
+        let (components, _) = super::collect_connection_components_with_options(&schematic, false, None, None);
 
         assert_eq!(components.len(), 2, "{components:#?}");
         assert!(components.iter().any(|component| {
@@ -55490,7 +55531,7 @@ mod upstream_connectivity_algo_tests {
             current_variant: None,
         };
         let screen_index = crate::screen_rtree::ScreenItemIndex::new(&sch.screen);
-        let occurrence = super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index);
+        let occurrence = super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index, None);
         let built = super::build_item_subgraphs(&occurrence, &|_| true, &|_| false);
         let merged = super::merge_inputs_from_cache(&occurrence, &built, sch, sheet_path);
         let shorts: std::collections::BTreeSet<String> = merged
