@@ -15346,6 +15346,8 @@ fn live_reduced_project_subgraph_index_for_label(
         None => None,
     };
     let matching_item_indexes = indexed_matching.unwrap_or_else(|| {
+        // Only uniqueness (exactly one match) is observable below, so
+        // the geometric scan stops after the second match.
         graph
             .live_subgraphs
             .iter()
@@ -15375,6 +15377,7 @@ fn live_reduced_project_subgraph_index_for_label(
                     })
                     .collect::<Vec<_>>()
             })
+            .take(2)
             .collect::<Vec<_>>()
     });
 
