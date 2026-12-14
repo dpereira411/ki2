@@ -11881,14 +11881,8 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             }),
             _ => None,
         }));
-        dangling_directive_label_links.extend(
-            collect_reduced_dangling_directive_label_points(schematic)
-                .into_iter()
-                .map(|at| ReducedDirectiveLabelLink {
-                    schematic_path: schematic.path.clone(),
-                    at: point_key(at),
-                }),
-        );
+        // dangling directive links are aggregated per final component
+        // below via collect_reduced_subgraph_directive_label_links.
 
         let (dsu_components, split_bus_wires) =
             collect_reduced_graph_connection_components(schematic, Some(sheet_path));
@@ -11933,6 +11927,16 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             }
             None => (dsu_components, None),
         };
+        // upstream: CONNECTION_GRAPH::ercCheckDirectiveLabels gates on
+        // SCH_DIRECTIVE_LABEL::IsDangling() (dangling state, no connected
+        // rule area) over every component of this occurrence, including
+        // label-only components the net-map pass never visits.
+        for component in &components {
+            dangling_directive_label_links
+                .extend(collect_reduced_subgraph_directive_label_links(
+                    schematic, component,
+                ));
+        }
         let name_components = if split_bus_wires {
             Vec::new()
         } else {
@@ -12248,17 +12252,17 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 }
                 let (label_links, no_connect_points, bus_items, wire_items) =
                     collect_reduced_subgraph_local_membership(
-                        &bus_aliases,
-                        inputs.schematics,
-                        inputs.sheet_paths,
-                        sheet_path,
-                        schematic,
-                        inputs.project,
-                        inputs.current_variant,
-                        connected_component,
-                        &bus_entry_wire_sides,
-                        split_bus_wires,
-                    );
+                    &bus_aliases,
+                    inputs.schematics,
+                    inputs.sheet_paths,
+                    sheet_path,
+                    schematic,
+                    inputs.project,
+                    inputs.current_variant,
+                    connected_component,
+                    &bus_entry_wire_sides,
+                    split_bus_wires,
+                );
                 let (hier_sheet_pins, hier_ports) = collect_reduced_subgraph_hierarchy_membership(
                     &bus_aliases,
                     inputs.schematics,
@@ -20240,6 +20244,46 @@ pub(crate) fn collect_reduced_label_component_snapshots(
             }
 
             Some(ReducedLabelComponentSnapshot { labels })
+        })
+        .collect()
+}
+
+// Upstream parity: per-component directive-label membership for
+// `CONNECTION_GRAPH::ercCheckDirectiveLabels()` (SCH_DIRECTIVE_LABEL::
+// IsDangling() = dangling state and no connected rule area). Computed
+// over the graph builder's final per-occurrence components instead of a
+// separate per-schematic snapshot scan.
+fn collect_reduced_subgraph_directive_label_links(
+    schematic: &Schematic,
+    connected_component: &ConnectionComponent,
+) -> Vec<ReducedDirectiveLabelLink> {
+    schematic
+        .screen
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            SchItem::Label(label)
+                if label.kind == LabelKind::Directive
+                    && connected_component.members.iter().any(|member| {
+                        member.kind == ConnectionMemberKind::Label
+                            && points_equal(member.at, label.at)
+                    })
+                    && label_is_dangling_on_component(schematic, connected_component, label.at)
+                    && !schematic.screen.items.iter().any(|area_item| {
+                        matches!(
+                            area_item,
+                            SchItem::Shape(shape)
+                                if shape.kind == ShapeKind::RuleArea
+                                    && point_in_polygon(label.at, &shape.points)
+                        )
+                    }) =>
+            {
+                Some(ReducedDirectiveLabelLink {
+                    schematic_path: schematic.path.clone(),
+                    at: point_key(label.at),
+                })
+            }
+            _ => None,
         })
         .collect()
 }

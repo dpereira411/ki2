@@ -401,6 +401,11 @@ This file is the authoritative execution backlog for parity work in this reposit
     validate expectation updated accordingly. bus_members object sort
     kept: aggregated unions feed cross-subgraph equality, unlike the
     single-label ConfigureFromLabel expansion order (vector_index).
+    Directive-label dangling links now computed per final graph-builder
+    component (collect_reduced_subgraph_directive_label_links: same
+    dangling helper + rule-area exclusion) instead of a separate
+    per-schematic snapshot scan; label-only components included.
+    Count-identical everywhere measured.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC
