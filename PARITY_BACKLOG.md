@@ -549,6 +549,19 @@ This file is the authoritative execution backlog for parity work in this reposit
   std::hash<wstring>. Remaining unknown is the shipped
   __node_insert_unique_perform/__do_rehash inlined in
   __emplace_unique_key_args — disassemble that tail to pin it.
+  Disassembly (2026-12-14, LLDB disassemble of the NET_MAP
+  __emplace_unique_key_args instantiation in the re-signed binary):
+  the inlined perform matches main-branch semantics (empty bucket ->
+  insert after sentinel at list head with bucket-next fixup; non-empty
+  -> insert after bucket_list[chash] predecessor), growth target
+  max(2bc+!pow2, size+1) rounded via __next_prime (>=), final bc=47
+  confirmed. wxString is 40 bytes in this build (netcode at key+40,
+  node key at +0x10). Despite this, the two-wave modern simulation
+  still differs by local swaps (e.g. U2A-+-Pad3 plain: empty bucket 35
+  inserted 22nd in wave 2, simulation puts it at position 1, truth
+  at 9), so some wave-1/wave-2 state interaction (bucket_list
+  retention through clear, or wave-1 do_rehash leftovers) remains
+  unidentified. Do not land a fitted simulator.
   Final linked-list order captured at TestMultUnitPinConflicts entry
   (LLDB walk of m_nets, ERC_TESTER+224, bucket_count=47, size=24):
   Pad8(U2C plain), U2A-Pad2, U2-Pad7, U2C-Pad4, U2B-Pad6, U2B-Pad5,
