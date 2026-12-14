@@ -545,7 +545,10 @@ This file is the authoritative execution backlog for parity work in this reposit
     reduced-only graphs); identical measured everywhere. Handle-by-projection
     lookup likewise stops at a position-index miss when the index
     is built (populated per live handle at construction; scan
-    fallback for hand-built graphs); identical measured. Sheet
+    fallback for hand-built graphs); identical measured. Bus-entry
+    attachment likewise uses a once-built earliest endpoint-owner
+    map so per-item interior scans stop at the endpoint owner
+    (first-match semantics preserved); identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

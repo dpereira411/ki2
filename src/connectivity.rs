@@ -5338,24 +5338,43 @@ impl LiveReducedSubgraphWireItem {
             Weak<RefCell<LiveReducedSubgraph>>,
             Vec<(PointKey, PointKey)>,
         )],
+        bus_endpoint_owners: &BTreeMap<(String, PointKey), usize>,
     ) {
         if !self.is_bus_entry {
             return;
         }
 
-        let attached_bus = bus_subgraphs.iter().find_map(
-            |(bus_sheet_path, bus_connection, _bus_subgraph, bus_segments)| {
-                (*bus_sheet_path == sheet_instance_path
-                    && bus_segments.iter().any(|(start, end)| {
-                        point_on_kicad_segment(
-                            [f64::from_bits(bus_side.0), f64::from_bits(bus_side.1)],
-                            [f64::from_bits(start.0), f64::from_bits(start.1)],
-                            [f64::from_bits(end.0), f64::from_bits(end.1)],
-                        )
-                    }))
-                .then(|| bus_connection.clone())
-            },
-        );
+        // Earliest bus subgraph (in slice order) with an exact endpoint
+        // hit wins any interior hit at a later index, so the interior
+        // scan only runs over subgraphs before it. First-match
+        // semantics of the former full scan are preserved.
+        let endpoint_index = bus_endpoint_owners
+            .get(&(sheet_instance_path.to_string(), bus_side))
+            .copied();
+        let interior_limit = endpoint_index.unwrap_or(usize::MAX);
+        let attached_bus = bus_subgraphs
+            .iter()
+            .enumerate()
+            .take(interior_limit)
+            .find_map(
+                |(
+                    _index,
+                    (bus_sheet_path, bus_connection, _bus_subgraph, bus_segments),
+                )| {
+                    (*bus_sheet_path == sheet_instance_path
+                        && bus_segments.iter().any(|(start, end)| {
+                            point_on_kicad_segment(
+                                [f64::from_bits(bus_side.0), f64::from_bits(bus_side.1)],
+                                [f64::from_bits(start.0), f64::from_bits(start.1)],
+                                [f64::from_bits(end.0), f64::from_bits(end.1)],
+                            )
+                        }))
+                    .then(|| bus_connection.clone())
+                },
+            )
+            .or_else(|| {
+                endpoint_index.map(|index| bus_subgraphs[index].1.clone())
+            });
 
         match attached_bus {
             Some(connection) => {
@@ -5638,6 +5657,22 @@ impl LiveReducedSubgraph {
             })
             .collect::<Vec<_>>();
 
+        // Earliest bus-subgraph index per exact segment endpoint,
+        // built once and shared by every bus-entry attachment below.
+        let mut bus_endpoint_owners: BTreeMap<(String, PointKey), usize> = BTreeMap::new();
+        for (index, (bus_sheet_path, _connection, _handle, bus_segments)) in
+            bus_subgraphs.iter().enumerate()
+        {
+            for (start, end) in bus_segments {
+                bus_endpoint_owners
+                    .entry((bus_sheet_path.clone(), *start))
+                    .or_insert(index);
+                bus_endpoint_owners
+                    .entry((bus_sheet_path.clone(), *end))
+                    .or_insert(index);
+            }
+        }
+
         for handle in live_subgraphs {
             let sheet_instance_path = {
                 let subgraph = handle.borrow();
@@ -5658,6 +5693,7 @@ impl LiveReducedSubgraph {
                     bus_side,
                     &sheet_instance_path,
                     &bus_subgraphs,
+                    &bus_endpoint_owners,
                 );
             }
         }
