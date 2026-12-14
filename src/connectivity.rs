@@ -11754,6 +11754,17 @@ fn collect_connection_components_with_options(
     let junctions = segments_data.junctions;
     let bus_start = split_bus_wires.then_some(wire_count);
     let segment_components = segment_components(&segments, junctions, bus_start);
+    // Endpoint hits shortcut the per-point segment scans below
+    // (endpoint-on-segment is always true for exact endpoints);
+    // misses keep the full scan for interior containment.
+    let wire_endpoint_points: std::collections::BTreeSet<PointKey> = segments[..wire_count]
+        .iter()
+        .flat_map(|segment| [point_key(segment[0]), point_key(segment[1])])
+        .collect();
+    let bus_endpoint_points: std::collections::BTreeSet<PointKey> = segments[wire_count..]
+        .iter()
+        .flat_map(|segment| [point_key(segment[0]), point_key(segment[1])])
+        .collect();
     let mut layered_points = Vec::new();
     for mut point in points {
         if !split_bus_wires {
@@ -11761,12 +11772,15 @@ fn collect_connection_components_with_options(
             continue;
         }
 
-        let hits_wire = segments[..wire_count]
-            .iter()
-            .any(|wire| point_on_kicad_segment(point.at, wire[0], wire[1]));
-        let hits_bus = segments[wire_count..]
-            .iter()
-            .any(|bus| point_on_kicad_segment(point.at, bus[0], bus[1]));
+        let point_key_at = point_key(point.at);
+        let hits_wire = wire_endpoint_points.contains(&point_key_at)
+            || segments[..wire_count]
+                .iter()
+                .any(|wire| point_on_kicad_segment(point.at, wire[0], wire[1]));
+        let hits_bus = bus_endpoint_points.contains(&point_key_at)
+            || segments[wire_count..]
+                .iter()
+                .any(|bus| point_on_kicad_segment(point.at, bus[0], bus[1]));
         if !hits_wire || !hits_bus {
             layered_points.push((point, Some(hits_bus)));
             continue;
