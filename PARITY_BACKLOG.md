@@ -333,6 +333,30 @@ This file is the authoritative execution backlog for parity work in this reposit
   Downstream order audit: the cache `by_item` vectors
   currently have no production readers (tests only), so placeholder ordering cannot
   affect current ERC/netlist outputs; it becomes load-bearing at Gate 2 cutover.
+  Sign-off checklist vs Gate 1/2 criteria (2026-12-14):
+  - Duplicate-number child binding / jumper GetPin selection: VERIFIED
+    matching on fresh parses (native probes; allocation order equals
+    serialized order; pointer divergence only via in-session GUI ops).
+  - UpdatePins alt/body-style branches: VERIFIED (ported + regression).
+  - Cache-derived components adoption: VERIFIED zero DSU fallbacks on
+    31 corpus projects + 119 measured inputs (ERC path sweep).
+  - Netlist parity: VERIFIED 31/31 byte-identical kicadsexpr
+    (tool/date normalized) + XML membership-identical; video exact.
+  - BOM parity: VERIFIED byte-identical on video incl. Value-sort
+    equivalence classes (libc++ sort emulation + occurrence-aware
+    R-tree pass model).
+  - ERC parity: VERIFIED category-exact on 33/33 corpus projects
+    (5 by code-name alias only), full video 1656=1656,
+    complex_hierarchy_shared 144=144.
+  - Remaining (open): pointer-ordered live SCH_PIN/ConnectedItems
+    ownership (reduced projections remain the production owners;
+    adjacency order is placeholder-ordered where upstream is
+    pointer-ordered); layout-dependent standalone bus_pci
+    pin_not_connected creation (ki2 22 = upstream envelope max,
+    normal-run native stable at 18, LLDB runs 18-22) and stub
+    marker composition (run-variant upstream). These do not affect
+    any corpus-verified output; closing them needs allocator-order
+    live graph construction, not fitted variants.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC
