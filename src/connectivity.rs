@@ -19998,15 +19998,86 @@ fn live_reduced_subgraph_primary_driver(
     subgraph: &LiveReducedSubgraph,
 ) -> Option<LiveProjectStrongDriverHandle> {
     subgraph.chosen_driver.clone().or_else(|| {
-        // Snapshot each driver once (max_by otherwise re-snapshots both
-        // sides per comparison, cloning connections incl. bus members).
-        let snapshots: Vec<ReducedProjectStrongDriver> =
-            subgraph.drivers.iter().map(|d| d.borrow().snapshot()).collect();
+        // Rank live drivers by decorated keys computed once per
+        // driver, reproducing reduced_project_absorbed_driver_cmp on
+        // snapshots without cloning driver/connection snapshots:
+        // priority, bus-subset leaf names (bus/group connections
+        // only), sheet-pin rank, then reversed low-quality/name/
+        // full-name tie-breaks. Name/full-name read the projected
+        // snapshot values (shown-text local override included).
+        struct LiveDriverRankKey {
+            priority: i32,
+            name: String,
+            full_name: String,
+            sheet_pin_rank: i32,
+            is_bus: bool,
+            bus_leaf_names: Vec<String>,
+        }
+        let keys: Vec<LiveDriverRankKey> = subgraph
+            .drivers
+            .iter()
+            .map(|driver| {
+                let driver = driver.borrow();
+                let connection = driver.connection_handle();
+                let connection = connection.borrow();
+                let is_bus = matches!(
+                    connection.connection_type,
+                    ReducedProjectConnectionType::Bus | ReducedProjectConnectionType::BusGroup
+                );
+                LiveDriverRankKey {
+                    priority: driver.priority(),
+                    name: driver.snapshot_local_name(),
+                    full_name: connection.name.clone(),
+                    sheet_pin_rank: match driver.identity() {
+                        Some(ReducedProjectDriverIdentity::SheetPin {
+                            sheet_pin_rank,
+                            ..
+                        }) => sheet_pin_rank,
+                        _ => 0,
+                    },
+                    is_bus,
+                    bus_leaf_names: if is_bus {
+                        live_bus_member_full_local_names(&connection.members)
+                    } else {
+                        Vec::new()
+                    },
+                }
+            })
+            .collect();
         subgraph
             .drivers
             .iter()
-            .zip(snapshots.iter())
-            .max_by(|(_, lhs), (_, rhs)| reduced_project_absorbed_driver_cmp(lhs, rhs))
+            .zip(keys.iter())
+            .max_by(|(_, lhs), (_, rhs)| {
+                let bus_subset_cmp = if !lhs.is_bus || !rhs.is_bus {
+                    Ordering::Equal
+                } else if lhs.bus_leaf_names.is_empty() || rhs.bus_leaf_names.is_empty() {
+                    Ordering::Equal
+                } else {
+                    let lhs_is_subset = lhs
+                        .bus_leaf_names
+                        .iter()
+                        .all(|member| rhs.bus_leaf_names.contains(member));
+                    let rhs_is_subset = rhs
+                        .bus_leaf_names
+                        .iter()
+                        .all(|member| lhs.bus_leaf_names.contains(member));
+                    match (lhs_is_subset, rhs_is_subset) {
+                        (true, false) => Ordering::Less,
+                        (false, true) => Ordering::Greater,
+                        _ => Ordering::Equal,
+                    }
+                };
+                lhs.priority
+                    .cmp(&rhs.priority)
+                    .then_with(|| bus_subset_cmp)
+                    .then_with(|| lhs.sheet_pin_rank.cmp(&rhs.sheet_pin_rank))
+                    .then_with(|| {
+                        rhs.name.contains("-Pad").cmp(&lhs.name.contains("-Pad"))
+                    })
+                    .then_with(|| rhs.name.cmp(&lhs.name))
+                    .then_with(|| rhs.full_name.cmp(&lhs.full_name))
+            })
             .map(|(handle, _)| handle.clone())
     })
 }

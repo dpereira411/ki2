@@ -600,7 +600,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     dedup, lazy fallback vec); identical measured. Net-map export-node
     records likewise only projected when the net exports nodes;
     identical measured. Bus-entry conflict member names likewise
-    collected from live member handles; identical measured. Sheet
+    collected from live member handles; identical measured. Primary-driver
+    fallback likewise ranks live drivers by decorated keys instead of
+    snapshots; identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
