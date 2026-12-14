@@ -494,6 +494,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     Live item lookups likewise use a first-wins live item index; identical.
     Live handle-by-projection lookups likewise use a first-wins
     position index (scan retained as fallback); identical. Live
+    symbol-pin lookups likewise use strict/loose and by-name/
+    by-number indexes built at graph construction; identical. Live
     label-owner lookup likewise uses a UUID index (UUID-less labels
     keep the geometric scan); identical everywhere measured. Live
     no-connect lookups likewise use a first-wins index; identical.
