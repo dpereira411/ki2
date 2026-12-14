@@ -1715,7 +1715,12 @@ those routes.
     Narrow variant (only BusEntry-only interior points disqualified) fixes
     the probe membership but flips standalone adoption cascade (lib 118,
     endpoints 186, footprint 21) and breaks the dangling-bus-entry test —
-    also rejected 2026-12-14.
+    also rejected 2026-12-14. Level D adoption landed 2026-12-14:
+    cache-derived components are adopted when the layered partition
+    refines the DSU constituent partition at identity level (plus
+    pairwise propagation/bus_connection_ok filtering inside layered
+    point copies); interior-pin probe membership now matches native
+    (regression cli_netlist_keeps_interior_bus_pin_unconnected_without_junction).
 2. Port `CONNECTION_GRAPH::buildItemSubGraphs()` and `CONNECTION_SUBGRAPH::AddItem()` over that
    per-item cache. Use explicit adjacency fixtures while Gate 1 cases are unresolved. Verify
    that a reused screen can share schematic items while each sheet occurrence retains its own item connections and

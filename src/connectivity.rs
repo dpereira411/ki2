@@ -9893,7 +9893,14 @@ fn cache_derived_connection_components(
                     copies.push((hits_bus && !hits_wire, point.members.clone()));
                 }
                 for (is_bus_layer, members) in copies {
-                    let mut first_node: Option<(ConnectionItemIdentity, bool)> = None;
+                    // Mirror upstream's per-point pairwise loop: copies at
+                    // a point union only when both-direction propagation
+                    // and bus_connection_ok pass (a bus entry at a point
+                    // with a bus does not pairing-connect to non-bus items;
+                    // its bus link comes from the m_connected_bus_item
+                    // union below instead).
+                    let mut point_nodes: Vec<((ConnectionItemIdentity, bool), &ConnectionMember)> =
+                        Vec::new();
                     for member in &members {
                         if !identity_group.contains_key(&member.source_item) {
                             continue;
@@ -9902,14 +9909,31 @@ fn cache_derived_connection_components(
                         uf.entry(node).or_insert(node);
                         node_anchor.entry(node).or_insert(point.at);
                         node_members.entry(node).or_default().push(member.clone());
-                        match first_node {
-                            None => first_node = Some(node),
-                            Some(first) => {
-                                let ra = find_copy(&mut uf, first);
-                                let rb = find_copy(&mut uf, node);
-                                if ra != rb {
-                                    uf.insert(rb, ra);
-                                }
+                        point_nodes.push((node, member));
+                    }
+                    for i in 0..point_nodes.len() {
+                        for j in (i + 1)..point_nodes.len() {
+                            let (left_node, left) = point_nodes[i];
+                            let (right_node, right) = point_nodes[j];
+                            if left.source_item == right.source_item {
+                                continue;
+                            }
+                            let bus_connection_ok = !(left.kind == ConnectionMemberKind::BusEntry
+                                && hits_bus
+                                && right.kind != ConnectionMemberKind::Bus)
+                                && !(right.kind == ConnectionMemberKind::BusEntry
+                                    && hits_bus
+                                    && left.kind != ConnectionMemberKind::Bus);
+                            if !bus_connection_ok
+                                || !connection_member_propagates_to(left, right, hits_bus)
+                                || !connection_member_propagates_to(right, left, hits_bus)
+                            {
+                                continue;
+                            }
+                            let ra = find_copy(&mut uf, left_node);
+                            let rb = find_copy(&mut uf, right_node);
+                            if ra != rb {
+                                uf.insert(rb, ra);
                             }
                         }
                     }
@@ -10278,7 +10302,40 @@ fn cache_derived_connection_components(
             if schematic.path.to_string_lossy().contains("LED_matrix") {
             }
             if layered_groups != *expected_groups {
-                return None;
+                // Level D: accept when the layered (cache-derived)
+                // partition refines the DSU constituent partition at
+                // identity level — DSU geometric assignment merges
+                // interior-point pins into segment components that the
+                // cache correctly keeps separate (upstream pairwise
+                // bus_connection_ok / propagation rules). Refinement is
+                // checked against unmerged DSU constituents; absorbed
+                // survivor merges already handled by expected_groups.
+                let constituent_identities: Vec<BTreeSet<ConnectionItemIdentity>> =
+                    dsu_components
+                        .iter()
+                        .map(|c| {
+                            c.members
+                                .iter()
+                                .map(|m| m.source_item)
+                                .filter(|id| universe.contains(&id.screen_item_index()))
+                                .collect()
+                        })
+                        .collect();
+                let layered_refines = layered.values().all(|c| {
+                    let identities: BTreeSet<ConnectionItemIdentity> = c
+                        .members
+                        .iter()
+                        .map(|m| m.source_item)
+                        .filter(|id| universe.contains(&id.screen_item_index()))
+                        .collect();
+                    !identities.is_empty()
+                        && constituent_identities
+                            .iter()
+                            .any(|constituent| identities.is_subset(constituent))
+                });
+                if !layered_refines {
+                    return None;
+                }
             }
             let mut synthesized: Vec<ConnectionComponent> =
                 layered.into_values().collect();

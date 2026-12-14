@@ -1688,6 +1688,84 @@ fn cli_netlist_marks_single_no_connect_nodes() {
 }
 
 #[test]
+fn cli_netlist_keeps_interior_bus_pin_unconnected_without_junction() {
+    // A pin at a bus segment interior point with a bus entry there (no
+    // junction) stays unconnected upstream: bus_connection_ok blocks
+    // entry-pin pairing when a bus is present at the point. The DSU
+    // geometric assignment merges it into the bus component; the
+    // cache-derived (Level D) adoption must win here.
+    let path = temp_schematic(
+        "cli_netlist_interior_bus_pin",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "ki2")
+  (uuid "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "~" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1)))))
+        (pin passive line (at 10 0 0) (length 2.54)
+          (name "~" (effects (font (size 1 1))))
+          (number "2" (effects (font (size 1 1))))))))
+  (symbol
+    (lib_id "Device:R")
+    (at 0 0 0)
+    (unit 1)
+    (uuid "11111111-2222-3333-4444-555555555501")
+    (property "Reference" "R1" (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "10k" (at 0 0 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (reference "R1") (unit 1))))
+  )
+  (symbol
+    (lib_id "Device:R")
+    (at 0 20 0)
+    (unit 1)
+    (uuid "11111111-2222-3333-4444-555555555502")
+    (property "Reference" "R2" (at 0 20 0) (effects (font (size 1 1))))
+    (property "Value" "10k" (at 0 20 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (reference "R2") (unit 1))))
+  )
+  (bus (pts (xy 0 0) (xy 50 0)))
+  (bus (pts (xy 0 20) (xy 50 20)))
+  (bus_entry (at 10 0) (size 10 10))
+  (label "BUSX" (at 25 0 0) (effects (font (size 1 1))))
+  (label "BUSY" (at 25 20 0) (effects (font (size 1 1))))
+  (sheet_instances (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (page "1")))
+)
+"#,
+    );
+    let report_path = path.with_extension("xml");
+
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            path.to_str().expect("path string"),
+            "--format",
+            "xml",
+        ])
+        .output()
+        .expect("run ki2 netlist");
+
+    assert!(output.status.success(), "netlist must succeed");
+    let report = fs::read_to_string(&report_path).expect("read netlist");
+    assert!(report.contains("name=\"/BUSX\"") && report.contains("<node ref=\"R1\" pin=\"1\""));
+    // R1 pin 2 is its own unconnected net, not part of /BUSX.
+    let busx_section = report
+        .split("name=\"/BUSX\"")
+        .nth(1)
+        .and_then(|rest| rest.split("</net>").next())
+        .expect("BUSX net");
+    assert!(!busx_section.contains("<node ref=\"R1\" pin=\"2\""));
+
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(report_path);
+}
+#[test]
 fn cli_netlist_marks_stacked_no_connect_nodes() {
     let path = temp_schematic(
         "cli_netlist_stacked_no_connect",
