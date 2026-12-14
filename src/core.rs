@@ -35,8 +35,8 @@ pub struct SchematicProject {
     sheet_pages_by_virtual_page: HashMap<usize, String>,
     by_path: HashMap<PathBuf, usize>,
     sheet_paths_by_instance: HashMap<String, usize>,
-    reduced_project_net_graph: RefCell<Option<ReducedProjectNetGraph>>,
-    reduced_project_net_graph_for_board: RefCell<Option<ReducedProjectNetGraph>>,
+    reduced_project_net_graph: RefCell<Option<std::rc::Rc<ReducedProjectNetGraph>>>,
+    reduced_project_net_graph_for_board: RefCell<Option<std::rc::Rc<ReducedProjectNetGraph>>>,
 }
 
 impl SchematicProject {
@@ -424,7 +424,10 @@ impl SchematicProject {
     // `CONNECTION_GRAPH`, but it keeps graph-owned net map and item-lookup state on
     // `SchematicProject` instead of rebuilding it independently in ERC/export helpers. Remaining
     // divergence is the still-missing full subgraph/driver object model behind that owner.
-    pub(crate) fn reduced_project_net_graph(&self, for_board: bool) -> ReducedProjectNetGraph {
+    pub(crate) fn reduced_project_net_graph(
+        &self,
+        for_board: bool,
+    ) -> std::rc::Rc<ReducedProjectNetGraph> {
         let cache = if for_board {
             &self.reduced_project_net_graph_for_board
         } else {
@@ -435,13 +438,13 @@ impl SchematicProject {
             return graph;
         }
 
-        let graph = collect_reduced_project_net_graph(
+        let graph = std::rc::Rc::new(collect_reduced_project_net_graph(
             &self.schematics,
             &self.sheet_paths,
             self.project.as_ref(),
             self.current_variant(),
             for_board,
-        );
+        ));
         *cache.borrow_mut() = Some(graph.clone());
         graph
     }

@@ -14286,7 +14286,7 @@ pub(crate) fn collect_reduced_project_net_map(
         .unwrap_or_default();
     let label_assignments = reduced_project_netclass_label_assignments(&graph.subgraphs);
     let mut entries = if graph.live_subgraphs.is_empty() {
-        collect_reduced_project_net_map_from_subgraphs(graph)
+        collect_reduced_project_net_map_from_subgraphs(&graph)
     } else {
         live_reduced_project_net_map_entries(&graph)
     };
@@ -14378,7 +14378,7 @@ fn reduced_project_netclass_label_assignments(
 }
 
 fn collect_reduced_project_net_map_from_subgraphs(
-    graph: ReducedProjectNetGraph,
+    graph: &ReducedProjectNetGraph,
 ) -> Vec<ReducedProjectNetEntry> {
     let mut grouped = BTreeMap::<
         (usize, String),
@@ -14405,7 +14405,7 @@ fn collect_reduced_project_net_map_from_subgraphs(
     // pins (a bus or a label-only net) still owns an entry.
     let mut driven = std::collections::BTreeSet::<(usize, String)>::new();
 
-    for subgraph in graph.subgraphs {
+    for subgraph in &graph.subgraphs {
         if !reduced_subgraph_is_net_map_driver(&subgraph) {
             continue;
         }
@@ -14432,7 +14432,7 @@ fn collect_reduced_project_net_map_from_subgraphs(
         entry.1 |= subgraph.has_no_connect;
 
         let export_nodes = reduced_subgraph_exports_nodes(&subgraph, &net_map_name);
-        for node in subgraph.nodes.into_iter().filter(|_| export_nodes) {
+        for node in subgraph.nodes.iter().cloned().filter(|_| export_nodes) {
             let owner = reduced_export_node_owner(&node, &subgraph.base_pins);
             let key = reduced_export_node_key(&node, owner);
             let candidate = (
@@ -14458,13 +14458,13 @@ fn collect_reduced_project_net_map_from_subgraphs(
             }
         }
 
-        for base_pin in subgraph.base_pins {
+        for base_pin in &subgraph.base_pins {
             if !entry
                 .3
                 .iter()
                 .any(|candidate| candidate.key == base_pin.key)
             {
-                entry.3.push(base_pin);
+                entry.3.push(base_pin.clone());
             }
         }
     }
@@ -33193,7 +33193,7 @@ mod tests {
 
         let loaded = load_schematic_tree(&path).expect("load tree");
         let project = SchematicProject::from_load_result(loaded);
-        let mut graph = project.reduced_project_net_graph(false);
+        let mut graph = (*project.reduced_project_net_graph(false)).clone();
         graph.live_subgraphs.clear();
 
         let endpoints = super::reduced_project_dangling_wire_endpoint_events(&graph);
@@ -55446,7 +55446,7 @@ mod upstream_connectivity_algo_tests {
     // tests/upstream/kicad/; see TEST_PARITY.md.
     use std::collections::BTreeMap;
 
-    fn load_graph(fixture: &str) -> crate::connectivity::ReducedProjectNetGraph {
+    fn load_graph(fixture: &str) -> std::rc::Rc<crate::connectivity::ReducedProjectNetGraph> {
         let path = std::path::Path::new(fixture);
         let loaded = crate::loader::load_schematic_tree(path).expect("load fixture");
         let project = crate::core::SchematicProject::from_load_result(loaded);

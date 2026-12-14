@@ -544,6 +544,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     (borrow-scoped pure closures); identical measured. Schematic cache
     fingerprint now structured allocation-free hashing (was Debug format
     per item per call); identical keys within a run, identical outputs.
+    Project graph cache now returns Rc<graph> (no deep clone per query;
+    one mutating test clones explicitly); identical measured.
     The map is now also stored
     on the graph (live_hierarchy_parents) for graph-based parent
     queries (scan fallback when empty); identical measured.
