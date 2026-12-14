@@ -49,12 +49,15 @@ This file is the authoritative execution backlog for parity work in this reposit
   normal runs — under LLDB the same binary DOES create them, so
   creation itself is layout-dependent), and SYSRST- is created but
   dropped in visitMarkers. Gate 1 pointer-order class; do not fit.
-  Partial progress 2026-12-14: live_subgraph_creation_rank now uses
-  exact member-identity positions (pin members resolve to their own
+  Partial progress 2026-12-14: live_subgraph_creation_rank was changed
+  to exact member-identity positions (pin members resolve to their own
   SymbolPin cache entry instead of collapsing to their symbol's first
-  pin), matching upstream's m_items encounter semantics; standalone
-  totals unchanged (386) — remaining order divergence is in upstream
-  marker creation sequence itself (upstream-only stub markers at
+  pin) and REVERTED same day: it regressed
+  test_multiunit_reannotate_5 (58 vs 56) via filter tree-shape
+  sensitivity, while standalone totals were unchanged (386). The
+  screen-index minimum remains the measured-best basis across
+  fixtures; remaining order divergence is in upstream marker
+  creation sequence itself (upstream-only stub markers at
   (3060700,1562100) etc. from subgraphs ki2 merges into driven nets).
   Stub trace 2026-12-14: standalone netlist membership is identical
   (141 nets), so the stub subgraphs at the U11 breakout east edge

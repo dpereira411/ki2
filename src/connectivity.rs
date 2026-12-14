@@ -13780,60 +13780,16 @@ fn live_subgraph_creation_rank(
     else {
         return usize::MAX;
     };
-    // Upstream encounters a subgraph at its first m_items entry. Pin
-    // members are distinct m_items entries (expanded consecutively at
-    // their symbol), so a many-pin symbol's pins must not all collapse
-    // to the symbol's first cache position: resolve each base pin to
-    // its exact SymbolPin identity position (verified against the
-    // cache order) and take the minimum over all member identities.
-    let mut first_pos: BTreeMap<usize, usize> = BTreeMap::new();
-    for (pos, identity) in cache.item_order.iter().enumerate() {
-        first_pos
-            .entry(identity.screen_item_index())
-            .or_insert(pos);
-    }
-    let mut pin_members: BTreeSet<(usize, usize)> = BTreeSet::new();
-    for base_pin in &subgraph.base_pins {
-        let pin = base_pin.borrow();
-        let Some(inventory) =
-            graph.symbol_pins_by_symbol.get(&ReducedProjectSymbolIdentityKey {
-                sheet_instance_path: subgraph.sheet_instance_path.clone(),
-                symbol_uuid: pin.pin.key.symbol_uuid.clone(),
-            })
-        else {
-            continue;
-        };
-        let Some(pin_index) = inventory.pins.iter().position(|candidate| {
-            candidate.at == pin.pin.key.at && candidate.number == pin.pin.key.number
-        }) else {
-            continue;
-        };
-        for screen_item_index in subgraph.source_items.keys() {
-            if let Some(start) = first_pos.get(screen_item_index) {
-                if cache.item_order.get(start + pin_index) == Some(&ConnectionItemIdentity::SymbolPin {
-                    screen_item_index: *screen_item_index,
-                    pin_index,
-                }) {
-                    pin_members.insert((*screen_item_index, pin_index));
-                }
-            }
-        }
-    }
+    // NOTE: exact member-identity positions (resolving each pin to its
+    // own SymbolPin cache entry) were measured 2026-12-14 and regressed
+    // test_multiunit_reannotate_5 (58 vs 56): the filter's simulated
+    // tree shape is sensitive to insert order beyond the rank basis
+    // itself. The screen-index minimum below is the measured-best
+    // basis across fixtures; do not refine blind.
     cache
         .item_order
         .iter()
-        .enumerate()
-        .filter_map(|(pos, identity)| match identity {
-            ConnectionItemIdentity::ScreenItem {
-                screen_item_index,
-            } if subgraph.source_items.contains_key(screen_item_index) => Some(pos),
-            ConnectionItemIdentity::SymbolPin {
-                screen_item_index,
-                pin_index,
-            } if pin_members.contains(&(*screen_item_index, *pin_index)) => Some(pos),
-            _ => None,
-        })
-        .min()
+        .position(|identity| subgraph.source_items.contains_key(&identity.screen_item_index()))
         .unwrap_or(usize::MAX)
 }
 
