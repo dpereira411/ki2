@@ -2653,13 +2653,64 @@ fn connection_component_at(schematic: &Schematic, at: [f64; 2]) -> Option<Connec
     connection_component_at_for_sheet(schematic, at, None)
 }
 
+// Process-local DSU component cache for at-point lookups
+// (connection_component_at_for_sheet / _for_symbol_pin). Upstream owns
+// this cache on the CONNECTION_GRAPH; the loader at-point fallbacks
+// have no graph instance to own it, so it is keyed by
+// (schematic path, sheet instance path, content fingerprint) and
+// self-invalidates on any item/lib-symbol content change. Capped;
+// cleared wholesale when full.
+thread_local! {
+    static REDUCED_COMPONENT_CACHE: std::cell::RefCell<
+        BTreeMap<(std::path::PathBuf, String, u64), Vec<ConnectionComponent>>,
+    > = std::cell::RefCell::new(BTreeMap::new());
+}
+
+fn schematic_content_fingerprint(schematic: &Schematic) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    schematic.screen.items.len().hash(&mut hasher);
+    for alias in &schematic.screen.bus_aliases {
+        alias.name.hash(&mut hasher);
+    }
+    for item in &schematic.screen.items {
+        hasher.write(format!("{item:?}|").as_bytes());
+    }
+    hasher.finish()
+}
+
+fn cached_connection_components(
+    schematic: &Schematic,
+    sheet_path: Option<&LoadedSheetPath>,
+) -> Vec<ConnectionComponent> {
+    let key = (
+        schematic.path.clone(),
+        sheet_path
+            .map(|path| path.instance_path.clone())
+            .unwrap_or_default(),
+        schematic_content_fingerprint(schematic),
+    );
+    REDUCED_COMPONENT_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(components) = cache.get(&key) {
+            return components.clone();
+        }
+        let components =
+            collect_connection_components_with_options(schematic, true, sheet_path).0;
+        if cache.len() >= 32 {
+            cache.clear();
+        }
+        cache.insert(key, components.clone());
+        components
+    })
+}
+
 fn connection_component_at_for_sheet(
     schematic: &Schematic,
     at: [f64; 2],
     sheet_path: Option<&LoadedSheetPath>,
 ) -> Option<ConnectionComponent> {
-    collect_connection_components_with_options(schematic, true, sheet_path)
-        .0
+    cached_connection_components(schematic, sheet_path)
         .into_iter()
         .find(|component| {
             component
@@ -2680,8 +2731,7 @@ fn connection_component_for_symbol_pin(
     // through live `SCH_PIN*` identity. The Rust tree still resolves against reduced connection
     // members instead of real pin items, but the fallback owner path now includes projected pin
     // number so stacked pins do not alias one another just because they share `(symbol UUID, at)`.
-    collect_connection_components_with_options(schematic, true, sheet_path)
-        .0
+    cached_connection_components(schematic, sheet_path)
         .into_iter()
         .find(|component| {
             component.members.iter().any(|member| {

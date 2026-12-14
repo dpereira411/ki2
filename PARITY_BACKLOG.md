@@ -475,7 +475,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     sheet path threaded into on-component name resolution); identical.
     Graph-builder schematic line facts (segments, rule polygons,
     wire/bus candidates, netclass flag) now cached once per schematic
-    across occurrences; identical everywhere measured. Adapter
+    across occurrences; identical everywhere measured. At-point DSU
+    components now cached process-locally keyed by (path, instance,
+    content fingerprint) for loader fallbacks; identical measured. Adapter
     power-pin names and DSU jumper grouping likewise
     occurrence-projected; identical everywhere measured. Bus-entry
     wire-side selection likewise uses cached wire/bus segment lists
