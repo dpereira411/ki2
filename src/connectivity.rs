@@ -8036,6 +8036,17 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
     reduced_subgraphs: &mut [ReducedProjectSubgraphEntry],
     inputs: &ReducedProjectGraphInputs<'_>,
 ) {
+    // Components/segments/junctions are schematic facts; compute once
+    // per schematic instead of per point (connection_component_at and
+    // segment collection previously ran per subgraph point).
+    let mut schematic_cache: BTreeMap<
+        std::path::PathBuf,
+        (
+            Vec<ConnectionComponent>,
+            Vec<[[f64; 2]; 2]>,
+            Vec<[f64; 2]>,
+        ),
+    > = BTreeMap::new();
     for subgraph in reduced_subgraphs {
         let Some(sheet_path) = inputs
             .sheet_paths
@@ -8052,11 +8063,25 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
             continue;
         };
 
+        let (components, wire_segments, junctions) = schematic_cache
+            .entry(schematic.path.clone())
+            .or_insert_with(|| {
+                (
+                    collect_connection_components(schematic),
+                    collect_wire_segments(schematic),
+                    collect_reduced_junction_points(schematic),
+                )
+            });
+
         let mut netclasses = BTreeSet::new();
         for point in subgraph.points.iter().copied().collect::<BTreeSet<_>>() {
-            netclasses.extend(collect_reduced_netclasses_at(
+            let at = [f64::from_bits(point.0), f64::from_bits(point.1)];
+            netclasses.extend(collect_reduced_netclasses_on_component(
                 schematic,
-                [f64::from_bits(point.0), f64::from_bits(point.1)],
+                at,
+                connection_component_in(components, at),
+                wire_segments,
+                junctions,
                 |directive: &crate::model::Label| {
                     reduced_directive_netclass_value(inputs, sheet_path, directive)
                 },
@@ -8087,9 +8112,13 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
             .copied()
             .filter(|point| seen_points.insert(*point))
             .find_map(|point| {
-                resolve_reduced_netclass_at(
+                let at = [f64::from_bits(point.0), f64::from_bits(point.1)];
+                resolve_reduced_netclass_on_component(
                     schematic,
-                    [f64::from_bits(point.0), f64::from_bits(point.1)],
+                    at,
+                    connection_component_in(components, at),
+                    wire_segments,
+                    junctions,
                     |directive: &crate::model::Label| {
                         if directive.kind != crate::model::LabelKind::Directive {
                             return None;
@@ -22052,6 +22081,54 @@ fn reduced_directive_netclass_value(
 pub(crate) fn collect_reduced_netclasses_at<F, H>(
     schematic: &Schematic,
     at: [f64; 2],
+    directive_netclass: F,
+    label_netclass: H,
+) -> BTreeSet<String>
+where
+    F: FnMut(&Label) -> Option<String>,
+    H: FnMut(&Label) -> Option<String>,
+{
+    let connected_component = connection_component_at(schematic, at);
+    let wire_segments = collect_wire_segments(schematic);
+    let junctions = collect_reduced_junction_points(schematic);
+    collect_reduced_netclasses_on_component(
+        schematic,
+        at,
+        connected_component.as_ref(),
+        &wire_segments,
+        &junctions,
+        directive_netclass,
+        label_netclass,
+    )
+}
+
+fn collect_reduced_junction_points(schematic: &Schematic) -> Vec<[f64; 2]> {
+    schematic
+        .screen
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            SchItem::Junction(junction) => Some(junction.at),
+            _ => None,
+        })
+        .collect()
+}
+
+fn connection_component_in<'a>(
+    components: &'a [ConnectionComponent],
+    at: [f64; 2],
+) -> Option<&'a ConnectionComponent> {
+    components
+        .iter()
+        .find(|component| component.members.iter().any(|member| points_equal(member.at, at)))
+}
+
+fn collect_reduced_netclasses_on_component<F, H>(
+    schematic: &Schematic,
+    at: [f64; 2],
+    connected_component: Option<&ConnectionComponent>,
+    wire_segments: &[[[f64; 2]; 2]],
+    junctions: &[[f64; 2]],
     mut directive_netclass: F,
     mut label_netclass: H,
 ) -> BTreeSet<String>
@@ -22065,18 +22142,7 @@ where
         return netclasses;
     }
 
-    let connected_component = connection_component_at(schematic, at);
-    let wire_segments = collect_wire_segments(schematic);
-    let junctions = schematic
-        .screen
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            SchItem::Junction(junction) => Some(junction.at),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let connected_segments = connected_wire_segment_indices(&wire_segments, &junctions, at);
+    let connected_segments = connected_wire_segment_indices(wire_segments, junctions, at);
 
     for item in &schematic.screen.items {
         let SchItem::Label(label) = item else {
@@ -22128,15 +22194,19 @@ where
         }
     }
 
-    if let Some(connected_component) = connected_component.as_ref() {
-        for item in &schematic.screen.items {
-            if let SchItem::Label(label) = item {
-                if label.kind != LabelKind::Directive
-                    && connected_component.members.iter().any(|member| {
-                        member.kind == ConnectionMemberKind::Label
-                            && points_equal(member.at, label.at)
-                    })
-                {
+    if let Some(connected_component) = connected_component {
+        for member in &connected_component.members {
+            let ConnectionItemIdentity::ScreenItem {
+                screen_item_index,
+            } = member.source_item
+            else {
+                continue;
+            };
+            if member.kind != ConnectionMemberKind::Label {
+                continue;
+            }
+            if let Some(SchItem::Label(label)) = schematic.screen.items.get(screen_item_index) {
+                if label.kind != LabelKind::Directive && points_equal(member.at, label.at) {
                     netclasses.extend(label_netclass(label));
                 }
             }
@@ -22157,6 +22227,36 @@ where
 pub(crate) fn resolve_reduced_netclass_at<F, G, H>(
     schematic: &Schematic,
     at: [f64; 2],
+    directive_netclass: F,
+    shown_label_text: G,
+    label_netclass: H,
+) -> Option<String>
+where
+    F: FnMut(&Label) -> Option<String>,
+    G: FnMut(&Label) -> String,
+    H: FnMut(&Label) -> Option<String>,
+{
+    let connected_component = connection_component_at(schematic, at);
+    let wire_segments = collect_wire_segments(schematic);
+    let junctions = collect_reduced_junction_points(schematic);
+    resolve_reduced_netclass_on_component(
+        schematic,
+        at,
+        connected_component.as_ref(),
+        &wire_segments,
+        &junctions,
+        directive_netclass,
+        shown_label_text,
+        label_netclass,
+    )
+}
+
+fn resolve_reduced_netclass_on_component<F, G, H>(
+    schematic: &Schematic,
+    at: [f64; 2],
+    connected_component: Option<&ConnectionComponent>,
+    wire_segments: &[[[f64; 2]; 2]],
+    junctions: &[[f64; 2]],
     mut directive_netclass: F,
     mut shown_label_text: G,
     mut label_netclass: H,
@@ -22169,8 +22269,7 @@ where
     if !schematic_has_netclass_fields(schematic) {
         return None;
     }
-    let connected_component = connection_component_at(schematic, at);
-    let component_net_name = connected_component.as_ref().and_then(|component| {
+    let component_net_name = connected_component.and_then(|component| {
         resolve_reduced_net_name_on_component(
             schematic,
             component,
@@ -22181,17 +22280,7 @@ where
             |_sheet, pin| pin.name.clone(),
         )
     });
-    let wire_segments = collect_wire_segments(schematic);
-    let junctions = schematic
-        .screen
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            SchItem::Junction(junction) => Some(junction.at),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let connected_segments = connected_wire_segment_indices(&wire_segments, &junctions, at);
+    let connected_segments = connected_wire_segment_indices(wire_segments, junctions, at);
 
     schematic
         .screen
@@ -22250,7 +22339,7 @@ where
                 })
         })
         .or_else(|| {
-            let connected_component = connected_component.as_ref()?;
+            let connected_component = connected_component?;
             // Member-driven: component label members by source identity
             // instead of a screen scan matched back by point.
             let mut labels = connected_component
