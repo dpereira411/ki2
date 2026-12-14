@@ -12395,11 +12395,16 @@ where
 // replaced_by: none
 // remove_when: none
 #[allow(clippy::too_many_arguments)]
+type ReducedSymbolPinProjectionCache = std::cell::RefCell<
+    BTreeMap<(String, std::path::PathBuf, usize), std::rc::Rc<Vec<ProjectedSymbolPin>>>,
+>;
+
 fn strong_driver_matches_identity(
     driver: &ReducedProjectStrongDriver,
     identity: ConnectionItemIdentity,
     schematic: &Schematic,
     sheet_path: &crate::loader::LoadedSheetPath,
+    pin_projection_cache: &ReducedSymbolPinProjectionCache,
     exact_at: bool,
 ) -> bool {
     match identity {
@@ -12411,7 +12416,28 @@ fn strong_driver_matches_identity(
             else {
                 return false;
             };
-            let pins = projected_symbol_pin_info_for_sheet(symbol, sheet_path);
+            let cache_key = (
+                sheet_path.instance_path.clone(),
+                schematic.path.clone(),
+                screen_item_index,
+            );
+            let pins = {
+                let cache = pin_projection_cache.borrow();
+                cache.get(&cache_key).cloned()
+            };
+            let pins = match pins {
+                Some(pins) => pins,
+                None => {
+                    let pins = std::rc::Rc::new(projected_symbol_pin_info_for_sheet(
+                        symbol,
+                        sheet_path,
+                    ));
+                    pin_projection_cache
+                        .borrow_mut()
+                        .insert(cache_key, pins.clone());
+                    pins
+                }
+            };
             let Some(pin) = pins.iter().find(|p| p.pin_index == pin_index) else {
                 return false;
             };
@@ -12468,6 +12494,7 @@ fn adapter_seed_index_for(
     strong_drivers: &[ReducedProjectStrongDriver],
     schematic: &Schematic,
     sheet_path: &crate::loader::LoadedSheetPath,
+    pin_projection_cache: &ReducedSymbolPinProjectionCache,
 ) -> Option<usize> {
     let sg = adapter_sgs.iter().find(|sg| {
         !sg.absorbed
@@ -12485,11 +12512,11 @@ fn adapter_seed_index_for(
     let chosen = sg.chosen_driver?;
     strong_drivers
         .iter()
-        .position(|d| strong_driver_matches_identity(d, chosen, schematic, sheet_path, true))
+        .position(|d| strong_driver_matches_identity(d, chosen, schematic, sheet_path, pin_projection_cache, true))
         .or_else(|| {
             strong_drivers
                 .iter()
-                .position(|d| strong_driver_matches_identity(d, chosen, schematic, sheet_path, false))
+                .position(|d| strong_driver_matches_identity(d, chosen, schematic, sheet_path, pin_projection_cache, false))
         })
 }
 
@@ -12543,6 +12570,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     let net_map_symbol_cache = ReducedNetMapSymbolCache::default();
     let strong_driver_symbol_cache = ReducedStrongDriverSymbolCache::default();
     let candidate_symbol_cache = ReducedStrongDriverSymbolCache::default();
+    let pin_projection_cache = ReducedSymbolPinProjectionCache::default();
     // Schematic-level line facts shared across occurrences of the same
     // schematic (segments, rule polygons, wire/bus candidates, flag).
     let mut schematic_line_cache: BTreeMap<
@@ -13199,6 +13227,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                         &strong_drivers,
                         schematic,
                         sheet_path,
+                        &pin_projection_cache,
                     )
                 });
                 // Seed the pin owner with the occurrence-specific connection before
