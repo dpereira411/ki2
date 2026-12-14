@@ -503,6 +503,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     base-pin endpoint presence likewise indexed by (path, point); identical.
     Connected-bus projection during live-to-reduced application likewise
     uses a first-wins connection-position map; identical measured.
+    Primary-driver fallback now snapshots each driver once instead of
+    per comparison (max_by semantics preserved); identical measured.
     Hierarchy parent projection likewise uses a child->parents map
     built in the apply pass (propagation callers keep the scan); identical.
     Propagation walks now build that map once per walk via the shared

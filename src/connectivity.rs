@@ -18772,16 +18772,16 @@ fn live_reduced_subgraph_primary_driver(
     subgraph: &LiveReducedSubgraph,
 ) -> Option<LiveProjectStrongDriverHandle> {
     subgraph.chosen_driver.clone().or_else(|| {
+        // Snapshot each driver once (max_by otherwise re-snapshots both
+        // sides per comparison, cloning connections incl. bus members).
+        let snapshots: Vec<ReducedProjectStrongDriver> =
+            subgraph.drivers.iter().map(|d| d.borrow().snapshot()).collect();
         subgraph
             .drivers
             .iter()
-            .max_by(|lhs, rhs| {
-                reduced_project_absorbed_driver_cmp(
-                    &lhs.borrow().snapshot(),
-                    &rhs.borrow().snapshot(),
-                )
-            })
-            .cloned()
+            .zip(snapshots.iter())
+            .max_by(|(_, lhs), (_, rhs)| reduced_project_absorbed_driver_cmp(lhs, rhs))
+            .map(|(handle, _)| handle.clone())
     })
 }
 
