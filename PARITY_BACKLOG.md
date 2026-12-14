@@ -504,7 +504,10 @@ This file is the authoritative execution backlog for parity work in this reposit
     (scan fallback for hand-built graphs); identical measured. Reduced
     same-sheet pin endpoint-owner likewise uses a per-path base-pin
     point index built at construction (same epsilon match, scan
-    fallback for hand-built graphs); identical measured. Sheet
+    fallback for hand-built graphs); identical measured. Live same-sheet
+    pin endpoint-owner likewise scopes its index-miss path to the
+    per-path range of live_base_pin_points (scan fallback for
+    hand-built graphs); identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

@@ -17927,13 +17927,28 @@ fn live_same_sheet_pin_endpoint_has_owner(
         return true;
     }
     let endpoint_at = [f64::from_bits(endpoint.0), f64::from_bits(endpoint.1)];
-    graph.live_subgraphs.iter().any(|subgraph_handle| {
-        subgraph_handle.borrow().base_pins.iter().any(|base_pin| {
-            let pin = base_pin.borrow();
-            pin.pin.schematic_path == wire_item.schematic_path
-                && point_key_matches(pin.pin.key.at, endpoint_at)
-        })
-    })
+    if graph.live_base_pin_points.is_empty() && !graph.live_subgraphs.is_empty() {
+        // Hand-built graphs without the cached index: scan.
+        return graph.live_subgraphs.iter().any(|subgraph_handle| {
+            subgraph_handle.borrow().base_pins.iter().any(|base_pin| {
+                let pin = base_pin.borrow();
+                pin.pin.schematic_path == wire_item.schematic_path
+                    && point_key_matches(pin.pin.key.at, endpoint_at)
+            })
+        });
+    }
+    // Index holds every live base pin by (path, point); the per-path
+    // epsilon match over its range is identical to the former full
+    // scan of every live handle.
+    let start = (wire_item.schematic_path.clone(), PointKey(0, 0));
+    let end = (
+        wire_item.schematic_path.clone(),
+        PointKey(u64::MAX, u64::MAX),
+    );
+    graph
+        .live_base_pin_points
+        .range(start..=end)
+        .any(|(_, key)| point_key_matches(*key, endpoint_at))
 }
 
 fn live_reduced_subgraph_endpoint_has_owner(
