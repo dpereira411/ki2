@@ -7621,6 +7621,12 @@ fn live_subgraph_handle_by_projection_index(
             return Some(handle.clone());
         }
     }
+    if !graph.live_handle_positions.is_empty() {
+        // Positions are populated per live handle at graph
+        // construction, so a miss on a built index is final;
+        // hand-built graphs with an empty index keep the scan.
+        return None;
+    }
     graph
         .live_subgraphs
         .iter()

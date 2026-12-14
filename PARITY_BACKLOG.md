@@ -542,7 +542,10 @@ This file is the authoritative execution backlog for parity work in this reposit
     connected-bus fallback likewise skipped on builder-built graphs
     (live handle positions present; live lookup final on the indexes
     built in the same loop; geometric retained for hand-built or
-    reduced-only graphs); identical measured everywhere. Sheet
+    reduced-only graphs); identical measured everywhere. Handle-by-projection
+    lookup likewise stops at a position-index miss when the index
+    is built (populated per live handle at construction; scan
+    fallback for hand-built graphs); identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
