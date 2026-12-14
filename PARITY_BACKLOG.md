@@ -507,7 +507,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     build for hand-built graphs); identical everywhere measured. Run-ERC
     subgraph handle order likewise cached on the graph; identical. Live
     creation ranks likewise cached per source index at construction
-    (screen-index-minimum basis unchanged); identical measured.
+    (screen-index-minimum basis unchanged); identical measured. Strong-driver
+    symbol cache likewise shared across components in one graph build.
     Primary-driver fallback now snapshots each driver once instead of
     per comparison (max_by semantics preserved); identical measured.
     Live link/pin/label equality+ordering now short-circuit on shared

@@ -12207,6 +12207,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     let mut cache_adopted_sheets: BTreeSet<String> = BTreeSet::new();
     let mut screen_indexes = BTreeMap::new();
     let net_map_symbol_cache = ReducedNetMapSymbolCache::default();
+    let strong_driver_symbol_cache = ReducedStrongDriverSymbolCache::default();
     // Schematic-level line facts shared across occurrences of the same
     // schematic (segments, rule polygons, wire/bus candidates, flag).
     let mut schematic_line_cache: BTreeMap<
@@ -12709,6 +12710,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     &sheet_path.schematic_path,
                     &sheet_path.instance_path,
                     Some(sheet_path),
+                    &strong_driver_symbol_cache,
                     &connected_component,
                     &sheet_path_prefix,
                     |label| {
@@ -21978,12 +21980,20 @@ fn build_pending_reduced_subgraph_driver_connection(
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
+type ReducedStrongDriverSymbolCache = std::cell::RefCell<
+    BTreeMap<
+        (String, std::path::PathBuf, usize),
+        (Option<String>, Vec<ProjectedSymbolPin>),
+    >,
+>;
+
 fn collect_reduced_strong_drivers<FLabel, FSheet, FSymbol>(
     schematic: &Schematic,
     bus_aliases: &[crate::model::BusAlias],
     schematic_path: &std::path::Path,
     sheet_instance_path: &str,
     sheet_path: Option<&LoadedSheetPath>,
+    symbol_cache: &ReducedStrongDriverSymbolCache,
     connected_component: &ConnectionComponent,
     sheet_path_prefix: &str,
     mut shown_label_text: FLabel,
@@ -22031,11 +22041,6 @@ where
         .collect();
     driver_members.sort_by_key(|(_, index, pin_index)| (*index, *pin_index));
     driver_members.dedup_by_key(|(_, index, pin_index)| (*index, *pin_index));
-
-    let mut symbol_pin_cache: BTreeMap<
-        usize,
-        (Option<String>, Vec<ProjectedSymbolPin>),
-    > = BTreeMap::new();
 
     for (member, item_index, pin_index) in driver_members {
         match member.kind {
@@ -22133,15 +22138,29 @@ where
                 if !allow_symbol(symbol) {
                     continue;
                 }
-                let entry = symbol_pin_cache.entry(item_index).or_insert_with(|| {
-                    // upstream: SCH_SYMBOL::GetPins( &sheet ) per occurrence.
-                    let unit_pins = sheet_path.map_or_else(
-                        || projected_symbol_pin_info(symbol),
-                        |sheet_path| projected_symbol_pin_info_for_sheet(symbol, sheet_path),
-                    );
-                    (shown_symbol_reference(symbol), unit_pins)
-                });
-                let (shown_reference, unit_pins) = entry;
+                let cache_key = (
+                    sheet_instance_path.to_string(),
+                    schematic.path.clone(),
+                    item_index,
+                );
+                let entry_owned = {
+                    let cache = symbol_cache.borrow();
+                    cache.get(&cache_key).cloned()
+                };
+                let entry_owned = match entry_owned {
+                    Some(entry) => entry,
+                    None => {
+                        // upstream: SCH_SYMBOL::GetPins( &sheet ) per occurrence.
+                        let unit_pins = sheet_path.map_or_else(
+                            || projected_symbol_pin_info(symbol),
+                            |sheet_path| projected_symbol_pin_info_for_sheet(symbol, sheet_path),
+                        );
+                        let entry = (shown_symbol_reference(symbol), unit_pins);
+                        symbol_cache.borrow_mut().insert(cache_key, entry.clone());
+                        entry
+                    }
+                };
+                let (shown_reference, unit_pins) = &entry_owned;
                 let Some(pin) = unit_pins.iter().find(|pin| pin.pin_index == pin_index) else {
                     continue;
                 };
@@ -37766,6 +37785,7 @@ mod tests {
             &path,
             "",
             None,
+            &std::cell::RefCell::new(std::collections::BTreeMap::new()),
             &component,
             "",
             |label| label.text.clone(),
@@ -38051,6 +38071,7 @@ mod tests {
             &sheet_path.schematic_path,
             &sheet_path.instance_path,
             Some(&sheet_path),
+            &std::cell::RefCell::new(std::collections::BTreeMap::new()),
             &component,
             "",
             |label| label.text.clone(),
@@ -38189,6 +38210,7 @@ mod tests {
             &path,
             "",
             None,
+            &std::cell::RefCell::new(std::collections::BTreeMap::new()),
             &component,
             "",
             |label| label.text.clone(),
@@ -38274,6 +38296,7 @@ mod tests {
             &path,
             "",
             None,
+            &std::cell::RefCell::new(std::collections::BTreeMap::new()),
             &component,
             "",
             |label| label.text.clone(),
@@ -38370,6 +38393,7 @@ mod tests {
             &path,
             "",
             None,
+            &std::cell::RefCell::new(std::collections::BTreeMap::new()),
             &component,
             "",
             |label| label.text.clone(),
