@@ -626,6 +626,13 @@ This file is the authoritative execution backlog for parity work in this reposit
   symbols) after the load relink waves; ki2's applied pass
   approximates it. Non-root pass count 3 vs 4 measured irrelevant
   to the flip (full stays 369, tstamps pass either way).
+  ERC-time reinsert wave experiments (2026-12-14): symbols-only wave
+  is neutral everywhere (full still 369, standalone exact, corpus
+  tstamps pass). All-items wave (root gated to symbols-only) flips
+  full to exact (370/1000) but breaks corpus kicadsexpr byte-identity
+  on complex_hierarchy_shared and test_multiunit_reannotate_5
+  (tstamps order changes) — rejected; native ERC wave mechanics are
+  selective dirty-item reinsertion, not wholesale remove/reinsert.
   Measured eliminations for the full-mode flip
   (2026-12-14): reverse-Vec insertion order flips full to exact but
   breaks _5/standalone composition (coincidence, rejected);
