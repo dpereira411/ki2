@@ -10923,6 +10923,27 @@ fn collect_reduced_subgraph_four_way_junction_points(
         .collect()
 }
 
+// Junction members of a final graph-builder component, deduped by point
+// (consumers are existence queries for wire-endpoint ownership).
+fn collect_reduced_subgraph_junction_endpoints(
+    schematic: &Schematic,
+    connected_component: &ConnectionComponent,
+) -> Vec<ReducedJunctionEndpoint> {
+    let mut seen = std::collections::BTreeSet::new();
+    connected_component
+        .members
+        .iter()
+        .filter(|member| member.kind == ConnectionMemberKind::Junction)
+        .filter_map(|member| {
+            let at = point_key(member.at);
+            seen.insert(at).then_some(ReducedJunctionEndpoint {
+                schematic_path: schematic.path.clone(),
+                at,
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn collect_reduced_four_way_junction_points(schematic: &Schematic) -> Vec<[f64; 2]> {
     collect_connection_points(schematic)
         .into_values()
@@ -11898,13 +11919,8 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         );
         // four-way junction points are aggregated per final component
         // below via collect_reduced_subgraph_four_way_junction_points.
-        junction_endpoints.extend(schematic.screen.items.iter().filter_map(|item| match item {
-            SchItem::Junction(junction) => Some(ReducedJunctionEndpoint {
-                schematic_path: schematic.path.clone(),
-                at: point_key(junction.at),
-            }),
-            _ => None,
-        }));
+        // junction endpoints are aggregated per final component below
+        // via collect_reduced_subgraph_junction_endpoints.
         // dangling directive links are aggregated per final component
         // below via collect_reduced_subgraph_directive_label_links.
 
@@ -11964,6 +11980,9 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 .extend(collect_reduced_subgraph_four_way_junction_points(
                     schematic, component,
                 ));
+            junction_endpoints.extend(collect_reduced_subgraph_junction_endpoints(
+                schematic, component,
+            ));
         }
         let name_components = if split_bus_wires {
             Vec::new()
