@@ -6190,6 +6190,7 @@ impl LiveReducedSubgraph {
         start: &LiveReducedSubgraphHandle,
         live_subgraphs: &[LiveReducedSubgraphHandle],
         global_subgraphs: &[LiveReducedSubgraphHandle],
+        parents_by_child: &LiveHierarchyParentMap,
         force: bool,
         stale_members: &mut Vec<LiveProjectBusMemberHandle>,
     ) {
@@ -6203,7 +6204,6 @@ impl LiveReducedSubgraph {
             return;
         }
 
-        let parents_by_child = live_hierarchy_parent_map(live_subgraphs);
         let mut stack = vec![start.clone()];
         let mut visited = Vec::<LiveReducedSubgraphHandle>::new();
         let mut visited_set = BTreeSet::<usize>::new();
@@ -6213,7 +6213,7 @@ impl LiveReducedSubgraph {
         while let Some(handle) = stack.pop() {
             visited.push(handle.clone());
             for parent_handle in
-                live_subgraph_parent_handles_from_handle(live_subgraphs, &handle, Some(&parents_by_child))
+                live_subgraph_parent_handles_from_handle(live_subgraphs, &handle, Some(parents_by_child))
             {
                 if parent_handle.borrow().hier_sheet_pins.is_empty() {
                     continue;
@@ -6350,6 +6350,7 @@ impl LiveReducedSubgraph {
                         &target,
                         live_subgraphs,
                         &global_subgraphs,
+                        parents_by_child,
                         force,
                         &mut BTreeSet::new(),
                         &mut Vec::new(),
@@ -6382,8 +6383,8 @@ impl LiveReducedSubgraph {
     fn collect_propagation_component_handles(
         start: &LiveReducedSubgraphHandle,
         _live_subgraphs: &[LiveReducedSubgraphHandle],
+        parents_by_child: &LiveHierarchyParentMap,
     ) -> Vec<LiveReducedSubgraphHandle> {
-        let parents_by_child = live_hierarchy_parent_map(_live_subgraphs);
         let mut queue = VecDeque::from([start.clone()]);
         let mut visited = BTreeSet::from([live_subgraph_handle_id(start)]);
         let mut component = Vec::new();
@@ -6393,7 +6394,7 @@ impl LiveReducedSubgraph {
             for parent_handle in live_subgraph_parent_handles_from_handle(
                 _live_subgraphs,
                 &handle,
-                Some(&parents_by_child),
+                Some(parents_by_child),
             ) {
                 if parent_handle.borrow().hier_sheet_pins.is_empty() {
                     continue;
@@ -6540,6 +6541,7 @@ impl LiveReducedSubgraph {
         start: &LiveReducedSubgraphHandle,
         live_subgraphs: &[LiveReducedSubgraphHandle],
         global_subgraphs: &[LiveReducedSubgraphHandle],
+        parents_by_child: &LiveHierarchyParentMap,
         force: bool,
         visiting: &mut BTreeSet<usize>,
         stale_members: &mut Vec<LiveProjectBusMemberHandle>,
@@ -6559,6 +6561,7 @@ impl LiveReducedSubgraph {
                     &promoted_handle,
                     live_subgraphs,
                     global_subgraphs,
+                    parents_by_child,
                     false,
                     visiting,
                     &mut Vec::new(),
@@ -6567,7 +6570,8 @@ impl LiveReducedSubgraph {
             }
         }
 
-        let active = Self::collect_propagation_component_handles(start, live_subgraphs);
+        let active =
+            Self::collect_propagation_component_handles(start, live_subgraphs, parents_by_child);
         let mut dirty_active = active
             .iter()
             .filter(|handle| handle.borrow().dirty)
@@ -6594,6 +6598,7 @@ impl LiveReducedSubgraph {
                 &target,
                 live_subgraphs,
                 global_subgraphs,
+                parents_by_child,
                 force,
                 visiting,
                 &mut Vec::new(),
@@ -6632,6 +6637,7 @@ impl LiveReducedSubgraph {
                 handle,
                 live_subgraphs,
                 global_subgraphs,
+                parents_by_child,
                 force,
                 stale_members,
             );
@@ -6661,6 +6667,7 @@ impl LiveReducedSubgraph {
                 &handle,
                 live_subgraphs,
                 global_subgraphs,
+                parents_by_child,
                 force,
                 visiting,
                 &mut Vec::new(),
@@ -6675,6 +6682,7 @@ impl LiveReducedSubgraph {
                 start,
                 live_subgraphs,
                 global_subgraphs,
+                parents_by_child,
                 force,
                 visiting,
                 &mut Vec::new(),
@@ -6689,6 +6697,7 @@ impl LiveReducedSubgraph {
         start: &LiveReducedSubgraphHandle,
         live_subgraphs: &[LiveReducedSubgraphHandle],
         global_subgraphs: &[LiveReducedSubgraphHandle],
+        parents_by_child: &LiveHierarchyParentMap,
         force: bool,
         visiting: &mut BTreeSet<usize>,
         stale_members: &mut Vec<LiveProjectBusMemberHandle>,
@@ -6697,6 +6706,7 @@ impl LiveReducedSubgraph {
             start,
             live_subgraphs,
             global_subgraphs,
+            parents_by_child,
             force,
             visiting,
             stale_members,
@@ -6709,6 +6719,7 @@ impl LiveReducedSubgraph {
     // the shared subgraph owner instead of a free outer coordinator around the graph.
     fn run_dirty_roots(live_subgraphs: &[LiveReducedSubgraphHandle], force: bool) {
         let global_subgraphs = Self::collect_global_subgraph_handles(live_subgraphs);
+        let parents_by_child = live_hierarchy_parent_map(live_subgraphs);
 
         for start in live_subgraphs {
             if !start.borrow().dirty {
@@ -6721,6 +6732,7 @@ impl LiveReducedSubgraph {
                 start,
                 live_subgraphs,
                 &global_subgraphs,
+                &parents_by_child,
                 force,
                 &mut visiting,
                 &mut stale_members,
@@ -44832,7 +44844,7 @@ mod tests {
         }
 
         let mut component =
-            LiveReducedSubgraph::collect_propagation_component_handles(&handles[0], &handles)
+            LiveReducedSubgraph::collect_propagation_component_handles(&handles[0], &handles, &super::LiveHierarchyParentMap::default())
                 .into_iter()
                 .map(|handle| handle.borrow().source_index)
                 .collect::<Vec<_>>();
@@ -44962,7 +44974,7 @@ mod tests {
 
         let handles = build_live_reduced_subgraph_handles(&reduced);
         let mut component =
-            LiveReducedSubgraph::collect_propagation_component_handles(&handles[1], &handles)
+            LiveReducedSubgraph::collect_propagation_component_handles(&handles[1], &handles, &super::LiveHierarchyParentMap::default())
                 .into_iter()
                 .map(|handle| handle.borrow().source_index)
                 .collect::<Vec<_>>();
@@ -46536,6 +46548,7 @@ mod tests {
             &live_subgraphs[0],
             &live_subgraphs,
             &global_subgraphs,
+            &super::LiveHierarchyParentMap::default(),
             false,
             &mut visiting,
             &mut stale_members,
@@ -47992,6 +48005,7 @@ mod tests {
             &live_subgraphs[0],
             &live_subgraphs,
             &global_subgraphs,
+            &super::LiveHierarchyParentMap::default(),
             false,
             &mut visiting,
             &mut stale_members,
@@ -48906,7 +48920,7 @@ mod tests {
 
         let handles = build_live_reduced_subgraph_handles(&graph);
         let mut component =
-            LiveReducedSubgraph::collect_propagation_component_handles(&handles[0], &handles)
+            LiveReducedSubgraph::collect_propagation_component_handles(&handles[0], &handles, &super::LiveHierarchyParentMap::default())
                 .into_iter()
                 .map(|handle| handle.borrow().source_index)
                 .collect::<Vec<_>>();
@@ -48957,7 +48971,7 @@ mod tests {
 
         let handles = build_live_reduced_subgraph_handles(&graph);
         let mut component =
-            LiveReducedSubgraph::collect_propagation_component_handles(&handles[0], &handles)
+            LiveReducedSubgraph::collect_propagation_component_handles(&handles[0], &handles, &super::LiveHierarchyParentMap::default())
                 .into_iter()
                 .map(|handle| handle.borrow().source_index)
                 .collect::<Vec<_>>();
@@ -49025,7 +49039,7 @@ mod tests {
 
         let handles = build_live_reduced_subgraph_handles(&graph);
         let mut component =
-            LiveReducedSubgraph::collect_propagation_component_handles(&handles[0], &handles)
+            LiveReducedSubgraph::collect_propagation_component_handles(&handles[0], &handles, &super::LiveHierarchyParentMap::default())
                 .into_iter()
                 .map(|handle| handle.borrow().source_index)
                 .collect::<Vec<_>>();
@@ -49087,7 +49101,7 @@ mod tests {
 
         let handles = build_live_reduced_subgraph_handles(&graph);
         let mut component =
-            LiveReducedSubgraph::collect_propagation_component_handles(&handles[0], &handles)
+            LiveReducedSubgraph::collect_propagation_component_handles(&handles[0], &handles, &super::LiveHierarchyParentMap::default())
                 .into_iter()
                 .map(|handle| handle.borrow().source_index)
                 .collect::<Vec<_>>();
@@ -49152,12 +49166,12 @@ mod tests {
             .shown_text_local_name = "OTHER".to_string();
 
         let parent_component =
-            LiveReducedSubgraph::collect_propagation_component_handles(&handles[0], &handles)
+            LiveReducedSubgraph::collect_propagation_component_handles(&handles[0], &handles, &super::LiveHierarchyParentMap::default())
                 .into_iter()
                 .map(|handle| handle.borrow().source_index)
                 .collect::<Vec<_>>();
         let child_component =
-            LiveReducedSubgraph::collect_propagation_component_handles(&handles[1], &handles)
+            LiveReducedSubgraph::collect_propagation_component_handles(&handles[1], &handles, &super::LiveHierarchyParentMap::default())
                 .into_iter()
                 .map(|handle| handle.borrow().source_index)
                 .collect::<Vec<_>>();
@@ -49209,7 +49223,7 @@ mod tests {
 
         let handles = build_live_reduced_subgraph_handles(&graph);
         let mut component =
-            LiveReducedSubgraph::collect_propagation_component_handles(&handles[1], &handles)
+            LiveReducedSubgraph::collect_propagation_component_handles(&handles[1], &handles, &super::LiveHierarchyParentMap::default())
                 .into_iter()
                 .map(|handle| handle.borrow().source_index)
                 .collect::<Vec<_>>();
@@ -49264,7 +49278,7 @@ mod tests {
 
         let handles = build_live_reduced_subgraph_handles(&graph);
         let mut component =
-            LiveReducedSubgraph::collect_propagation_component_handles(&handles[1], &handles)
+            LiveReducedSubgraph::collect_propagation_component_handles(&handles[1], &handles, &super::LiveHierarchyParentMap::default())
                 .into_iter()
                 .map(|handle| handle.borrow().source_index)
                 .collect::<Vec<_>>();
@@ -49347,7 +49361,7 @@ mod tests {
 
         let handles = build_live_reduced_subgraph_handles(&graph);
         let mut component =
-            LiveReducedSubgraph::collect_propagation_component_handles(&handles[1], &handles)
+            LiveReducedSubgraph::collect_propagation_component_handles(&handles[1], &handles, &super::LiveHierarchyParentMap::default())
                 .into_iter()
                 .map(|handle| handle.borrow().source_index)
                 .collect::<Vec<_>>();
@@ -50121,6 +50135,7 @@ mod tests {
             &live_subgraphs[0],
             &live_subgraphs,
             &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
+            &super::LiveHierarchyParentMap::default(),
             false,
             &mut stale_members,
         );
@@ -50131,6 +50146,7 @@ mod tests {
             &live_subgraphs[0],
             &live_subgraphs,
             &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
+            &super::LiveHierarchyParentMap::default(),
             true,
             &mut stale_members,
         );
@@ -50202,6 +50218,7 @@ mod tests {
             &live_subgraphs[0],
             &live_subgraphs,
             &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
+            &super::LiveHierarchyParentMap::default(),
             true,
             &mut stale_members,
         );
@@ -50282,6 +50299,7 @@ mod tests {
         let mut component = LiveReducedSubgraph::collect_propagation_component_handles(
             &live_subgraphs[0],
             &live_subgraphs,
+            &super::LiveHierarchyParentMap::default(),
         )
         .into_iter()
         .map(|handle| handle.borrow().source_index)
@@ -50353,6 +50371,7 @@ mod tests {
         let mut component = LiveReducedSubgraph::collect_propagation_component_handles(
             &live_subgraphs[0],
             &live_subgraphs,
+            &super::LiveHierarchyParentMap::default(),
         )
         .into_iter()
         .map(|handle| handle.borrow().source_index)
@@ -50423,6 +50442,7 @@ mod tests {
             &live_subgraphs[0],
             &live_subgraphs,
             &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
+            &super::LiveHierarchyParentMap::default(),
             true,
             &mut stale_members,
         );
@@ -50499,6 +50519,7 @@ mod tests {
             &live_subgraphs[1],
             &live_subgraphs,
             &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
+            &super::LiveHierarchyParentMap::default(),
             true,
             &mut stale_members,
         );
@@ -50585,6 +50606,7 @@ mod tests {
             &live_subgraphs[0],
             &live_subgraphs,
             &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
+            &super::LiveHierarchyParentMap::default(),
             true,
             &mut stale_members,
         );
@@ -50705,6 +50727,7 @@ mod tests {
             &live_subgraphs[0],
             &live_subgraphs,
             &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
+            &super::LiveHierarchyParentMap::default(),
             true,
             &mut stale_members,
         );
@@ -50776,6 +50799,7 @@ mod tests {
             &live_subgraphs[0],
             &live_subgraphs,
             &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
+            &super::LiveHierarchyParentMap::default(),
             true,
             &mut stale_members,
         );
@@ -50840,6 +50864,7 @@ mod tests {
             &live_subgraphs[0],
             &live_subgraphs,
             &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
+            &super::LiveHierarchyParentMap::default(),
             true,
             &mut stale_members,
         );
@@ -50918,6 +50943,7 @@ mod tests {
             &live_subgraphs[0],
             &live_subgraphs,
             &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
+            &super::LiveHierarchyParentMap::default(),
             true,
             &mut stale_members,
         );
@@ -50978,6 +51004,7 @@ mod tests {
             &live_subgraphs[0],
             &live_subgraphs,
             &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
+            &super::LiveHierarchyParentMap::default(),
             true,
             &mut stale_members,
         );
@@ -51014,6 +51041,7 @@ mod tests {
             &live_subgraphs[0],
             &live_subgraphs,
             &global_subgraphs,
+            &super::LiveHierarchyParentMap::default(),
             false,
             &mut visiting,
             &mut stale_members,

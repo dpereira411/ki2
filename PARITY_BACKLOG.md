@@ -535,7 +535,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     comparisons (no vec clones); identical measured. Live no-connect
     outcome unique counts hoisted out of the per-point loop; identical.
     Hierarchy parent projection likewise uses a child->parents map
-    built in the apply pass (propagation callers keep the scan); identical.
+    built in the apply pass; propagation walks now reuse one map built
+    per dirty-root pass (direct test callers pass empty-map scan
+    fallback); identical measured.
     Connected-wire segment traversal now indexed by endpoint/junction
     containment (same sorted result); identical everywhere measured. DSU
     segment grouping likewise indexed (discovery/stack order preserved).
