@@ -15766,21 +15766,28 @@ fn resolve_reduced_project_subgraph_index_for_sheet_pin(
                 .copied()
         })
         .or_else(|| {
-            graph
-                .live_subgraphs
-                .is_empty()
-                .then(|| {
-                    graph
-                        .sheet_pin_subgraph_identities
-                        .iter()
-                        .find_map(|(key, index)| {
-                            (key.sheet_instance_path == sheet_path.instance_path
-                                && key.child_sheet_uuid.as_deref() == child_sheet_uuid
-                                && point_key_matches(key.at, at))
-                            .then_some(*index)
-                        })
-                })
-                .flatten()
+            graph.live_subgraphs.is_empty().then(|| {
+                // Per-instance range of the reduced sheet-pin index:
+                // the same BTreeMap-order subset the former full scan
+                // filtered, without visiting other instances' keys.
+                let start = ReducedProjectSheetPinIdentityKey {
+                    sheet_instance_path: sheet_path.instance_path.clone(),
+                    at: PointKey(0, 0),
+                    child_sheet_uuid: None,
+                };
+                graph
+                    .sheet_pin_subgraph_identities
+                    .range(start..)
+                    .take_while(|(key, _index)| {
+                        key.sheet_instance_path == sheet_path.instance_path
+                    })
+                    .find_map(|(key, index)| {
+                        (key.child_sheet_uuid.as_deref() == child_sheet_uuid
+                            && point_key_matches(key.at, at))
+                        .then_some(*index)
+                    })
+            })
+            .flatten()
         })
 }
 
