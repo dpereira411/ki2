@@ -5245,34 +5245,39 @@ fn live_connection_snapshot_cmp(
     lhs.borrow().snapshot().cmp(&rhs.borrow().snapshot())
 }
 
+fn live_strong_driver_snapshot_eq(
+    lhs: &LiveProjectStrongDriverHandle,
+    rhs: &LiveProjectStrongDriverHandle,
+) -> bool {
+    if Rc::ptr_eq(lhs, rhs) {
+        return true;
+    }
+    // kind/priority/identity are snapshot fields verbatim
+    // (project_onto_reduced copies them directly), so a mismatch
+    // there rejects without snapshot clones. The connection is not
+    // pre-checked: shown-text overrides in projection can mask raw
+    // connection differences.
+    let (lhs_kind, lhs_priority, lhs_identity) = {
+        let lhs = lhs.borrow();
+        (lhs.kind(), lhs.priority(), lhs.identity())
+    };
+    let (rhs_kind, rhs_priority, rhs_identity) = {
+        let rhs = rhs.borrow();
+        (rhs.kind(), rhs.priority(), rhs.identity())
+    };
+    lhs_kind == rhs_kind
+        && lhs_priority == rhs_priority
+        && lhs_identity == rhs_identity
+        && lhs.borrow().snapshot() == rhs.borrow().snapshot()
+}
+
 fn live_optional_driver_snapshot_eq(
     lhs: &Option<LiveProjectStrongDriverHandle>,
     rhs: &Option<LiveProjectStrongDriverHandle>,
 ) -> bool {
     match (lhs, rhs) {
         (None, None) => true,
-        (Some(lhs), Some(rhs)) => {
-            if Rc::ptr_eq(lhs, rhs) {
-                return true;
-            }
-            // kind/priority/identity are snapshot fields verbatim
-            // (project_onto_reduced copies them directly), so a
-            // mismatch there rejects without snapshot clones. The
-            // connection is not pre-checked: shown-text overrides in
-            // projection can mask raw connection differences.
-            let (lhs_kind, lhs_priority, lhs_identity) = {
-                let lhs = lhs.borrow();
-                (lhs.kind(), lhs.priority(), lhs.identity())
-            };
-            let (rhs_kind, rhs_priority, rhs_identity) = {
-                let rhs = rhs.borrow();
-                (rhs.kind(), rhs.priority(), rhs.identity())
-            };
-            lhs_kind == rhs_kind
-                && lhs_priority == rhs_priority
-                && lhs_identity == rhs_identity
-                && lhs.borrow().snapshot() == rhs.borrow().snapshot()
-        }
+        (Some(lhs), Some(rhs)) => live_strong_driver_snapshot_eq(lhs, rhs),
         _ => false,
     }
 }
@@ -7700,7 +7705,7 @@ impl PartialEq for LiveReducedSubgraph {
                 == live_reduced_subgraph_driver_priority(other)
             && self.drivers.len() == other.drivers.len()
             && self.drivers.iter().zip(other.drivers.iter()).all(|(lhs, rhs)| {
-                Rc::ptr_eq(lhs, rhs) || lhs.borrow().snapshot() == rhs.borrow().snapshot()
+                live_strong_driver_snapshot_eq(lhs, rhs)
             })
             && self.base_pins.len() == other.base_pins.len()
             && self.base_pins.iter().zip(other.base_pins.iter()).all(|(lhs, rhs)| {
