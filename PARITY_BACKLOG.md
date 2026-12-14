@@ -633,6 +633,9 @@ This file is the authoritative execution backlog for parity work in this reposit
   on complex_hierarchy_shared and test_multiunit_reannotate_5
   (tstamps order changes) — rejected; native ERC wave mechanics are
   selective dirty-item reinsertion, not wholesale remove/reinsert.
+  Non-root-only refupd wave (symbols+global labels+shapes after
+  groups) also measured neutral for the flip (full stays 369,
+  everything else exact) — reverted.
   Measured eliminations for the full-mode flip
   (2026-12-14): reverse-Vec insertion order flips full to exact but
   breaks _5/standalone composition (coincidence, rejected);
