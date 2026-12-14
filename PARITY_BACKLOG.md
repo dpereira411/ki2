@@ -599,7 +599,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     grouping likewise snapshots base pins only at insertion (key-set
     dedup, lazy fallback vec); identical measured. Net-map export-node
     records likewise only projected when the net exports nodes;
-    identical measured. Sheet
+    identical measured. Bus-entry conflict member names likewise
+    collected from live member handles; identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

@@ -3854,6 +3854,26 @@ fn live_bus_member_handles_to_snapshots(
         .collect()
 }
 
+// Live-owner form of reduced_bus_member_full_local_names: same
+// recursion (Bus-kind members recurse, leaves contribute their
+// full_local_name) without projecting member-tree snapshots.
+fn live_bus_member_full_local_names(members: &[LiveProjectBusMemberHandle]) -> Vec<String> {
+    fn collect(members: &[LiveProjectBusMemberHandle], names: &mut Vec<String>) {
+        for member in members {
+            let member = member.borrow();
+            if member.kind == ReducedBusMemberKind::Bus {
+                collect(&member.members, names);
+            } else {
+                names.push(member.full_local_name.clone());
+            }
+        }
+    }
+
+    let mut names = Vec::new();
+    collect(members, &mut names);
+    names
+}
+
 impl From<ReducedBusMember> for LiveProjectBusMember {
     fn from(member: ReducedBusMember) -> Self {
         Self {
@@ -19488,9 +19508,7 @@ fn live_reduced_subgraph_bus_entry_conflict_candidate(
     let bus_full_local_name = bus_connection.full_local_name.clone();
     let bus_local_name = bus_connection.local_name.clone();
     // KiCad checks the scalar members of vectors nested in a bus group.
-    let bus_members = reduced_bus_member_full_local_names(&live_bus_member_handles_to_snapshots(
-        &bus_connection.members,
-    ));
+    let bus_members = live_bus_member_full_local_names(&bus_connection.members);
 
     if bus_members.is_empty() {
         return None;
