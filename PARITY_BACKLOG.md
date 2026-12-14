@@ -504,7 +504,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     Connected-bus projection during live-to-reduced application likewise
     uses a first-wins connection-position map; identical measured. Live
     name maps now stored on the graph (Cow accessors with on-demand
-    build for hand-built graphs); identical everywhere measured.
+    build for hand-built graphs); identical everywhere measured. Run-ERC
+    subgraph handle order likewise cached on the graph; identical.
     Primary-driver fallback now snapshots each driver once instead of
     per comparison (max_by semantics preserved); identical measured.
     Live link/pin/label equality+ordering now short-circuit on shared

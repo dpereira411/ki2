@@ -1509,6 +1509,7 @@ pub(crate) struct ReducedProjectNetGraph {
     live_subgraphs_by_name: BTreeMap<String, Vec<LiveReducedSubgraphHandle>>,
     live_subgraphs_by_sheet_and_name:
         BTreeMap<(String, String), Vec<LiveReducedSubgraphHandle>>,
+    live_run_erc_handles: Vec<LiveReducedSubgraphHandle>,
     subgraphs_by_name: BTreeMap<String, Vec<usize>>,
     subgraphs_by_sheet_and_name: BTreeMap<(String, String), Vec<usize>>,
     symbol_pins_by_symbol:
@@ -13764,6 +13765,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     }
 
     let live_hierarchy_parents = live_hierarchy_parent_map(&live_subgraphs);
+    let live_run_erc_handles = build_live_reduced_project_run_erc_handles(&live_subgraphs);
     let (live_subgraphs_by_name, live_subgraphs_by_sheet_and_name) =
         build_live_reduced_name_handle_caches_from_handles(&live_subgraphs);
 
@@ -13786,6 +13788,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         live_hierarchy_parents,
         live_subgraphs_by_name,
         live_subgraphs_by_sheet_and_name,
+        live_run_erc_handles,
         subgraphs_by_name,
         subgraphs_by_sheet_and_name,
         symbol_pins_by_symbol,
@@ -14507,10 +14510,21 @@ fn live_subgraph_creation_rank(
 
 fn live_reduced_project_run_erc_subgraph_handles(
     graph: &ReducedProjectNetGraph,
+) -> std::borrow::Cow<'_, [LiveReducedSubgraphHandle]> {
+    if graph.live_run_erc_handles.is_empty() && !graph.live_subgraphs.is_empty() {
+        std::borrow::Cow::Owned(build_live_reduced_project_run_erc_handles(
+            &graph.live_subgraphs,
+        ))
+    } else {
+        std::borrow::Cow::Borrowed(&graph.live_run_erc_handles)
+    }
+}
+
+fn build_live_reduced_project_run_erc_handles(
+    live_subgraphs: &[LiveReducedSubgraphHandle],
 ) -> Vec<LiveReducedSubgraphHandle> {
     let mut seen_driver_identities = BTreeSet::new();
-    let mut subgraphs = graph
-        .live_subgraphs
+    let mut subgraphs = live_subgraphs
         .iter()
         .rev()
         .filter(|handle| {
@@ -18544,7 +18558,7 @@ pub(crate) fn reduced_project_bus_entry_conflicts(
     };
 
     if !graph.live_subgraphs.is_empty() {
-        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph) {
+        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph).iter().cloned() {
             if let Some(candidate) = live_reduced_subgraph_bus_entry_conflict_candidate(&subgraph) {
                 process_candidate(candidate);
             }
@@ -18891,7 +18905,7 @@ pub(crate) fn reduced_project_driver_conflicts(
 
     if !graph.live_subgraphs.is_empty() {
         for (rank, subgraph) in live_reduced_project_run_erc_subgraph_handles(graph)
-            .into_iter()
+            .iter().cloned()
             .enumerate()
         {
             if let Some(mut conflict) = live_reduced_subgraph_driver_conflict(&subgraph) {
@@ -19229,7 +19243,7 @@ pub(crate) fn reduced_project_label_multiple_wire_events(
     let mut events = Vec::new();
 
     if !graph.live_subgraphs.is_empty() {
-        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph) {
+        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph).iter().cloned() {
             let subgraph = subgraph.borrow();
             for label in &subgraph.label_links {
                 let label = label.borrow();
@@ -19658,7 +19672,7 @@ fn live_reduced_project_label_connectivity_subgraphs(
     let subgraphs_by_name = live_reduced_subgraphs_by_name(graph);
 
     for (_handles_index, subgraph_handle) in
-        live_reduced_project_run_erc_subgraph_handles(graph).into_iter().enumerate()
+        live_reduced_project_run_erc_subgraph_handles(graph).iter().cloned().enumerate()
     {
         let subgraph_rank = live_subgraph_creation_rank(graph, &subgraph_handle);
         let subgraph = subgraph_handle.borrow();
@@ -20065,7 +20079,7 @@ pub(crate) fn reduced_project_bus_to_net_conflicts(
     let mut events = Vec::new();
 
     if !graph.live_subgraphs.is_empty() {
-        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph) {
+        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph).iter().cloned() {
             if let Some(conflict) = live_reduced_subgraph_bus_to_net_conflict(&subgraph) {
                 events.push(ReducedProjectBusToNetConflictEvent {
                     diagnostic_path: conflict.diagnostic_path,
@@ -20823,7 +20837,7 @@ pub(crate) fn reduced_project_dangling_wire_endpoint_events(
         // emit duplicate endpoint events for one sheet occurrence.
         let mut seen: BTreeSet<(String, String, PointKey, bool)> = BTreeSet::new();
         for (rank, subgraph) in live_reduced_project_run_erc_subgraph_handles(graph)
-            .into_iter()
+            .iter().cloned()
             .enumerate()
         {
             let sheet_instance_path = subgraph.borrow().sheet_instance_path.clone();
@@ -20881,7 +20895,7 @@ pub(crate) fn reduced_project_floating_wire_events(
         // to exactly one subgraph).
         let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
         for (rank, subgraph) in live_reduced_project_run_erc_subgraph_handles(graph)
-            .into_iter()
+            .iter().cloned()
             .enumerate()
         {
             if let Some(mut event) = live_reduced_subgraph_floating_wire(&subgraph) {
@@ -20930,7 +20944,7 @@ pub(crate) fn reduced_project_bus_to_bus_conflicts(
     let mut conflicts = Vec::new();
 
     if !graph.live_subgraphs.is_empty() {
-        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph) {
+        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph).iter().cloned() {
             if let Some(conflict) = live_reduced_subgraph_bus_to_bus_conflict(&subgraph) {
                 conflicts.push(conflict);
             }
@@ -23312,6 +23326,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -23666,6 +23681,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("unconnected-(R1-Pad1)".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "unconnected-(R1-Pad1)".to_string()),
@@ -23729,6 +23745,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("unconnected-(R1-Pad1)".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (
@@ -23853,6 +23870,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -24145,6 +24163,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -24327,6 +24346,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -24403,6 +24423,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -24478,6 +24499,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -24535,6 +24557,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -24736,6 +24759,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -25021,6 +25045,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -25170,6 +25195,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (("/a".to_string(), "/SIG".to_string()), vec![0]),
@@ -25269,6 +25295,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -25426,6 +25453,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -25573,6 +25601,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG1".to_string(), vec![0])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG1".to_string()),
@@ -25770,6 +25799,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -27389,6 +27419,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -27581,6 +27612,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -28586,6 +28618,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![
                 ReducedProjectSubgraphEntry {
@@ -28757,6 +28790,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![
                 ReducedProjectSubgraphEntry {
@@ -28908,6 +28942,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![{
                 let mut subgraph = test_net_subgraph(
@@ -29057,6 +29092,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![
                 ReducedProjectSubgraphEntry {
@@ -29299,6 +29335,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![{
                 let mut subgraph = test_net_subgraph(
@@ -32946,6 +32983,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -33163,6 +33201,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (("/a".to_string(), "/SIG".to_string()), vec![0]),
@@ -33293,6 +33332,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -33399,6 +33439,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (("/a".to_string(), "/SIG".to_string()), vec![0]),
@@ -33511,6 +33552,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -33618,6 +33660,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -33850,6 +33893,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (("/a".to_string(), "/SIG".to_string()), vec![0]),
@@ -34050,6 +34094,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -36537,6 +36582,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![super::ReducedProjectSubgraphEntry {
                 subgraph_code: 1,
@@ -36744,6 +36790,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![super::ReducedProjectSubgraphEntry {
                 subgraph_code: 1,
@@ -42267,6 +42314,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -42433,6 +42481,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -42532,6 +42581,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -42629,6 +42679,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -44348,6 +44399,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -54089,6 +54141,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -54194,6 +54247,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -54285,6 +54339,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -54364,6 +54419,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -54469,6 +54525,7 @@ mod tests {
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
+            live_run_erc_handles: Vec::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
