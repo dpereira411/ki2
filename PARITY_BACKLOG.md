@@ -475,7 +475,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     sheet path threaded into on-component name resolution); identical.
     Graph-builder schematic line facts (segments, rule polygons,
     wire/bus candidates, netclass flag) now cached once per schematic
-    across occurrences; identical everywhere measured. Bus-entry
+    across occurrences; identical everywhere measured. Adapter
+    power-pin names and DSU jumper grouping likewise
+    occurrence-projected; identical everywhere measured. Bus-entry
     wire-side selection likewise uses cached wire/bus segment lists
     instead of two screen scans per entry; identical. Live point
     lookups now use a first-wins live point index built at graph
