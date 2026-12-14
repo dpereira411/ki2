@@ -20275,19 +20275,63 @@ fn live_reduced_project_no_connect_marker_outcomes(
 
         let subgraph = subgraph_handle.borrow();
 
-        for no_connect_point in &subgraph.no_connect_points {
-            let local_unique_pins = live_base_pin_handles_to_snapshots(&subgraph.base_pins);
-            let local_unique_labels = subgraph
-                .label_links
-                .iter()
-                .map(|label| (subgraph.sheet_instance_path.clone(), label.borrow().at))
-                .chain(
-                    subgraph
-                        .hier_ports
+        // Unique counts are subgraph-constant (driver name fixed per
+        // subgraph); compute once instead of per no-connect point.
+        let local_unique_pins = live_base_pin_handles_to_snapshots(&subgraph.base_pins);
+        let local_unique_labels = subgraph
+            .label_links
+            .iter()
+            .map(|label| (subgraph.sheet_instance_path.clone(), label.borrow().at))
+            .chain(
+                subgraph
+                    .hier_ports
+                    .iter()
+                    .map(|label| (subgraph.sheet_instance_path.clone(), label.borrow().at)),
+            )
+            .collect::<BTreeSet<_>>();
+        let driver_name = live_reduced_subgraph_effective_driver_connection(&subgraph)
+            .borrow()
+            .name
+            .clone();
+        let (unique_pin_count, unique_label_count) = if driver_name.is_empty() {
+            (
+                reduced_unique_stacked_pin_count(local_unique_pins.iter()),
+                local_unique_labels.len(),
+            )
+        } else {
+            let unique_pin_count = reduced_unique_stacked_pin_count(
+                subgraphs_by_name
+                    .get(&driver_name)
+                    .into_iter()
+                    .flat_map(|neighbors| neighbors.iter())
+                    .flat_map(|neighbor| {
+                        let borrowed = neighbor.borrow();
+                        live_base_pin_handles_to_snapshots(&borrowed.base_pins)
+                    })
+                    .collect::<Vec<_>>()
+                    .iter(),
+            );
+            let unique_label_count = subgraphs_by_name
+                .get(&driver_name)
+                .into_iter()
+                .flat_map(|neighbors| neighbors.iter())
+                .flat_map(|neighbor| {
+                    let neighbor = neighbor.borrow();
+                    neighbor
+                        .label_links
                         .iter()
-                        .map(|label| (subgraph.sheet_instance_path.clone(), label.borrow().at)),
-                )
-                .collect::<BTreeSet<_>>();
+                        .map(|label| (neighbor.sheet_instance_path.clone(), label.borrow().at))
+                        .chain(neighbor.hier_ports.iter().map(|label| {
+                            (neighbor.sheet_instance_path.clone(), label.borrow().at)
+                        }))
+                        .collect::<Vec<_>>()
+                })
+                .collect::<BTreeSet<_>>()
+                .len();
+            (unique_pin_count, unique_label_count)
+        };
+
+        for no_connect_point in &subgraph.no_connect_points {
             let has_sheet_pin = subgraph
                 .hier_sheet_pins
                 .iter()
@@ -20305,48 +20349,6 @@ fn live_reduced_project_no_connect_marker_outcomes(
             if has_sheet_pin || has_hierarchical_label || has_nc_pin {
                 continue;
             }
-
-            let driver_name = live_reduced_subgraph_effective_driver_connection(&subgraph)
-                .borrow()
-                .name
-                .clone();
-            let (unique_pin_count, unique_label_count) = if driver_name.is_empty() {
-                (
-                    reduced_unique_stacked_pin_count(local_unique_pins.iter()),
-                    local_unique_labels.len(),
-                )
-            } else {
-                let unique_pin_count = reduced_unique_stacked_pin_count(
-                    subgraphs_by_name
-                        .get(&driver_name)
-                        .into_iter()
-                        .flat_map(|neighbors| neighbors.iter())
-                        .flat_map(|neighbor| {
-                            let borrowed = neighbor.borrow();
-                            live_base_pin_handles_to_snapshots(&borrowed.base_pins)
-                        })
-                        .collect::<Vec<_>>()
-                        .iter(),
-                );
-                let unique_label_count = subgraphs_by_name
-                    .get(&driver_name)
-                    .into_iter()
-                    .flat_map(|neighbors| neighbors.iter())
-                    .flat_map(|neighbor| {
-                        let neighbor = neighbor.borrow();
-                        neighbor
-                            .label_links
-                            .iter()
-                            .map(|label| (neighbor.sheet_instance_path.clone(), label.borrow().at))
-                            .chain(neighbor.hier_ports.iter().map(|label| {
-                                (neighbor.sheet_instance_path.clone(), label.borrow().at)
-                            }))
-                            .collect::<Vec<_>>()
-                    })
-                    .collect::<BTreeSet<_>>()
-                    .len();
-                (unique_pin_count, unique_label_count)
-            };
 
             if unique_pin_count <= 1 {
                 if unique_pin_count == 0 && unique_label_count == 0 {
