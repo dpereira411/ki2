@@ -15480,21 +15480,28 @@ fn resolve_reduced_project_subgraph_index_for_label(
                 .copied()
         })
         .or_else(|| {
-            graph
-                .live_subgraphs
-                .is_empty()
-                .then(|| {
-                    graph
-                        .label_subgraph_identities
-                        .iter()
-                        .find_map(|(key, index)| {
-                            (key.sheet_instance_path == sheet_path.instance_path
-                                && key.kind == reduced_label_kind_sort_key(label.kind)
-                                && point_key_matches(key.at, label.at))
-                            .then_some(*index)
-                        })
-                })
-                .flatten()
+            graph.live_subgraphs.is_empty().then(|| {
+                // Per-instance range of the reduced label index: the
+                // same BTreeMap-order subset the former full scan
+                // filtered.
+                let start = ReducedProjectLabelIdentityKey {
+                    sheet_instance_path: sheet_path.instance_path.clone(),
+                    at: PointKey(0, 0),
+                    kind: 0,
+                };
+                graph
+                    .label_subgraph_identities
+                    .range(start..)
+                    .take_while(|(key, _index)| {
+                        key.sheet_instance_path == sheet_path.instance_path
+                    })
+                    .find_map(|(key, index)| {
+                        (key.kind == reduced_label_kind_sort_key(label.kind)
+                            && point_key_matches(key.at, label.at))
+                        .then_some(*index)
+                    })
+            })
+            .flatten()
         })
 }
 
