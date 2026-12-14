@@ -23,7 +23,10 @@ This file is the authoritative execution backlog for parity work in this reposit
   regression `update_pins_alt_map_keeps_last_nonempty_alternate_and_body_style_gate`), and
   the body-style gate now matches upstream literally (skipped when either side is 0).
   Remaining: pointer-ordered `std::set<SCH_PIN*>` binding vs serialized order (probes show
-  allocation order equals serialized order for fresh parses). The altPinDefs
+  allocation order equals serialized order for fresh parses; re-verified
+  2026-12-14 with reversed-uuid duplicate fixture — native ERC marker UUID
+  follows file order, counts identical 6=6 — pointer divergence only
+  reachable via in-session GUI ops, not CLI load). The altPinDefs
   shape/type fallback is unreachable on fresh CLI load (upstream placed-pin
   parser accepts only alternate-name/uuid tokens, so altPinDefs is empty by
   construction; it only fires on in-session GUI rebinding) — closed

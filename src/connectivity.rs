@@ -8755,10 +8755,14 @@ fn projected_symbol_pin_info_all_units(symbol: &Symbol) -> Vec<ProjectedSymbolPi
 // upstream: SCH_SYMBOL::GetPins( &sheet ) and full SCH_SYMBOL pin-vector ordering
 // parity_status: partial
 // local_kind: local-only-transitional
-// divergence: reconstructs a projected m_pins sequence from serialized records and library pins;
-// the std::set<SCH_PIN*> binding order and resulting native child identities are not differential
-// verified, and the altPinDefs shape/type fallback is unportable until placed pins retain
-// their alternates map
+// divergence: reconstructs a projected m_pins sequence from serialized records and library pins.
+// Upstream binds duplicate numbers via std::set<SCH_PIN*> pointer order
+// (pinUuidMap.begin()); for fresh parses allocation order equals serialized
+// order, verified differentially (reversed-uuid duplicate fixture: native
+// ERC marker UUID follows file order, matching the VecDeque pop-front
+// binding below). Pointer-vs-serialized divergence is only reachable via
+// in-session GUI operations, not CLI load. The altPinDefs shape/type
+// fallback is empty by construction on fresh load (see altPinMap note).
 // local_only_reason: supplies both selected-unit pins and all-unit jumper lookup to the cache
 // replaced_by: live SCH_PIN children owned by SCH_SYMBOL
 // remove_when: cache pin identity and jumper resolution use live symbol pin pointers
