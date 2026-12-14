@@ -17734,9 +17734,9 @@ fn reduced_project_conflict_primary_driver_index(
 // upstream: CONNECTION_GRAPH::ercCheckMultipleDrivers secondary-driver iteration branch or none
 // parity_status: partial
 // local_kind: local-only-transitional
-// divergence: still ranks reduced strong-driver snapshots instead of iterating final live
-// `m_drivers`, but now selects the best eligible label/power secondary driver instead of the first
-// positional match
+// divergence: still selects from reduced strong-driver snapshots instead of iterating final live
+// `m_drivers`, but now takes the first eligible label/power secondary driver in list order
+// (upstream iterates the pointer-ordered strong-driver set)
 // local_only_reason: reduced ERC conflict selection still needs deterministic graph-owned
 // secondary-driver choice before the fuller live owner is authoritative everywhere
 // replaced_by: fuller live `CONNECTION_SUBGRAPH` owner with final `m_drivers` / `m_driver`
@@ -17747,6 +17747,10 @@ fn reduced_project_conflict_secondary_driver<'a>(
 ) -> Option<&'a ReducedProjectStrongDriver> {
     let primary_driver = subgraph.drivers.get(primary_driver_index)?;
 
+    // upstream: ercCheckMultipleDrivers iterates m_drivers (pointer-ordered
+    // strong-driver set) and reports the FIRST eligible secondary; ki2's
+    // driver list is in subgraph traversal order, the allocation-order
+    // proxy the pointer set reflects for fresh parses.
     subgraph
         .drivers
         .iter()
@@ -17760,10 +17764,8 @@ fn reduced_project_conflict_secondary_driver<'a>(
                 && reduced_project_strong_driver_name(driver)
                     != reduced_project_strong_driver_name(primary_driver)
         })
-        .max_by(|(_lhs_index, lhs), (_rhs_index, rhs)| {
-            reduced_project_absorbed_driver_cmp(lhs, rhs)
-        })
         .map(|(_index, driver)| driver)
+        .next()
 }
 
 // upstream: CONNECTION_GRAPH::ercCheckMultipleDrivers conflicting-driver selection branch or none
@@ -17940,9 +17942,9 @@ fn live_reduced_subgraph_effective_driver_connection_from_handle(
 // upstream: CONNECTION_GRAPH::ercCheckMultipleDrivers secondary-driver iteration branch or none
 // parity_status: partial
 // local_kind: local-only-transitional
-// divergence: still ranks attached reduced live driver snapshots instead of iterating final live
-// `m_drivers`, but now selects the best eligible label/power secondary driver instead of the first
-// positional match
+// divergence: still selects from attached reduced live driver snapshots instead of iterating
+// final live `m_drivers`, but now takes the first eligible label/power secondary driver in
+// list order (upstream iterates the pointer-ordered strong-driver set)
 // local_only_reason: live ERC conflict selection still needs deterministic graph-owned
 // secondary-driver choice while the active live owner remains transitional
 // replaced_by: fuller live `CONNECTION_SUBGRAPH` owner with final `m_drivers` / `m_driver`
@@ -17952,6 +17954,8 @@ fn live_reduced_subgraph_conflict_secondary_driver(
     subgraph: &LiveReducedSubgraph,
     primary_name: &str,
 ) -> Option<LiveProjectStrongDriverHandle> {
+    // upstream: first eligible secondary in m_drivers pointer order (see
+    // reduced_project_conflict_secondary_driver).
     subgraph
         .drivers
         .iter()
@@ -17962,10 +17966,8 @@ fn live_reduced_subgraph_conflict_secondary_driver(
                 ReducedProjectDriverKind::Label | ReducedProjectDriverKind::PowerPin
             ) && reduced_project_strong_driver_name(&driver) != primary_name
         })
-        .max_by(|lhs, rhs| {
-            reduced_project_absorbed_driver_cmp(&lhs.borrow().snapshot(), &rhs.borrow().snapshot())
-        })
         .cloned()
+        .next()
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -29426,7 +29428,7 @@ mod tests {
     }
 
     #[test]
-    fn reduced_driver_conflict_uses_best_ranked_secondary_driver() {
+    fn reduced_driver_conflict_uses_first_eligible_secondary_driver() {
         let mut subgraph = test_net_subgraph(
             1,
             test_net_connection("GND", "GND", "GND", ""),
@@ -29458,7 +29460,7 @@ mod tests {
             super::reduced_project_subgraph_driver_conflict(&subgraph).expect("driver conflict");
 
         assert_eq!(conflict.primary_name, "GND");
-        assert_eq!(conflict.secondary_name, "AAA");
+        assert_eq!(conflict.secondary_name, "ZZZ");
     }
 
     #[test]
@@ -29522,7 +29524,7 @@ mod tests {
     }
 
     #[test]
-    fn live_driver_conflict_uses_best_ranked_secondary_driver() {
+    fn live_driver_conflict_uses_first_eligible_secondary_driver() {
         let mut reduced = vec![test_net_subgraph(
             1,
             test_net_connection("GND", "GND", "GND", ""),
@@ -29555,7 +29557,7 @@ mod tests {
             super::live_reduced_subgraph_driver_conflict(&handles[0]).expect("driver conflict");
 
         assert_eq!(conflict.primary_name, "GND");
-        assert_eq!(conflict.secondary_name, "AAA");
+        assert_eq!(conflict.secondary_name, "ZZZ");
     }
 
     #[test]

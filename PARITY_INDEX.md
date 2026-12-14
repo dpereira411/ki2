@@ -184,6 +184,24 @@ Allowed `local_kind` values:
     i64 dot product (upstream VECTOR2<int> extended_type is int64_t, vector2d.h
     VECTOR2_TRAITS<int>)
 
+- upstream: CONNECTION_GRAPH::ercCheckMultipleDrivers() secondary selection
+  local: `src/connectivity.rs::live_reduced_subgraph_conflict_secondary_driver`,
+    `reduced_project_conflict_secondary_driver`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - `tests/connectivity.rs` (in-tree unit tests
+      `*_driver_conflict_uses_first_eligible_secondary_driver`)
+    - standalone bus_pci conflict marker positions now match native
+      (GND/VSS secondary at the #PWR080 pin (317500,2743200), +5V/VCC at
+      #PWR081 pin (215900,2235200); previously ki2 picked a max-ranked
+      U11 IC power pin at (2336800,2336800))
+  notes: upstream iterates the pointer-ordered strong-driver set
+    (`m_drivers`) and reports the first eligible label/global/hier/power
+    secondary with a different name; ki2 now takes the first eligible
+    driver in list (traversal/allocation-proxy) order instead of the
+    max-ranked by absorbed-driver comparison.
+
 - upstream: ERC_TESTER::TestOffGridEndpoints()
   local: `src/erc.rs::check_off_grid_endpoints`
   status: partial

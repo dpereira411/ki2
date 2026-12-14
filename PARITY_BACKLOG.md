@@ -49,6 +49,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   normal runs — under LLDB the same binary DOES create them, so
   creation itself is layout-dependent), and SYSRST- is created but
   dropped in visitMarkers. Gate 1 pointer-order class; do not fit.
+  Partial progress 2026-12-14: ercCheckMultipleDrivers secondary
+  selection now follows upstream (first eligible driver in
+  m_drivers pointer order instead of ki2's max-ranked pick), fixing
+  multiple-net-names marker positions on standalone bus_pci
+  (GND/VSS secondary is now the #PWR080 pin at (317500,2743200),
+  +5V/VCC the #PWR081 pin at (215900,2235200), matching upstream's
+  first two captured marker inserts); standalone totals unchanged
+  (386, pin_not_connected still 22).
   Strict netlist corpus re-verified 2026-12-14: 31/31 projects
   byte-identical kicadsexpr (tool/date lines normalized) and XML
   membership-identical, plus issue14818/issue16003 sexpr identical.
