@@ -68,13 +68,16 @@ This file is the authoritative execution backlog for parity work in this reposit
   ONLY the south+east stub wires — the west segment (to the U11 pin)
   is in a different upstream subgraph, while ki2 joins west+south+east
   into one driverless subgraph (marker at the west start). LLDB
-  AddItem capture at buildItemSubGraphs (2026-12-14) shows upstream
-  DOES join west+south+east into one subgraph at build time (both
-  graph builds in the process), so the separation happens downstream
-  in processSubGraphs absorption/driver resolution (absorbed west
-  segment into the U11 net, south+east left driverless), not at the
-  junction point group. Standalone wire_dangling counts already
-  match (8=8); only marker positions/composition differ.
+  AddItem capture at buildItemSubGraphs (2026-12-14, both graph
+  builds in the process) shows upstream DOES join west+south+east
+  into one subgraph at build time, so the split happens between
+  buildItemSubGraphs and RunERC — i.e. in processSubGraphs
+  absorption/driver resolution (west segment absorbed into the U11
+  net subgraph, south+east left driverless), not at the junction
+  point group. Standalone wire_dangling counts already match (8=8);
+  only marker positions/composition differ. Next evidence: AddItem
+  capture filtered to processSubGraphs/Absorb callers on the same
+  fixture to pin the exact split point.
   Partial progress 2026-12-14: ercCheckMultipleDrivers secondary
   selection now follows upstream (first eligible driver in
   m_drivers pointer order instead of ki2's max-ranked pick), fixing
