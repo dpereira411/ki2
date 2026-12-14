@@ -629,7 +629,15 @@ This file is the authoritative execution backlog for parity work in this reposit
   Remaining identified cause: upstream's final tree at ERC time has
   been through the second buildConnectionGraph (ERC recalc)
   remove/reinsert wave with resolved pens, which ki2's load-time
-  simulation does not model. Junction/wire/bus-entry
+  simulation does not model. Native bus_pci creation order captured
+  in full mode (LLDB by-tree filter): 342 markers created
+  (endpoints 188, lib 119, footprint 33, multiple-drivers 2 —
+  ki2 now matches every category count), beginning with the two
+  multiple-net-names markers then dangling endpoints in subgraph
+  creation order; ki2's simulated insert sequence diverges from
+  the first marker (inverted-rank endpoints first), so creation
+  order within the RunERC phase (true m_subgraphs order) remains
+  the unidentified detail. Junction/wire/bus-entry
   pen resolution now mirrors upstream project netclass widths
   (unset -> -1 propagated through BOX2I inflate semantics; 2-point
   polylines use default line width via LAYER_NOTES conversion).
