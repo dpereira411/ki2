@@ -581,7 +581,10 @@ This file is the authoritative execution backlog for parity work in this reposit
     compares live scalar fields then recurses into member handles
     (snapshot-Ord field order preserved); identical measured.
     Connection snapshot equality/ordering likewise scalar-gated
-    before member-tree snapshot clones; identical measured. Sheet
+    before member-tree snapshot clones; identical measured. Optional
+    strong-driver snapshot eq/cmp likewise gated on kind/priority
+    (and identity for eq; connection excluded as shown-text
+    overrides can mask raw differences); identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

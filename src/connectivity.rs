@@ -5252,7 +5252,26 @@ fn live_optional_driver_snapshot_eq(
     match (lhs, rhs) {
         (None, None) => true,
         (Some(lhs), Some(rhs)) => {
-            Rc::ptr_eq(lhs, rhs) || lhs.borrow().snapshot() == rhs.borrow().snapshot()
+            if Rc::ptr_eq(lhs, rhs) {
+                return true;
+            }
+            // kind/priority/identity are snapshot fields verbatim
+            // (project_onto_reduced copies them directly), so a
+            // mismatch there rejects without snapshot clones. The
+            // connection is not pre-checked: shown-text overrides in
+            // projection can mask raw connection differences.
+            let (lhs_kind, lhs_priority, lhs_identity) = {
+                let lhs = lhs.borrow();
+                (lhs.kind(), lhs.priority(), lhs.identity())
+            };
+            let (rhs_kind, rhs_priority, rhs_identity) = {
+                let rhs = rhs.borrow();
+                (rhs.kind(), rhs.priority(), rhs.identity())
+            };
+            lhs_kind == rhs_kind
+                && lhs_priority == rhs_priority
+                && lhs_identity == rhs_identity
+                && lhs.borrow().snapshot() == rhs.borrow().snapshot()
         }
         _ => false,
     }
@@ -5268,10 +5287,28 @@ fn live_optional_driver_snapshot_cmp(
         (Some(_), None) => Ordering::Greater,
         (Some(lhs), Some(rhs)) => {
             if Rc::ptr_eq(lhs, rhs) {
-                Ordering::Equal
-            } else {
-                lhs.borrow().snapshot().cmp(&rhs.borrow().snapshot())
+                return Ordering::Equal;
             }
+            // Snapshot Ord compares kind, then priority, then
+            // connection: those first two fields decide here without
+            // snapshot clones when they differ.
+            let (lhs_kind, lhs_priority) = {
+                let lhs = lhs.borrow();
+                (lhs.kind(), lhs.priority())
+            };
+            let (rhs_kind, rhs_priority) = {
+                let rhs = rhs.borrow();
+                (rhs.kind(), rhs.priority())
+            };
+            let kind_cmp = lhs_kind.cmp(&rhs_kind);
+            if kind_cmp != Ordering::Equal {
+                return kind_cmp;
+            }
+            let priority_cmp = lhs_priority.cmp(&rhs_priority);
+            if priority_cmp != Ordering::Equal {
+                return priority_cmp;
+            }
+            lhs.borrow().snapshot().cmp(&rhs.borrow().snapshot())
         }
     }
 }
