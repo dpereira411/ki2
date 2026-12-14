@@ -16736,7 +16736,7 @@ fn collect_reduced_subgraph_hierarchy_membership(
     sheet_pin_members.sort_by_key(|(_, index, pin_index)| (*index, *pin_index));
     sheet_pin_members.dedup_by_key(|(_, index, pin_index)| (*index, *pin_index));
 
-    let mut child_sheet_path_cache: BTreeMap<usize, Option<String>> = BTreeMap::new();
+    let mut child_sheet_path_cache: BTreeMap<usize, Option<usize>> = BTreeMap::new();
     for (member, sheet_index, pin_index) in sheet_pin_members {
         let Some(SchItem::Sheet(sheet)) = schematic.screen.items.get(sheet_index) else {
             continue;
@@ -16748,16 +16748,14 @@ fn collect_reduced_subgraph_hierarchy_membership(
             continue;
         }
         let child_sheet_path = {
-            let cached = child_sheet_path_cache
-                .entry(sheet_index)
-                .or_insert_with(|| {
-                    child_sheet_path_for_sheet(sheet_paths, parent_sheet_path, sheet)
-                        .map(|path| path.instance_path.clone())
-                });
-            // Resolve back to the LoadedSheetPath for shown-text helpers.
-            cached.as_ref().and_then(|instance_path| {
-                sheet_paths.iter().find(|path| path.instance_path == *instance_path)
-            })
+            // Position-indexed cache (as in child_sheet_path_cached):
+            // the found LoadedSheetPath's index, resolved with get()
+            // instead of a linear find by instance path per member.
+            let cached = child_sheet_path_cache.entry(sheet_index).or_insert_with(|| {
+                child_sheet_path_for_sheet(sheet_paths, parent_sheet_path, sheet)
+                    .and_then(|found| sheet_paths.iter().position(|c| std::ptr::eq(c, found)))
+            });
+            cached.and_then(|index| sheet_paths.get(index))
         };
         let Some(child_sheet_path) = child_sheet_path else {
             continue;

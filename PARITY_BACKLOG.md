@@ -559,7 +559,10 @@ This file is the authoritative execution backlog for parity work in this reposit
     per-(instance, symbol) ranges of both reduced pin indexes;
     identical measured. Reduced label fallback in
     resolve_*_index_for_label likewise scoped to the per-instance
-    BTreeMap range, kind filtered; identical measured. Sheet
+    BTreeMap range, kind filtered; identical measured. Hierarchy
+    membership child-sheet cache likewise position-indexed (no
+    per-member linear find by instance path); identical measured.
+    Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
