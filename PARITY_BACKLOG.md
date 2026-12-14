@@ -640,7 +640,12 @@ This file is the authoritative execution backlog for parity work in this reposit
   standalone composition breaks (isolated 21, pin_not_driven 9) and
   full stays flipped — no rank basis derived from ki2's handle walk
   satisfies all fixtures; true fix is Gate-1 subgraph creation
-  order in graph construction itself.
+  order in graph construction itself. Creation-rank experiment
+  (2026-12-14): ranks recomputed as min ConnectedItems cache
+  item_order position over each subgraph's source items (true
+  buildItemSubGraphs encounter order) — standalone lib drops to 116
+  (wrong drop), full still flipped, _5/base/multinetclasses exact.
+  Reverted; phase-only ordering remains best measured state.
   Measured eliminations for the full-mode flip
   (2026-12-14): reverse-Vec insertion order flips full to exact but
   breaks _5/standalone composition (coincidence, rejected);
