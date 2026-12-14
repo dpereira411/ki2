@@ -3513,14 +3513,19 @@ fn live_bus_member_handles_eq(
     left: &LiveProjectBusMemberHandle,
     right: &LiveProjectBusMemberHandle,
 ) -> bool {
-    live_bus_member_handle_snapshot(left) == live_bus_member_handle_snapshot(right)
+    // Identical allocations snapshot identically; skip the clone.
+    Rc::ptr_eq(left, right) || live_bus_member_handle_snapshot(left) == live_bus_member_handle_snapshot(right)
 }
 
 fn live_bus_member_handles_cmp(
     left: &LiveProjectBusMemberHandle,
     right: &LiveProjectBusMemberHandle,
 ) -> Ordering {
-    live_bus_member_handle_snapshot(left).cmp(&live_bus_member_handle_snapshot(right))
+    if Rc::ptr_eq(left, right) {
+        Ordering::Equal
+    } else {
+        live_bus_member_handle_snapshot(left).cmp(&live_bus_member_handle_snapshot(right))
+    }
 }
 
 fn live_bus_member_handles_clone_eq(

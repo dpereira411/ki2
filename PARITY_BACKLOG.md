@@ -507,6 +507,7 @@ This file is the authoritative execution backlog for parity work in this reposit
     per comparison (max_by semantics preserved); identical measured.
     Live link/pin/label equality+ordering now short-circuit on shared
     connection/driver Rc identity before snapshotting; identical.
+    Bus-member handle equality/comparison likewise ptr fast path.
     Hierarchy parent projection likewise uses a child->parents map
     built in the apply pass (propagation callers keep the scan); identical.
     Propagation walks now build that map once per walk via the shared
