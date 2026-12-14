@@ -508,6 +508,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     Live link/pin/label equality+ordering now short-circuit on shared
     connection/driver Rc identity before snapshotting; identical.
     Bus-member handle equality/comparison likewise ptr fast path.
+    Subgraph equality reordered cheap-first with zip snapshot
+    comparisons (no vec clones); identical measured.
     Hierarchy parent projection likewise uses a child->parents map
     built in the apply pass (propagation callers keep the scan); identical.
     Propagation walks now build that map once per walk via the shared

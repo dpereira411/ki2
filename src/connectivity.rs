@@ -7266,36 +7266,38 @@ impl PartialEq for LiveReducedSubgraph {
     // replaced_by: none
     // remove_when: none
     fn eq(&self, other: &Self) -> bool {
-        self.driver_connection == other.driver_connection
-            && live_reduced_subgraph_driver_priority(self)
-                == live_reduced_subgraph_driver_priority(other)
-            && live_strong_driver_handles_to_snapshots(&self.drivers)
-                == live_strong_driver_handles_to_snapshots(&other.drivers)
-            && self.sheet_instance_path == other.sheet_instance_path
+        // Cheap discriminators first; snapshot comparisons last (they
+        // clone projected connections). Pure predicate: order-free.
+        self.sheet_instance_path == other.sheet_instance_path
             && self.has_no_connect == other.has_no_connect
             && self.points == other.points
             && self.source_items == other.source_items
             && self.unowned_export_nodes == other.unowned_export_nodes
-            && self.bus_neighbor_links == other.bus_neighbor_links
-            && self.bus_parent_links == other.bus_parent_links
+            && self.dirty == other.dirty
             && live_reduced_subgraph_extra_projection_eq(self, other)
-            && live_base_pin_handles_to_snapshots(&self.base_pins)
-                == live_base_pin_handles_to_snapshots(&other.base_pins)
+            && self.driver_connection == other.driver_connection
+            && live_reduced_subgraph_driver_priority(self)
+                == live_reduced_subgraph_driver_priority(other)
+            && self.drivers.len() == other.drivers.len()
+            && self.drivers.iter().zip(other.drivers.iter()).all(|(lhs, rhs)| {
+                Rc::ptr_eq(lhs, rhs) || lhs.borrow().snapshot() == rhs.borrow().snapshot()
+            })
+            && self.base_pins.len() == other.base_pins.len()
+            && self.base_pins.iter().zip(other.base_pins.iter()).all(|(lhs, rhs)| {
+                Rc::ptr_eq(lhs, rhs)
+                    || live_base_pin_handle_snapshot(lhs) == live_base_pin_handle_snapshot(rhs)
+            })
             && self
                 .base_pins
                 .iter()
-                .map(|pin| pin.borrow().export_nodes.clone())
-                .eq(other
-                    .base_pins
-                    .iter()
-                    .map(|pin| pin.borrow().export_nodes.clone()))
+                .zip(other.base_pins.iter())
+                .all(|(lhs, rhs)| lhs.borrow().export_nodes == rhs.borrow().export_nodes)
             && self.label_links == other.label_links
             && self.no_connect_points == other.no_connect_points
             && self.hier_sheet_pins == other.hier_sheet_pins
             && self.hier_ports == other.hier_ports
             && self.bus_items == other.bus_items
             && self.wire_items == other.wire_items
-            && self.dirty == other.dirty
     }
 }
 
