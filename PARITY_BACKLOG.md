@@ -1715,6 +1715,12 @@ those routes.
     adoption criteria (prefer cache when DSU differs only by interior merges),
     not to DSU assignment. Probe: pin at bus interior + bus entry, no junction
     (native: pin unconnected singleton; ki2 pre-fix: joined to bus net).
+    Directive-label audit 2026-12-14: SCH_DIRECTIVE_LABEL derives from
+    SCH_LABEL_BASE (connectable), so ki2's inclusion of directive labels in
+    the label-overlap and dangling-segment cache branches is upstream-correct;
+    an exclusion experiment broke multinetclasses netclass assignment
+    (corpus 30/31) and was reverted. The SCH_TEXT::IsDangling comment at the
+    directive producer is stale wording only.
     Narrow variant (only BusEntry-only interior points disqualified) fixes
     the probe membership but flips standalone adoption cascade (lib 118,
     endpoints 186, footprint 21) and breaks the dangling-bus-entry test —
