@@ -676,7 +676,12 @@ This file is the authoritative execution backlog for parity work in this reposit
   fires on driver-null regardless of pins). Result standalone:
   wire_dangling 8 generated, footprint-link 20 exact; remaining
   diffs are the #GND087 len2 pair (lib 116 vs 117, endpoints 188
-  vs 187) and pin_not_connected anchoring (23 vs 19). Standalone
+  vs 187) and pin_not_connected anchoring (23 vs 19; after
+  threading RootHierLabel marker positions 2026-12-14: 21, with
+  collateral isolated_pin_label 21/pin_not_driven 9 — the
+  remaining len2 classes involve upstream std::set search-path
+  behavior under the non-transitive CompareMarkers comparator,
+  Gate 1 traversal fidelity). Standalone
   XML exporter net count resolved 2026-12-14:
   reduced/live is_net_map_driver now mirrors upstream
   updateDirtySubgraphs directly (drivers list non-empty =

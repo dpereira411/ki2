@@ -14345,7 +14345,7 @@ fn reduced_project_sheet_pin_names_in_reduced_graph(
 fn live_reduced_project_hier_port_entries_in_sheet(
     graph: &ReducedProjectNetGraph,
     sheet_instance_path: &str,
-) -> Vec<(String, std::path::PathBuf)> {
+) -> Vec<(String, std::path::PathBuf, PointKey)> {
     live_reduced_project_subgraph_handles_in_sheet(graph, sheet_instance_path)
         .into_iter()
         .flat_map(|subgraph| {
@@ -14361,6 +14361,7 @@ fn live_reduced_project_hier_port_entries_in_sheet(
                             &port.connection,
                         ),
                         port.schematic_path.clone(),
+                        port.at,
                     )
                 })
                 .collect::<Vec<_>>()
@@ -14386,7 +14387,7 @@ pub(crate) fn reduced_project_hier_port_names_in_sheet(
 ) -> std::collections::BTreeSet<String> {
     reduced_project_hier_port_entries_in_sheet(graph, sheet_instance_path)
         .into_iter()
-        .map(|(name, _)| name)
+        .map(|(name, _, _)| name)
         .collect()
 }
 
@@ -14404,7 +14405,7 @@ pub(crate) fn reduced_project_hier_port_names_in_sheet(
 pub(crate) fn reduced_project_hier_port_entries_in_sheet(
     graph: &ReducedProjectNetGraph,
     sheet_instance_path: &str,
-) -> Vec<(String, std::path::PathBuf)> {
+) -> Vec<(String, std::path::PathBuf, PointKey)> {
     if !graph.live_subgraphs.is_empty() {
         return live_reduced_project_hier_port_entries_in_sheet(graph, sheet_instance_path);
     }
@@ -14415,7 +14416,7 @@ pub(crate) fn reduced_project_hier_port_entries_in_sheet(
 fn reduced_project_hier_port_entries_in_reduced_graph(
     graph: &ReducedProjectNetGraph,
     sheet_instance_path: &str,
-) -> Vec<(String, std::path::PathBuf)> {
+) -> Vec<(String, std::path::PathBuf, PointKey)> {
     graph
         .subgraphs
         .iter()
@@ -14425,6 +14426,7 @@ fn reduced_project_hier_port_entries_in_reduced_graph(
             (
                 port.connection.local_name.clone(),
                 port.schematic_path.clone(),
+                port.at,
             )
         })
         .collect()
@@ -16587,6 +16589,7 @@ pub(crate) enum ReducedProjectHierarchicalSheetEvent {
     RootHierLabel {
         name: String,
         diagnostic_path: std::path::PathBuf,
+        at: PointKey,
     },
     DanglingSheetPin {
         name: String,
@@ -18730,12 +18733,13 @@ pub(crate) fn reduced_project_hierarchical_sheet_events(
             .parent_sheet_path(&sheet_path.instance_path)
             .is_none()
         {
-            for (name, path) in
+            for (name, path, at) in
                 reduced_project_hier_port_entries_in_sheet(graph, &sheet_path.instance_path)
             {
                 events.push(ReducedProjectHierarchicalSheetEvent::RootHierLabel {
                     name,
                     diagnostic_path: path,
+                    at,
                 });
             }
         }
@@ -35280,6 +35284,7 @@ mod tests {
             vec![(
                 "LIVE_PORT".to_string(),
                 std::path::PathBuf::from("child.kicad_sch"),
+                PointKey(30, 40),
             )]
         );
     }

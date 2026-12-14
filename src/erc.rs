@@ -2621,6 +2621,7 @@ pub fn check_hierarchical_sheets(project: &SchematicProject) -> Vec<Diagnostic> 
             crate::connectivity::ReducedProjectHierarchicalSheetEvent::RootHierLabel {
                 name,
                 diagnostic_path,
+                at,
             } => diagnostics.push(Diagnostic {
                 severity: Severity::Error,
                 code: "erc-pin-not-connected",
@@ -2629,12 +2630,13 @@ pub fn check_hierarchical_sheets(project: &SchematicProject) -> Vec<Diagnostic> 
                     "Hierarchical label '{}' in root sheet cannot be connected to non-existent parent sheet",
                     name
                 ),
-                path: Some(diagnostic_path),
+                path: Some(diagnostic_path.clone()),
                 span: None,
                 line: None,
                 column: None,
-                marker_position_iu: None,
-                marker_identity: None,
+                // upstream: marker at the label position (ercCheckHierSheets)
+                marker_position_iu: Some(marker_iu_from_point_key(at)),
+                marker_identity: Some(format!("{:?}:{:?}:{}", diagnostic_path, at, name)),
             }),
             crate::connectivity::ReducedProjectHierarchicalSheetEvent::DanglingSheetPin {
                 name,
