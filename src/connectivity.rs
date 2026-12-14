@@ -15223,16 +15223,42 @@ fn live_reduced_project_subgraph_index_at(
     {
         return Some(*index);
     }
-    graph.live_subgraphs.iter().find_map(|subgraph| {
-        let subgraph = subgraph.borrow();
-        (subgraph.sheet_instance_path == sheet_path.instance_path
-            && subgraph
-                .points
-                .iter()
-                .copied()
-                .any(|point| point_key_matches(point, at)))
-        .then_some(subgraph.source_index)
-    })
+    if graph.live_handle_positions.is_empty() {
+        // Hand-built graphs without the cached indexes: scan.
+        return graph.live_subgraphs.iter().find_map(|subgraph| {
+            let subgraph = subgraph.borrow();
+            (subgraph.sheet_instance_path == sheet_path.instance_path
+                && subgraph
+                    .points
+                    .iter()
+                    .copied()
+                    .any(|point| point_key_matches(point, at)))
+            .then_some(subgraph.source_index)
+        });
+    }
+    // The point index holds every live subgraph point by
+    // (instance, point); among epsilon matches in this instance's
+    // range, the scan's winner is the earliest handle position.
+    let start = ReducedProjectPointIdentityKey {
+        sheet_instance_path: sheet_path.instance_path.clone(),
+        at: PointKey(0, 0),
+    };
+    let end = ReducedProjectPointIdentityKey {
+        sheet_instance_path: sheet_path.instance_path.clone(),
+        at: PointKey(u64::MAX, u64::MAX),
+    };
+    graph
+        .live_point_subgraph_identities
+        .range(start..=end)
+        .filter(|(key, _index)| point_key_matches(key.at, at))
+        .filter_map(|(_key, index)| {
+            graph
+                .live_handle_positions
+                .get(index)
+                .map(|position| (*position, *index))
+        })
+        .min_by_key(|(position, _index)| *position)
+        .map(|(_position, index)| index)
 }
 
 // upstream: CONNECTION_GRAPH::GetSubgraphForItem() point branch or none
