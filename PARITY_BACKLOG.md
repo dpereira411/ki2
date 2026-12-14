@@ -631,7 +631,21 @@ This file is the authoritative execution backlog for parity work in this reposit
   labels+shapes after applied pass) measured: ERC counts neutral
   everywhere (footprint still 21) but breaks _5 corpus kicadsexpr
   byte-identity — rejected. Remaining divergence is insert-sequence
-  history (marker creation order / load waves), Gate 1.
+  history (marker creation order / load waves), Gate 1. Clean
+  native creation-sequence capture 2026-12-14 (rect_run2.log):
+  symlinking the real footprints+template dirs into the LLDB
+  kdbg app copy removes the fp-library artifact (footprint 20,
+  390 markers created vs ki2 361 generated). Native-only inserts:
+  31, mostly erc-wire-dangling stubs (e.g. (3060700,1562100),
+  (3022600,1866900)), hier-label pin_not_connected anchors
+  (2743200/2832100/2895600 series) and U11 pin markers — ki2
+  generates none of the wire-dangling set: its live graph (170
+  subgraphs standalone) has zero driver-less wire subgraphs
+  (all 12 label-less wire subgraphs carry PowerPin/Pin chosen
+  drivers), so floating stubs are merged into driven subgraphs
+  upstream keeps separate (Gate 1/2 connectivity). Those missing
+  inserts also shift east-region splits. Future LLDB captures
+  must symlink SharedSupport/footprints+template first.
   The same rect fixes flip the
   full-video pair the other way (lib 369, endpoints 1001): with
   rects now verified exact vs native (initial 888/888, linked
