@@ -75,9 +75,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   absorption/driver resolution (west segment absorbed into the U11
   net subgraph, south+east left driverless), not at the junction
   point group. Standalone wire_dangling counts already match (8=8);
-  only marker positions/composition differ. Next evidence: AddItem
-  capture filtered to processSubGraphs/Absorb callers on the same
-  fixture to pin the exact split point.
+  only marker positions/composition differ. Follow-up capture of all
+  non-buildItemSubGraphs AddItem calls (Absorb/processSubGraphs)
+  shows none of the three stub wires ever moves subgraph, yet at ERC
+  time the native marker's wires are [south, east] with south first
+  despite the west wire's lower address — the split happens without
+  AddItem moves (driver-resolution phase between build and RunERC,
+  or LLDB-perturbed captures join where normal runs split; normal-run
+  creation is stable at 18). Treat as Gate 1 pointer-order residual.
   Partial progress 2026-12-14: ercCheckMultipleDrivers secondary
   selection now follows upstream (first eligible driver in
   m_drivers pointer order instead of ki2's max-ranked pick), fixing
