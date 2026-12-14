@@ -1239,6 +1239,56 @@ impl LiveProjectStrongDriverOwner {
 }
 
 impl LiveProjectStrongDriverOwner {
+    // Snapshot-equivalent local name without projecting the whole
+    // connection (shown-text override for label/sheet-pin/hier-port
+    // owners, mirroring project_driver_connection_onto_reduced).
+    fn snapshot_local_name(&self) -> String {
+        match self {
+            LiveProjectStrongDriverOwner::Floating { connection, .. } => {
+                connection.borrow().local_name.clone()
+            }
+            LiveProjectStrongDriverOwner::Label { owner, .. } => {
+                let owner = owner
+                    .upgrade()
+                    .expect("live label driver requires an attached owner");
+                let owner = owner.borrow();
+                if !owner.shown_text_local_name.is_empty() {
+                    owner.shown_text_local_name.clone()
+                } else {
+                    owner.driver_connection.borrow().local_name.clone()
+                }
+            }
+            LiveProjectStrongDriverOwner::SheetPin { owner, .. } => {
+                let owner = owner
+                    .upgrade()
+                    .expect("live sheet-pin driver requires an attached owner");
+                let owner = owner.borrow();
+                if !owner.shown_text_local_name.is_empty() {
+                    owner.shown_text_local_name.clone()
+                } else {
+                    owner.driver_connection.borrow().local_name.clone()
+                }
+            }
+            LiveProjectStrongDriverOwner::HierPort { owner, .. } => {
+                let owner = owner
+                    .upgrade()
+                    .expect("live hierarchical-port driver requires an attached owner");
+                let owner = owner.borrow();
+                if !owner.shown_text_local_name.is_empty() {
+                    owner.shown_text_local_name.clone()
+                } else {
+                    owner.driver_connection.borrow().local_name.clone()
+                }
+            }
+            LiveProjectStrongDriverOwner::SymbolPin { owner, .. } => {
+                let owner = owner
+                    .upgrade()
+                    .expect("live symbol-pin driver requires an attached owner");
+                owner.borrow().driver_connection.borrow().local_name.clone()
+            }
+        }
+    }
+
     // Upstream parity: local live-driver analogue for `CONNECTION_SUBGRAPH::GetNameForDriver()`
     // comparisons. It intentionally reads shown/local driver text instead of the resolved
     // connection name so secondary-driver promotion follows KiCad's driver-name matching branch.
@@ -18907,11 +18957,11 @@ fn live_reduced_subgraph_conflict_secondary_driver(
         .drivers
         .iter()
         .filter(|driver| {
-            let driver = driver.borrow().snapshot();
+            let driver = driver.borrow();
             matches!(
-                driver.kind,
+                driver.kind(),
                 ReducedProjectDriverKind::Label | ReducedProjectDriverKind::PowerPin
-            ) && reduced_project_strong_driver_name(&driver) != primary_name
+            ) && driver.snapshot_local_name() != primary_name
         })
         .cloned()
         .next()
