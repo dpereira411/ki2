@@ -56,6 +56,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   totals unchanged (386) — remaining order divergence is in upstream
   marker creation sequence itself (upstream-only stub markers at
   (3060700,1562100) etc. from subgraphs ki2 merges into driven nets).
+  Stub trace 2026-12-14: standalone netlist membership is identical
+  (141 nets), so the stub subgraphs at the U11 breakout east edge
+  ((302.26,186.69), (302.26,209.55), (306.07,156.21) junction south/east
+  segments) are absorbed into the same nets in both; upstream keeps
+  them driverless pre-absorption at ERC time (separate floating
+  markers per segment) while ki2's adapter gives them drivers —
+  Gate 2/3 absorption/driver-resolution divergence, not junction
+  grouping (minimal junction repro matches upstream exactly).
   Partial progress 2026-12-14: ercCheckMultipleDrivers secondary
   selection now follows upstream (first eligible driver in
   m_drivers pointer order instead of ki2's max-ranked pick), fixing
