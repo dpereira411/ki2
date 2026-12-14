@@ -5796,6 +5796,7 @@ impl LiveReducedSubgraph {
         reduced: &mut ReducedProjectSubgraphEntry,
         subgraph_handle: &LiveReducedSubgraphHandle,
         live_subgraphs: &[LiveReducedSubgraphHandle],
+        connection_positions: &BTreeMap<usize, usize>,
     ) {
         self.project_driver_and_item_state_onto_reduced(reduced);
 
@@ -5822,13 +5823,18 @@ impl LiveReducedSubgraph {
                 .connected_bus_connection_handle
                 .as_ref()
                 .and_then(|connection| {
-                    live_subgraphs.iter().position(|candidate| {
-                        let candidate_connection =
-                            live_reduced_subgraph_effective_driver_connection_from_handle(
-                                candidate,
-                            );
-                        Rc::ptr_eq(&candidate_connection, connection)
-                    })
+                    connection_positions
+                        .get(&(Rc::as_ptr(connection) as usize))
+                        .copied()
+                        .or_else(|| {
+                            live_subgraphs.iter().position(|candidate| {
+                                let candidate_connection =
+                                    live_reduced_subgraph_effective_driver_connection_from_handle(
+                                        candidate,
+                                    );
+                                Rc::ptr_eq(&candidate_connection, connection)
+                            })
+                        })
                 });
         }
     }
@@ -7947,13 +7953,22 @@ fn apply_live_reduced_driver_connections_from_handles(
     reduced_subgraphs: &mut [ReducedProjectSubgraphEntry],
     live_subgraphs: &[LiveReducedSubgraphHandle],
 ) {
+    // First handle position per effective driver-connection identity,
+    // for connected-bus index projection below (scan fallback retained).
+    let mut connection_positions: BTreeMap<usize, usize> = BTreeMap::new();
+    for (position, handle) in live_subgraphs.iter().enumerate() {
+        let connection = live_reduced_subgraph_effective_driver_connection_from_handle(handle);
+        connection_positions
+            .entry(Rc::as_ptr(&connection) as usize)
+            .or_insert(position);
+    }
     for (index, handle) in live_subgraphs.iter().enumerate() {
         let live = handle.borrow();
         let reduced = &mut reduced_subgraphs[index];
         if index == 4 || index == 6 || index == 3 {
             let eff = live_reduced_subgraph_effective_driver_connection(&live);
         }
-        live.project_onto_reduced(reduced, handle, live_subgraphs);
+        live.project_onto_reduced(reduced, handle, live_subgraphs, &connection_positions);
     }
 }
 
@@ -23208,7 +23223,7 @@ mod tests {
             super::live_subgraph_handle_by_projection_index(graph, index)
         {
             live.borrow()
-                .project_onto_reduced(&mut subgraph, &live, &graph.live_subgraphs);
+                .project_onto_reduced(&mut subgraph, &live, &graph.live_subgraphs, &std::collections::BTreeMap::new());
         } else {
             subgraph.driver_connection =
                 super::reduced_project_effective_driver_connection(&subgraph).clone();
