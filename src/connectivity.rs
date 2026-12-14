@@ -7199,14 +7199,16 @@ impl LiveReducedSubgraph {
             }
 
             for parent_handle in parent_handles {
-                let existing_member = existing_parent_links
-                    .iter()
-                    .find(|link| {
-                        live_subgraph_handle_for_link(live_subgraphs, link)
-                            .as_ref()
-                            .is_some_and(|candidate| Rc::ptr_eq(candidate, &parent_handle))
-                    })
-                    .map(|link| link.borrow().member.clone());
+                // existing_member and the later existing_link were the
+                // same first-match scan over existing_parent_links;
+                // derive both from the one matching link.
+                let existing_link = existing_parent_links.iter().find(|link| {
+                    live_subgraph_handle_for_link(live_subgraphs, link)
+                        .as_ref()
+                        .is_some_and(|candidate| Rc::ptr_eq(candidate, &parent_handle))
+                });
+                let existing_member =
+                    existing_link.map(|link| link.borrow().member.clone());
 
                 let parent_neighbor_member = parent_handle
                     .borrow()
@@ -7244,12 +7246,6 @@ impl LiveReducedSubgraph {
                         .borrow()
                         .find_member_for_connection(&child_connection.borrow())
                     });
-
-                let existing_link = existing_parent_links.iter().find(|link| {
-                    live_subgraph_handle_for_link(live_subgraphs, link)
-                        .as_ref()
-                        .is_some_and(|candidate| Rc::ptr_eq(candidate, &parent_handle))
-                });
 
                 let Some(refreshed_member) = refreshed_member else {
                     if let Some(existing_link) = existing_link {
