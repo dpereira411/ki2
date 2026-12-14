@@ -7646,6 +7646,34 @@ fn live_base_pin_handles_snapshot_eq(
         && lhs.preserved_local_name.is_some() == rhs.preserved_local_name.is_some()
 }
 
+// Snapshot Ord for a live base pin, compared live in
+// ReducedProjectBasePin derived field order (connection fields via
+// the scalar-gated snapshot cmp, preserve flag last) without
+// cloning either projected pin.
+fn live_base_pin_snapshot_cmp(
+    lhs: &LiveReducedBasePin,
+    rhs: &LiveReducedBasePin,
+) -> Ordering {
+    lhs.pin
+        .schematic_path
+        .cmp(&rhs.pin.schematic_path)
+        .then_with(|| lhs.pin.key.cmp(&rhs.pin.key))
+        .then_with(|| lhs.pin.reference.cmp(&rhs.pin.reference))
+        .then_with(|| lhs.pin.number.cmp(&rhs.pin.number))
+        .then_with(|| lhs.pin.electrical_type.cmp(&rhs.pin.electrical_type))
+        .then_with(|| lhs.pin.visible.cmp(&rhs.pin.visible))
+        .then_with(|| lhs.pin.is_power_symbol.cmp(&rhs.pin.is_power_symbol))
+        .then_with(|| live_connection_snapshot_cmp(&lhs.connection, &rhs.connection))
+        .then_with(|| {
+            live_connection_snapshot_cmp(&lhs.driver_connection, &rhs.driver_connection)
+        })
+        .then_with(|| {
+            lhs.preserved_local_name
+                .is_some()
+                .cmp(&rhs.preserved_local_name.is_some())
+        })
+}
+
 fn live_base_pin_handle_snapshot(base_pin: &LiveReducedBasePinHandle) -> ReducedProjectBasePin {
     let base_pin = base_pin.borrow();
     ReducedProjectBasePin {
@@ -21595,9 +21623,9 @@ fn reduced_project_pin_has_point_local_connection(
 // remove_when: pin-not-connected checks can query per-pin live connected-item state directly
 fn live_reduced_pin_has_point_local_connection(
     subgraph: &LiveReducedSubgraph,
-    pin: &ReducedProjectBasePin,
+    pin: &LiveReducedBasePin,
 ) -> bool {
-    let at = pin.key.at;
+    let at = pin.pin.key.at;
 
     subgraph.wire_items.iter().any(|item| {
         let item = item.borrow();
@@ -21624,11 +21652,11 @@ fn live_reduced_pin_has_point_local_connection(
         || subgraph.base_pins.iter().any(|other_pin| {
             let other_pin = other_pin.borrow();
             other_pin.pin.key.at == at
-                && !(other_pin.pin.key.sheet_instance_path == pin.key.sheet_instance_path
-                    && other_pin.pin.key.symbol_uuid == pin.key.symbol_uuid
-                    && other_pin.pin.key.name == pin.key.name
-                    && other_pin.pin.electrical_type == pin.electrical_type
-                    && other_pin.pin.key.at == pin.key.at)
+                && !(other_pin.pin.key.sheet_instance_path == pin.pin.key.sheet_instance_path
+                    && other_pin.pin.key.symbol_uuid == pin.pin.key.symbol_uuid
+                    && other_pin.pin.key.name == pin.pin.key.name
+                    && other_pin.pin.electrical_type == pin.pin.electrical_type
+                    && other_pin.pin.key.at == pin.pin.key.at)
         })
 }
 
@@ -21810,11 +21838,16 @@ fn live_reduced_project_pin_not_connected_candidates(
         let mut has_other_connections = !subgraph.label_links.is_empty()
             || !subgraph.hier_sheet_pins.is_empty()
             || !subgraph.hier_ports.is_empty();
-        let pins = live_base_pin_handles_to_snapshots(&subgraph.base_pins)
-            .into_iter()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
+        // Snapshot-BTreeSet order/dedup reproduced live: stable sort
+        // by snapshot Ord compared live, then consecutive dedup
+        // keeps the first-inserted among equals, as BTreeSet did.
+        let mut pins = subgraph.base_pins.clone();
+        pins.sort_by(|lhs, rhs| {
+            live_base_pin_snapshot_cmp(&lhs.borrow(), &rhs.borrow())
+        });
+        pins.dedup_by(|lhs, rhs| {
+            live_base_pin_snapshot_cmp(&lhs.borrow(), &rhs.borrow()) == Ordering::Equal
+        });
 
         if pins.is_empty() {
             continue;
@@ -21822,9 +21855,12 @@ fn live_reduced_project_pin_not_connected_candidates(
 
         if !has_other_connections && pins.len() > 1 {
             for test_pin in pins.iter().skip(1) {
-                let shares_symbol_point = test_pin.key.symbol_uuid == pins[0].key.symbol_uuid
-                    && test_pin.key.at == pins[0].key.at;
-                if test_pin.key != pins[0].key && !shares_symbol_point {
+                let test_pin = test_pin.borrow();
+                let first_pin = pins[0].borrow();
+                let shares_symbol_point =
+                    test_pin.pin.key.symbol_uuid == first_pin.pin.key.symbol_uuid
+                        && test_pin.pin.key.at == first_pin.pin.key.at;
+                if test_pin.pin.key != first_pin.pin.key && !shares_symbol_point {
                     has_other_connections = true;
                     break;
                 }
@@ -21834,23 +21870,28 @@ fn live_reduced_project_pin_not_connected_candidates(
         let mut pin = &pins[0];
 
         for test_pin in &pins {
-            if test_pin.electrical_type.as_deref() == Some("power_in") && !test_pin.is_power_symbol
+            let test_pin_borrowed = test_pin.borrow();
+            if test_pin_borrowed.pin.electrical_type.as_deref() == Some("power_in")
+                && !test_pin_borrowed.pin.is_power_symbol
             {
                 pin = test_pin;
                 break;
             }
         }
 
-        if !has_other_connections && !pin.is_power_symbol {
-            if label_name_caches
-                .global_names
-                .contains(&pin.connection.name)
-                || label_name_caches.local_names_by_sheet.contains(&(
-                    subgraph.sheet_instance_path.clone(),
-                    pin.connection.local_name.clone(),
-                ))
-            {
-                has_other_connections = true;
+        {
+            let pin_borrowed = pin.borrow();
+            if !has_other_connections && !pin_borrowed.pin.is_power_symbol {
+                if label_name_caches
+                    .global_names
+                    .contains(&pin_borrowed.connection.borrow().name)
+                    || label_name_caches.local_names_by_sheet.contains(&(
+                        subgraph.sheet_instance_path.clone(),
+                        pin_borrowed.connection.borrow().local_name.clone(),
+                    ))
+                {
+                    has_other_connections = true;
+                }
             }
         }
 
@@ -21878,17 +21919,18 @@ fn live_reduced_project_pin_not_connected_candidates(
         }
 
         if !has_other_connections
-            && pin.electrical_type.as_deref() != Some("no_connect")
-            && pin.electrical_type.as_deref() != Some("not_connected")
+            && pin.borrow().pin.electrical_type.as_deref() != Some("no_connect")
+            && pin.borrow().pin.electrical_type.as_deref() != Some("not_connected")
         {
+            let pin_borrowed = pin.borrow();
             candidates.push(ReducedProjectPinNotConnectedCandidate {
-                pin_schematic_path: pin.schematic_path.clone(),
-                pin_at: pin.key.at,
+                pin_schematic_path: pin_borrowed.pin.schematic_path.clone(),
+                pin_at: pin_borrowed.pin.key.at,
                 pin_identity: format!(
                     "{}#{}#{}",
-                    pin.key.symbol_uuid.clone().unwrap_or_default(),
-                    pin.number.clone().unwrap_or_default(),
-                    pin.schematic_path.display()
+                    pin_borrowed.pin.key.symbol_uuid.clone().unwrap_or_default(),
+                    pin_borrowed.pin.number.clone().unwrap_or_default(),
+                    pin_borrowed.pin.schematic_path.display()
                 ),
                 subgraph_rank,
             });
@@ -21896,19 +21938,23 @@ fn live_reduced_project_pin_not_connected_candidates(
 
         if pins.len() > 1 {
             for test_pin in &pins {
-                if test_pin.is_power_symbol
-                    && test_pin.electrical_type.as_deref() != Some("no_connect")
-                    && test_pin.electrical_type.as_deref() != Some("not_connected")
-                    && !live_reduced_pin_has_point_local_connection(&subgraph, test_pin)
+                let test_pin_borrowed = test_pin.borrow();
+                if test_pin_borrowed.pin.is_power_symbol
+                    && test_pin_borrowed.pin.electrical_type.as_deref() != Some("no_connect")
+                    && test_pin_borrowed.pin.electrical_type.as_deref() != Some("not_connected")
+                    && !live_reduced_pin_has_point_local_connection(
+                        &subgraph,
+                        &test_pin_borrowed,
+                    )
                 {
                     candidates.push(ReducedProjectPinNotConnectedCandidate {
-                        pin_schematic_path: test_pin.schematic_path.clone(),
-                        pin_at: test_pin.key.at,
+                        pin_schematic_path: test_pin_borrowed.pin.schematic_path.clone(),
+                        pin_at: test_pin_borrowed.pin.key.at,
                         pin_identity: format!(
                             "{}#{}#{}",
-                            test_pin.key.symbol_uuid.clone().unwrap_or_default(),
-                            test_pin.number.clone().unwrap_or_default(),
-                            test_pin.schematic_path.display()
+                            test_pin_borrowed.pin.key.symbol_uuid.clone().unwrap_or_default(),
+                            test_pin_borrowed.pin.number.clone().unwrap_or_default(),
+                            test_pin_borrowed.pin.schematic_path.display()
                         ),
                         subgraph_rank,
                     });

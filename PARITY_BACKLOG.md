@@ -591,7 +591,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     power/preserve flags instead of cloning both pin snapshots;
     identical measured. No-connect unique-pin counts likewise read
     live pin payloads directly instead of projected snapshots;
-    identical measured. Sheet
+    identical measured. Live pin-not-connected candidates likewise
+    sort/dedup base pins by live snapshot-Ord without projected
+    snapshots; identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
