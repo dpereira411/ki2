@@ -15484,15 +15484,41 @@ fn live_reduced_project_subgraph_index_for_no_connect(
     ) {
         return Some(*index);
     }
-    graph.live_subgraphs.iter().find_map(|subgraph| {
-        let subgraph = subgraph.borrow();
-        (subgraph.sheet_instance_path == sheet_path.instance_path
-            && subgraph
-                .no_connect_points
-                .iter()
-                .any(|point| point_key_matches(point.at, at)))
-        .then_some(subgraph.source_index)
-    })
+    if graph.live_handle_positions.is_empty() {
+        // Hand-built graphs without the cached indexes: scan.
+        return graph.live_subgraphs.iter().find_map(|subgraph| {
+            let subgraph = subgraph.borrow();
+            (subgraph.sheet_instance_path == sheet_path.instance_path
+                && subgraph
+                    .no_connect_points
+                    .iter()
+                    .any(|point| point_key_matches(point.at, at)))
+            .then_some(subgraph.source_index)
+        });
+    }
+    // The no-connect index holds every live no-connect point by
+    // (instance, point); among epsilon matches in this instance's
+    // range, the scan's winner is the earliest handle position.
+    let start = ReducedProjectNoConnectIdentityKey {
+        sheet_instance_path: sheet_path.instance_path.clone(),
+        at: PointKey(0, 0),
+    };
+    let end = ReducedProjectNoConnectIdentityKey {
+        sheet_instance_path: sheet_path.instance_path.clone(),
+        at: PointKey(u64::MAX, u64::MAX),
+    };
+    graph
+        .live_no_connect_subgraph_identities
+        .range(start..=end)
+        .filter(|(key, _index)| point_key_matches(key.at, at))
+        .filter_map(|(_key, index)| {
+            graph
+                .live_handle_positions
+                .get(index)
+                .map(|position| (*position, *index))
+        })
+        .min_by_key(|(position, _index)| *position)
+        .map(|(_position, index)| index)
 }
 
 // Upstream parity: reduced local analogue for the no-connect pin connectivity branch in
