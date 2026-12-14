@@ -14964,15 +14964,9 @@ fn collect_reduced_subgraph_local_membership(
                     })
             })
             .collect::<Vec<_>>();
-    label_links.sort_by_key(|link| {
-        (
-            link.at.0,
-            link.at.1,
-            reduced_label_kind_sort_key(link.kind),
-            link.connection.connection_type,
-            link.connection.full_local_name.clone(),
-        )
-    });
+    // upstream: pointer-ordered m_items set iteration (allocation order =
+    // screen order for sequentially parsed items), as for wire/bus items.
+    label_links.sort_by_key(|link| link.source_item_index);
     label_links.dedup();
 
     let mut no_connect_points = connected_component
