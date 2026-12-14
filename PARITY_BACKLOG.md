@@ -357,6 +357,12 @@ This file is the authoritative execution backlog for parity work in this reposit
     marker composition (run-variant upstream). These do not affect
     any corpus-verified output; closing them needs allocator-order
     live graph construction, not fitted variants.
+    Update 2026-12-14: cache by_item neighbor ordering experiment
+    (enum order vs item_order position order) measured identical
+    counts on standalone bus_pci, full video, complex_hierarchy_shared
+    and reannotate_5 — adjacency order is not load-bearing for any
+    measured output (BFS membership is order-insensitive here);
+    reverted, no port landed.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC
