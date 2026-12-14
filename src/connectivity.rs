@@ -2769,14 +2769,161 @@ struct ReducedSchematicPointInputs {
 }
 
 fn schematic_content_fingerprint(schematic: &Schematic) -> u64 {
+    // Structured hashing of every DSU-relevant field (allocation-free;
+    // the previous Debug-format version allocated per item per call).
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    fn hash_point(hasher: &mut std::collections::hash_map::DefaultHasher, point: [f64; 2]) {
+        point[0].to_bits().hash(hasher);
+        point[1].to_bits().hash(hasher);
+    }
     schematic.screen.items.len().hash(&mut hasher);
     for alias in &schematic.screen.bus_aliases {
         alias.name.hash(&mut hasher);
+        for member in &alias.members {
+            member.hash(&mut hasher);
+        }
     }
     for item in &schematic.screen.items {
-        hasher.write(format!("{item:?}|").as_bytes());
+        match item {
+            SchItem::Junction(junction) => {
+                1u8.hash(&mut hasher);
+                hash_point(&mut hasher, junction.at);
+                junction.uuid.hash(&mut hasher);
+            }
+            SchItem::NoConnect(no_connect) => {
+                2u8.hash(&mut hasher);
+                hash_point(&mut hasher, no_connect.at);
+                no_connect.uuid.hash(&mut hasher);
+            }
+            SchItem::BusEntry(entry) => {
+                3u8.hash(&mut hasher);
+                hash_point(&mut hasher, entry.at);
+                hash_point(&mut hasher, entry.size);
+                entry.uuid.hash(&mut hasher);
+            }
+            SchItem::Wire(line) => {
+                4u8.hash(&mut hasher);
+                for point in &line.points {
+                    hash_point(&mut hasher, *point);
+                }
+            }
+            SchItem::Bus(line) => {
+                5u8.hash(&mut hasher);
+                for point in &line.points {
+                    hash_point(&mut hasher, *point);
+                }
+            }
+            SchItem::Polyline(line) => {
+                6u8.hash(&mut hasher);
+                for point in &line.points {
+                    hash_point(&mut hasher, *point);
+                }
+            }
+            SchItem::Label(label) => {
+                7u8.hash(&mut hasher);
+                (match label.kind {
+                    LabelKind::Local => 0u8,
+                    LabelKind::Global => 1u8,
+                    LabelKind::Hierarchical => 2u8,
+                    LabelKind::Directive => 3u8,
+                })
+                .hash(&mut hasher);
+                label.text.hash(&mut hasher);
+                hash_point(&mut hasher, label.at);
+                label.uuid.hash(&mut hasher);
+            }
+            SchItem::Text(text) => {
+                8u8.hash(&mut hasher);
+                text.text.hash(&mut hasher);
+                for coord in text.at {
+                    coord.to_bits().hash(&mut hasher);
+                }
+                text.uuid.hash(&mut hasher);
+            }
+            SchItem::Shape(shape) => {
+                9u8.hash(&mut hasher);
+                (match shape.kind {
+                    ShapeKind::Polyline => 0u8,
+                    ShapeKind::Arc => 1u8,
+                    ShapeKind::Circle => 2u8,
+                    ShapeKind::Rectangle => 3u8,
+                    ShapeKind::Bezier => 4u8,
+                    ShapeKind::RuleArea => 5u8,
+                })
+                .hash(&mut hasher);
+                for point in &shape.points {
+                    hash_point(&mut hasher, *point);
+                }
+            }
+            SchItem::Symbol(symbol) => {
+                10u8.hash(&mut hasher);
+                symbol.uuid.hash(&mut hasher);
+                hash_point(&mut hasher, symbol.at);
+                symbol.angle.to_bits().hash(&mut hasher);
+                (match symbol.mirror {
+                    Some(crate::model::MirrorAxis::X) => 1u8,
+                    Some(crate::model::MirrorAxis::Y) => 2u8,
+                    None => 0u8,
+                })
+                .hash(&mut hasher);
+                symbol.unit.hash(&mut hasher);
+                symbol.lib_id.hash(&mut hasher);
+                if let Some(lib_symbol) = &symbol.lib_symbol {
+                    lib_symbol.power.hash(&mut hasher);
+                    lib_symbol.local_power.hash(&mut hasher);
+                    lib_symbol
+                        .duplicate_pin_numbers_are_jumpers
+                        .hash(&mut hasher);
+                    for group in &lib_symbol.jumper_pin_groups {
+                        for number in group {
+                            number.hash(&mut hasher);
+                        }
+                    }
+                    for unit in &lib_symbol.units {
+                        unit.unit_number.hash(&mut hasher);
+                        unit.body_style.hash(&mut hasher);
+                        for draw_item in &unit.draw_items {
+                            if draw_item.kind == "pin" {
+                                draw_item.visible.hash(&mut hasher);
+                                draw_item.number.hash(&mut hasher);
+                                draw_item.name.hash(&mut hasher);
+                                draw_item.electrical_type.hash(&mut hasher);
+                                match draw_item.at {
+                                    Some(point) => hash_point(&mut hasher, point),
+                                    None => 0u8.hash(&mut hasher),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            SchItem::Sheet(sheet) => {
+                11u8.hash(&mut hasher);
+                sheet.uuid.hash(&mut hasher);
+                for pin in &sheet.pins {
+                    pin.name.hash(&mut hasher);
+                    hash_point(&mut hasher, pin.at);
+                    pin.uuid.hash(&mut hasher);
+                }
+            }
+            SchItem::TextBox(_) => {
+                12u8.hash(&mut hasher);
+                hasher.write(format!("{item:?}|").as_bytes());
+            }
+            SchItem::Table(_) => {
+                13u8.hash(&mut hasher);
+                hasher.write(format!("{item:?}|").as_bytes());
+            }
+            SchItem::Image(_) => {
+                14u8.hash(&mut hasher);
+                hasher.write(format!("{item:?}|").as_bytes());
+            }
+            SchItem::Group(_) => {
+                15u8.hash(&mut hasher);
+                hasher.write(format!("{item:?}|").as_bytes());
+            }
+        }
     }
     hasher.finish()
 }
