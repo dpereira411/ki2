@@ -11984,10 +11984,13 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 schematic, component,
             ));
         }
-        let name_components = if split_bus_wires {
+        // Naming fallback component lookup runs over this occurrence's
+        // final components (projected pins), not an unprojected
+        // recompute; split-bus screens keep the source component.
+        let name_components: Vec<&ConnectionComponent> = if split_bus_wires {
             Vec::new()
         } else {
-            collect_connection_components(schematic)
+            components.iter().collect()
         };
         let has_netclass_fields = schematic_has_netclass_fields(schematic);
         // upstream: connection points are gathered per sheet occurrence
@@ -12102,6 +12105,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                             .iter()
                             .any(|member| points_equal(member.at, source_component.anchor))
                     })
+                    .copied()
                     .unwrap_or(source_component);
                 let resolved = resolve_reduced_net_name_on_component(
                     schematic,
