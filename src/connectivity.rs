@@ -7198,15 +7198,19 @@ impl LiveReducedSubgraph {
                 }
             }
 
+            // Weak identity comparison for the finds below: the target
+            // handles are alive for the whole walk, so ptr_eq on the
+            // links' weak handles matches upgrade-then-Rc::ptr_eq
+            // without upgrading (and refcounting) per candidate.
+            let child_weak = Rc::downgrade(child_handle);
             for parent_handle in parent_handles {
                 // existing_member and the later existing_link were the
                 // same first-match scan over existing_parent_links;
                 // derive both from the one matching link.
-                let existing_link = existing_parent_links.iter().find(|link| {
-                    live_subgraph_handle_for_link(live_subgraphs, link)
-                        .as_ref()
-                        .is_some_and(|candidate| Rc::ptr_eq(candidate, &parent_handle))
-                });
+                let parent_weak = Rc::downgrade(&parent_handle);
+                let existing_link = existing_parent_links
+                    .iter()
+                    .find(|link| link.borrow().subgraph_handle.ptr_eq(&parent_weak));
                 let existing_member =
                     existing_link.map(|link| link.borrow().member.clone());
 
@@ -7214,11 +7218,7 @@ impl LiveReducedSubgraph {
                     .borrow()
                     .bus_neighbor_links
                     .iter()
-                    .find(|link| {
-                        live_subgraph_handle_for_link(live_subgraphs, link)
-                            .as_ref()
-                            .is_some_and(|candidate| Rc::ptr_eq(candidate, child_handle))
-                    })
+                    .find(|link| link.borrow().subgraph_handle.ptr_eq(&child_weak))
                     .map(|link| link.borrow().member.clone());
 
                 let refreshed_member = existing_member
@@ -7278,11 +7278,10 @@ impl LiveReducedSubgraph {
                     continue;
                 };
                 let existing_neighbor_links = neighbor_handle.borrow().bus_neighbor_links.clone();
-                let existing_link = existing_neighbor_links.iter().find(|candidate| {
-                    live_subgraph_handle_for_link(live_subgraphs, candidate)
-                        .as_ref()
-                        .is_some_and(|existing_child| Rc::ptr_eq(existing_child, child_handle))
-                });
+                let child_weak = Rc::downgrade(child_handle);
+                let existing_link = existing_neighbor_links
+                    .iter()
+                    .find(|candidate| candidate.borrow().subgraph_handle.ptr_eq(&child_weak));
                 refreshed_neighbor_links
                     .entry(live_subgraph_handle_id(&neighbor_handle))
                     .or_default()
