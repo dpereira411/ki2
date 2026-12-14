@@ -12249,6 +12249,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 let resolved = resolve_reduced_net_name_on_component(
                     schematic,
                     component,
+                    Some(sheet_path),
                     Some(&sheet_path_prefix),
                     inputs.project,
                     |label| {
@@ -12671,6 +12672,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             let net_name = resolve_reduced_net_name_on_component(
                 schematic,
                 &connected_component,
+                Some(sheet_path),
                 Some(&sheet_path_prefix),
                 inputs.project,
                 |label| {
@@ -21685,6 +21687,7 @@ where
 fn resolve_reduced_driver_name_candidate_on_component<FLabel, FSheet>(
     schematic: &Schematic,
     connected_component: &ConnectionComponent,
+    sheet_path: Option<&LoadedSheetPath>,
     mut shown_label_text: FLabel,
     mut shown_sheet_pin_text: FSheet,
     mut shown_symbol_reference: impl FnMut(&Symbol) -> Option<String>,
@@ -21700,16 +21703,49 @@ where
         .iter()
         .any(|member| member.kind == ConnectionMemberKind::NoConnectMarker);
 
-    for item in &schematic.screen.items {
-        match item {
-            SchItem::Label(label)
-                if label.kind != LabelKind::Directive
-                    && !label_uses_connectivity_dependent_text(label)
-                    && connected_component.members.iter().any(|member| {
-                        member.kind == ConnectionMemberKind::Label
-                            && points_equal(member.at, label.at)
-                    }) =>
-            {
+    // upstream: driver-name candidates derive from the component's own
+    // label / sheet-pin / symbol-pin members in screen/pin order, not a
+    // per-component screen scan matched back by point.
+    let mut candidate_members: Vec<(&ConnectionMember, usize, usize)> = connected_component
+        .members
+        .iter()
+        .filter_map(|member| match member.source_item {
+            ConnectionItemIdentity::ScreenItem {
+                screen_item_index,
+            } if member.kind == ConnectionMemberKind::Label => {
+                Some((member, screen_item_index, 0))
+            }
+            ConnectionItemIdentity::SheetPin {
+                screen_item_index,
+                pin_index,
+            } => Some((member, screen_item_index, pin_index)),
+            ConnectionItemIdentity::SymbolPin {
+                screen_item_index,
+                pin_index,
+            } => Some((member, screen_item_index, pin_index)),
+            _ => None,
+        })
+        .collect();
+    candidate_members.sort_by_key(|(_, index, pin_index)| (*index, *pin_index));
+    candidate_members.dedup_by_key(|(_, index, pin_index)| (*index, *pin_index));
+
+    let mut symbol_pin_cache: BTreeMap<
+        usize,
+        (Option<String>, Vec<ProjectedSymbolPin>),
+    > = BTreeMap::new();
+
+    for (member, item_index, pin_index) in candidate_members {
+        match member.kind {
+            ConnectionMemberKind::Label => {
+                let Some(SchItem::Label(label)) = schematic.screen.items.get(item_index) else {
+                    continue;
+                };
+                if label.kind == LabelKind::Directive
+                    || label_uses_connectivity_dependent_text(label)
+                    || !points_equal(member.at, label.at)
+                {
+                    continue;
+                }
                 let text = shown_label_text(label);
                 let source = match label.kind {
                     LabelKind::Global => ReducedNetNameSource::GlobalLabel,
@@ -21728,90 +21764,101 @@ where
                     }),
                 });
             }
-            SchItem::Sheet(sheet) => {
-                for pin in sheet.pins.iter().filter(|pin| {
-                    connected_component.members.iter().any(|member| {
-                        member.kind == ConnectionMemberKind::SheetPin
-                            && points_equal(member.at, pin.at)
-                    })
-                }) {
-                    candidates.push(ReducedDriverNameCandidate {
-                        priority: reduced_sheet_pin_driver_priority(),
-                        sheet_pin_rank: reduced_sheet_pin_driver_rank(pin.shape),
-                        text: shown_sheet_pin_text(sheet, pin),
-                        source: ReducedNetNameSource::SheetPin,
-                        identity: Some(ReducedLocalDriverIdentity::SheetPin {
-                            at: point_key(pin.at),
-                        }),
-                    });
+            ConnectionMemberKind::SheetPin => {
+                let Some(SchItem::Sheet(sheet)) = schematic.screen.items.get(item_index) else {
+                    continue;
+                };
+                let Some(pin) = sheet.pins.get(pin_index) else {
+                    continue;
+                };
+                if !points_equal(member.at, pin.at) {
+                    continue;
                 }
+                candidates.push(ReducedDriverNameCandidate {
+                    priority: reduced_sheet_pin_driver_priority(),
+                    sheet_pin_rank: reduced_sheet_pin_driver_rank(pin.shape),
+                    text: shown_sheet_pin_text(sheet, pin),
+                    source: ReducedNetNameSource::SheetPin,
+                    identity: Some(ReducedLocalDriverIdentity::SheetPin {
+                        at: point_key(pin.at),
+                    }),
+                });
             }
-            SchItem::Symbol(symbol) => {
-                let unit_pins = projected_symbol_pin_info(symbol);
-                let shown_reference = shown_symbol_reference(symbol);
-
-                for pin in unit_pins.iter().filter(|pin| {
-                    connected_component.members.iter().any(|member| {
-                        connection_member_matches_projected_symbol_pin(member, symbol, pin)
-                    })
-                }) {
-                    let candidate = reduced_power_pin_driver_priority(symbol, pin)
-                        .and_then(|priority| {
-                            reduced_power_pin_driver_text(symbol, pin).map(|text| {
-                                let source = if symbol
-                                    .lib_symbol
-                                    .as_ref()
-                                    .is_some_and(|lib_symbol| lib_symbol.local_power)
-                                {
-                                    ReducedNetNameSource::LocalPowerPin
-                                } else {
-                                    ReducedNetNameSource::GlobalPowerPin
-                                };
-
-                                ReducedDriverNameCandidate {
-                                    priority,
-                                    sheet_pin_rank: 0,
-                                    text,
-                                    source,
-                                    identity: Some(ReducedLocalDriverIdentity::SymbolPin {
-                                        symbol_uuid: symbol.uuid.clone(),
-                                        at: point_key(pin.at),
-                                        pin_number: pin.number.clone(),
-                                    }),
-                                }
-                            })
-                        })
-                        .or_else(|| {
-                            if !symbol.in_netlist
-                                || reduced_symbol_lib_reference_starts_with_hash(symbol)
+            ConnectionMemberKind::SymbolPin => {
+                let Some(SchItem::Symbol(symbol)) = schematic.screen.items.get(item_index) else {
+                    continue;
+                };
+                let entry = symbol_pin_cache.entry(item_index).or_insert_with(|| {
+                    // upstream: SCH_SYMBOL::GetPins( &sheet ) per occurrence.
+                    let unit_pins = sheet_path.map_or_else(
+                        || projected_symbol_pin_info(symbol),
+                        |sheet_path| projected_symbol_pin_info_for_sheet(symbol, sheet_path),
+                    );
+                    (shown_symbol_reference(symbol), unit_pins)
+                });
+                let (shown_reference, unit_pins) = entry;
+                let Some(pin) = unit_pins.iter().find(|pin| pin.pin_index == pin_index) else {
+                    continue;
+                };
+                if !connection_member_matches_projected_symbol_pin(member, symbol, pin) {
+                    continue;
+                }
+                let candidate = reduced_power_pin_driver_priority(symbol, pin)
+                    .and_then(|priority| {
+                        reduced_power_pin_driver_text(symbol, pin).map(|text| {
+                            let source = if symbol
+                                .lib_symbol
+                                .as_ref()
+                                .is_some_and(|lib_symbol| lib_symbol.local_power)
                             {
-                                return None;
-                            }
+                                ReducedNetNameSource::LocalPowerPin
+                            } else {
+                                ReducedNetNameSource::GlobalPowerPin
+                            };
 
-                            reduced_symbol_pin_default_net_name(
-                                symbol,
-                                pin,
-                                &unit_pins,
-                                force_no_connect,
-                                shown_reference.as_deref(),
-                                project,
-                            )
-                            .map(|text| ReducedDriverNameCandidate {
-                                priority: reduced_pin_driver_priority(),
+                            ReducedDriverNameCandidate {
+                                priority,
                                 sheet_pin_rank: 0,
                                 text,
-                                source: ReducedNetNameSource::SymbolPinDefault,
+                                source,
                                 identity: Some(ReducedLocalDriverIdentity::SymbolPin {
                                     symbol_uuid: symbol.uuid.clone(),
                                     at: point_key(pin.at),
                                     pin_number: pin.number.clone(),
                                 }),
-                            })
-                        });
+                            }
+                        })
+                    })
+                    .or_else(|| {
+                        if !symbol.in_netlist
+                            || reduced_symbol_lib_reference_starts_with_hash(symbol)
+                        {
+                            return None;
+                        }
 
-                    if let Some(candidate) = candidate {
-                        candidates.push(candidate);
-                    }
+                        reduced_symbol_pin_default_net_name(
+                            symbol,
+                            pin,
+                            unit_pins,
+                            force_no_connect,
+                            shown_reference.as_deref(),
+                            project,
+                        )
+                        .map(|text| ReducedDriverNameCandidate {
+                            priority: reduced_pin_driver_priority(),
+                            sheet_pin_rank: 0,
+                            text,
+                            source: ReducedNetNameSource::SymbolPinDefault,
+                            identity: Some(ReducedLocalDriverIdentity::SymbolPin {
+                                symbol_uuid: symbol.uuid.clone(),
+                                at: point_key(pin.at),
+                                pin_number: pin.number.clone(),
+                            }),
+                        })
+                    });
+
+                if let Some(candidate) = candidate {
+                    candidates.push(candidate);
                 }
             }
             _ => {}
@@ -21869,6 +21916,7 @@ fn reduced_force_no_connect_net_name(
 fn resolve_reduced_net_name_on_component<FLabel, FSheet>(
     schematic: &Schematic,
     connected_component: &ConnectionComponent,
+    sheet_path: Option<&LoadedSheetPath>,
     sheet_path_prefix: Option<&str>,
     project: Option<&crate::loader::LoadedProjectSettings>,
     shown_label_text: FLabel,
@@ -21881,6 +21929,7 @@ where
     resolve_reduced_driver_name_candidate_on_component(
         schematic,
         connected_component,
+        sheet_path,
         shown_label_text,
         shown_sheet_pin_text,
         |symbol| symbol_reference_text(symbol),
@@ -21917,6 +21966,7 @@ where
     resolve_reduced_net_name_on_component(
         schematic,
         &connected_component,
+        None,
         sheet_path_prefix,
         None,
         shown_label_text,
@@ -21948,6 +21998,7 @@ where
     resolve_reduced_net_name_on_component(
         schematic,
         &connected_component,
+        None,
         sheet_path_prefix,
         None,
         shown_label_text,
@@ -22122,6 +22173,7 @@ where
         resolve_reduced_net_name_on_component(
             schematic,
             component,
+            None,
             None,
             None,
             |label| shown_label_text(label),
@@ -36477,6 +36529,7 @@ mod tests {
         let candidate = super::resolve_reduced_driver_name_candidate_on_component(
             schematic,
             &component,
+            None,
             |label| label.text.clone(),
             |_sheet, pin| pin.name.clone(),
             |symbol| super::symbol_reference_text(symbol),
@@ -36549,6 +36602,7 @@ mod tests {
         let candidate = super::resolve_reduced_driver_name_candidate_on_component(
             &schematic,
             &component,
+            None,
             |label| label.text.clone(),
             |_sheet, pin| pin.name.clone(),
             |symbol| super::symbol_reference_text(symbol),
@@ -36628,6 +36682,7 @@ mod tests {
         let candidate = super::resolve_reduced_driver_name_candidate_on_component(
             &schematic,
             &component,
+            None,
             |label| label.text.clone(),
             |_sheet, pin| pin.name.clone(),
             |symbol| super::symbol_reference_text(symbol),
@@ -36761,6 +36816,7 @@ mod tests {
         let candidate = super::resolve_reduced_driver_name_candidate_on_component(
             schematic,
             &component,
+            None,
             |label| label.text.clone(),
             |_sheet, pin| pin.name.clone(),
             |symbol| super::symbol_reference_text(symbol),
