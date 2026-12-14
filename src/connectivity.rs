@@ -11526,6 +11526,7 @@ fn collect_connection_components_with_options(
 pub(crate) fn collect_reduced_net_map<FName, FClass, FAllow, FReference, FValue>(
     schematic: &Schematic,
     components: &[ConnectionComponent],
+    sheet_path: Option<&LoadedSheetPath>,
     sheet_instance_path: &str,
     project: Option<&crate::loader::LoadedProjectSettings>,
     mut resolve_net_name: FName,
@@ -11568,7 +11569,11 @@ where
             let shown_value = symbol_value(symbol);
             let reference = symbol.in_netlist.then(|| shown_reference.clone()).flatten();
 
-            let unit_pins = projected_symbol_pin_info(symbol);
+            // upstream: SCH_SYMBOL::GetPins( &sheet ) per occurrence.
+            let unit_pins = sheet_path.map_or_else(
+                || projected_symbol_pin_info(symbol),
+                |sheet_path| projected_symbol_pin_info_for_sheet(symbol, sheet_path),
+            );
 
             for pin in unit_pins.iter() {
                 let Some(base_pin_number) = pin.number.clone() else {
@@ -12019,6 +12024,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         for entry in collect_reduced_net_map(
             schematic,
             &components,
+            Some(sheet_path),
             &sheet_path.instance_path,
             inputs.project,
             |source_component| {

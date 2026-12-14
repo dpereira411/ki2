@@ -420,7 +420,11 @@ This file is the authoritative execution backlog for parity work in this reposit
     netlist corpus byte-identical (naming-sensitive), counts unchanged.
     Split-screen gate oracle likewise occurrence-scoped (projected
     pins, bus-entry segments kept) instead of unprojected DSU;
-    count-identical everywhere measured.
+    count-identical everywhere measured. collect_reduced_net_map
+    pin enumeration likewise per-occurrence
+    (projected_symbol_pin_info_for_sheet, upstream GetPins(&sheet))
+    instead of symbol.unit-only projection; count-identical, netlist
+    corpus byte-identical.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC
