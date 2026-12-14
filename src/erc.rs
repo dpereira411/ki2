@@ -6,7 +6,6 @@ use crate::connectivity::{
     reduced_project_four_way_junction_points, reduced_project_hierarchical_sheet_events,
     reduced_project_label_connectivity_diagnostics, reduced_project_label_multiple_wire_events,
     reduced_project_named_label_entries, reduced_project_no_connect_events,
-    reduced_project_no_connect_pin_has_connected_owner,
     reduced_project_same_local_global_label_conflicts, reduced_project_single_global_labels,
     reduced_project_symbol_pin_inventories, reduced_project_symbol_pin_net_name,
 };
@@ -2432,12 +2431,40 @@ pub fn check_no_connect_pins(project: &SchematicProject) -> Vec<Diagnostic> {
     let graph = project.reduced_project_net_graph(false);
     let mut seen = std::collections::BTreeSet::new();
 
+    // upstream: ERC_TESTER::TestNoConnectPins() geometric point map —
+    // per sheet occurrence, NC pins seed the map at their positions,
+    // then non-NC pins and connectable items' connection points join
+    // existing points; a point whose group contains any non-NC item
+    // yields exactly one error.
+    let mut qualified_points = std::collections::BTreeSet::new();
+    for sheet_path in &project.sheet_paths {
+        let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
+            continue;
+        };
+        for (point_key, point) in
+            crate::connectivity::collect_connection_points_for_sheet(schematic, Some(sheet_path))
+        {
+            let has_nc_pin = point.members.iter().any(|member| {
+                member.kind == crate::connectivity::ConnectionMemberKind::SymbolPin
+                    && member.electrical_type.as_deref() == Some("no_connect")
+            });
+            let has_other = point.members.iter().any(|member| {
+                !(member.kind == crate::connectivity::ConnectionMemberKind::SymbolPin
+                    && member.electrical_type.as_deref() == Some("no_connect"))
+                    && member.kind != crate::connectivity::ConnectionMemberKind::NoConnectMarker
+            });
+            if has_nc_pin && has_other {
+                qualified_points.insert((sheet_path.instance_path.clone(), point_key));
+            }
+        }
+    }
+
     for pin in reduced_project_symbol_pin_inventories(&graph)
         .into_iter()
         .flat_map(|inventory| inventory.pins.into_iter())
     {
         if pin.electrical_type.as_deref() != Some("no_connect")
-            || !reduced_project_no_connect_pin_has_connected_owner(&graph, &pin)
+            || !qualified_points.contains(&(pin.sheet_instance_path.clone(), pin.at))
             || !seen.insert((pin.sheet_instance_path.clone(), pin.at))
         {
             continue;
@@ -2453,8 +2480,13 @@ pub fn check_no_connect_pins(project: &SchematicProject) -> Vec<Diagnostic> {
             line: None,
             column: None,
             marker_subgraph_rank: None,
-            marker_position_iu: None,
-            marker_identity: None,
+            marker_position_iu: Some(marker_iu_from_point_key(pin.at)),
+            marker_identity: Some(format!(
+                "{}#{}#{}",
+                pin.symbol_uuid.clone().unwrap_or_default(),
+                pin.number.clone().unwrap_or_default(),
+                pin.schematic_path.display()
+            )),
         });
     }
 

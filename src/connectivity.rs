@@ -71,7 +71,7 @@ pub(crate) struct ConnectionMember {
     pub(crate) at: [f64; 2],
     pub(crate) symbol_uuid: Option<String>,
     pub(crate) pin_number: Option<String>,
-    electrical_type: Option<String>,
+    pub(crate) electrical_type: Option<String>,
     is_bus_label: bool,
     pub(crate) visible: bool,
 }
@@ -9072,7 +9072,7 @@ pub(crate) fn collect_connection_points(
 // local_only_reason: feeds existing snapshot consumers and the in-progress connected-item builder
 // replaced_by: graph-owned native item point map
 // remove_when: all snapshot consumers and the transitional cache builder are retired
-fn collect_connection_points_for_sheet(
+pub(crate) fn collect_connection_points_for_sheet(
     schematic: &Schematic,
     sheet_path: Option<&LoadedSheetPath>,
 ) -> BTreeMap<PointKey, ConnectionPointSnapshot> {
@@ -19011,10 +19011,20 @@ pub(crate) fn reduced_project_bus_to_net_conflicts(
 // replaced_by: fuller live `SCH_PIN` / `CONNECTION_SUBGRAPH` owner graph
 // remove_when: no-connect classification can deduplicate live pin owners directly
 fn reduced_base_pins_are_stacked(lhs: &ReducedProjectBasePin, rhs: &ReducedProjectBasePin) -> bool {
+    // upstream: SCH_PIN::IsStacked() — same parent, same position, same
+    // name, and types equal or either side passive/no_connect.
+    let is_passive_or_nic = |electrical_type: &Option<String>| {
+        matches!(
+            electrical_type.as_deref(),
+            Some("passive") | Some("no_connect")
+        )
+    };
     lhs.key.sheet_instance_path == rhs.key.sheet_instance_path
         && lhs.key.symbol_uuid == rhs.key.symbol_uuid
         && lhs.key.name == rhs.key.name
-        && lhs.electrical_type == rhs.electrical_type
+        && (lhs.electrical_type == rhs.electrical_type
+            || is_passive_or_nic(&lhs.electrical_type)
+            || is_passive_or_nic(&rhs.electrical_type))
         && lhs.key.at == rhs.key.at
 }
 

@@ -7299,6 +7299,85 @@ fn erc_reports_input_pins_without_driver() {
     let _ = fs::remove_file(path);
 }
 
+/// Upstream: qa/tests/eeschema/test_nc_pin_connectivity.cpp
+/// ::NCPinStackedWithNormalPinERC — an NC pin stacked with a normal pin
+/// yields exactly one TestNoConnectPins error.
+#[test]
+fn erc_reports_nc_pin_stacked_with_normal_pin_once() {
+    let path = temp_schematic(
+        "erc_nc_pin_stacked_normal",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "ki2")
+  (uuid "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+  (paper "A4")
+  (lib_symbols
+    (symbol "TEST:symnc"
+      (pin_names (offset 0.127))
+      (in_bom yes) (on_board yes)
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "symnc" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "symnc_1_1"
+        (pin no_connect line (at 0 0 180) (length 2.54)
+          (name "NC" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1)))))))
+    (symbol "TEST:symnorm"
+      (pin_names (offset 0.127))
+      (in_bom yes) (on_board yes)
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "symnorm" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "symnorm_1_1"
+        (pin input line (at 0 0 180) (length 2.54)
+          (name "IN" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1))))))))
+  (symbol (lib_id "TEST:symnc") (at 10 10 0) (unit 1)
+    (uuid "53058000-0000-0000-0000-0000000000aa")
+    (property "Reference" "U1" (at 10 10 0) (effects (font (size 1 1))))
+    (property "Value" "symnc" (at 10 10 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (reference "U1") (unit 1)))))
+  (symbol (lib_id "TEST:symnorm") (at 10 10 0) (unit 1)
+    (uuid "53058000-0000-0000-0000-0000000000cc")
+    (property "Reference" "U2" (at 10 10 0) (effects (font (size 1 1))))
+    (property "Value" "symnorm" (at 10 10 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (reference "U2") (unit 1)))))
+  (sheet_instances (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (page "1")))
+)"#,
+    );
+
+    let load = load_schematic_tree(&path).expect("load tree");
+    let project = SchematicProject::from_load_result(load);
+    let diagnostics = erc::run(&project)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "erc-nc-pin-connected")
+        .collect::<Vec<_>>();
+
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+
+    let _ = fs::remove_file(path);
+}
+
+/// Upstream: qa/tests/eeschema/test_nc_pin_connectivity.cpp ::Test1243 —
+/// bundled fixture yields no TestNoConnectPins errors and no
+/// pin-to-pin/no-connect-connected findings (lib mismatch is unrelated).
+#[test]
+fn erc_test1243_fixture_has_no_nc_pin_errors() {
+    let path = support::upstream_fixture("test1243/test1243.kicad_sch");
+
+    let load = load_schematic_tree(&path).expect("load tree");
+    let project = SchematicProject::from_load_result(load);
+    let diagnostics = erc::run(&project);
+    let nc_errors = diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.code == "erc-nc-pin-connected"
+                || diagnostic.code == "erc-no-connect-connected"
+                || diagnostic.code == "erc-pin-to-pin"
+        })
+        .collect::<Vec<_>>();
+
+    assert!(nc_errors.is_empty(), "{nc_errors:#?}");
+}
+
 #[test]
 fn erc_reports_power_input_pins_without_power_driver() {
     let path = temp_schematic(
