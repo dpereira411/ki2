@@ -10356,7 +10356,53 @@ fn cache_derived_connection_components(
                             .any(|constituent| identities.is_subset(constituent))
                 });
                 if !layered_refines {
-                    return None;
+                    // Level D (merge direction): DSU layered constituents
+                    // split a bus entry across copies (one per endpoint
+                    // segment); the cache correctly merges them through
+                    // the entry item. Accept when merging expected groups
+                    // that share a bus-entry parent reproduces the layered
+                    // partition exactly.
+                    let expected_vec: Vec<&BTreeSet<usize>> = expected_groups.iter().collect();
+                    let mut buslink_parent: Vec<usize> =
+                        (0..expected_vec.len()).collect();
+                    fn find_buslink(parent: &mut [usize], mut x: usize) -> usize {
+                        while parent[x] != x {
+                            let next = parent[x];
+                            parent[x] = parent[next];
+                            x = next;
+                        }
+                        x
+                    }
+                    for (ei, group) in expected_vec.iter().enumerate() {
+                        for parent_index in group.iter().copied() {
+                            let is_bus_entry = matches!(
+                                schematic.screen.items.get(parent_index),
+                                Some(SchItem::BusEntry(_))
+                            );
+                            if !is_bus_entry {
+                                continue;
+                            }
+                            for (ej, other) in expected_vec.iter().enumerate() {
+                                if other.contains(&parent_index) {
+                                    let ra = find_buslink(&mut buslink_parent, ei);
+                                    let rb = find_buslink(&mut buslink_parent, ej);
+                                    if ra != rb {
+                                        buslink_parent[rb] = ra;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let mut merged_expected: BTreeSet<BTreeSet<usize>> = BTreeSet::new();
+                    let mut by_root: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+                    for (ei, group) in expected_vec.iter().enumerate() {
+                        let root = find_buslink(&mut buslink_parent, ei);
+                        by_root.entry(root).or_default().extend(group.iter().copied());
+                    }
+                    merged_expected.extend(by_root.into_values());
+                    if merged_expected != layered_groups {
+                        return None;
+                    }
                 }
             }
             let mut synthesized: Vec<ConnectionComponent> =
@@ -18057,6 +18103,47 @@ fn live_reduced_subgraph_floating_wire(
 // owner instead of duplicating reduced wire-item scans inside ERC
 // replaced_by: fuller live `CONNECTION_SUBGRAPH` / line and bus-entry owner graph
 // remove_when: ERC can query live dangling endpoint state directly from graph item links
+fn reduced_bus_wire_entry_dangling_states(
+    graph: &ReducedProjectNetGraph,
+    entry: &ReducedSubgraphWireItem,
+) -> [bool; 2] {
+    let endpoints = [entry.start, entry.end];
+    let mut has_wire = [false; 2];
+    let mut has_bus = [false; 2];
+
+    for subgraph in &graph.subgraphs {
+        for item in &subgraph.wire_items {
+            if item.is_bus_entry || item.schematic_path != entry.schematic_path {
+                continue;
+            }
+            for (endpoint_index, endpoint) in endpoints.iter().enumerate() {
+                has_wire[endpoint_index] |= *endpoint == item.start || *endpoint == item.end;
+            }
+        }
+        for item in &subgraph.bus_items {
+            if item.is_bus_entry || item.schematic_path != entry.schematic_path {
+                continue;
+            }
+            for (endpoint_index, endpoint) in endpoints.iter().enumerate() {
+                let at = [f64::from_bits(endpoint.0), f64::from_bits(endpoint.1)];
+                let start = [f64::from_bits(item.start.0), f64::from_bits(item.start.1)];
+                let end = [f64::from_bits(item.end.0), f64::from_bits(item.end.1)];
+                has_bus[endpoint_index] |= point_on_kicad_segment(at, start, end);
+            }
+        }
+    }
+
+    if (has_wire[0] && has_bus[1]) || (has_wire[1] && has_bus[0]) {
+        [false, false]
+    } else if has_wire[0] || has_bus[0] {
+        [false, true]
+    } else if has_wire[1] || has_bus[1] {
+        [true, false]
+    } else {
+        [true, true]
+    }
+}
+
 pub(crate) fn reduced_project_subgraph_dangling_wire_endpoints(
     graph: &ReducedProjectNetGraph,
     subgraph: &ReducedProjectSubgraphEntry,
@@ -18064,7 +18151,29 @@ pub(crate) fn reduced_project_subgraph_dangling_wire_endpoints(
     let mut endpoints = Vec::new();
 
     for wire_item in &subgraph.wire_items {
-        for endpoint in [wire_item.start, wire_item.end] {
+        // upstream: SCH_BUS_WIRE_ENTRY dangling ends come from
+        // UpdateDanglingState's start/end state machine, not from
+        // endpoint ownership (a wire at the dangling end still gets
+        // the "Unconnected wire to bus entry" marker).
+        let bus_entry_states = wire_item
+            .is_bus_entry
+            .then(|| reduced_bus_wire_entry_dangling_states(graph, wire_item));
+        for (endpoint_index, endpoint) in [wire_item.start, wire_item.end].into_iter().enumerate() {
+            if let Some(states) = bus_entry_states {
+                if states[endpoint_index] {
+                    endpoints.push(ReducedProjectDanglingWireEndpoint {
+                        is_bus_entry: true,
+                        diagnostic_path: wire_item.schematic_path.clone(),
+                        at: endpoint,
+                        identity: format!(
+                            "wire:{:?}:{:?}:{:?}",
+                            wire_item.schematic_path, wire_item.start, wire_item.end
+                        ),
+                        subgraph_rank: 0,
+                    });
+                }
+                continue;
+            }
             let endpoint_has_owner =
                 reduced_project_wire_endpoint_has_graph_owner(graph, subgraph, wire_item, endpoint);
             let junction_owns_endpoint = graph.junction_endpoints.iter().any(|junction| {
@@ -18113,7 +18222,19 @@ fn live_reduced_subgraph_dangling_wire_endpoints(
             .is_bus_entry
             .then(|| live_bus_wire_entry_dangling_states(graph, &wire_item));
         for (endpoint_index, endpoint) in [wire_item.start, wire_item.end].into_iter().enumerate() {
-            if bus_entry_dangling_states.is_some_and(|states| !states[endpoint_index]) {
+            if let Some(states) = bus_entry_dangling_states {
+                if states[endpoint_index] {
+                    endpoints.push(ReducedProjectDanglingWireEndpoint {
+                        is_bus_entry: true,
+                        diagnostic_path: wire_item.schematic_path.clone(),
+                        at: endpoint,
+                        identity: format!(
+                            "wire:{:?}:{:?}:{:?}",
+                            wire_item.schematic_path, wire_item.start, wire_item.end
+                        ),
+                        subgraph_rank: 0,
+                    });
+                }
                 continue;
             }
 
@@ -26830,8 +26951,8 @@ mod tests {
                 bus_members: Vec::new(),
                 bus_items: vec![ReducedSubgraphWireItem {
                     schematic_path: std::path::PathBuf::from("root.kicad_sch"),
-                    start: PointKey(0, 0),
-                    end: PointKey(10, 0),
+                    start: super::point_key([0.0, 0.0]),
+                    end: super::point_key([10.0, 0.0]),
                     is_bus_entry: false,
                     start_is_wire_side: false,
                     connected_bus_subgraph_index: None,
@@ -26862,7 +26983,7 @@ mod tests {
                 base_pins: vec![test_base_pin(
                     "",
                     "sym-net",
-                    PointKey(6, 1),
+                    super::point_key([6.0, 1.0]),
                     "1",
                     "input",
                     test_net_connection("/NET", "NET", "/NET", ""),
@@ -26875,8 +26996,8 @@ mod tests {
                 bus_items: Vec::new(),
                 wire_items: vec![ReducedSubgraphWireItem {
                     schematic_path: std::path::PathBuf::from("root.kicad_sch"),
-                    start: PointKey(6, 1),
-                    end: PointKey(5, 0),
+                    start: super::point_key([6.0, 1.0]),
+                    end: super::point_key([5.0, 0.0]),
                     is_bus_entry: true,
                     start_is_wire_side: true,
                     connected_bus_subgraph_index: Some(0),
@@ -26891,7 +27012,13 @@ mod tests {
 
         let endpoints = super::reduced_project_dangling_wire_endpoint_events(&graph);
 
-        assert!(endpoints.is_empty());
+        // Upstream SCH_BUS_WIRE_ENTRY::UpdateDanglingState: the wire side
+        // (start) is dangling when no wire/bus end matches there — a pin
+        // at the start does not count (only WIRE_END/BUS_END items do) —
+        // while the bus side (end on the bus segment) is connected.
+        assert_eq!(endpoints.len(), 1);
+        assert!(endpoints[0].is_bus_entry);
+        assert_eq!(endpoints[0].at, super::point_key([6.0, 1.0]));
     }
 
     #[test]
