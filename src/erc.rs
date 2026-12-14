@@ -2432,32 +2432,11 @@ pub fn check_no_connect_pins(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut seen = std::collections::BTreeSet::new();
 
     // upstream: ERC_TESTER::TestNoConnectPins() geometric point map —
-    // per sheet occurrence, NC pins seed the map at their positions,
-    // then non-NC pins and connectable items' connection points join
-    // existing points; a point whose group contains any non-NC item
-    // yields exactly one error.
-    let mut qualified_points = std::collections::BTreeSet::new();
-    for sheet_path in &project.sheet_paths {
-        let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
-            continue;
-        };
-        for (point_key, point) in
-            crate::connectivity::collect_connection_points_for_sheet(schematic, Some(sheet_path))
-        {
-            let has_nc_pin = point.members.iter().any(|member| {
-                member.kind == crate::connectivity::ConnectionMemberKind::SymbolPin
-                    && member.electrical_type.as_deref() == Some("no_connect")
-            });
-            let has_other = point.members.iter().any(|member| {
-                !(member.kind == crate::connectivity::ConnectionMemberKind::SymbolPin
-                    && member.electrical_type.as_deref() == Some("no_connect"))
-                    && member.kind != crate::connectivity::ConnectionMemberKind::NoConnectMarker
-            });
-            if has_nc_pin && has_other {
-                qualified_points.insert((sheet_path.instance_path.clone(), point_key));
-            }
-        }
-    }
+    // NC pins seed the map, connectable items join existing points; a
+    // point with any non-NC item yields exactly one error. Qualified
+    // points are computed by the graph builder over final components.
+    let qualified_points =
+        crate::connectivity::reduced_project_nc_pin_connected_points(&graph);
 
     for pin in reduced_project_symbol_pin_inventories(&graph)
         .into_iter()

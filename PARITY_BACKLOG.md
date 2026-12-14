@@ -424,7 +424,10 @@ This file is the authoritative execution backlog for parity work in this reposit
     pin enumeration likewise per-occurrence
     (projected_symbol_pin_info_for_sheet, upstream GetPins(&sheet))
     instead of symbol.unit-only projection; count-identical, netlist
-    corpus byte-identical.
+    corpus byte-identical. TestNoConnectPins qualified points likewise
+    graph-builder-owned (nc_pin_connected_points over final components,
+    grouped by point across the occurrence since NC pins drain into
+    their own components); ERC snapshot scan removed, counts unchanged.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC
