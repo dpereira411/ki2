@@ -8858,9 +8858,14 @@ fn projected_symbol_pin_info_with_unit(
             // upstream: SCH_SYMBOL::UpdatePins() altPinMap keeps the last
             //   placed pin (in m_pins order) carrying a non-empty alternate
             //   for each number; an empty alternate on a later duplicate does
-            //   not clear it. The shape/type fallback for alternates missing
-            //   from the library pin cannot be ported yet: placed pins do not
-            //   retain their alternates map locally.
+            //   not clear it. The altPinDefs shape/type fallback (alternate
+            //   missing from the library pin's map -> first alternate with
+            //   matching shape+type) is unreachable on a fresh CLI load:
+            //   upstream's placed-pin parser accepts only "alternate
+            //   <name>"/uuid tokens, so placed pins carry no alternate
+            //   definitions and altPinDefs is empty by construction; the
+            //   fallback only fires on in-session rebinding after a lib
+            //   change (GUI), which this loader never performs.
             let selected_alternate = alt_pin_map
                 .get(pin.number.as_deref().unwrap_or_default())
                 .and_then(|alternate| pin.alternates.get(alternate));

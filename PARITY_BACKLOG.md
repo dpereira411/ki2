@@ -23,8 +23,11 @@ This file is the authoritative execution backlog for parity work in this reposit
   regression `update_pins_alt_map_keeps_last_nonempty_alternate_and_body_style_gate`), and
   the body-style gate now matches upstream literally (skipped when either side is 0).
   Remaining: pointer-ordered `std::set<SCH_PIN*>` binding vs serialized order (probes show
-  allocation order equals serialized order for fresh parses) and the altPinDefs shape/type
-  fallback (placed pins retain no alternates map locally).
+  allocation order equals serialized order for fresh parses). The altPinDefs
+  shape/type fallback is unreachable on fresh CLI load (upstream placed-pin
+  parser accepts only alternate-name/uuid tokens, so altPinDefs is empty by
+  construction; it only fires on in-session GUI rebinding) — closed
+  2026-12-14 with the mechanism recorded at the projection site.
   Native LLDB route is now viable via a re-signed kicad-cli copy (get-task-allowed):
   EE_RTREE rectangles for reannotate_5/complex_hierarchy_shared captured. The
   systematic 2787 IU deltas were implicit-field visibility: upstream SCH_FIELD ctor
