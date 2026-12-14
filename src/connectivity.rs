@@ -11632,12 +11632,25 @@ fn collect_connection_components_with_options(
 // scans
 // replaced_by: full CONNECTION_GRAPH::buildItemSubGraphs(), ResolveDrivers(), GetNetMap()
 // remove_when: graph consumers read the authoritative live subgraph/net-map owner
+type ReducedNetMapSymbolCache = std::cell::RefCell<
+    BTreeMap<
+        (String, std::path::PathBuf, usize),
+        (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Vec<ProjectedSymbolPin>,
+        ),
+    >,
+>;
+
 pub(crate) fn collect_reduced_net_map<FName, FClass, FAllow, FReference, FValue>(
     schematic: &Schematic,
     components: &[ConnectionComponent],
     sheet_path: Option<&LoadedSheetPath>,
     sheet_instance_path: &str,
     project: Option<&crate::loader::LoadedProjectSettings>,
+    symbol_pin_cache: &ReducedNetMapSymbolCache,
     mut resolve_net_name: FName,
     mut resolve_net_class: FClass,
     mut allow_symbol: FAllow,
@@ -11653,18 +11666,10 @@ where
 {
     let mut net_map = BTreeMap::<String, Vec<ReducedNetSubgraph>>::new();
     let mut net_name_order = Vec::<String>::new();
-    // Per-symbol shown reference/value + occurrence-projected pins,
-    // computed once per collect call (upstream GetPins(&sheet) results
-    // are stable per sheet path) instead of per component.
-    let mut symbol_pin_cache: BTreeMap<
-        usize,
-        (
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Vec<ProjectedSymbolPin>,
-        ),
-    > = BTreeMap::new();
+    // Per-symbol shown reference/value + occurrence-projected pins come
+    // from the caller-owned cache shared across occurrences of this
+    // graph build (upstream GetPins(&sheet) results are stable per
+    // sheet path) instead of per component/per occurrence recompute.
 
     for (component_index, component) in components.iter().enumerate() {
         let Some(net_name) = resolve_net_name(component).filter(|name| !name.is_empty()) else {
@@ -11703,9 +11708,18 @@ where
                 continue;
             }
 
-            let entry = symbol_pin_cache
-                .entry(symbol_index)
-                .or_insert_with(|| {
+            let cache_key = (
+                sheet_instance_path.to_string(),
+                schematic.path.clone(),
+                symbol_index,
+            );
+            let entry_owned = {
+                let cache = symbol_pin_cache.borrow();
+                cache.get(&cache_key).cloned()
+            };
+            let entry_owned = match entry_owned {
+                Some(entry) => entry,
+                None => {
                     let shown_reference = symbol_reference(symbol);
                     let shown_value = symbol_value(symbol);
                     let reference =
@@ -11715,9 +11729,14 @@ where
                         || projected_symbol_pin_info(symbol),
                         |sheet_path| projected_symbol_pin_info_for_sheet(symbol, sheet_path),
                     );
-                    (shown_reference, shown_value, reference, unit_pins)
-                });
-            let (shown_reference, shown_value, reference, unit_pins) = entry;
+                    let entry = (shown_reference, shown_value, reference, unit_pins);
+                    symbol_pin_cache
+                        .borrow_mut()
+                        .insert(cache_key, entry.clone());
+                    entry
+                }
+            };
+            let (shown_reference, shown_value, reference, unit_pins) = &entry_owned;
 
             let Some(pin) = unit_pins.iter().find(|pin| pin.pin_index == pin_index) else {
                 continue;
@@ -12021,6 +12040,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     // downstream same-name absorption is skipped for them.
     let mut cache_adopted_sheets: BTreeSet<String> = BTreeSet::new();
     let mut screen_indexes = BTreeMap::new();
+    let net_map_symbol_cache = ReducedNetMapSymbolCache::default();
     // Schematic-level line facts shared across occurrences of the same
     // schematic (segments, rule polygons, wire/bus candidates, flag).
     let mut schematic_line_cache: BTreeMap<
@@ -12322,6 +12342,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             Some(sheet_path),
             &sheet_path.instance_path,
             inputs.project,
+            &net_map_symbol_cache,
             |source_component| {
                 // Cache-adopted components are named from the adapter's
                 // chosen driver (upstream driver-connection ownership);

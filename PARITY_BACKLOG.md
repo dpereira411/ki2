@@ -489,6 +489,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     construction (epsilon scan retained as fallback); identical.
     Netclass at-point wrappers likewise consume the same cached
     point inputs (segments/junctions/indices/flag); identical.
+    Net-map symbol-pin cache now shared across occurrences within
+    one graph build (keyed instance+schematic+symbol); identical.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC
