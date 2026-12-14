@@ -197,13 +197,7 @@ fn cli_erc_bus_pci_standalone_matches_native_lib_issue_count() {
         .count();
     // Native standalone bus_pci ERC reports 117 lib-symbol issues (two
     // markers dropped by CompareMarkers squared-length equivalence).
-    // Ki2 currently reports 116: the W3 lib/footprint twins now drop
-    // correctly behind endpoint (3378200,1562100) after the
-    // instance-annotated driver gate + floating-wire generation, but
-    // the #GND087 pair remains flipped (endpoint (342900,774700)
-    // traverses before lib (546100,647700) in ki2's simulated tree;
-    // endpoints correspondingly 188 vs native 187). See PARITY_BACKLOG.
-    assert_eq!(lib_issues, 116);
+    assert_eq!(lib_issues, 117);
     let footprint_issues = json["violations"]
         .as_array()
         .expect("violations array")

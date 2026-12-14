@@ -554,8 +554,37 @@ fn apply_marker_equivalence_filter(
             match schematic {
                 Some(schematic) => {
                     let mut insert_order: Vec<usize> = indexes.clone();
+                    // upstream: TestLibSymbolIssues/TestFootprintLinkIssues
+                    // append markers in screen symbol traversal order
+                    // (OfType(SCH_SYMBOL_T)); insertion order into the
+                    // simulated tree must follow it (symbol_iteration_order
+                    // is the load-path traversal projection).
+                    let symbol_rank: std::collections::HashMap<String, usize> =
+                        crate::screen_rtree::symbol_iteration_order(&schematic.screen)
+                            .into_iter()
+                            .enumerate()
+                            .filter_map(|(rank, item_index)| {
+                                match &schematic.screen.items[item_index] {
+                                    crate::model::SchItem::Symbol(symbol) => {
+                                        symbol.uuid.clone().map(|uuid| (uuid, rank))
+                                    }
+                                    _ => None,
+                                }
+                            })
+                            .collect();
                     insert_order.sort_by_key(|diag_index| {
-                        marker_creation_phase(diagnostics[*diag_index].code)
+                        let diag = &diagnostics[*diag_index];
+                        let phase = marker_creation_phase(diag.code);
+                        let rank = if phase == 3 || phase == 4 {
+                            diag.marker_identity
+                                .as_ref()
+                                .and_then(|identity| symbol_rank.get(identity))
+                                .copied()
+                                .unwrap_or(usize::MAX)
+                        } else {
+                            0
+                        };
+                        (phase, rank)
                     });
                     let item_count = schematic.screen.items.len();
                     let index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);

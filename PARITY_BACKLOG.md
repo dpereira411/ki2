@@ -675,8 +675,11 @@ This file is the authoritative execution backlog for parity work in this reposit
   floating-wire detection drops its base_pins exclusion (upstream
   fires on driver-null regardless of pins). Result standalone:
   wire_dangling 8 generated, footprint-link 20 exact; remaining
-  diffs are the #GND087 len2 pair (lib 116 vs 117, endpoints 188
-  vs 187) and pin_not_connected anchoring (23 vs 19; after
+  diffs are the #GND087 len2 pair — RESOLVED 2026-12-14 by
+  inserting phase-3/4 markers in symbol traversal order
+  (upstream TestLibSymbolIssues appends in OfType symbol order;
+  standalone lib 117/endpoints 187 now exact) — and
+  pin_not_connected anchoring (23 vs 19; after
   threading RootHierLabel marker positions 2026-12-14: 21, with
   collateral isolated_pin_label 21/pin_not_driven 9 — the
   remaining len2 classes involve upstream std::set search-path
