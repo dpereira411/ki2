@@ -637,7 +637,13 @@ This file is the authoritative execution backlog for parity work in this reposit
   creation order; ki2's simulated insert sequence diverges from
   the first marker (inverted-rank endpoints first), so creation
   order within the RunERC phase (true m_subgraphs order) remains
-  the unidentified detail. Junction/wire/bus-entry
+  the unidentified detail. Creation-rank experiment (2026-12-14):
+  ranking phase-0 markers by position in ki2's live_subgraphs vec
+  (ascending, no inversion) breaks standalone composition
+  (isolated 21, pin_not_driven 9) while full stays flipped, so
+  ki2's live vec order is itself reverse-creation and the inverted
+  deduped-handle rank (current) remains the best approximation;
+  reverted. Junction/wire/bus-entry
   pen resolution now mirrors upstream project netclass widths
   (unset -> -1 propagated through BOX2I inflate semantics; 2-point
   polylines use default line width via LAYER_NOTES conversion).
