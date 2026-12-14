@@ -526,7 +526,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     Hierarchy parent projection likewise uses a child->parents map
     built in the apply pass (propagation callers keep the scan); identical.
     Propagation walks now build that map once per walk via the shared
-    helper; identical everywhere measured. At-point component lookups
+    helper; identical everywhere measured. Hierarchy-chain bus recursion
+    now reuses the caller-collected global list (stable: stored driver
+    priorities, static membership); identical measured. At-point component lookups
     now clone only the matching component from the cache entry
     (borrow-scoped pure closures); identical measured. The map is now also stored
     on the graph (live_hierarchy_parents) for graph-based parent

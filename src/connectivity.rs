@@ -6020,6 +6020,7 @@ impl LiveReducedSubgraph {
     fn propagate_hierarchy_chain(
         start: &LiveReducedSubgraphHandle,
         live_subgraphs: &[LiveReducedSubgraphHandle],
+        global_subgraphs: &[LiveReducedSubgraphHandle],
         force: bool,
         stale_members: &mut Vec<LiveProjectBusMemberHandle>,
     ) {
@@ -6172,7 +6173,9 @@ impl LiveReducedSubgraph {
             let recurse_targets =
                 Self::refresh_bus_neighbor_drivers(live_subgraphs, &visited, stale_members);
             if !recurse_targets.is_empty() {
-                let global_subgraphs = Self::collect_global_subgraph_handles(live_subgraphs);
+                // Caller-collected global list is stable during propagation
+                // (stored driver priorities; empty-drivers fallback is
+                // below the global threshold either way).
                 for (target, member) in recurse_targets {
                     Self::propagate_neighbors(
                         &target,
@@ -6456,7 +6459,13 @@ impl LiveReducedSubgraph {
                 continue;
             }
 
-            Self::propagate_hierarchy_chain(handle, live_subgraphs, force, stale_members);
+            Self::propagate_hierarchy_chain(
+                handle,
+                live_subgraphs,
+                global_subgraphs,
+                force,
+                stale_members,
+            );
         }
         // Upstream runs the stale-member second pass immediately after
         // hierarchy/bus propagation, before any parent-member rematch;
@@ -49610,6 +49619,7 @@ mod tests {
         LiveReducedSubgraph::propagate_hierarchy_chain(
             &live_subgraphs[0],
             &live_subgraphs,
+            &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
             false,
             &mut stale_members,
         );
@@ -49619,6 +49629,7 @@ mod tests {
         LiveReducedSubgraph::propagate_hierarchy_chain(
             &live_subgraphs[0],
             &live_subgraphs,
+            &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
             true,
             &mut stale_members,
         );
@@ -49689,6 +49700,7 @@ mod tests {
         LiveReducedSubgraph::propagate_hierarchy_chain(
             &live_subgraphs[0],
             &live_subgraphs,
+            &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
             true,
             &mut stale_members,
         );
@@ -49909,6 +49921,7 @@ mod tests {
         LiveReducedSubgraph::propagate_hierarchy_chain(
             &live_subgraphs[0],
             &live_subgraphs,
+            &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
             true,
             &mut stale_members,
         );
@@ -49984,6 +49997,7 @@ mod tests {
         LiveReducedSubgraph::propagate_hierarchy_chain(
             &live_subgraphs[1],
             &live_subgraphs,
+            &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
             true,
             &mut stale_members,
         );
@@ -50069,6 +50083,7 @@ mod tests {
         LiveReducedSubgraph::propagate_hierarchy_chain(
             &live_subgraphs[0],
             &live_subgraphs,
+            &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
             true,
             &mut stale_members,
         );
@@ -50188,6 +50203,7 @@ mod tests {
         LiveReducedSubgraph::propagate_hierarchy_chain(
             &live_subgraphs[0],
             &live_subgraphs,
+            &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
             true,
             &mut stale_members,
         );
@@ -50258,6 +50274,7 @@ mod tests {
         LiveReducedSubgraph::propagate_hierarchy_chain(
             &live_subgraphs[0],
             &live_subgraphs,
+            &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
             true,
             &mut stale_members,
         );
@@ -50321,6 +50338,7 @@ mod tests {
         LiveReducedSubgraph::propagate_hierarchy_chain(
             &live_subgraphs[0],
             &live_subgraphs,
+            &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
             true,
             &mut stale_members,
         );
@@ -50398,6 +50416,7 @@ mod tests {
         LiveReducedSubgraph::propagate_hierarchy_chain(
             &live_subgraphs[0],
             &live_subgraphs,
+            &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
             true,
             &mut stale_members,
         );
@@ -50457,6 +50476,7 @@ mod tests {
         LiveReducedSubgraph::propagate_hierarchy_chain(
             &live_subgraphs[0],
             &live_subgraphs,
+            &LiveReducedSubgraph::collect_global_subgraph_handles(&live_subgraphs),
             true,
             &mut stale_members,
         );
