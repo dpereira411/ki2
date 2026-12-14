@@ -562,7 +562,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     BTreeMap range, kind filtered; identical measured. Hierarchy
     membership child-sheet cache likewise position-indexed (no
     per-member linear find by instance path); identical measured.
-    Sheet
+    Adapter subgraph lookups in the occurrence builder likewise
+    indexed by source item once per occurrence (earliest
+    unabsorbed candidate; identical measured). Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

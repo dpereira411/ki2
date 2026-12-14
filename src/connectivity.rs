@@ -12629,21 +12629,50 @@ fn strong_driver_matches_identity(
     }
 }
 
+fn build_adapter_item_index(
+    adapter_sgs: &[MergeSubgraph],
+) -> BTreeMap<ConnectionItemIdentity, Vec<usize>> {
+    let mut index: BTreeMap<ConnectionItemIdentity, Vec<usize>> = BTreeMap::new();
+    for (sg_index, sg) in adapter_sgs.iter().enumerate() {
+        for item in &sg.items {
+            index.entry(item.clone()).or_default().push(sg_index);
+        }
+    }
+    index
+}
+
+// First unabsorbed adapter subgraph (in slice order) containing any of
+// the component's member items; the indexed form of the former
+// per-component scan over adapter_sgs.
+fn adapter_sg_for_component<'a>(
+    adapter_sgs: &'a [MergeSubgraph],
+    adapter_item_index: &BTreeMap<ConnectionItemIdentity, Vec<usize>>,
+    members: &[ConnectionMember],
+) -> Option<&'a MergeSubgraph> {
+    members
+        .iter()
+        .flat_map(|member| {
+            adapter_item_index
+                .get(&member.source_item)
+                .into_iter()
+                .flatten()
+        })
+        .copied()
+        .filter(|sg_index| !adapter_sgs[*sg_index].absorbed)
+        .min()
+        .map(|sg_index| &adapter_sgs[sg_index])
+}
+
 fn adapter_seed_index_for(
     adapter_sgs: &[MergeSubgraph],
+    adapter_item_index: &BTreeMap<ConnectionItemIdentity, Vec<usize>>,
     component: &ConnectionComponent,
     strong_drivers: &[ReducedProjectStrongDriver],
     schematic: &Schematic,
     sheet_path: &crate::loader::LoadedSheetPath,
     pin_projection_cache: &ReducedSymbolPinProjectionCache,
 ) -> Option<usize> {
-    let sg = adapter_sgs.iter().find(|sg| {
-        !sg.absorbed
-            && component
-                .members
-                .iter()
-                .any(|m| sg.items.contains(&m.source_item))
-    })?;
+    let sg = adapter_sg_for_component(adapter_sgs, adapter_item_index, &component.members)?;
     // Adapter names are raw short names without shown-text resolution; when
     // the chosen name still contains an unresolved variable, downstream
     // ranking (shown names) stays authoritative.
@@ -12984,6 +13013,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             }
             None => (dsu_components, None),
         };
+        let adapter_item_index = adapter_merged
+            .as_ref()
+            .map(|sgs| build_adapter_item_index(sgs))
+            .unwrap_or_default();
         // upstream: CONNECTION_GRAPH::ercCheckDirectiveLabels gates on
         // SCH_DIRECTIVE_LABEL::IsDangling() (dangling state, no connected
         // rule area) over every component of this occurrence, including
@@ -13096,13 +13129,11 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 // unresolved-variable names fall through to the shown-text
                 // resolver below.
                 if let Some(adapter_sgs) = &adapter_merged {
-                    if let Some(sg) = adapter_sgs.iter().find(|sg| {
-                        !sg.absorbed
-                            && source_component
-                                .members
-                                .iter()
-                                .any(|m| sg.items.contains(&m.source_item))
-                    }) {
+                    if let Some(sg) = adapter_sg_for_component(
+                        adapter_sgs,
+                        &adapter_item_index,
+                        &source_component.members,
+                    ) {
                         let short_name = &sg.driver_connection.short_name;
                         if !short_name.is_empty() && !short_name.contains("${") {
                             let source = match sg.chosen_driver {
@@ -13371,6 +13402,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 let adapter_seed_index = adapter_merged.as_ref().and_then(|sgs| {
                     adapter_seed_index_for(
                         sgs,
+                        &adapter_item_index,
                         connected_component,
                         &strong_drivers,
                         schematic,
@@ -13477,13 +13509,11 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                             .is_some_and(|d| d.kind == ReducedProjectDriverKind::Pin);
                         if is_pin_driver {
                             if let Some(sg) = adapter_merged.as_ref().and_then(|sgs| {
-                                sgs.iter().find(|sg| {
-                                    !sg.absorbed
-                                        && connected_component
-                                            .members
-                                            .iter()
-                                            .any(|m| sg.items.contains(&m.source_item))
-                                })
+                                adapter_sg_for_component(
+                                    sgs,
+                                    &adapter_item_index,
+                                    &connected_component.members,
+                                )
                             }) {
                                 let adapter_short = sg.driver_connection.short_name.clone();
                                 let local = strong_drivers[seed].connection.local_name.clone();
