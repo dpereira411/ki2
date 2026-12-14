@@ -554,7 +554,10 @@ This file is the authoritative execution backlog for parity work in this reposit
     identical measured. Reduced sheet-pin fallback in
     resolve_*_index_for_sheet_pin likewise scoped to the
     per-instance BTreeMap range, child-uuid filtered; identical.
-    Sheet
+    Reduced symbol-pin fallbacks in
+    resolve_*_index_for_symbol_pin likewise scoped to the
+    per-(instance, symbol) ranges of both reduced pin indexes;
+    identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

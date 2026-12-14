@@ -17194,43 +17194,59 @@ fn resolve_reduced_project_subgraph_index_for_symbol_pin(
             .copied()
     })
     .or_else(|| {
-        graph
-            .live_subgraphs
-            .is_empty()
-            .then(|| {
-                pin_name.and_then(|pin_name| {
-                    graph
-                        .pin_subgraph_identities
-                        .iter()
-                        .find_map(|(key, index)| {
-                            (key.sheet_instance_path == sheet_path.instance_path
-                                && key.symbol_uuid == symbol.uuid
-                                && key.name.as_deref() == Some(pin_name)
-                                && key.number.as_deref() == pin_number
-                                && point_key_matches(key.at, at))
-                            .then_some(*index)
-                        })
-                })
-            })
-            .flatten()
-    })
-    .or_else(|| {
-        graph
-            .live_subgraphs
-            .is_empty()
-            .then(|| {
+        graph.live_subgraphs.is_empty().then(|| {
+            pin_name.and_then(|pin_name| {
+                // Per-(instance, symbol) range of the reduced base-pin
+                // index: the same BTreeMap-order subset the former
+                // full scan filtered.
+                let start = ReducedNetBasePinKey {
+                    sheet_instance_path: sheet_path.instance_path.clone(),
+                    symbol_uuid: symbol.uuid.clone(),
+                    at: PointKey(0, 0),
+                    name: None,
+                    number: None,
+                };
                 graph
-                    .pin_subgraph_identities_by_location
-                    .iter()
-                    .find_map(|(key, index)| {
-                        (key.sheet_instance_path == sheet_path.instance_path
+                    .pin_subgraph_identities
+                    .range(start..)
+                    .take_while(|(key, _index)| {
+                        key.sheet_instance_path == sheet_path.instance_path
                             && key.symbol_uuid == symbol.uuid
+                    })
+                    .find_map(|(key, index)| {
+                        (key.name.as_deref() == Some(pin_name)
                             && key.number.as_deref() == pin_number
                             && point_key_matches(key.at, at))
                         .then_some(*index)
                     })
             })
-            .flatten()
+        })
+        .flatten()
+    })
+    .or_else(|| {
+        graph.live_subgraphs.is_empty().then(|| {
+            // Per-(instance, symbol) range of the reduced pin-location
+            // index: the same BTreeMap-order subset as the former scan.
+            let start = ReducedProjectPinIdentityKey {
+                sheet_instance_path: sheet_path.instance_path.clone(),
+                symbol_uuid: symbol.uuid.clone(),
+                at: PointKey(0, 0),
+                number: None,
+            };
+            graph
+                .pin_subgraph_identities_by_location
+                .range(start..)
+                .take_while(|(key, _index)| {
+                    key.sheet_instance_path == sheet_path.instance_path
+                        && key.symbol_uuid == symbol.uuid
+                })
+                .find_map(|(key, index)| {
+                    (key.number.as_deref() == pin_number
+                        && point_key_matches(key.at, at))
+                    .then_some(*index)
+                })
+        })
+        .flatten()
     })
 }
 
