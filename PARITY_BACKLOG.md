@@ -547,6 +547,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     Project graph cache now returns Rc<graph> (no deep clone per query;
     one mutating test clones explicitly); identical measured. Adapter
     seed pin projections likewise cached per symbol in the builder.
+    Merge-pass power-pin projections likewise cached per symbol
+    within merge_inputs_from_cache; identical measured.
     The map is now also stored
     on the graph (live_hierarchy_parents) for graph-based parent
     queries (scan fallback when empty); identical measured.
