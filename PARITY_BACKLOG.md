@@ -683,11 +683,15 @@ This file is the authoritative execution backlog for parity work in this reposit
   behavior under the non-transitive CompareMarkers comparator,
   Gate 1 traversal fidelity). BST search-path insertion measured
   2026-12-14: count-identical to linear scan on all fixtures —
-  reverted. Native creation seq (rect_run2) shows PTBE-[0..3]
-  root pnc marker is never created upstream at all (no insert at
-  its position), PTBURST- only one of isolated/pnc created;
-  mechanism unresolved (possible item-type/parse difference for
-  that bus hier label). Standalone
+  reverted. LLDB HSINS capture shows PTBE-[0..3] root pnc marker
+  IS created upstream (22 hier-label markers; SYSRST- missing in
+  that run) but dropped at visitMarkers; rect_run2 absence was
+  run-to-run variance. Native standalone pnc is itself
+  nondeterministic: SYSRST- flips between runs (18 vs 19 total;
+  lib/endpoints stable at 117/187) via pointer-ordered
+  subgraph/set iteration feeding marker Append order and screen
+  R-tree splits. Exact composition for these len2 classes is not
+  deterministically reproducible upstream. Standalone
   XML exporter net count resolved 2026-12-14:
   reduced/live is_net_map_driver now mirrors upstream
   updateDirtySubgraphs directly (drivers list non-empty =
