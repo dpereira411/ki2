@@ -13287,6 +13287,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     &line_candidates,
                     &wire_segments,
                     &line_overlap_segments,
+                    &sheet_path_prefix,
                 );
                 let (hier_sheet_pins, hier_ports) = collect_reduced_subgraph_hierarchy_membership(
                     &bus_aliases,
@@ -13297,6 +13298,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     inputs.project,
                     inputs.current_variant,
                     connected_component,
+                    &sheet_path_prefix,
                 );
                 let mut bus_members = label_links
                     .iter()
@@ -13575,6 +13577,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     &line_candidates,
                     &wire_segments,
                     &line_overlap_segments,
+                    &sheet_path_prefix,
                 );
             let (hier_sheet_pins, hier_ports) = collect_reduced_subgraph_hierarchy_membership(
                 &bus_aliases,
@@ -13585,6 +13588,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 inputs.project,
                 inputs.current_variant,
                 &connected_component,
+                &sheet_path_prefix,
             );
 
             let driver_connection = build_pending_reduced_subgraph_driver_connection(
@@ -16192,19 +16196,13 @@ fn collect_reduced_subgraph_local_membership(
     line_candidates: &ReducedSubgraphLineCandidates,
     wire_segments: &[[[f64; 2]; 2]],
     line_overlap_segments: &[[[f64; 2]; 2]],
+    sheet_path_prefix: &str,
 ) -> (
     Vec<ReducedLabelLink>,
     Vec<ReducedNoConnectPoint>,
     Vec<ReducedSubgraphWireItem>,
     Vec<ReducedSubgraphWireItem>,
 ) {
-    let sheet_path_prefix = reduced_net_name_sheet_path_prefix(
-        schematics,
-        sheet_paths,
-        sheet_path,
-        project,
-        current_variant,
-    );
     // upstream: subgraph label links derive from the component's own
     // label members by item identity, not a per-member screen scan
     // matched back by point with a consumed set.
@@ -16247,7 +16245,7 @@ fn collect_reduced_subgraph_local_membership(
             LabelKind::Hierarchical => ReducedNetNameSource::HierarchicalLabel,
             LabelKind::Directive => continue,
         };
-        let full_name = reduced_driver_full_name(&shown, source, &sheet_path_prefix);
+        let full_name = reduced_driver_full_name(&shown, source, sheet_path_prefix);
         // KiCad unescapes before ConfigureFromLabel decides if text is a bus.
         let bus_text = crate::string_utils::unescape_string_netname(&shown);
         let text_is_bus =
@@ -16256,7 +16254,7 @@ fn collect_reduced_subgraph_local_membership(
             let member_sheet_prefix = if label.kind == LabelKind::Global {
                 ""
             } else {
-                &sheet_path_prefix
+                sheet_path_prefix
             };
             collect_reduced_bus_member_objects_with_aliases(
                 bus_aliases,
@@ -16482,14 +16480,8 @@ fn collect_reduced_subgraph_hierarchy_membership(
     project: Option<&LoadedProjectSettings>,
     current_variant: Option<&str>,
     connected_component: &ConnectionComponent,
+    sheet_path_prefix: &str,
 ) -> (Vec<ReducedHierSheetPinLink>, Vec<ReducedHierPortLink>) {
-    let sheet_path_prefix = reduced_net_name_sheet_path_prefix(
-        schematics,
-        sheet_paths,
-        parent_sheet_path,
-        project,
-        current_variant,
-    );
     let mut hier_sheet_pins = Vec::<ReducedHierSheetPinLink>::new();
     let mut hier_ports = Vec::<ReducedHierPortLink>::new();
 
@@ -16550,7 +16542,7 @@ fn collect_reduced_subgraph_hierarchy_membership(
                     let full_name = reduced_driver_full_name(
                         &shown,
                         ReducedNetNameSource::SheetPin,
-                        &sheet_path_prefix,
+                        sheet_path_prefix,
                     );
 
                     hier_sheet_pins.push(ReducedHierSheetPinLink {
@@ -16568,7 +16560,7 @@ fn collect_reduced_subgraph_hierarchy_membership(
                                     bus_aliases,
                                     &shown,
                                     "",
-                                    &sheet_path_prefix,
+                                    sheet_path_prefix,
                                     &mut BTreeSet::new(),
                                 )
                             } else {
