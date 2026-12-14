@@ -602,7 +602,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     identical measured. Bus-entry conflict member names likewise
     collected from live member handles; identical measured. Primary-driver
     fallback likewise ranks live drivers by decorated keys instead of
-    snapshots; identical measured. Sheet
+    snapshots; identical measured. Bus-member projection likewise
+    projects fresh members recursively instead of snapshot clones;
+    identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

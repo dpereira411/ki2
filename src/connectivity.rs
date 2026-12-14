@@ -3854,6 +3854,31 @@ fn live_bus_member_handles_to_snapshots(
         .collect()
 }
 
+// Project each live member into a fresh reduced member (empty
+// existing local/vector/members, so projection copies every field
+// verbatim, exactly as snapshot() does) without snapshot cloning.
+fn live_bus_members_project_fresh(
+    members: &[LiveProjectBusMemberHandle],
+) -> Vec<ReducedBusMember> {
+    members
+        .iter()
+        .map(|member| {
+            let member = member.borrow();
+            let mut target = ReducedBusMember {
+                net_code: 0,
+                name: String::new(),
+                local_name: String::new(),
+                full_local_name: String::new(),
+                vector_index: None,
+                kind: member.kind.clone(),
+                members: Vec::new(),
+            };
+            member.project_onto_reduced(&mut target);
+            target
+        })
+        .collect()
+}
+
 // Live-owner form of reduced_bus_member_full_local_names: same
 // recursion (Bus-kind members recurse, leaves contribute their
 // full_local_name) without projecting member-tree snapshots.
@@ -3927,7 +3952,7 @@ impl LiveProjectBusMember {
             && matches!(self.kind, ReducedBusMemberKind::Bus)
         {
             if existing_members.is_empty() {
-                target.members = live_bus_member_handles_to_snapshots(&self.members);
+                target.members = live_bus_members_project_fresh(&self.members);
             } else {
                 target.members = existing_members;
 
@@ -3941,15 +3966,13 @@ impl LiveProjectBusMember {
                 if target.members.len() > self.members.len() {
                     target.members.truncate(self.members.len());
                 } else if target.members.len() < self.members.len() {
-                    target.members.extend(
-                        self.members[target.members.len()..]
-                            .iter()
-                            .map(live_bus_member_handle_snapshot),
-                    );
+                    target.members.extend(live_bus_members_project_fresh(
+                        &self.members[target.members.len()..],
+                    ));
                 }
             }
         } else {
-            target.members = live_bus_member_handles_to_snapshots(&self.members);
+            target.members = live_bus_members_project_fresh(&self.members);
         }
     }
 
