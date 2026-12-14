@@ -6714,6 +6714,30 @@ fn erc_reports_hidden_unconnected_pins_in_issue6588_fixture() {
 }
 
 #[test]
+fn erc_multinetclasses_matches_native_counts() {
+    // Native (kicad-cli --severity-all): 22 total — 11 pin_not_connected,
+    // 4 isolated_pin_label, 7 undefined_netclass. R7 pin 1 (rotated
+    // placement) is dropped by CompareMarkers squared-length equivalence
+    // against the BUS.A2 isolated-pin-label marker at swapped coordinates.
+    let path = support::upstream_fixture("netlists/multinetclasses/multinetclasses.kicad_sch");
+
+    let load = load_schematic_tree(&path).expect("load tree");
+    let project = SchematicProject::from_load_result(load);
+    let diagnostics = erc::run(&project);
+
+    let count = |code: &str| {
+        diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == code)
+            .count()
+    };
+    assert_eq!(diagnostics.len(), 22, "{diagnostics:#?}");
+    assert_eq!(count("erc-pin-not-connected"), 11, "{diagnostics:#?}");
+    assert_eq!(count("erc-isolated-pin-label"), 4, "{diagnostics:#?}");
+    assert_eq!(count("erc-undefined-netclass"), 7, "{diagnostics:#?}");
+}
+
+#[test]
 fn erc_ignores_false_bus_entry_and_no_connect_warnings_in_issue12814_usage_fixture() {
     let path = support::upstream_fixture("issue12814_2.kicad_sch");
 

@@ -311,16 +311,15 @@ This file is the authoritative execution backlog for parity work in this reposit
   `wire_dangling` was traced to `SCH_PIN::ConnectionPropagatesTo` returning false for PT_NC
   pins (pin 16 stub wire is its own driverless subgraph upstream), not to the previously
   recorded `IsAnnotated` instance-matching theory, which kicad-cli probes disproved (passive
-  pin 16 clears the marker, unconnected pin 14 gains it); `multinetclasses` has +1 `pin_not_connected`
-  (R7 pin 1 on a 90°-rotated placement: upstream netlist also leaves it
-  `unconnected-(R7-Pad1)`, yet upstream ERC does not flag it — its subgraph apparently
-  reaches the wire/label at the pin segment root, a native pin-segment connectivity
-  detail in the Gate 1 class; label_dangling there is fixed by counting bus segments as
-  label connections in `label_is_dangling_on_component`). Minimal repro (R7 + pin-2 wire +
-  NET_2 label extracted from the fixture) is flagged `pin_not_connected` by upstream too, so
-  the full-file suppression is a subgraph absorption/cache interaction (same Gate-1 identity
-  class as the reannotate duplicate-pin residual), not pin geometry — the local and upstream
-  pin transforms and netlists agree pin 1 is the free pin; `test_hier_renaming` now matches fully. The earlier
+  pin 16 clears the marker, unconnected pin 14 gains it); `multinetclasses` now matches
+  fully (22=22, all categories): the former R7 pin-1 `pin_not_connected` residual
+  (90°-rotated placement) is resolved by the traversal-ordered equivalence filter —
+  the marker at (774700,1219200) is squared-length-equivalent to the native
+  isolated-pin-label `BUS.A2` marker at the swapped coordinates (1219200,774700),
+  which precedes it in traversal order (verified in native JSON collision search and
+  ki2 EQDROP trace), not by subgraph absorption as previously hypothesized;
+  label_dangling there is fixed by counting bus segments as
+  label connections in `label_is_dangling_on_component`; `test_hier_renaming` now matches fully. The earlier
   count comparison on 2026-12-12 found that local footprint-filter mismatch findings were incorrectly
   reported as footprint-link issues; KiCad's footprint_filter rule defaults to Ignore. The local
   rule now has its own identity and honors that default plus project overrides. On video, this
