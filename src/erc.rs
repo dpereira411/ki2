@@ -2708,7 +2708,8 @@ pub fn check_floating_wires(project: &SchematicProject) -> Vec<Diagnostic> {
 // helpers and lacks full sheet-pin / marker owners, but it now compares both parent sheet pins and
 // child hierarchical labels through shared graph-owned hierarchy-link payload instead of rescanning
 // child schematics and recomputing shown text inside ERC. Root-sheet hierarchical-label diagnostics
-// also read graph-owned hierarchy-port entries instead of rescanning root labels. It also asks a
+// are emitted in simulated OfType traversal order (upstream iterates
+// Items().OfType(SCH_HIER_LABEL_T) in ercCheckHierSheets). It also asks a
 // shared graph-owned helper whether parent sheet pins belong to a broader subgraph instead of
 // embedding the reduced subgraph-membership test inside ERC. Remaining divergence is fuller marker
 // attachment and item ownership parity.
@@ -2791,6 +2792,67 @@ pub fn check_hierarchical_sheets(project: &SchematicProject) -> Vec<Diagnostic> 
                 marker_position_iu: None,
                 marker_identity: None,
             }),
+        }
+    }
+
+    // upstream: CONNECTION_GRAPH::ercCheckHierSheets() iterates the top-level
+    // sheet's hierarchical labels via Items().OfType(SCH_HIER_LABEL_T) —
+    // EE_RTREE iterator order — not graph-event order. Reorder the
+    // RootHierLabel diagnostics among themselves by simulated traversal
+    // rank on the load tree (the set is unchanged; generation order now
+    // follows the upstream iteration owner).
+    {
+        use std::collections::HashMap;
+        let mut traversal_rank: HashMap<(std::path::PathBuf, (i32, i32)), usize> =
+            HashMap::new();
+        for schematic in &project.schematics {
+            let index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
+            let order = index.traversal_with_inserts(
+                &[],
+                crate::screen_rtree::Rect {
+                    min: [66, i32::MIN, i32::MIN],
+                    max: [66, i32::MAX, i32::MAX],
+                },
+            );
+            for (rank, item_index) in order.iter().enumerate() {
+                if let Some(crate::model::SchItem::Label(label)) =
+                    schematic.screen.items.get(*item_index)
+                {
+                    traversal_rank
+                        .insert((schematic.path.clone(), marker_iu(label.at)), rank);
+                }
+            }
+        }
+        let is_root_hier = |diag: &Diagnostic| {
+            diag.code == "erc-pin-not-connected"
+                && diag
+                    .message
+                    .starts_with("Hierarchical label '")
+        };
+        let mut positions: Vec<usize> = diagnostics
+            .iter()
+            .enumerate()
+            .filter(|(_, diag)| is_root_hier(diag))
+            .map(|(index, _)| index)
+            .collect();
+        if positions.len() > 1 {
+            let mut ordered: Vec<Diagnostic> = positions
+                .iter()
+                .map(|&index| diagnostics[index].clone())
+                .collect();
+            ordered.sort_by_key(|diag| {
+                diag.marker_position_iu
+                    .and_then(|pos| {
+                        diag.path
+                            .as_ref()
+                            .and_then(|path| traversal_rank.get(&(path.clone(), pos)))
+                    })
+                    .copied()
+                    .unwrap_or(usize::MAX)
+            });
+            for (slot, diag) in positions.drain(..).zip(ordered) {
+                diagnostics[slot] = diag;
+            }
         }
     }
 
