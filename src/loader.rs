@@ -5337,6 +5337,7 @@ pub(crate) fn resolve_point_connectivity_text_var(
                 resolve_reduced_net_name_at(
                     schematic,
                     at,
+                    Some(loaded_path),
                     Some(&sheet_path_prefix),
                     |other| {
                         shown_label_text_without_connectivity(
@@ -5533,6 +5534,7 @@ fn resolve_symbol_pin_text_var(
                         symbol,
                         pin_at,
                         lib_pin.number.as_deref(),
+                        Some(candidate_path),
                         Some(&sheet_path_prefix),
                         |other| {
                             shown_label_text_without_connectivity(
@@ -5579,6 +5581,7 @@ fn resolve_symbol_pin_text_var(
                         symbol,
                         pin_at,
                         lib_pin.number.as_deref(),
+                        Some(candidate_path),
                         Some(&sheet_path_prefix),
                         |other| {
                             shown_label_text_without_connectivity(
@@ -5714,6 +5717,7 @@ fn resolve_symbol_pin_text_var(
                                 candidate_symbol,
                                 pin_at,
                                 lib_pin.number.as_deref(),
+                                Some(alternate_path),
                                 Some(&sheet_path_prefix),
                                 |other| {
                                     shown_label_text_without_connectivity(
@@ -5757,6 +5761,7 @@ fn resolve_symbol_pin_text_var(
                                 candidate_symbol,
                                 pin_at,
                                 lib_pin.number.as_deref(),
+                                Some(alternate_path),
                                 Some(&sheet_path_prefix),
                                 |other| {
                                     shown_label_text_without_connectivity(
@@ -6292,6 +6297,7 @@ fn resolve_label_connectivity_text_var_with_graph(
             resolve_reduced_net_name_at(
                 schematic,
                 label.at,
+                Some(loaded_path),
                 Some(&sheet_path_prefix),
                 |other| {
                     shown_label_text_without_connectivity(

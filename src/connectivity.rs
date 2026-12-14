@@ -2662,7 +2662,16 @@ pub(crate) fn bus_entry_end_point(entry: &crate::model::BusEntry) -> [f64; 2] {
 }
 
 fn connection_component_at(schematic: &Schematic, at: [f64; 2]) -> Option<ConnectionComponent> {
-    collect_connection_components(schematic)
+    connection_component_at_for_sheet(schematic, at, None)
+}
+
+fn connection_component_at_for_sheet(
+    schematic: &Schematic,
+    at: [f64; 2],
+    sheet_path: Option<&LoadedSheetPath>,
+) -> Option<ConnectionComponent> {
+    collect_connection_components_with_options(schematic, true, sheet_path)
+        .0
         .into_iter()
         .find(|component| {
             component
@@ -2677,12 +2686,14 @@ fn connection_component_for_symbol_pin(
     symbol: &Symbol,
     at: [f64; 2],
     pin_number: Option<&str>,
+    sheet_path: Option<&LoadedSheetPath>,
 ) -> Option<ConnectionComponent> {
     // Upstream parity: reduced local analogue for the symbol-pin item lookup KiCad performs
     // through live `SCH_PIN*` identity. The Rust tree still resolves against reduced connection
     // members instead of real pin items, but the fallback owner path now includes projected pin
     // number so stacked pins do not alias one another just because they share `(symbol UUID, at)`.
-    collect_connection_components(schematic)
+    collect_connection_components_with_options(schematic, true, sheet_path)
+        .0
         .into_iter()
         .find(|component| {
             component.members.iter().any(|member| {
@@ -22014,6 +22025,7 @@ where
 pub(crate) fn resolve_reduced_net_name_at<FLabel, FSheet>(
     schematic: &Schematic,
     at: [f64; 2],
+    sheet_path: Option<&LoadedSheetPath>,
     sheet_path_prefix: Option<&str>,
     shown_label_text: FLabel,
     shown_sheet_pin_text: FSheet,
@@ -22022,11 +22034,11 @@ where
     FLabel: FnMut(&Label) -> String,
     FSheet: FnMut(&crate::model::Sheet, &crate::model::SheetPin) -> String,
 {
-    let connected_component = connection_component_at(schematic, at)?;
+    let connected_component = connection_component_at_for_sheet(schematic, at, sheet_path)?;
     resolve_reduced_net_name_on_component(
         schematic,
         &connected_component,
-        None,
+        sheet_path,
         sheet_path_prefix,
         None,
         shown_label_text,
@@ -22045,6 +22057,7 @@ pub(crate) fn resolve_reduced_net_name_for_symbol_pin<FLabel, FSheet>(
     symbol: &Symbol,
     at: [f64; 2],
     pin_number: Option<&str>,
+    sheet_path: Option<&LoadedSheetPath>,
     sheet_path_prefix: Option<&str>,
     shown_label_text: FLabel,
     shown_sheet_pin_text: FSheet,
@@ -22054,11 +22067,11 @@ where
     FSheet: FnMut(&crate::model::Sheet, &crate::model::SheetPin) -> String,
 {
     let connected_component =
-        connection_component_for_symbol_pin(schematic, symbol, at, pin_number)?;
+        connection_component_for_symbol_pin(schematic, symbol, at, pin_number, sheet_path)?;
     resolve_reduced_net_name_on_component(
         schematic,
         &connected_component,
-        None,
+        sheet_path,
         sheet_path_prefix,
         None,
         shown_label_text,
@@ -25597,6 +25610,7 @@ mod tests {
         let resolved = resolve_reduced_net_name_at(
             &schematic,
             [0.0, 0.0],
+            None,
             None,
             |label| label.text.clone(),
             |_sheet, pin| pin.name.clone(),
@@ -36677,7 +36691,7 @@ mod tests {
             })
             .expect("symbol");
         let component =
-            super::connection_component_for_symbol_pin(schematic, symbol, [10.0, 0.0], Some("2"))
+            super::connection_component_for_symbol_pin(schematic, symbol, [10.0, 0.0], Some("2"), None)
                 .expect("component");
 
         let candidate = super::resolve_reduced_driver_name_candidate_on_component(
@@ -36750,7 +36764,7 @@ mod tests {
             })
             .expect("symbol");
         let component =
-            super::connection_component_for_symbol_pin(&schematic, symbol, [0.0, 0.0], Some("1"))
+            super::connection_component_for_symbol_pin(&schematic, symbol, [0.0, 0.0], Some("1"), None)
                 .expect("component");
 
         let candidate = super::resolve_reduced_driver_name_candidate_on_component(
@@ -36830,7 +36844,7 @@ mod tests {
             })
             .expect("symbol");
         let component =
-            super::connection_component_for_symbol_pin(&schematic, symbol, [0.0, 0.0], Some("1"))
+            super::connection_component_for_symbol_pin(&schematic, symbol, [0.0, 0.0], Some("1"), None)
                 .expect("component");
 
         let candidate = super::resolve_reduced_driver_name_candidate_on_component(
@@ -36899,11 +36913,11 @@ mod tests {
             .expect("symbol");
 
         assert!(
-            super::connection_component_for_symbol_pin(&schematic, symbol, [0.0, 0.0], Some("2"))
+            super::connection_component_for_symbol_pin(&schematic, symbol, [0.0, 0.0], Some("2"), None)
                 .is_some()
         );
         assert!(
-            super::connection_component_for_symbol_pin(&schematic, symbol, [0.0, 0.0], Some("3"))
+            super::connection_component_for_symbol_pin(&schematic, symbol, [0.0, 0.0], Some("3"), None)
                 .is_none()
         );
 
@@ -37390,6 +37404,7 @@ mod tests {
         let resolved = super::resolve_reduced_net_name_at(
             &schematic,
             [0.0, 0.0],
+            None,
             None,
             |label| label.text.clone(),
             |_sheet, pin| pin.name.clone(),
