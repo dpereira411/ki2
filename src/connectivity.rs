@@ -13064,9 +13064,11 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         rebuild_reduced_project_graph_name_caches(&mut reduced_subgraphs);
     let symbol_pins_by_symbol =
         build_reduced_project_symbol_pin_inventory(&inputs, &pin_subgraph_identities_by_location);
-    dangling_directive_label_links.sort_by_key(|link| (link.schematic_path.clone(), link.at));
-    four_way_junction_points.sort_by_key(|point| (point.schematic_path.clone(), point.at));
-    junction_endpoints.sort_by_key(|point| (point.schematic_path.clone(), point.at));
+    // upstream: ercCheckDirectiveLabels / TestFourWayJunction iterate
+    // m_sheetList in sheet order (per-sheet builders above already
+    // produce their internal order); do not re-sort across sheets by
+    // (path, point). junction_endpoints consumers are existence
+    // queries; keep screen build order for consistency.
 
     ReducedProjectNetGraph {
         subgraphs: reduced_subgraphs,
