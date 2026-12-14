@@ -2777,7 +2777,10 @@ fn connection_component_at(schematic: &Schematic, at: [f64; 2]) -> Option<Connec
 // cleared wholesale when full.
 thread_local! {
     static REDUCED_COMPONENT_CACHE: std::cell::RefCell<
-        BTreeMap<(std::path::PathBuf, String, u64), ReducedSchematicPointInputs>,
+        BTreeMap<
+            (std::path::PathBuf, String, u64),
+            std::rc::Rc<ReducedSchematicPointInputs>,
+        >,
     > = std::cell::RefCell::new(BTreeMap::new());
 }
 
@@ -2954,7 +2957,7 @@ fn schematic_content_fingerprint(schematic: &Schematic) -> u64 {
 fn cached_point_inputs(
     schematic: &Schematic,
     sheet_path: Option<&LoadedSheetPath>,
-) -> ReducedSchematicPointInputs {
+) -> std::rc::Rc<ReducedSchematicPointInputs> {
     let key = (
         schematic.path.clone(),
         sheet_path
@@ -2963,11 +2966,10 @@ fn cached_point_inputs(
         schematic_content_fingerprint(schematic),
     );
     REDUCED_COMPONENT_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if let Some(inputs) = cache.get(&key) {
+        if let Some(inputs) = cache.borrow().get(&key) {
             return inputs.clone();
         }
-        let inputs = ReducedSchematicPointInputs {
+        let inputs = std::rc::Rc::new(ReducedSchematicPointInputs {
             components: collect_connection_components_with_options(
                 schematic,
                 true,
@@ -2981,7 +2983,8 @@ fn cached_point_inputs(
             directive_label_indices: collect_reduced_directive_label_indices(schematic),
             rule_area_indices: collect_reduced_rule_area_indices(schematic),
             has_netclass_fields: schematic_has_netclass_fields(schematic),
-        };
+        });
+        let mut cache = cache.borrow_mut();
         if cache.len() >= 32 {
             cache.clear();
         }
@@ -2998,20 +3001,8 @@ fn with_cached_components<R>(
     sheet_path: Option<&LoadedSheetPath>,
     f: impl FnOnce(&[ConnectionComponent]) -> R,
 ) -> R {
-    let key = (
-        schematic.path.clone(),
-        sheet_path
-            .map(|path| path.instance_path.clone())
-            .unwrap_or_default(),
-        schematic_content_fingerprint(schematic),
-    );
-    REDUCED_COMPONENT_CACHE.with(|cache| {
-        if let Some(inputs) = cache.borrow().get(&key) {
-            return f(&inputs.components);
-        }
-        let inputs = cached_point_inputs(schematic, sheet_path);
-        f(&inputs.components)
-    })
+    let inputs = cached_point_inputs(schematic, sheet_path);
+    f(&inputs.components)
 }
 
 fn connection_component_at_for_sheet(

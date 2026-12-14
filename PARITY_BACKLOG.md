@@ -541,7 +541,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     now reuses the caller-collected global list (stable: stored driver
     priorities, static membership); identical measured. At-point component lookups
     now clone only the matching component from the cache entry
-    (borrow-scoped pure closures); identical measured. Schematic cache
+    (borrow-scoped pure closures); identical measured. Cache entries
+    now Rc-shared (no whole-entry clone per wrapper call, no cache
+    borrow held across callbacks); identical measured. Schematic cache
     fingerprint now structured allocation-free hashing (was Debug format
     per item per call); identical keys within a run, identical outputs.
     Project graph cache now returns Rc<graph> (no deep clone per query;
