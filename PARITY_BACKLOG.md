@@ -621,7 +621,12 @@ This file is the authoritative execution backlog for parity work in this reposit
   stays exact only with the inverted rank). Remaining cause is
   likely the ERC-time reinsert wave (resolved pens/rects at second
   build) not modeled in ki2's load-time tree simulation.
-  Gate 1 class. Measured eliminations for the full-mode flip
+  Gate 1 class. Native bus_pci insert sequence in full mode also
+  shows an UpdateAllScreenReferences remove/reinsert wave (119
+  symbols) after the load relink waves; ki2's applied pass
+  approximates it. Non-root pass count 3 vs 4 measured irrelevant
+  to the flip (full stays 369, tstamps pass either way).
+  Measured eliminations for the full-mode flip
   (2026-12-14): reverse-Vec insertion order flips full to exact but
   breaks _5/standalone composition (coincidence, rejected);
   relink pass order via upstream iterator instead of DFS filtered
