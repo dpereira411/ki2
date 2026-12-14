@@ -605,8 +605,12 @@ This file is the authoritative execution backlog for parity work in this reposit
   diameter was 914400 IU (100x; fixed to the 36mil settings default
   9144) and hier-label bounds differed by 1 IU on 12 labels (fixed by
   integer GetBodyBoundingBox arithmetic). Standalone now matches
-  native (lib 117, endpoints 187; footprint still 21 vs 20 from
-  pre-existing generation composition). The same rect fixes flip the
+  native on lib (117) and endpoints (187); footprint remains 21 vs
+  native 20 — the extra marker is the (302.26,217.17) symbol's
+  footprint marker, the same-rect twin of its lib marker: ki2 drops
+  the lib twin by equivalence but keeps the footprint twin, whose
+  later insertion lands in a different leaf than upstream's.
+  The same rect fixes flip the
   full-video pair the other way (lib 369, endpoints 1001): with
   rects now verified exact vs native (initial 888/888, linked
   multiset equal in both modes), the remaining full-mode divergence
