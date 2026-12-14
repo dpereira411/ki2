@@ -661,6 +661,26 @@ This file is the authoritative execution backlog for parity work in this reposit
   annotation state synthesized at load, or junction point
   grouping in updateItemConnectivity) is unresolved — needs
   LLDB inspection of the subgraph at ercCheckFloatingWires.
+  RESOLVED mechanism (2026-12-14): LLDB at ercCheckFloatingWires
+  shows 25/170 upstream subgraphs driver-less (m_drivers empty,
+  m_driver null) standalone. Root cause: SCH_CONNECTION::IsDriver
+  admits regular pins only when power pins or the symbol has an
+  instance for the subgraph sheet path (IsAnnotated);
+  bus_pci.kicad_sch has no instances section and standalone CLI
+  load creates none (root legacy instances apply only in full
+  hierarchy via UpdateSymbolInstanceData from video.kicad_sch),
+  so passive-pin subgraphs are driver-less upstream. Ported: DSU
+  adapter Pin driver creation now gates on instance annotation
+  for the sheet path (collect_reduced_strong_drivers), and
+  floating-wire detection drops its base_pins exclusion (upstream
+  fires on driver-null regardless of pins). Result standalone:
+  wire_dangling 8 generated, footprint-link 20 exact; remaining
+  diffs are the #GND087 len2 pair (lib 116 vs 117, endpoints 188
+  vs 187), pin_not_connected anchoring (23 vs 19), and standalone
+  XML exporter net count (166 vs 141 — exporter unannotated
+  filter still field-based). Cache-builder annotated change was
+  reverted: it dropped NC-pin singleton subgraphs from pin
+  inventories (reduced_project_no_connect_pin_owner test).
   The same rect fixes flip the
   full-video pair the other way (lib 369, endpoints 1001): with
   rects now verified exact vs native (initial 888/888, linked

@@ -17793,7 +17793,6 @@ pub(crate) fn reduced_project_subgraph_floating_wire(
                 && reduced_project_chosen_driver_index(subgraph).is_some());
     if has_non_nc_driver
         || subgraph.wire_items.is_empty()
-        || (!subgraph.base_pins.is_empty() && !only_no_connect_pins)
         || !subgraph.hier_sheet_pins.is_empty()
         || !subgraph.hier_ports.is_empty()
         || !subgraph.label_links.is_empty()
@@ -17851,9 +17850,10 @@ fn live_reduced_subgraph_floating_wire(
         .any(|driver| driver.borrow().snapshot().kind != ReducedProjectDriverKind::Pin)
         || (!only_no_connect_pins
             && live_reduced_subgraph_primary_driver(&subgraph).is_some());
+    // upstream: ercCheckFloatingWires fires iff m_driver is null
+    // (pins present do not suppress it; only a chosen driver does).
     if has_non_nc_driver
         || subgraph.wire_items.is_empty()
-        || (!subgraph.base_pins.is_empty() && !only_no_connect_pins)
         || !subgraph.hier_sheet_pins.is_empty()
         || !subgraph.hier_ports.is_empty()
         || !subgraph.label_links.is_empty()
@@ -20813,6 +20813,15 @@ where
                         }
                     } else if symbol.in_netlist
                         && !reduced_symbol_lib_reference_starts_with_hash(symbol)
+                        // upstream: SCH_CONNECTION::IsDriver() admits a
+                        // regular pin as driver only when its symbol is
+                        // annotated for this sheet path (instance-based).
+                        && symbol.instances.iter().any(|instance| {
+                            instance.path == sheet_instance_path
+                                && instance.reference.as_deref().is_some_and(|reference| {
+                                    !reference.is_empty() && !reference.ends_with('?')
+                                })
+                        })
                     {
                         if let Some(text) = reduced_symbol_pin_default_net_name(
                             symbol,
@@ -27675,7 +27684,29 @@ mod tests {
         .expect("write schematic");
 
         let loaded = load_schematic_tree(&path).expect("load tree");
-        let project = SchematicProject::from_load_result(loaded);
+        let mut project = SchematicProject::from_load_result(loaded);
+        let root_instance_path = project
+            .sheet_paths
+            .iter()
+            .find(|sheet_path| sheet_path.instance_path.is_empty())
+            .expect("root sheet")
+            .instance_path
+            .clone();
+        for schematic in &mut project.schematics {
+            for item in &mut schematic.screen.items {
+                if let crate::model::SchItem::Symbol(symbol) = item {
+                    symbol.instances.push(crate::model::SymbolLocalInstance {
+                        project: String::new(),
+                        path: root_instance_path.clone(),
+                        reference: Some("U1".to_string()),
+                        unit: Some(1),
+                        value: None,
+                        footprint: None,
+                        variants: std::collections::BTreeMap::new(),
+                    });
+                }
+            }
+        }
         let root_sheet = project
             .sheet_paths
             .iter()
@@ -30074,7 +30105,21 @@ mod tests {
         )
         .expect("write schematic");
 
-        let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
+        let mut schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
+        for item in &mut schematic.screen.items {
+            if let crate::model::SchItem::Symbol(symbol) = item {
+                let reference = super::symbol_reference_text(symbol);
+                symbol.instances.push(crate::model::SymbolLocalInstance {
+                    project: String::new(),
+                    path: "/root".to_string(),
+                    reference,
+                    unit: Some(1),
+                    value: None,
+                    footprint: None,
+                    variants: std::collections::BTreeMap::new(),
+                });
+            }
+        }
         let sheet_path = crate::loader::LoadedSheetPath {
             schematic_path: path.clone(),
             instance_path: "/root".to_string(),
@@ -36253,7 +36298,22 @@ mod tests {
         )
         .expect("write schematic");
 
-        let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
+        let mut schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
+        // Loaded-state equivalent: the pin drives only when its symbol
+        // carries an instance for this sheet path (upstream IsAnnotated).
+        for item in &mut schematic.screen.items {
+            if let crate::model::SchItem::Symbol(symbol) = item {
+                symbol.instances.push(crate::model::SymbolLocalInstance {
+                    project: String::new(),
+                    path: String::new(),
+                    reference: Some("R1".to_string()),
+                    unit: Some(1),
+                    value: None,
+                    footprint: None,
+                    variants: std::collections::BTreeMap::new(),
+                });
+            }
+        }
         let component = super::connection_component_at(&schematic, [0.0, 0.0]).expect("component");
         let drivers = super::collect_reduced_strong_drivers(
             &schematic,
