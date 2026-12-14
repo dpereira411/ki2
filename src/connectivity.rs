@@ -22124,6 +22124,7 @@ fn reduced_directive_netclass_value(
 pub(crate) fn collect_reduced_netclasses_at<F, H>(
     schematic: &Schematic,
     at: [f64; 2],
+    sheet_path: Option<&LoadedSheetPath>,
     directive_netclass: F,
     label_netclass: H,
 ) -> BTreeSet<String>
@@ -22131,7 +22132,7 @@ where
     F: FnMut(&Label) -> Option<String>,
     H: FnMut(&Label) -> Option<String>,
 {
-    let connected_component = connection_component_at(schematic, at);
+    let connected_component = connection_component_at_for_sheet(schematic, at, sheet_path);
     let wire_segments = collect_wire_segments(schematic);
     let junctions = collect_reduced_junction_points(schematic);
     collect_reduced_netclasses_on_component(
@@ -22294,6 +22295,7 @@ where
 pub(crate) fn resolve_reduced_netclass_at<F, G, H>(
     schematic: &Schematic,
     at: [f64; 2],
+    sheet_path: Option<&LoadedSheetPath>,
     directive_netclass: F,
     shown_label_text: G,
     label_netclass: H,
@@ -22303,7 +22305,7 @@ where
     G: FnMut(&Label) -> String,
     H: FnMut(&Label) -> Option<String>,
 {
-    let connected_component = connection_component_at(schematic, at);
+    let connected_component = connection_component_at_for_sheet(schematic, at, sheet_path);
     let wire_segments = collect_wire_segments(schematic);
     let junctions = collect_reduced_junction_points(schematic);
     resolve_reduced_netclass_on_component(

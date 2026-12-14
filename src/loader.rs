@@ -6143,6 +6143,7 @@ fn resolve_point_netclass_value(
     resolve_reduced_netclass_at(
         schematic,
         at,
+        Some(loaded_path),
         |directive: &crate::model::Label| {
             if directive.kind != crate::model::LabelKind::Directive {
                 return None;
