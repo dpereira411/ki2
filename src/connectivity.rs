@@ -1506,6 +1506,9 @@ pub(crate) struct ReducedProjectNetGraph {
     live_bus_entry_identities: LiveBusEntryIdentities,
     live_base_pin_points: std::collections::BTreeSet<(std::path::PathBuf, PointKey)>,
     live_hierarchy_parents: LiveHierarchyParentMap,
+    live_subgraphs_by_name: BTreeMap<String, Vec<LiveReducedSubgraphHandle>>,
+    live_subgraphs_by_sheet_and_name:
+        BTreeMap<(String, String), Vec<LiveReducedSubgraphHandle>>,
     subgraphs_by_name: BTreeMap<String, Vec<usize>>,
     subgraphs_by_sheet_and_name: BTreeMap<(String, String), Vec<usize>>,
     symbol_pins_by_symbol:
@@ -8111,14 +8114,28 @@ fn build_live_reduced_name_handle_caches_from_handles(
 
 fn live_reduced_subgraphs_by_name(
     graph: &ReducedProjectNetGraph,
-) -> BTreeMap<String, Vec<LiveReducedSubgraphHandle>> {
-    build_live_reduced_name_handle_caches_from_handles(&graph.live_subgraphs).0
+) -> std::borrow::Cow<'_, BTreeMap<String, Vec<LiveReducedSubgraphHandle>>> {
+    // Manually built graphs may carry live handles without the cached
+    // maps; build on demand for those (builder-built graphs hit cache).
+    if graph.live_subgraphs_by_name.is_empty() && !graph.live_subgraphs.is_empty() {
+        std::borrow::Cow::Owned(
+            build_live_reduced_name_handle_caches_from_handles(&graph.live_subgraphs).0,
+        )
+    } else {
+        std::borrow::Cow::Borrowed(&graph.live_subgraphs_by_name)
+    }
 }
 
 fn live_reduced_subgraphs_by_sheet_and_name(
     graph: &ReducedProjectNetGraph,
-) -> BTreeMap<(String, String), Vec<LiveReducedSubgraphHandle>> {
-    build_live_reduced_name_handle_caches_from_handles(&graph.live_subgraphs).1
+) -> std::borrow::Cow<'_, BTreeMap<(String, String), Vec<LiveReducedSubgraphHandle>>> {
+    if graph.live_subgraphs_by_sheet_and_name.is_empty() && !graph.live_subgraphs.is_empty() {
+        std::borrow::Cow::Owned(
+            build_live_reduced_name_handle_caches_from_handles(&graph.live_subgraphs).1,
+        )
+    } else {
+        std::borrow::Cow::Borrowed(&graph.live_subgraphs_by_sheet_and_name)
+    }
 }
 
 // Upstream parity: local bridge for same-name recache on the shared live subgraph owner. This
@@ -13747,6 +13764,8 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     }
 
     let live_hierarchy_parents = live_hierarchy_parent_map(&live_subgraphs);
+    let (live_subgraphs_by_name, live_subgraphs_by_sheet_and_name) =
+        build_live_reduced_name_handle_caches_from_handles(&live_subgraphs);
 
     ReducedProjectNetGraph {
         subgraphs: reduced_subgraphs,
@@ -13765,6 +13784,8 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         live_bus_entry_identities,
         live_base_pin_points,
         live_hierarchy_parents,
+        live_subgraphs_by_name,
+        live_subgraphs_by_sheet_and_name,
         subgraphs_by_name,
         subgraphs_by_sheet_and_name,
         symbol_pins_by_symbol,
@@ -23033,14 +23054,14 @@ where
     let mut assignments = BTreeMap::<String, BTreeSet<String>>::new();
     let subgraphs_by_name = live_reduced_subgraphs_by_name(graph);
 
-    for (net_name, subgraph_handles) in subgraphs_by_name {
+    for (net_name, subgraph_handles) in subgraphs_by_name.iter() {
         if subgraph_handles.is_empty() {
             continue;
         }
 
         let mut netclasses = BTreeSet::<String>::new();
 
-        for subgraph_handle in &subgraph_handles {
+        for subgraph_handle in subgraph_handles {
             let subgraph = subgraph_handle.borrow();
 
             for driver in &subgraph.drivers {
@@ -23059,7 +23080,7 @@ where
 
         assignments.insert(net_name.clone(), netclasses.clone());
 
-        for subgraph_handle in &subgraph_handles {
+        for subgraph_handle in subgraph_handles {
             let subgraph = subgraph_handle.borrow();
             let driver_connection = live_reduced_subgraph_effective_driver_connection(&subgraph);
             let driver_connection = driver_connection.borrow().snapshot();
@@ -23289,6 +23310,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -23641,6 +23664,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("unconnected-(R1-Pad1)".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "unconnected-(R1-Pad1)".to_string()),
@@ -23702,6 +23727,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("unconnected-(R1-Pad1)".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (
@@ -23824,6 +23851,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -24114,6 +24143,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -24294,6 +24325,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -24368,6 +24401,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -24441,6 +24476,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -24496,6 +24533,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -24695,6 +24734,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -24978,6 +25019,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -25125,6 +25168,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (("/a".to_string(), "/SIG".to_string()), vec![0]),
@@ -25222,6 +25267,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -25377,6 +25424,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -25522,6 +25571,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG1".to_string(), vec![0])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG1".to_string()),
@@ -25717,6 +25768,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -27334,6 +27387,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -27524,6 +27579,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -28527,6 +28584,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![
                 ReducedProjectSubgraphEntry {
@@ -28696,6 +28755,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![
                 ReducedProjectSubgraphEntry {
@@ -28845,6 +28906,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![{
                 let mut subgraph = test_net_subgraph(
@@ -28992,6 +29055,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![
                 ReducedProjectSubgraphEntry {
@@ -29232,6 +29297,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![{
                 let mut subgraph = test_net_subgraph(
@@ -32877,6 +32944,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -33092,6 +33161,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (("/a".to_string(), "/SIG".to_string()), vec![0]),
@@ -33220,6 +33291,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -33324,6 +33397,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (("/a".to_string(), "/SIG".to_string()), vec![0]),
@@ -33434,6 +33509,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -33539,6 +33616,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -33769,6 +33848,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (("/a".to_string(), "/SIG".to_string()), vec![0]),
@@ -33967,6 +34048,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -36452,6 +36535,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![super::ReducedProjectSubgraphEntry {
                 subgraph_code: 1,
@@ -36657,6 +36742,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![super::ReducedProjectSubgraphEntry {
                 subgraph_code: 1,
@@ -42178,6 +42265,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -42342,6 +42431,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -42439,6 +42530,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -42534,6 +42627,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -44251,6 +44346,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -53990,6 +54087,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -54093,6 +54192,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -54182,6 +54283,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -54259,6 +54362,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -54362,6 +54467,8 @@ mod tests {
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
+            live_subgraphs_by_name: std::collections::BTreeMap::new(),
+            live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),

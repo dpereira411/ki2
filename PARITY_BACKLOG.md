@@ -502,7 +502,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     bus-entry owner/connection lookups likewise indexed; identical. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
     Connected-bus projection during live-to-reduced application likewise
-    uses a first-wins connection-position map; identical measured.
+    uses a first-wins connection-position map; identical measured. Live
+    name maps now stored on the graph (Cow accessors with on-demand
+    build for hand-built graphs); identical everywhere measured.
     Primary-driver fallback now snapshots each driver once instead of
     per comparison (max_by semantics preserved); identical measured.
     Live link/pin/label equality+ordering now short-circuit on shared
