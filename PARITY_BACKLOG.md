@@ -387,6 +387,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     sorted, point-dedup by first allocation occurrence), also
     count-identical everywhere measured (standalone 386, video 1656,
     chs 144, reann5 56, noconnects 23; netlist corpus 31/31 both formats).
+    Hier sheet-pin/port links likewise kept in screen allocation order
+    (was Ord-sorted, exact-dedup by first occurrence), count-identical.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC

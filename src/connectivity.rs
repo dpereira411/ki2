@@ -15260,10 +15260,14 @@ fn collect_reduced_subgraph_hierarchy_membership(
         }
     }
 
-    hier_sheet_pins.sort();
-    hier_sheet_pins.dedup();
-    hier_ports.sort();
-    hier_ports.dedup();
+    // upstream: pointer-ordered m_items set iteration (allocation order =
+    // screen order for sequentially parsed items, pins in sheet-pin order),
+    // as for wire/bus/label/no-connect items. Dedup by first occurrence
+    // preserves the previous exact-duplicate removal without geometry sorting.
+    let mut seen_hier_sheet_pins = std::collections::BTreeSet::new();
+    hier_sheet_pins.retain(|link| seen_hier_sheet_pins.insert(link.clone()));
+    let mut seen_hier_ports = std::collections::BTreeSet::new();
+    hier_ports.retain(|link| seen_hier_ports.insert(link.clone()));
 
     (hier_sheet_pins, hier_ports)
 }
