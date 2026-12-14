@@ -595,7 +595,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     sort/dedup base pins by live snapshot-Ord without projected
     snapshots; identical measured. ERC pin-to-pin pin sort likewise
     decorate-sorts with once-computed natural-num keys (exact
-    str-num comparator semantics); identical measured. Sheet
+    str-num comparator semantics); identical measured. Net-map
+    grouping likewise snapshots base pins only at insertion (key-set
+    dedup, lazy fallback vec); identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

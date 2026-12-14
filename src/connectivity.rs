@@ -15114,6 +15114,10 @@ fn live_reduced_project_net_map_entries(
             Vec<ReducedProjectBasePin>,
         ),
     >::new();
+    // Keys already present in each grouped entry's base_pins, so
+    // snapshots are only projected for pins actually inserted.
+    let mut grouped_base_pin_keys =
+        BTreeMap::<(usize, String), BTreeSet<ReducedNetBasePinKey>>::new();
     let mut candidates = BTreeMap::<
         (String, String, Option<(String, String)>),
         (
@@ -15175,10 +15179,13 @@ fn live_reduced_project_net_map_entries(
         if is_implicit_bus_member {
             net_identity.name.clear();
         }
-        let base_pins = live_subgraph
-            .as_ref()
-            .map(|live| live_base_pin_handles_to_snapshots(&live.base_pins))
-            .unwrap_or_else(|| subgraph.base_pins.clone());
+        // Reduced fallback vec, only built on the reduced path (the
+        // live path snapshots pins lazily at insertion below).
+        let base_pins = if live_subgraph.is_none() {
+            subgraph.base_pins.clone()
+        } else {
+            Vec::new()
+        };
         let has_driver = live_subgraph
             .as_ref()
             .map(|live| live_reduced_subgraph_primary_driver(live).is_some())
@@ -15246,20 +15253,31 @@ fn live_reduced_project_net_map_entries(
             }
         }
 
-        for base_pin in base_pins {
-            if !entry
-                .3
-                .iter()
-                .any(|candidate| candidate.key == base_pin.key)
-            {
-                entry.3.push(base_pin);
+        {
+            let seen_keys = grouped_base_pin_keys
+                .entry((net_identity.code, net_identity.name.clone()))
+                .or_default();
+            if let Some(live) = live_subgraph.as_ref() {
+                for handle in &live.base_pins {
+                    let key = handle.borrow().pin.key.clone();
+                    if seen_keys.insert(key) {
+                        entry.3.push(live_base_pin_handle_snapshot(handle));
+                    }
+                }
+            } else {
+                for base_pin in base_pins {
+                    if seen_keys.insert(base_pin.key.clone()) {
+                        entry.3.push(base_pin);
+                    }
+                }
             }
         }
     }
 
     for (code, name, class, has_no_connect, node, base_pin_key) in candidates.into_values() {
+        let group_key = (code, name.clone());
         let entry = grouped
-            .entry((code, name))
+            .entry(group_key.clone())
             .or_insert_with(|| (class.clone(), has_no_connect, BTreeMap::new(), Vec::new()));
 
         if entry.0.is_empty() && !class.is_empty() {
@@ -15271,11 +15289,10 @@ fn live_reduced_project_net_map_entries(
             .2
             .insert((node.reference.clone(), node.pin.clone()), node);
         if let Some(base_pin) = base_pin_key {
-            if !entry
-                .3
-                .iter()
-                .any(|candidate| candidate.key == base_pin.key)
-            {
+            let seen_keys = grouped_base_pin_keys
+                .entry(group_key)
+                .or_default();
+            if seen_keys.insert(base_pin.key.clone()) {
                 entry.3.push(base_pin);
             }
         }
