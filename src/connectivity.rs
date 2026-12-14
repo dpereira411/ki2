@@ -3752,7 +3752,24 @@ fn live_bus_member_handles_eq(
     right: &LiveProjectBusMemberHandle,
 ) -> bool {
     // Identical allocations snapshot identically; skip the clone.
-    Rc::ptr_eq(left, right) || live_bus_member_handle_snapshot(left) == live_bus_member_handle_snapshot(right)
+    if Rc::ptr_eq(left, right) {
+        return true;
+    }
+    // Snapshot equality requires every scalar field to match, so
+    // reject on those first: the snapshot clones the whole member
+    // tree recursively and dominated mismatching comparisons.
+    let scalars_match = {
+        let left = left.borrow();
+        let right = right.borrow();
+        left.net_code == right.net_code
+            && left.name == right.name
+            && left.local_name == right.local_name
+            && left.full_local_name == right.full_local_name
+            && left.vector_index == right.vector_index
+            && left.kind == right.kind
+    };
+    scalars_match
+        && live_bus_member_handle_snapshot(left) == live_bus_member_handle_snapshot(right)
 }
 
 fn live_bus_member_handles_cmp(
