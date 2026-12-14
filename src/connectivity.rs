@@ -18782,8 +18782,7 @@ fn live_reduced_subgraph_driver_conflict(
         return None;
     }
     let primary_driver = live_reduced_subgraph_primary_driver(&subgraph)?;
-    let primary_snapshot = primary_driver.borrow().snapshot();
-    let primary_name = reduced_project_strong_driver_name(&primary_snapshot).to_string();
+    let primary_name = primary_driver.borrow().snapshot_local_name();
     let secondary_driver =
         live_reduced_subgraph_conflict_secondary_driver(&subgraph, &primary_name)?;
 
@@ -18798,12 +18797,12 @@ fn live_reduced_subgraph_driver_conflict(
             None => None,
         };
 
-    let secondary_snapshot = secondary_driver.borrow().snapshot();
+    let secondary_identity_ref = secondary_driver.borrow().identity();
     let (secondary_at, secondary_identity) =
-        reduced_project_driver_identity_at_and_identity(secondary_snapshot.identity.as_ref());
+        reduced_project_driver_identity_at_and_identity(secondary_identity_ref.as_ref());
     Some(ReducedProjectDriverConflict {
         primary_name,
-        secondary_name: reduced_project_strong_driver_name(&secondary_snapshot).to_string(),
+        secondary_name: secondary_driver.borrow().snapshot_local_name(),
         primary_global_power_pin: reduced_project_driver_is_global_power_pin(
             primary_driver.borrow().kind(),
             primary_driver.borrow().priority(),
@@ -19093,7 +19092,7 @@ fn live_reduced_subgraph_floating_wire(
         .chosen_driver
         .iter()
         .chain(subgraph.drivers.iter())
-        .any(|driver| driver.borrow().snapshot().kind != ReducedProjectDriverKind::Pin)
+        .any(|driver| driver.borrow().kind() != ReducedProjectDriverKind::Pin)
         || (!only_no_connect_pins
             && live_reduced_subgraph_primary_driver(&subgraph).is_some());
     // upstream: ercCheckFloatingWires fires iff m_driver is null

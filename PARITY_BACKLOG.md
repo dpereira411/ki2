@@ -513,6 +513,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     components (separate cache: different shown-reference callback).
     Secondary-driver selection now reads kind/local name directly
     from owners instead of snapshotting each driver; identical.
+    Driver-conflict primary/secondary names and floating-wire
+    non-pin-driver check likewise snapshot-free; identical.
     Primary-driver fallback now snapshots each driver once instead of
     per comparison (max_by semantics preserved); identical measured.
     Live link/pin/label equality+ordering now short-circuit on shared
