@@ -703,8 +703,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   nets); synthetic netlist/ERC fixtures gained instances sections
   (modern files carry them; verified native also omits the net
   for an instance-less fixture). Cache-builder annotated change was
-  reverted: it dropped NC-pin singleton subgraphs from pin
-  inventories (reduced_project_no_connect_pin_owner test).
+  reverted at the time: it dropped NC-pin singleton subgraphs
+  from pin inventories (reduced_project_no_connect_pin_owner
+  test). Re-landed 2026-12-14 with the fix: NC-pin singleton
+  components now receive a unique placeholder net name in the
+  resolver closure so the normal collect path builds their
+  subgraph + base pins (upstream buildItemSubGraphs keeps them;
+  net-map export still excludes them via driver eligibility).
+  All fixtures/corpus unchanged.
   The same rect fixes flip the
   full-video pair the other way (lib 369, endpoints 1001): with
   rects now verified exact vs native (initial 888/888, linked

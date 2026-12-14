@@ -2029,7 +2029,20 @@ pub(crate) fn merge_inputs_from_cache(
                     .map(|p| p.value.clone())
                     .unwrap_or_default();
                 (
-                    !reference.contains('?'),
+                    // upstream: SCH_SYMBOL::IsAnnotated( sheet ) — instance
+                    // for this sheet path with non-empty reference not
+                    // ending in '?'; field reference text alone does not
+                    // annotate (legacy files without instances leave
+                    // regular pins driver-less, e.g. standalone bus_pci).
+                    symbol.instances.iter().any(|instance| {
+                        instance.path == sheet_path.instance_path
+                            && instance
+                                .reference
+                                .as_deref()
+                                .is_some_and(|reference| {
+                                    !reference.is_empty() && !reference.ends_with('?')
+                                })
+                    }),
                     !symbol.on_board,
                     symbol.in_bom,
                     reference.starts_with('#'),
@@ -11887,7 +11900,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                             .any(|member| points_equal(member.at, source_component.anchor))
                     })
                     .unwrap_or(source_component);
-                resolve_reduced_net_name_on_component(
+                let resolved = resolve_reduced_net_name_on_component(
                     schematic,
                     component,
                     Some(&sheet_path_prefix),
@@ -11916,8 +11929,27 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                             pin,
                         )
                     },
-                )
-            },
+                );
+                // NC-pin singleton components have no driver and no
+                // resolvable name, but upstream buildItemSubGraphs still
+                // builds their subgraph (pin inventory/owner queries need
+                // it); give them a unique placeholder name so the normal
+                // collect path builds base pins. Net-map export still
+                // excludes them via driver eligibility.
+                if resolved.is_none() {
+                    if let Some(member) = source_component.members.iter().find(|member| {
+                        member.kind == ConnectionMemberKind::SymbolPin
+                            && member.electrical_type.as_deref() == Some("no_connect")
+                    }) {
+                        return Some(format!(
+                            "Net-(NC-{}-{}-{:?})",
+                            sheet_path.instance_path,
+                            member.pin_number.as_deref().unwrap_or(""),
+                            member.at
+                        ));
+                    }
+                }
+                resolved            },
             |at| {
                 if !has_netclass_fields {
                     return None;
