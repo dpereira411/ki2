@@ -30,8 +30,16 @@ This file is the authoritative execution backlog for parity work in this reposit
   30/33 projects category-exact (3 remaining diffs are ki2 code-name
   aliases, counts equal); only real residual is
   complex_hierarchy_shared wire_dangling 34 vs 32 and
-  different_unit_net 2 vs 3 (Gate 1 subgraph membership/encounter-order
-  class). Strict netlist corpus re-verified 2026-12-14: 31/31 projects
+  different_unit_net 2 vs 3 — both traced 2026-12-14 to equivalence-filter
+  traversal-order flips, not membership/generation: the extra floating
+  pair is the R#1-RV#1 stub at (1371600,1625600), len2-equal to the
+  LM358N lib marker at swapped coords (1625600,1371600) (native inserts
+  lib first, ki2's simulated traversal inserts the wire marker first);
+  the missing DUN pin-3 marker at (1498600,1346200) is len2-equal to a
+  lib marker at (1854200,787400) (native keeps DUN, ki2 keeps lib).
+  Generation of both markers is correct in ki2; resolution needs the
+  exact post-ERC R-tree shape (Gate 1; LLDB attach denied in this
+  environment, previous variant measurements exhausted). Strict netlist corpus re-verified 2026-12-14: 31/31 projects
   byte-identical kicadsexpr (tool/date lines normalized) and XML
   membership-identical, plus issue14818/issue16003 sexpr identical.
 - [ ] Finish Gate 1's source port. Start with duplicate-number child binding in

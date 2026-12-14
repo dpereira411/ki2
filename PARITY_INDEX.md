@@ -206,8 +206,16 @@ Allowed `local_kind` values:
     (`live_same_sheet_pin_endpoint_has_owner`). Layered live copies of one
     wire item must not emit duplicate floating/endpoint events per sheet
     occurrence (deduped in the live producers). Remaining:
-    complex_hierarchy_shared wire_dangling 34 vs native 32 (one extra
-    floating network per occurrence; Gate 1 subgraph membership class).
+    complex_hierarchy_shared wire_dangling 34 vs native 32 is NOT a
+    membership diff (traced 2026-12-14): the extra pair is the R#1-RV#1
+    stub wire at (1371600,1625600), whose marker is len2-equivalent to
+    the LM358N lib marker at swapped coords (1625600,1371600); native
+    traversal inserts the lib marker first (wire marker dropped in
+    visitMarkers), ki2's simulated traversal orders the wire marker
+    first. Same flip class as the different_unit_net residual there
+    (pin-3 DUN marker at (1498600,1346200) vs lib marker at
+    (1854200,787400): native keeps DUN, ki2 keeps lib). Both need the
+    exact post-ERC R-tree shape (Gate 1); do not tune by fixture.
 
 - upstream: SCH_SYMBOL::UpdatePins() duplicate-number binding, altPinMap, body-style gate
   local: `src/connectivity.rs::projected_symbol_pin_info_with_unit`
