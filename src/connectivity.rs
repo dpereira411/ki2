@@ -11678,6 +11678,27 @@ fn collect_connection_components_with_options(
         union_point_indexes(point_indexes, &mut dsu);
     }
 
+    // Jumper grouping indexes layered points by pin identity instead of
+    // rescanning all points per symbol pin.
+    let mut symbol_pin_points: BTreeMap<
+        (Option<String>, Option<String>, PointKey),
+        Vec<usize>,
+    > = BTreeMap::new();
+    for (point_index, (point, _)) in layered_points.iter().enumerate() {
+        for member in &point.members {
+            if member.kind == ConnectionMemberKind::SymbolPin {
+                symbol_pin_points
+                    .entry((
+                        member.symbol_uuid.clone(),
+                        member.pin_number.clone(),
+                        point_key(member.at),
+                    ))
+                    .or_default()
+                    .push(point_index);
+            }
+        }
+    }
+
     for item in &schematic.screen.items {
         let SchItem::Symbol(symbol) = item else {
             continue;
@@ -11685,6 +11706,9 @@ fn collect_connection_components_with_options(
         let Some(lib_symbol) = symbol.lib_symbol.as_ref() else {
             continue;
         };
+        if !lib_symbol.duplicate_pin_numbers_are_jumpers && lib_symbol.jumper_pin_groups.is_empty() {
+            continue;
+        }
         // upstream: occurrence-projected pins (GetPins(&sheet)) when scoped.
         let projected_pins = sheet_path.map_or_else(
             || projected_symbol_pin_info(symbol),
@@ -11696,19 +11720,30 @@ fn collect_connection_components_with_options(
             let Some(pin_number) = pin.number.as_ref() else {
                 continue;
             };
-            let point_indexes = layered_points
-                .iter()
-                .enumerate()
-                .filter_map(|(point_index, (point, _))| {
-                    point
-                        .members
+            let point_indexes = symbol_pin_points
+                .get(&(
+                    symbol.uuid.clone(),
+                    pin.number.clone(),
+                    point_key(pin.at),
+                ))
+                .map(|candidates| {
+                    candidates
                         .iter()
-                        .any(|member| {
-                            connection_member_matches_projected_symbol_pin(member, symbol, pin)
+                        .copied()
+                        .filter(|point_index| {
+                            layered_points[*point_index]
+                                .0
+                                .members
+                                .iter()
+                                .any(|member| {
+                                    connection_member_matches_projected_symbol_pin(
+                                        member, symbol, pin,
+                                    )
+                                })
                         })
-                        .then_some(point_index)
+                        .collect::<Vec<_>>()
                 })
-                .collect::<Vec<_>>();
+                .unwrap_or_default();
 
             if point_indexes.is_empty() {
                 continue;
@@ -11742,23 +11777,32 @@ fn collect_connection_components_with_options(
                 .filter_map(|pin_number| first_pin_by_number.get(pin_number))
                 .flat_map(|&all_pin_index| {
                     let target_pin = &all_unit_pins[all_pin_index];
-                    layered_points
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(point_index, (point, _))| {
-                            point
-                                .members
+                    symbol_pin_points
+                        .get(&(
+                            symbol.uuid.clone(),
+                            target_pin.number.clone(),
+                            point_key(target_pin.at),
+                        ))
+                        .map(|candidates| {
+                            candidates
                                 .iter()
-                                .any(|member| {
-                                    connection_member_matches_projected_symbol_pin(
-                                        member,
-                                        symbol,
-                                        target_pin,
-                                    )
+                                .copied()
+                                .filter(|point_index| {
+                                    layered_points[*point_index]
+                                        .0
+                                        .members
+                                        .iter()
+                                        .any(|member| {
+                                            connection_member_matches_projected_symbol_pin(
+                                                member,
+                                                symbol,
+                                                target_pin,
+                                            )
+                                        })
                                 })
-                                .then_some(point_index)
+                                .collect::<Vec<_>>()
                         })
-                        .collect::<Vec<_>>()
+                        .unwrap_or_default()
                 })
                 .collect::<Vec<_>>();
             union_point_indexes(&point_indexes, &mut dsu);
