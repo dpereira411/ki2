@@ -537,6 +537,18 @@ This file is the authoritative execution backlog for parity work in this reposit
   (prepend, grow-after) but trigger sequence still not exact. Exact
   libc++ version mechanics in the shipped binary remain
   unidentified; do not land a fitted simulator.
+  Final order captured directly (LLDB walk of the m_nets list at
+  TestMultUnitPinConflicts entry, ERC_TESTER+224, bucket_count=47):
+  Pad8(U2C), U2A-Pad2, U2-Pad7, U2C-Pad4, U2B-Pad6, U2B-Pad5,
+  U1-Pad7, U1B-Pad6, U1B-Pad5, U2A-Pad3, U2-Pad7_1, U2B-Pad6_1,
+  U1A-Pad3, U1A-Pad2, U1C-Pad8, U1C-Pad4, U2C-Pad8_1, U2-Pad1,
+  U2C-Pad4_1, U2A-Pad3_1, U2A-Pad2_1, U2B-Pad5_1, U1-Pad1, U2-Pad1_1.
+  Against this oracle: modern scheme 5/24 exact positions (7/8
+  pairs), hybrid classic-insert/modern-growth 2/24 (8/8 pairs),
+  classic 0/24. wx hash verified exact vs system
+  std::hash<wstring>. Remaining unknown is the shipped
+  __node_insert_unique_perform/__do_rehash inlined in
+  __emplace_unique_key_args — disassemble that tail to pin it.
   Final linked-list order captured at TestMultUnitPinConflicts entry
   (LLDB walk of m_nets, ERC_TESTER+224, bucket_count=47, size=24):
   Pad8(U2C plain), U2A-Pad2, U2-Pad7, U2C-Pad4, U2B-Pad6, U2B-Pad5,
