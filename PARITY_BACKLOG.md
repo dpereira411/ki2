@@ -90,7 +90,13 @@ This file is the authoritative execution backlog for parity work in this reposit
   (pointer-order set iteration over ASLR-varying heap layout);
   ki2's deterministic west-first output matches one observed native
   variant. No deterministic fix exists; treat as Gate 1
-  pointer-order residual. Generation-order experiment 2026-12-14:
+  pointer-order residual. Single-run combined capture 2026-12-14
+  (InsertRect + all AddItem callers in one process) confirms within
+  one run: west+south+east joined at buildItemSubGraphs in both
+  builds, never moved by absorption, west-first stub markers, and
+  pin_not_connected 18 — the south/east-only composition in other
+  runs is the same pointer-order variance, not a split mechanism.
+  Generation-order experiment 2026-12-14:
   ordering hier-label pnc markers by simulated OfType traversal
   rank (instead of graph-event order) is count-identical on
   standalone bus_pci, full video, complex_hierarchy_shared and
