@@ -498,7 +498,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     by-number indexes built at graph construction; identical. Live
     label-owner lookup likewise uses a UUID index (UUID-less labels
     keep the geometric scan); identical everywhere measured. Live
-    no-connect lookups likewise use a first-wins index; identical.
+    no-connect lookups likewise use a first-wins index; identical. Live
+    bus-entry owner/connection lookups likewise indexed; identical.
     Net-map symbol-pin cache now shared across occurrences within
     one graph build (keyed instance+schematic+symbol); identical.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
