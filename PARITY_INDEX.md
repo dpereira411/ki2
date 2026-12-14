@@ -257,9 +257,10 @@ Allowed `local_kind` values:
   blocker: template visible/url flags are not carried locally (BOM column presence does not read
     them upstream either; global app-settings templates now merge in the loader). Built-in
     `--preset` names intentionally render empty to match upstream 10.0.0's dangling-pointer
-    preset lookup; `ValueStringCompare` modifier-equivalence classes (e.g. `22uF`/`22uH`) diverge
-    under `--sort-field Value` because upstream orders them only by `std::sort` instability over
-    EE_RTREE-traversal row order (Gate 1 class; see `PARITY_BACKLOG.md`)
+    preset lookup; `--sort-field Value` equivalence classes (e.g. `22uF`/`22uH`) still diverge
+    in row order: the libc++ `std::sort` permutation is now emulated and verified
+    permutation-identical to system libc++, so the remaining diff is input sheet/row order
+    (Hierarchy() vs loader sheet_paths order, Gate 1 class; see `PARITY_BACKLOG.md`)
 
 - upstream: EESCHEMA_JOBS_HANDLER::JobExportPythonBom (legacy python-bom XML)
   local: `src/netlist.rs::render_reduced_python_bom_xml_netlist`, `ki2 python-bom` in `src/main.rs`

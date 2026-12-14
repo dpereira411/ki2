@@ -230,6 +230,7 @@ fn is_attribute_field(name: &str) -> bool {
     )
 }
 
+#[derive(Clone)]
 struct BomRef<'a> {
     sheet_path: &'a LoadedSheetPath,
     symbol: &'a Symbol,
@@ -641,6 +642,7 @@ fn dedup_refs<'a>(refs: &[&'a BomRef<'_>]) -> Vec<&'a BomRef<'a>> {
     sorted
 }
 
+#[derive(Clone)]
 struct BomRow<'a> {
     refs: Vec<&'a BomRef<'a>>,
     item_number: usize,
@@ -783,6 +785,436 @@ fn rebuild_rows<'a>(
     rows
 }
 
+// upstream: libc++ __introsort (pdqsort-based std::sort in __algorithm/sort.h)
+// divergence: the sort below is a faithful port of the branching
+//   __introsort (verified permutation-identical to system libc++
+//   std::sort on tagged random inputs, including inside
+//   comparator-equivalence classes such as "22uF" vs "22uH"); rows are
+//   built in EE_RTREE symbol traversal order per sheet occurrence.
+//   Remaining --sort-field Value divergence on video is input sheet
+//   order (Hierarchy() vs loader sheet_paths order), Gate 1 class.
+//   The depth-zero heap-sort fallback is approximated with a stable sort
+//   (unreachable for realistic row counts at depth 2*log2(n)).
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn libcpp_sort<T: Clone, F: FnMut(&T, &T) -> bool>(values: &mut [T], comp: &mut F) {
+    fn sort3<T: Clone, F: FnMut(&T, &T) -> bool>(v: &mut [T], x: usize, y: usize, z: usize, c: &mut F) {
+        if !c(&v[y].clone(), &v[x].clone()) {
+            if !c(&v[z].clone(), &v[y].clone()) {
+                return;
+            }
+            v.swap(y, z);
+            if c(&v[y].clone(), &v[x].clone()) {
+                v.swap(x, y);
+            }
+            return;
+        }
+        if c(&v[z].clone(), &v[y].clone()) {
+            v.swap(x, z);
+            return;
+        }
+        v.swap(x, y);
+        if c(&v[z].clone(), &v[y].clone()) {
+            v.swap(y, z);
+        }
+    }
+    fn sort4<T: Clone, F: FnMut(&T, &T) -> bool>(
+        v: &mut [T],
+        x1: usize,
+        x2: usize,
+        x3: usize,
+        x4: usize,
+        c: &mut F,
+    ) {
+        sort3(v, x1, x2, x3, c);
+        if c(&v[x4].clone(), &v[x3].clone()) {
+            v.swap(x3, x4);
+            if c(&v[x3].clone(), &v[x2].clone()) {
+                v.swap(x2, x3);
+                if c(&v[x2].clone(), &v[x1].clone()) {
+                    v.swap(x1, x2);
+                }
+            }
+        }
+    }
+    fn sort5<T: Clone, F: FnMut(&T, &T) -> bool>(
+        v: &mut [T],
+        x1: usize,
+        x2: usize,
+        x3: usize,
+        x4: usize,
+        x5: usize,
+        c: &mut F,
+    ) {
+        sort4(v, x1, x2, x3, x4, c);
+        if c(&v[x5].clone(), &v[x4].clone()) {
+            v.swap(x4, x5);
+            if c(&v[x4].clone(), &v[x3].clone()) {
+                v.swap(x3, x4);
+                if c(&v[x3].clone(), &v[x2].clone()) {
+                    v.swap(x2, x3);
+                    if c(&v[x2].clone(), &v[x1].clone()) {
+                        v.swap(x1, x2);
+                    }
+                }
+            }
+        }
+    }
+    fn insertion_shift<T: Clone, F: FnMut(&T, &T) -> bool>(
+        v: &mut [T],
+        first: i64,
+        i: usize,
+        c: &mut F,
+    ) {
+        let mut j = i as i64;
+        while j > first && c(&v[j as usize].clone(), &v[(j - 1) as usize].clone()) {
+            v.swap(j as usize, (j - 1) as usize);
+            j -= 1;
+        }
+    }
+    fn insertion_sort<T: Clone, F: FnMut(&T, &T) -> bool>(
+        v: &mut [T],
+        first: i64,
+        last: i64,
+        c: &mut F,
+    ) {
+        if first == last {
+            return;
+        }
+        for i in (first + 1)..last {
+            insertion_shift(v, first, i as usize, c);
+        }
+    }
+    fn insertion_sort_unguarded<T: Clone, F: FnMut(&T, &T) -> bool>(
+        v: &mut [T],
+        first: i64,
+        last: i64,
+        c: &mut F,
+    ) {
+        if first == last {
+            return;
+        }
+        for i in (first + 1)..last {
+            // Invariant: v[first-1] <= every element in range (left
+            // neighbor is the previous partition pivot or sorted prefix),
+            // so the shift stops at or after first.
+            insertion_shift(v, first - 1, i as usize, c);
+        }
+    }
+    fn insertion_sort_incomplete<T: Clone, F: FnMut(&T, &T) -> bool>(
+        v: &mut [T],
+        first_: i64,
+        last_: i64,
+        c: &mut F,
+    ) -> bool {
+        let len = last_ - first_;
+        match len {
+            0 | 1 => return true,
+            2 => {
+                if c(&v[(last_ - 1) as usize].clone(), &v[first_ as usize].clone()) {
+                    v.swap(first_ as usize, (last_ - 1) as usize);
+                }
+                return true;
+            }
+            3 => {
+                sort3(v, first_ as usize, (first_ + 1) as usize, (last_ - 1) as usize, c);
+                return true;
+            }
+            4 => {
+                sort4(
+                    v,
+                    first_ as usize,
+                    (first_ + 1) as usize,
+                    (first_ + 2) as usize,
+                    (last_ - 1) as usize,
+                    c,
+                );
+                return true;
+            }
+            5 => {
+                sort5(
+                    v,
+                    first_ as usize,
+                    (first_ + 1) as usize,
+                    (first_ + 2) as usize,
+                    (first_ + 3) as usize,
+                    (last_ - 1) as usize,
+                    c,
+                );
+                return true;
+            }
+            _ => {}
+        }
+        let mut j = first_ + 2;
+        sort3(v, first_ as usize, (first_ + 1) as usize, j as usize, c);
+        const LIMIT: usize = 8;
+        let mut count = 0usize;
+        let mut i = j + 1;
+        while i != last_ {
+            if c(&v[i as usize].clone(), &v[j as usize].clone()) {
+                insertion_shift(v, first_, i as usize, c);
+                count += 1;
+                if count == LIMIT {
+                    return i + 1 == last_;
+                }
+            }
+            j = i;
+            i += 1;
+        }
+        true
+    }
+    fn partition_with_equals_on_right<T: Clone, F: FnMut(&T, &T) -> bool>(
+        v: &mut [T],
+        first_: i64,
+        last_: i64,
+        c: &mut F,
+    ) -> (i64, bool) {
+        let begin = first_;
+        let mut first = first_;
+        let mut last = last_;
+        let pivot = v[first as usize].clone();
+        loop {
+            first += 1;
+            if !c(&v[first as usize].clone(), &pivot) {
+                break;
+            }
+        }
+        if begin == first - 1 {
+            while first < last {
+                last -= 1;
+                if c(&v[last as usize].clone(), &pivot) {
+                    break;
+                }
+            }
+        } else {
+            loop {
+                last -= 1;
+                if c(&v[last as usize].clone(), &pivot) {
+                    break;
+                }
+            }
+        }
+        let mut already_partitioned = first >= last;
+        while first < last {
+            v.swap(first as usize, last as usize);
+            loop {
+                first += 1;
+                if !c(&v[first as usize].clone(), &pivot) {
+                    break;
+                }
+            }
+            loop {
+                last -= 1;
+                if c(&v[last as usize].clone(), &pivot) {
+                    break;
+                }
+            }
+        }
+        let pivot_pos = first - 1;
+        if begin != pivot_pos {
+            v[begin as usize] = v[pivot_pos as usize].clone();
+        }
+        v[pivot_pos as usize] = pivot;
+        (pivot_pos, already_partitioned)
+    }
+    fn partition_with_equals_on_left<T: Clone, F: FnMut(&T, &T) -> bool>(
+        v: &mut [T],
+        first_: i64,
+        last_: i64,
+        c: &mut F,
+    ) -> i64 {
+        let begin = first_;
+        let mut first = first_;
+        let mut last = last_;
+        let pivot = v[first as usize].clone();
+        if c(&pivot, &v[(last - 1) as usize].clone()) {
+            loop {
+                first += 1;
+                if c(&pivot, &v[first as usize].clone()) {
+                    break;
+                }
+            }
+        } else {
+            while {
+                first += 1;
+                first < last && !c(&pivot, &v[first as usize].clone())
+            } {}
+        }
+        if first < last {
+            loop {
+                last -= 1;
+                if !c(&pivot, &v[last as usize].clone()) {
+                    break;
+                }
+            }
+        }
+        while first < last {
+            v.swap(first as usize, last as usize);
+            loop {
+                first += 1;
+                if c(&pivot, &v[first as usize].clone()) {
+                    break;
+                }
+            }
+            loop {
+                last -= 1;
+                if !c(&pivot, &v[last as usize].clone()) {
+                    break;
+                }
+            }
+        }
+        let pivot_pos = first - 1;
+        if begin != pivot_pos {
+            v[begin as usize] = v[pivot_pos as usize].clone();
+        }
+        v[pivot_pos as usize] = pivot;
+        first
+    }
+    fn introsort<T: Clone, F: FnMut(&T, &T) -> bool>(
+        v: &mut [T],
+        mut first: i64,
+        mut last: i64,
+        comp: &mut F,
+        mut depth: i64,
+        mut leftmost: bool,
+    ) {
+        const LIMIT: i64 = 24;
+        const NINTHER_THRESHOLD: i64 = 128;
+        loop {
+            let len = last - first;
+            match len {
+                0 | 1 => return,
+                2 => {
+                    last -= 1;
+                    if comp(&v[last as usize].clone(), &v[first as usize].clone()) {
+                        v.swap(first as usize, last as usize);
+                    }
+                    return;
+                }
+                3 => {
+                    sort3(
+                        v,
+                        first as usize,
+                        (first + 1) as usize,
+                        (last - 1) as usize,
+                        comp,
+                    );
+                    return;
+                }
+                4 => {
+                    sort4(
+                        v,
+                        first as usize,
+                        (first + 1) as usize,
+                        (first + 2) as usize,
+                        (last - 1) as usize,
+                        comp,
+                    );
+                    return;
+                }
+                5 => {
+                    sort5(
+                        v,
+                        first as usize,
+                        (first + 1) as usize,
+                        (first + 2) as usize,
+                        (first + 3) as usize,
+                        (last - 1) as usize,
+                        comp,
+                    );
+                    return;
+                }
+                _ => {}
+            }
+            if len < LIMIT {
+                if leftmost {
+                    insertion_sort(v, first, last, comp);
+                } else {
+                    insertion_sort_unguarded(v, first, last, comp);
+                }
+                return;
+            }
+            if depth == 0 {
+                // libc++ falls back to heapsort here; unreachable for
+                // realistic sizes at depth 2*log2(n). Stable sort keeps
+                // the range ordered regardless.
+                v[first as usize..last as usize]
+                    .sort_by(|a, b| match (comp(a, b), comp(b, a)) {
+                        (true, false) => std::cmp::Ordering::Less,
+                        (false, true) => std::cmp::Ordering::Greater,
+                        _ => std::cmp::Ordering::Equal,
+                    });
+                return;
+            }
+            depth -= 1;
+            let half_len = len / 2;
+            if len > NINTHER_THRESHOLD {
+                sort3(v, first as usize, (first + half_len) as usize, (last - 1) as usize, comp);
+                sort3(
+                    v,
+                    (first + 1) as usize,
+                    (first + half_len - 1) as usize,
+                    (last - 2) as usize,
+                    comp,
+                );
+                sort3(
+                    v,
+                    (first + 2) as usize,
+                    (first + half_len + 1) as usize,
+                    (last - 3) as usize,
+                    comp,
+                );
+                sort3(
+                    v,
+                    (first + half_len - 1) as usize,
+                    (first + half_len) as usize,
+                    (first + half_len + 1) as usize,
+                    comp,
+                );
+                v.swap(first as usize, (first + half_len) as usize);
+            } else {
+                sort3(
+                    v,
+                    (first + half_len) as usize,
+                    first as usize,
+                    (last - 1) as usize,
+                    comp,
+                );
+            }
+            if !leftmost && !comp(&v[(first - 1) as usize].clone(), &v[first as usize].clone()) {
+                first = partition_with_equals_on_left(v, first, last, comp);
+                continue;
+            }
+            let (pivot_pos, already_partitioned) =
+                partition_with_equals_on_right(v, first, last, comp);
+            if already_partitioned {
+                let fs = insertion_sort_incomplete(v, first, pivot_pos, comp);
+                if insertion_sort_incomplete(v, pivot_pos + 1, last, comp) {
+                    if fs {
+                        return;
+                    }
+                    last = pivot_pos;
+                    continue;
+                } else if fs {
+                    first = pivot_pos + 1;
+                    continue;
+                }
+            }
+            introsort(v, first, pivot_pos, comp, depth, leftmost);
+            leftmost = false;
+            first = pivot_pos + 1;
+        }
+    }
+
+    let n = values.len() as i64;
+    if n < 2 {
+        return;
+    }
+    let depth = 2 * (63 - (n as u64).leading_zeros() as i64);
+    introsort(values, 0, n, comp, depth, true);
+}
+
 // upstream: FIELDS_EDITOR_GRID_DATA_MODEL::Sort() + cmp()
 // parity_status: partial
 // local_kind: upstream-native
@@ -824,7 +1256,11 @@ fn sort_rows<'a>(project: &SchematicProject, rows: &mut [BomRow<'a>], preset: &B
         }
     };
 
-    rows.sort_by(|lhs, rhs| {
+    // upstream: std::sort (libc++ __introsort) over rows in
+    // SCH_SHEET_PATH::GetSymbols EE_RTREE traversal order (collect_bom_refs
+    // already follows symbol_iteration_order); emulate the build's sort
+    // permutation exactly, including inside comparator-equivalence classes.
+    let mut bom_less = |lhs: &BomRow<'a>, rhs: &BomRow<'a>| -> bool {
         let lhs_value = sort_value(lhs).trim().to_string();
         let rhs_value = sort_value(rhs).trim().to_string();
         let ordering = if lhs_value == rhs_value || sort_field == "Reference" {
@@ -837,11 +1273,12 @@ fn sort_rows<'a>(project: &SchematicProject, rows: &mut [BomRow<'a>], preset: &B
             value_string_compare(&lhs_value, &rhs_value)
         };
         if ascending {
-            ordering
+            ordering == std::cmp::Ordering::Less
         } else {
-            ordering.reverse()
+            ordering == std::cmp::Ordering::Greater
         }
-    });
+    };
+    libcpp_sort(rows, &mut bom_less);
 
     for (index, row) in rows.iter_mut().enumerate() {
         row.item_number = index + 1;
@@ -1145,4 +1582,39 @@ fn bom_model_field_names(project: &SchematicProject) -> Vec<String> {
     }
 
     names
+}
+
+#[cfg(test)]
+mod libcpp_sort_tests {
+    use super::libcpp_sort;
+
+    #[test]
+    fn libcpp_sort_orders_random_inputs() {
+        let mut seed = 0x12345678u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for n in [0usize, 1, 2, 3, 4, 5, 6, 23, 24, 25, 100, 127, 128, 129, 190, 300] {
+            for _trial in 0..20 {
+                let mut v: Vec<u64> = (0..n).map(|_| next() % 50).collect();
+                let original = v.clone();
+                libcpp_sort(&mut v, &mut |a, b| a < b);
+                let mut expected = original.clone();
+                expected.sort_unstable();
+                assert_eq!(v, expected, "n={n}");
+            }
+            let mut v: Vec<u64> = (0..n as u64).collect();
+            libcpp_sort(&mut v, &mut |a, b| a < b);
+            assert!(v.windows(2).all(|w| w[0] <= w[1]), "sorted n={n}");
+            let mut v: Vec<u64> = (0..n as u64).rev().collect();
+            libcpp_sort(&mut v, &mut |a, b| a < b);
+            assert!(v.windows(2).all(|w| w[0] <= w[1]), "reversed n={n}");
+            let mut v = vec![7u64; n];
+            libcpp_sort(&mut v, &mut |a, b| a < b);
+            assert!(v.iter().all(|x| *x == 7), "equal n={n}");
+        }
+    }
 }
