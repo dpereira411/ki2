@@ -1472,6 +1472,7 @@ pub(crate) struct ReducedProjectNetGraph {
     live_sheet_pin_subgraph_identities: BTreeMap<ReducedProjectSheetPinIdentityKey, usize>,
     live_item_subgraph_identities: BTreeMap<(String, usize), usize>,
     live_handle_positions: BTreeMap<usize, usize>,
+    live_label_subgraph_identities: BTreeMap<(String, String), Vec<(usize, u8, PointKey)>>,
     subgraphs_by_name: BTreeMap<String, Vec<usize>>,
     subgraphs_by_sheet_and_name: BTreeMap<(String, String), Vec<usize>>,
     symbol_pins_by_symbol:
@@ -13476,6 +13477,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     let mut live_sheet_pin_subgraph_identities = BTreeMap::new();
     let mut live_item_subgraph_identities = BTreeMap::new();
     let mut live_handle_positions = BTreeMap::new();
+    let mut live_label_subgraph_identities: BTreeMap<
+        (String, String),
+        Vec<(usize, u8, PointKey)>,
+    > = BTreeMap::new();
     for (position, handle) in live_subgraphs.iter().enumerate() {
         let subgraph = handle.borrow();
         live_handle_positions
@@ -13488,6 +13493,19 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     at: *point,
                 })
                 .or_insert(subgraph.source_index);
+        }
+        for link in &subgraph.label_links {
+            let link = link.borrow();
+            if let Some(uuid) = &link.label_uuid {
+                live_label_subgraph_identities
+                    .entry((subgraph.sheet_instance_path.clone(), uuid.clone()))
+                    .or_default()
+                    .push((
+                        link.source_item_index,
+                        reduced_label_kind_sort_key(link.kind),
+                        link.at,
+                    ));
+            }
         }
         for item_index in subgraph.source_items.keys() {
             live_item_subgraph_identities
@@ -13517,6 +13535,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         live_sheet_pin_subgraph_identities,
         live_item_subgraph_identities,
         live_handle_positions,
+        live_label_subgraph_identities,
         subgraphs_by_name,
         subgraphs_by_sheet_and_name,
         symbol_pins_by_symbol,
@@ -14408,36 +14427,57 @@ fn live_reduced_project_subgraph_index_for_label(
     sheet_path: &LoadedSheetPath,
     label: &Label,
 ) -> Option<usize> {
-    let matching_item_indexes = graph
-        .live_subgraphs
-        .iter()
-        .flat_map(|subgraph| {
-            let subgraph = subgraph.borrow();
-            if subgraph.sheet_instance_path != sheet_path.instance_path {
-                return Vec::new();
-            }
+    // UUID-bearing labels resolve through the live label index
+    // (identical candidate set: matching requires the same UUID);
+    // UUID-less labels keep the geometric scan below.
+    let indexed_matching = match &label.uuid {
+        Some(uuid) => graph
+            .live_label_subgraph_identities
+            .get(&(sheet_path.instance_path.clone(), uuid.clone()))
+            .map(|candidates| {
+                candidates
+                    .iter()
+                    .filter_map(|(item_index, kind_sort, at)| {
+                        (*kind_sort == reduced_label_kind_sort_key(label.kind)
+                            && point_key_matches(*at, label.at))
+                        .then_some(*item_index)
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        None => None,
+    };
+    let matching_item_indexes = indexed_matching.unwrap_or_else(|| {
+        graph
+            .live_subgraphs
+            .iter()
+            .flat_map(|subgraph| {
+                let subgraph = subgraph.borrow();
+                if subgraph.sheet_instance_path != sheet_path.instance_path {
+                    return Vec::new();
+                }
 
-            subgraph
-                .label_links
-                .iter()
-                .filter_map(|candidate| {
-                    let candidate = candidate.borrow();
-                    let same_identity = match &label.uuid {
-                        Some(uuid) => candidate.label_uuid.as_ref() == Some(uuid),
-                        None => {
-                            candidate.label_uuid.is_none()
-                                && candidate.kind == label.kind
-                                && point_key_matches(candidate.at, label.at)
-                        }
-                    };
-                    (same_identity
-                        && candidate.kind == label.kind
-                        && point_key_matches(candidate.at, label.at))
-                    .then_some(candidate.source_item_index)
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
+                subgraph
+                    .label_links
+                    .iter()
+                    .filter_map(|candidate| {
+                        let candidate = candidate.borrow();
+                        let same_identity = match &label.uuid {
+                            Some(uuid) => candidate.label_uuid.as_ref() == Some(uuid),
+                            None => {
+                                candidate.label_uuid.is_none()
+                                    && candidate.kind == label.kind
+                                    && point_key_matches(candidate.at, label.at)
+                            }
+                        };
+                        (same_identity
+                            && candidate.kind == label.kind
+                            && point_key_matches(candidate.at, label.at))
+                        .then_some(candidate.source_item_index)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    });
 
     // KiCad receives the label item itself. UUID-less local labels can only use geometry when
     // that key is unique in the sheet occurrence; otherwise pointer identity is unavailable.
@@ -22927,6 +22967,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -23273,6 +23314,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("unconnected-(R1-Pad1)".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "unconnected-(R1-Pad1)".to_string()),
@@ -23328,6 +23370,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("unconnected-(R1-Pad1)".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (
@@ -23444,6 +23487,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -23728,6 +23772,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -23902,6 +23947,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -23970,6 +24016,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -24037,6 +24084,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -24086,6 +24134,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -24279,6 +24328,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -24556,6 +24606,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -24697,6 +24748,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (("/a".to_string(), "/SIG".to_string()), vec![0]),
@@ -24788,6 +24840,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -24937,6 +24990,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -25076,6 +25130,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG1".to_string(), vec![0])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG1".to_string()),
@@ -25265,6 +25320,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -26876,6 +26932,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -27060,6 +27117,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -28057,6 +28115,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![
                 ReducedProjectSubgraphEntry {
@@ -28220,6 +28279,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![
                 ReducedProjectSubgraphEntry {
@@ -28363,6 +28423,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![{
                 let mut subgraph = test_net_subgraph(
@@ -28504,6 +28565,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![
                 ReducedProjectSubgraphEntry {
@@ -28738,6 +28800,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![{
                 let mut subgraph = test_net_subgraph(
@@ -32377,6 +32440,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -32586,6 +32650,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (("/a".to_string(), "/SIG".to_string()), vec![0]),
@@ -32708,6 +32773,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -32806,6 +32872,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (("/a".to_string(), "/SIG".to_string()), vec![0]),
@@ -32910,6 +32977,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -33009,6 +33077,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -33233,6 +33302,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (("/a".to_string(), "/SIG".to_string()), vec![0]),
@@ -33425,6 +33495,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([(
                 (String::new(), "/SIG".to_string()),
@@ -35904,6 +35975,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![super::ReducedProjectSubgraphEntry {
                 subgraph_code: 1,
@@ -36103,6 +36175,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             live_subgraphs: Vec::new(),
             subgraphs: vec![super::ReducedProjectSubgraphEntry {
                 subgraph_code: 1,
@@ -41618,6 +41691,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -41776,6 +41850,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -41867,6 +41942,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -41956,6 +42032,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -43667,6 +43744,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name: BTreeMap::new(),
             subgraphs_by_sheet_and_name: BTreeMap::new(),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -53400,6 +53478,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -53497,6 +53576,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -53580,6 +53660,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -53651,6 +53732,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -53748,6 +53830,7 @@ mod tests {
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
             live_item_subgraph_identities: BTreeMap::new(),
             live_handle_positions: BTreeMap::new(),
+            live_label_subgraph_identities: BTreeMap::new(),
             subgraphs_by_name,
             subgraphs_by_sheet_and_name,
             symbol_pins_by_symbol: BTreeMap::new(),
