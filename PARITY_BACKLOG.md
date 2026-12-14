@@ -488,7 +488,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     lookups now use a first-wins live point index built at graph
     construction (epsilon scan retained as fallback); identical.
     Netclass at-point wrappers likewise consume the same cached
-    point inputs (segments/junctions/indices/flag); identical.
+    point inputs (segments/junctions/indices/flag); identical. Live
+    sheet-pin lookups likewise use a first-wins live sheet-pin index
+    built at graph construction (scan retained as fallback); identical.
     Net-map symbol-pin cache now shared across occurrences within
     one graph build (keyed instance+schematic+symbol); identical.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
