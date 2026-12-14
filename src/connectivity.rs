@@ -11545,6 +11545,18 @@ where
 {
     let mut net_map = BTreeMap::<String, Vec<ReducedNetSubgraph>>::new();
     let mut net_name_order = Vec::<String>::new();
+    // Per-symbol shown reference/value + occurrence-projected pins,
+    // computed once per collect call (upstream GetPins(&sheet) results
+    // are stable per sheet path) instead of per component.
+    let mut symbol_pin_cache: BTreeMap<
+        usize,
+        (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Vec<ProjectedSymbolPin>,
+        ),
+    > = BTreeMap::new();
 
     for (component_index, component) in components.iter().enumerate() {
         let Some(net_name) = resolve_net_name(component).filter(|name| !name.is_empty()) else {
@@ -11557,8 +11569,25 @@ where
         let mut nodes = BTreeMap::<(String, String), ReducedNetNode>::new();
         let mut base_pins = Vec::new();
 
-        for item in &schematic.screen.items {
-            let SchItem::Symbol(symbol) = item else {
+        // upstream: subgraph pin enumeration from the component's own
+        // SCH_PIN members (screen order, then pin order), not a
+        // per-component screen scan matched back against members.
+        let mut pin_members: Vec<(&ConnectionMember, usize, usize)> = component
+            .members
+            .iter()
+            .filter_map(|member| match member.source_item {
+                ConnectionItemIdentity::SymbolPin {
+                    screen_item_index,
+                    pin_index,
+                } => Some((member, screen_item_index, pin_index)),
+                _ => None,
+            })
+            .collect();
+        pin_members.sort_by_key(|(_, index, pin_index)| (*index, *pin_index));
+        pin_members.dedup_by_key(|(_, index, pin_index)| (*index, *pin_index));
+
+        for (member, symbol_index, pin_index) in pin_members {
+            let Some(SchItem::Symbol(symbol)) = schematic.screen.items.get(symbol_index) else {
                 continue;
             };
 
@@ -11566,26 +11595,32 @@ where
                 continue;
             }
 
-            let shown_reference = symbol_reference(symbol);
-            let shown_value = symbol_value(symbol);
-            let reference = symbol.in_netlist.then(|| shown_reference.clone()).flatten();
+            let entry = symbol_pin_cache
+                .entry(symbol_index)
+                .or_insert_with(|| {
+                    let shown_reference = symbol_reference(symbol);
+                    let shown_value = symbol_value(symbol);
+                    let reference =
+                        symbol.in_netlist.then(|| shown_reference.clone()).flatten();
+                    // upstream: SCH_SYMBOL::GetPins( &sheet ) per occurrence.
+                    let unit_pins = sheet_path.map_or_else(
+                        || projected_symbol_pin_info(symbol),
+                        |sheet_path| projected_symbol_pin_info_for_sheet(symbol, sheet_path),
+                    );
+                    (shown_reference, shown_value, reference, unit_pins)
+                });
+            let (shown_reference, shown_value, reference, unit_pins) = entry;
 
-            // upstream: SCH_SYMBOL::GetPins( &sheet ) per occurrence.
-            let unit_pins = sheet_path.map_or_else(
-                || projected_symbol_pin_info(symbol),
-                |sheet_path| projected_symbol_pin_info_for_sheet(symbol, sheet_path),
-            );
+            let Some(pin) = unit_pins.iter().find(|pin| pin.pin_index == pin_index) else {
+                continue;
+            };
+            let Some(base_pin_number) = pin.number.clone() else {
+                continue;
+            };
 
-            for pin in unit_pins.iter() {
-                let Some(base_pin_number) = pin.number.clone() else {
-                    continue;
-                };
-
-                if !component.members.iter().any(|member| {
-                    connection_member_matches_projected_symbol_pin(member, symbol, &pin)
-                }) {
-                    continue;
-                }
+            if !connection_member_matches_projected_symbol_pin(member, symbol, pin) {
+                continue;
+            }
 
                 let pinfunction_base = pin.name.clone().and_then(|name| {
                     let trimmed = name.trim();
@@ -11656,7 +11691,6 @@ where
                             pintype: pin.electrical_type.clone().unwrap_or_default(),
                         });
                 }
-            }
         }
 
         net_map
