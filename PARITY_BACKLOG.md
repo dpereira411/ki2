@@ -538,7 +538,11 @@ This file is the authoritative execution backlog for parity work in this reposit
     source_items key with the identical condition; scan fallback
     for hand-built graphs); identical measured. Label geometric scan
     likewise stops after the second match (only uniqueness is
-    observable downstream); identical measured. Sheet
+    observable downstream); identical measured. Reduced geometric
+    connected-bus fallback likewise skipped on builder-built graphs
+    (live handle positions present; live lookup final on the indexes
+    built in the same loop; geometric retained for hand-built or
+    reduced-only graphs); identical measured everywhere. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

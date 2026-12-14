@@ -17843,6 +17843,15 @@ pub(crate) fn reduced_project_connected_bus_subgraph_index_for_wire_item(
         }
     }
 
+    if !graph.live_handle_positions.is_empty() {
+        // Builder-built graphs populate the live bus-entry indexes in
+        // the same construction loop as the handle positions, and the
+        // live lookup above is final on them (index misses and a
+        // missing connection handle included); hand-built or
+        // reduced-only graphs keep the geometric fallback.
+        return None;
+    }
+
     reduced_connected_bus_subgraph_index_for_wire_item_in(&graph.subgraphs, subgraph, wire_item)
 }
 
