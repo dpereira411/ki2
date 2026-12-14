@@ -635,8 +635,19 @@ This file is the authoritative execution backlog for parity work in this reposit
   tstamps pass). All-items wave (root gated to symbols-only) flips
   full to exact (370/1000) but breaks corpus kicadsexpr byte-identity
   on complex_hierarchy_shared and test_multiunit_reannotate_5
-  (tstamps order changes) — rejected; native ERC wave mechanics are
-  selective dirty-item reinsertion, not wholesale remove/reinsert.
+  (tstamps order changes) — rejected in that shared-builder form.
+  RESOLVED (2026-12-14): the same wave applied only to the cloned
+  tree inside the equivalence filter's traversal simulation
+  (ScreenItemIndex::traversal_with_inserts_after_erc_wave: root
+  screens symbols-only, child screens all items, current rects, in
+  traversal order) flips full to exact (lib 370/endpoints 1000)
+  with standalone/reannotate/multinetclasses unchanged and corpus
+  kicadsexpr byte-identity intact (load-time tree untouched).
+  Flipped pair identified by native-vs-ki2 diff: lib marker
+  #GND087 at (546100,647700) vs endpoint at (342900,774700), equal
+  len²=717740500000. Also fixed in the same unit: filter len2 now
+  i64 (upstream VECTOR2<int> extended_type is int64_t; i32 wrap was
+  count-neutral on all fixtures but source-wrong).
   Non-root-only refupd wave (symbols+global labels+shapes after
   groups) also measured neutral for the flip (full stays 369,
   everything else exact) — reverted. Ascending deduped-handle rank
@@ -666,10 +677,11 @@ This file is the authoritative execution backlog for parity work in this reposit
   breaks _5/standalone composition (coincidence, rejected);
   relink pass order via upstream iterator instead of DFS filtered
   walk changes nothing (standalone stays exact, tstamps pass).
-  Remaining identified cause: upstream's final tree at ERC time has
-  been through the second buildConnectionGraph (ERC recalc)
-  remove/reinsert wave with resolved pens, which ki2's load-time
-  simulation does not model. Native bus_pci creation order captured
+  Remaining identified cause at the time: upstream's final tree at
+  ERC time has been through the second buildConnectionGraph (ERC
+  recalc) remove/reinsert wave with resolved pens, which ki2's
+  load-time simulation did not model (now modeled filter-side, see
+  RESOLVED above). Native bus_pci creation order captured
   in full mode (LLDB by-tree filter): 342 markers created
   (endpoints 188, lib 119, footprint 33, multiple-drivers 2 —
   ki2 now matches every category count), beginning with the two

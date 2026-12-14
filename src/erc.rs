@@ -501,10 +501,13 @@ fn apply_marker_equivalence_filter(
             _ => 5,
         }
     }
-    fn len2(pos: (i32, i32)) -> i32 {
-        pos.0
-            .wrapping_mul(pos.0)
-            .wrapping_add(pos.1.wrapping_mul(pos.1))
+    // upstream: VECTOR2<int>::operator< compares squared lengths in
+    // extended_type, which is int64_t for int (math/vector2d.h
+    // VECTOR2_TRAITS<int>); wrapping in i32 would create false
+    // equivalences modulo 2^32.
+    fn len2(pos: (i32, i32)) -> i64 {
+        let (x, y) = (i64::from(pos.0), i64::from(pos.1));
+        x * x + y * y
     }
     fn serialized(diag: &Diagnostic, pos: (i32, i32)) -> String {
         format!(
@@ -571,7 +574,8 @@ fn apply_marker_equivalence_filter(
                             )
                         })
                         .collect();
-                    let traversal = index.traversal_with_inserts(
+                    let traversal = index.traversal_with_inserts_after_erc_wave(
+                        &schematic.screen,
                         &inserts,
                         crate::screen_rtree::Rect {
                             min: [55, i32::MIN, i32::MIN],

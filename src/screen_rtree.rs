@@ -557,6 +557,67 @@ impl ScreenItemIndex {
         }
         tree.overlapping_upstream(query)
     }
+
+    /// Simulation of the ERC-time tree state: upstream's second
+    /// connectivity build (CONNECTION_GRAPH::RecalculateConnections at
+    /// ERC start) churns the screen index before markers are appended.
+    /// Native insert captures show the root screen reinserts only its
+    /// symbols while child screens reinsert all items, each with the
+    /// rect it currently carries in the load-time tree (applied for
+    /// symbols, linked for groups, initial otherwise), in traversal
+    /// order. Applied to a clone only — the load-time tree itself (and
+    /// therefore netlist tstamps order) is unchanged.
+    pub(crate) fn traversal_with_inserts_after_erc_wave(
+        &self,
+        screen: &Screen,
+        inserts: &[(Rect, usize)],
+        query: Rect,
+    ) -> Vec<usize> {
+        fn rects(screen: &Screen, before_library_link: bool, applied: bool) -> Vec<Rect> {
+            screen
+                .items
+                .iter()
+                .map(|item| {
+                    indexed_item_rect_inner(
+                        item,
+                        before_library_link,
+                        applied,
+                        screen.text_offset_ratio,
+                        screen.default_wire_width_iu,
+                        screen.default_bus_width_iu,
+                    )
+                })
+                .collect()
+        }
+        let initial_rects = rects(screen, true, false);
+        let linked_rects = rects(screen, false, false);
+        let applied_rects = rects(screen, false, true);
+        let current_rect = |index: usize| match &screen.items[index] {
+            SchItem::Symbol(_) => applied_rects[index],
+            SchItem::Group(_) => linked_rects[index],
+            _ => initial_rects[index],
+        };
+
+        let mut tree = self.tree.clone();
+        let snapshot = tree.iter();
+        let wave_items: Vec<usize> = if screen.is_root_screen {
+            snapshot
+                .into_iter()
+                .filter(|index| matches!(screen.items[*index], SchItem::Symbol(_)))
+                .collect()
+        } else {
+            snapshot
+        };
+        for index in wave_items {
+            let rect = current_rect(index);
+            tree.remove(rect, index);
+            tree.insert(rect, index);
+        }
+        for (rect, data) in inserts {
+            tree.insert(*rect, *data);
+        }
+        tree.overlapping_upstream(query)
+    }
 }
 
 /// Return screen symbol indices in the projected order of KiCad's initial

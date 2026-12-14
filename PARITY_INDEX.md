@@ -167,16 +167,17 @@ Allowed `local_kind` values:
       against the dangling marker in the exact-wire variant)
   blocker: insertion order is simulated post-ERC R-tree OfType traversal
     (`screen_rtree.rs::overlapping_upstream`, validated against DFS on a synthetic split
-    tree; inserts phase-ordered by upstream RunErc sequence). Exact on full video
-    (1656=1656 all categories) and test_multiunit_reannotate base (45=45). Remaining:
-    standalone now matches (117); full-video pair flips (lib 369 vs 370) from
-    marker-insert set/order divergence (unpopulated upstream markers absent from
-    ki2's simulated inserts; rects verified exact vs native in both modes), and
-    same-position equivalence needs serialized-string/occurrence identity ki2 lacks.
+    tree; inserts phase-ordered by upstream RunErc sequence, applied to a clone after
+    `traversal_with_inserts_after_erc_wave` ERC-time reinsert churn). Exact on full video
+    (1656=1656, lib 370/endpoints 1000), standalone lib/endpoints, and
+    test_multiunit_reannotate base (45=45). Remaining: standalone footprint-link
+    21 vs 20 (same-rect twin kept in a different leaf), and same-position
+    equivalence needs serialized-string/occurrence identity ki2 lacks.
     TestMultUnitPinConflicts encounter order now simulates the m_nets hash table
     (`erc.rs::simulated_net_map_order`, exact vs captured order; reannotate_5 56=56).
   notes: only diagnostics carrying marker position/identity participate; squared lengths use
-    wrapping i32 dot product mirroring VECTOR2<int> operator* overflow
+    i64 dot product (upstream VECTOR2<int> extended_type is int64_t, vector2d.h
+    VECTOR2_TRAITS<int>)
 
 - upstream: SCH_SYMBOL::UpdatePins() duplicate-number binding, altPinMap, body-style gate
   local: `src/connectivity.rs::projected_symbol_pin_info_with_unit`
