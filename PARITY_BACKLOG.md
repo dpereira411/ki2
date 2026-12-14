@@ -501,7 +501,10 @@ This file is the authoritative execution backlog for parity work in this reposit
     no-connect lookups likewise use a first-wins index; identical. Live
     bus-entry owner/connection lookups likewise indexed; identical.
     Reduced hierarchy child->parents likewise indexed at construction
-    (scan fallback for hand-built graphs); identical measured. Sheet
+    (scan fallback for hand-built graphs); identical measured. Reduced
+    same-sheet pin endpoint-owner likewise uses a per-path base-pin
+    point index built at construction (same epsilon match, scan
+    fallback for hand-built graphs); identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

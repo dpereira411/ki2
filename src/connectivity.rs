@@ -1555,6 +1555,7 @@ pub(crate) struct ReducedProjectNetGraph {
     live_symbol_pin_identities: LiveSymbolPinIdentities,
     live_bus_entry_identities: LiveBusEntryIdentities,
     live_base_pin_points: std::collections::BTreeSet<(std::path::PathBuf, PointKey)>,
+    reduced_base_pin_points: BTreeMap<std::path::PathBuf, std::collections::BTreeSet<PointKey>>,
     live_hierarchy_parents: LiveHierarchyParentMap,
     reduced_hier_child_index_map: BTreeMap<usize, Vec<usize>>,
     live_subgraphs_by_name: BTreeMap<String, Vec<LiveReducedSubgraphHandle>>,
@@ -14312,12 +14313,22 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
 
     let live_hierarchy_parents = live_hierarchy_parent_map(&live_subgraphs);
     let mut reduced_hier_child_index_map: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut reduced_base_pin_points: BTreeMap<
+        std::path::PathBuf,
+        std::collections::BTreeSet<PointKey>,
+    > = BTreeMap::new();
     for (candidate_index, candidate) in reduced_subgraphs.iter().enumerate() {
         for child_index in &candidate.hier_child_indexes {
             reduced_hier_child_index_map
                 .entry(*child_index)
                 .or_default()
                 .push(candidate_index);
+        }
+        for pin in &candidate.base_pins {
+            reduced_base_pin_points
+                .entry(pin.schematic_path.clone())
+                .or_default()
+                .insert(pin.key.at);
         }
     }
     let mut live_handles_by_instance: BTreeMap<String, Vec<LiveReducedSubgraphHandle>> =
@@ -14369,6 +14380,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         live_base_pin_points,
         live_hierarchy_parents,
         reduced_hier_child_index_map,
+        reduced_base_pin_points,
         live_subgraphs_by_name,
         live_subgraphs_by_sheet_and_name,
         live_run_erc_handles,
@@ -17881,12 +17893,26 @@ fn reduced_same_sheet_pin_endpoint_has_owner(
     endpoint: PointKey,
 ) -> bool {
     let endpoint_at = [f64::from_bits(endpoint.0), f64::from_bits(endpoint.1)];
-    graph.subgraphs.iter().any(|subgraph| {
-        subgraph.base_pins.iter().any(|pin| {
-            pin.schematic_path == wire_item.schematic_path
-                && point_key_matches(pin.key.at, endpoint_at)
+    if graph.reduced_base_pin_points.is_empty() && !graph.subgraphs.is_empty() {
+        // Hand-built graphs without the cached index: scan.
+        return graph.subgraphs.iter().any(|subgraph| {
+            subgraph.base_pins.iter().any(|pin| {
+                pin.schematic_path == wire_item.schematic_path
+                    && point_key_matches(pin.key.at, endpoint_at)
+            })
+        });
+    }
+    // Index holds every reduced base pin by schematic path; the
+    // per-path epsilon match is identical to the former full scan.
+    graph
+        .reduced_base_pin_points
+        .get(&wire_item.schematic_path)
+        .is_some_and(|points| {
+            points
+                .iter()
+                .copied()
+                .any(|key| point_key_matches(key, endpoint_at))
         })
-    })
 }
 
 fn live_same_sheet_pin_endpoint_has_owner(
@@ -23981,6 +24007,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -24339,6 +24366,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -24406,6 +24434,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -24534,6 +24563,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -24830,6 +24860,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -25016,6 +25047,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -25096,6 +25128,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -25175,6 +25208,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -25236,6 +25270,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -25441,6 +25476,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -25730,6 +25766,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -25883,6 +25920,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -25986,6 +26024,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -26147,6 +26186,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -26298,6 +26338,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -26499,6 +26540,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -28122,6 +28164,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -28318,6 +28361,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -29327,6 +29371,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -29502,6 +29547,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -29657,6 +29703,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -29810,6 +29857,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -30056,6 +30104,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -33712,6 +33761,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -33933,6 +33983,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -34067,6 +34118,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -34177,6 +34229,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -34293,6 +34346,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -34404,6 +34458,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -34640,6 +34695,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -34844,6 +34900,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -37335,6 +37392,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -37546,6 +37604,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -43085,6 +43144,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -43255,6 +43315,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -43358,6 +43419,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -43459,6 +43521,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -45182,6 +45245,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -54954,6 +55018,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -55063,6 +55128,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -55158,6 +55224,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -55241,6 +55308,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
@@ -55350,6 +55418,7 @@ mod tests {
             live_base_pin_points: std::collections::BTreeSet::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
+            reduced_base_pin_points: std::collections::BTreeMap::new(),
             live_subgraphs_by_name: std::collections::BTreeMap::new(),
             live_subgraphs_by_sheet_and_name: std::collections::BTreeMap::new(),
             live_run_erc_handles: Vec::new(),
