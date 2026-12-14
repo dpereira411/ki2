@@ -1715,7 +1715,12 @@ those routes.
     adoption criteria (prefer cache when DSU differs only by interior merges),
     not to DSU assignment. Probe: pin at bus interior + bus entry, no junction
     (native: pin unconnected singleton; ki2 pre-fix: joined to bus net).
-    Adoption-rate measurement 2026-12-14 (instrumented gate-fail counter):
+    Merge-direction Level-D acceptance (adopt when layered coarsens DSU
+    constituents linked by shared bus-entry parents) measured and rejected
+    2026-12-14: it breaks erc_two_wires_at_bus_entry (upstream bus-entry
+    wire-side state machine connects only the first matching wire end;
+    cache pairwise over-connects the second), while DSU split reproduces
+    upstream there. Adoption-rate measurement 2026-12-14 (instrumented gate-fail counter):
     zero DSU fallbacks across all 31 corpus projects plus video, standalone
     bus_pci, reannotate_5 and the interior-pin probe — cache-derived
     components are adopted on every measured sheet occurrence, so the DSU
