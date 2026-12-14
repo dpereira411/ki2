@@ -16998,22 +16998,84 @@ fn live_reduced_project_subgraph_index_for_symbol_pin(
     if let Some(index) = indexed_hit {
         return Some(*index);
     }
-    graph.live_subgraphs.iter().find_map(|subgraph| {
-        subgraph
-            .borrow()
-            .base_pins
-            .iter()
-            .any(|candidate| {
-                let candidate = candidate.borrow();
-                candidate.pin.key.sheet_instance_path == sheet_path.instance_path
-                    && candidate.pin.key.symbol_uuid == symbol.uuid
-                    && point_key_matches(candidate.pin.key.at, at)
-                    && candidate.pin.key.number.as_deref() == pin_number
-                    && pin_name
-                        .is_none_or(|pin_name| candidate.pin.key.name.as_deref() == Some(pin_name))
-            })
-            .then_some(subgraph.borrow().source_index)
-    })
+    if graph.live_handle_positions.is_empty() {
+        // Hand-built graphs without the cached indexes: scan.
+        return graph.live_subgraphs.iter().find_map(|subgraph| {
+            subgraph
+                .borrow()
+                .base_pins
+                .iter()
+                .any(|candidate| {
+                    let candidate = candidate.borrow();
+                    candidate.pin.key.sheet_instance_path == sheet_path.instance_path
+                        && candidate.pin.key.symbol_uuid == symbol.uuid
+                        && point_key_matches(candidate.pin.key.at, at)
+                        && candidate.pin.key.number.as_deref() == pin_number
+                        && pin_name.is_none_or(|pin_name| {
+                            candidate.pin.key.name.as_deref() == Some(pin_name)
+                        })
+                })
+                .then_some(subgraph.borrow().source_index)
+        });
+    }
+    // The by_name/by_number indexes hold every live base pin by
+    // (instance, symbol uuid, point, number[, name]); among epsilon
+    // matches in this symbol's range, the scan's winner is the
+    // earliest handle position.
+    let earliest_in_range = |position_index: usize| {
+        graph
+            .live_handle_positions
+            .get(&position_index)
+            .copied()
+            .map(|position| (position, position_index))
+    };
+    match pin_name {
+        Some(pin_name) => {
+            let start = (
+                sheet_path.instance_path.clone(),
+                symbol.uuid.clone(),
+                PointKey(0, 0),
+                None,
+                None,
+            );
+            graph
+                .live_symbol_pin_identities
+                .by_name
+                .range(start..)
+                .take_while(|(key, _index)| {
+                    key.0 == sheet_path.instance_path && key.1 == symbol.uuid
+                })
+                .filter(|(key, _index)| {
+                    point_key_matches(key.2, at)
+                        && key.3.as_deref() == pin_number
+                        && key.4.as_deref() == Some(pin_name)
+                })
+                .filter_map(|(_key, index)| earliest_in_range(*index))
+                .min_by_key(|(position, _index)| *position)
+                .map(|(_position, index)| index)
+        }
+        None => {
+            let start = (
+                sheet_path.instance_path.clone(),
+                symbol.uuid.clone(),
+                PointKey(0, 0),
+                None,
+            );
+            graph
+                .live_symbol_pin_identities
+                .by_number
+                .range(start..)
+                .take_while(|(key, _index)| {
+                    key.0 == sheet_path.instance_path && key.1 == symbol.uuid
+                })
+                .filter(|(key, _index)| {
+                    point_key_matches(key.2, at) && key.3.as_deref() == pin_number
+                })
+                .filter_map(|(_key, index)| earliest_in_range(*index))
+                .min_by_key(|(position, _index)| *position)
+                .map(|(_position, index)| index)
+        }
+    }
 }
 
 // upstream: CONNECTION_GRAPH::GetSubgraphForItem() for symbol pins or none
