@@ -411,7 +411,10 @@ This file is the authoritative execution backlog for parity work in this reposit
     snapshot scan; count-identical everywhere measured. Junction
     endpoints likewise derived from final components' Junction members
     (deduped by point; consumers are existence queries) instead of a
-    screen-item scan; count-identical everywhere measured.
+    screen-item scan; count-identical everywhere measured. Bus-entry
+    wire-side point snapshot in the occurrence loop likewise scoped to
+    the sheet occurrence (projected pins) instead of the unprojected
+    schematic snapshot; count-identical everywhere measured.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC

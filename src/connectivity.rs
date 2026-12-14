@@ -11990,7 +11990,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             collect_connection_components(schematic)
         };
         let has_netclass_fields = schematic_has_netclass_fields(schematic);
-        let point_snapshot = collect_connection_points(schematic);
+        // upstream: connection points are gathered per sheet occurrence
+        // (projected pins); scope the bus-entry wire-side snapshot the
+        // same way instead of the unprojected schematic snapshot.
+        let point_snapshot = collect_connection_points_for_sheet(schematic, Some(sheet_path));
         let bus_entry_wire_sides = schematic
             .screen
             .items
