@@ -473,6 +473,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     loaded_path); identical everywhere measured. Netclass refresh sweep
     likewise occurrence-scoped (per-occurrence components in its cache,
     sheet path threaded into on-component name resolution); identical.
+    Graph-builder schematic line facts (segments, rule polygons,
+    wire/bus candidates, netclass flag) now cached once per schematic
+    across occurrences; identical everywhere measured.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC

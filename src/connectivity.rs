@@ -11978,6 +11978,19 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     // downstream same-name absorption is skipped for them.
     let mut cache_adopted_sheets: BTreeSet<String> = BTreeSet::new();
     let mut screen_indexes = BTreeMap::new();
+    // Schematic-level line facts shared across occurrences of the same
+    // schematic (segments, rule polygons, wire/bus candidates, flag).
+    let mut schematic_line_cache: BTreeMap<
+        std::path::PathBuf,
+        (
+            Vec<[[f64; 2]; 2]>,
+            Vec<[[f64; 2]; 2]>,
+            Vec<Vec<[f64; 2]>>,
+            Vec<(usize, [f64; 2], [f64; 2])>,
+            Vec<(usize, [f64; 2], [f64; 2])>,
+            bool,
+        ),
+    > = BTreeMap::new();
     let mut nets = BTreeMap::<
         String,
         (
@@ -12023,22 +12036,64 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             inputs.project,
             inputs.current_variant,
         );
-        // Line segments are schematic facts computed once per occurrence
-        // (upstream items are shared across components) instead of per
-        // component/label rescans in local membership and dangling checks.
-        let wire_segments = collect_wire_segments(schematic);
-        let line_overlap_segments = collect_line_overlap_segments(schematic);
-        let rule_area_polygons: Vec<Vec<[f64; 2]>> = schematic
-            .screen
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                SchItem::Shape(shape) if shape.kind == ShapeKind::RuleArea => {
-                    Some(shape.points.clone())
-                }
-                _ => None,
-            })
-            .collect();
+        // Line segments are schematic facts computed once per schematic
+        // (shared across its occurrences) instead of per occurrence or
+        // per component/label rescans in local membership/dangling checks.
+        let (
+            wire_segments,
+            line_overlap_segments,
+            rule_area_polygons,
+            wire_candidates_cached,
+            bus_candidates_cached,
+            has_netclass_fields_cached,
+        ) = schematic_line_cache
+            .entry(schematic.path.clone())
+            .or_insert_with(|| {
+                (
+                    collect_wire_segments(schematic),
+                    collect_line_overlap_segments(schematic),
+                    schematic
+                        .screen
+                        .items
+                        .iter()
+                        .filter_map(|item| match item {
+                            SchItem::Shape(shape) if shape.kind == ShapeKind::RuleArea => {
+                                Some(shape.points.clone())
+                            }
+                            _ => None,
+                        })
+                        .collect(),
+                    schematic
+                        .screen
+                        .items
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, item)| match item {
+                            SchItem::Wire(line) => Some((
+                                index,
+                                line.points.first().copied()?,
+                                line.points.last().copied()?,
+                            )),
+                            _ => None,
+                        })
+                        .collect(),
+                    schematic
+                        .screen
+                        .items
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, item)| match item {
+                            SchItem::Bus(line) => Some((
+                                index,
+                                line.points.first().copied()?,
+                                line.points.last().copied()?,
+                            )),
+                            _ => None,
+                        })
+                        .collect(),
+                    schematic_has_netclass_fields(schematic),
+                )
+            });
         // four-way junction points are aggregated per final component
         // below via collect_reduced_subgraph_four_way_junction_points.
         // junction endpoints are aggregated per final component below
@@ -12143,7 +12198,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         } else {
             components.iter().collect()
         };
-        let has_netclass_fields = schematic_has_netclass_fields(schematic);
+        let has_netclass_fields = *has_netclass_fields_cached;
         // upstream: connection points are gathered per sheet occurrence
         // (projected pins); scope the bus-entry wire-side snapshot the
         // same way instead of the unprojected schematic snapshot.
@@ -12165,34 +12220,8 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         // once per occurrence in screen order instead of per-component
         // screen scans in local membership.
         let line_candidates = ReducedSubgraphLineCandidates {
-            wires: schematic
-                .screen
-                .items
-                .iter()
-                .enumerate()
-                .filter_map(|(index, item)| match item {
-                    SchItem::Wire(line) => Some((
-                        index,
-                        line.points.first().copied()?,
-                        line.points.last().copied()?,
-                    )),
-                    _ => None,
-                })
-                .collect(),
-            buses: schematic
-                .screen
-                .items
-                .iter()
-                .enumerate()
-                .filter_map(|(index, item)| match item {
-                    SchItem::Bus(line) => Some((
-                        index,
-                        line.points.first().copied()?,
-                        line.points.last().copied()?,
-                    )),
-                    _ => None,
-                })
-                .collect(),
+            wires: wire_candidates_cached,
+            buses: bus_candidates_cached,
             bus_entries: schematic
                 .screen
                 .items
@@ -15130,9 +15159,9 @@ fn reduced_label_kind_sort_key(kind: LabelKind) -> u8 {
 // Per-occurrence wire/bus/bus-entry candidates (screen index, start,
 // end) for subgraph local membership, computed once by the graph
 // builder instead of per-component screen scans.
-struct ReducedSubgraphLineCandidates {
-    wires: Vec<(usize, [f64; 2], [f64; 2])>,
-    buses: Vec<(usize, [f64; 2], [f64; 2])>,
+struct ReducedSubgraphLineCandidates<'a> {
+    wires: &'a [(usize, [f64; 2], [f64; 2])],
+    buses: &'a [(usize, [f64; 2], [f64; 2])],
     bus_entries: Vec<(usize, [f64; 2], [f64; 2])>,
 }
 
