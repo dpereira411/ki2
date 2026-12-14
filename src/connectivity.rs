@@ -6821,32 +6821,41 @@ impl LiveReducedSubgraph {
                 continue;
             }
 
-            let mut sorted_links = live_subgraph_bus_neighbor_links_from_handle(parent_handle);
-            sorted_links.sort_by(|left, right| {
-                left.borrow()
-                    .member
-                    .borrow()
-                    .name
-                    .cmp(&right.borrow().member.borrow().name)
-                    .then(
-                        live_subgraph_link_index(live_subgraphs, left)
-                            .cmp(&live_subgraph_link_index(live_subgraphs, right)),
-                    )
+            // Decorate-sort-undecorate: name/index keys are computed
+            // once per link instead of per comparison (the former
+            // comparator borrowed member names and upgraded weak
+            // handles on every comparison).
+            let mut decorated_links: Vec<(
+                String,
+                usize,
+                LiveReducedSubgraphLinkHandle,
+            )> = live_subgraph_bus_neighbor_links_from_handle(parent_handle)
+                .into_iter()
+                .map(|link| {
+                    let name = link.borrow().member.borrow().name.clone();
+                    let link_index = live_subgraph_link_index(live_subgraphs, &link);
+                    (name, link_index, link)
+                })
+                .collect();
+            decorated_links.sort_by(|left, right| {
+                left.0.cmp(&right.0).then(left.1.cmp(&right.1))
             });
+            let sorted_links: Vec<LiveReducedSubgraphLinkHandle> =
+                decorated_links.into_iter().map(|(_name, _index, link)| link).collect();
 
-            for link in sorted_links.clone() {
-                let Some(neighbor_handle) = live_subgraph_handle_for_link(live_subgraphs, &link)
+            for link in &sorted_links {
+                let Some(neighbor_handle) = live_subgraph_handle_for_link(live_subgraphs, link)
                 else {
                     continue;
                 };
                 let current_link_member = {
+                    let target_index = live_subgraph_link_index(live_subgraphs, link);
                     let parent = parent_handle.borrow();
                     parent
                         .bus_neighbor_links
                         .iter()
                         .find(|candidate| {
-                            live_subgraph_link_index(live_subgraphs, candidate)
-                                == live_subgraph_link_index(live_subgraphs, &link)
+                            live_subgraph_link_index(live_subgraphs, candidate) == target_index
                         })
                         .map(|candidate| candidate.borrow().member.clone())
                         .unwrap_or_else(|| link.borrow().member.clone())
