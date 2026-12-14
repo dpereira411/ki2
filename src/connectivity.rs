@@ -2580,9 +2580,10 @@ fn point_key_set_contains(points: &BTreeSet<PointKey>, at: [f64; 2]) -> bool {
 // replaced_by: direct SCH_BUS_WIRE_ENTRY connection ownership
 // remove_when: graph construction consumes live connected-item links
 fn bus_entry_preferred_wire_endpoint(
-    schematic: &Schematic,
     point_snapshot: &BTreeMap<PointKey, ConnectionPointSnapshot>,
     entry: &crate::model::BusEntry,
+    wire_overlap_segments: &[[[f64; 2]; 2]],
+    bus_overlap_segments: &[[[f64; 2]; 2]],
 ) -> [f64; 2] {
     let end = bus_entry_end_point(entry);
     let endpoint_members = |at| {
@@ -2592,23 +2593,17 @@ fn bus_entry_preferred_wire_endpoint(
             .map(|point| point.members.as_slice())
             .unwrap_or(&[])
     };
+    // Segment lists precomputed once per schematic by the graph builder
+    // (all windows, including zero-length, as the scans did).
     let has_wire = |at| {
-        schematic.screen.items.iter().any(|item| match item {
-            SchItem::Wire(line) => line
-                .points
-                .windows(2)
-                .any(|pair| point_on_kicad_segment(at, pair[0], pair[1])),
-            _ => false,
-        })
+        wire_overlap_segments
+            .iter()
+            .any(|segment| point_on_kicad_segment(at, segment[0], segment[1]))
     };
     let has_bus = |at| {
-        schematic.screen.items.iter().any(|item| match item {
-            SchItem::Bus(line) => line
-                .points
-                .windows(2)
-                .any(|pair| point_on_kicad_segment(at, pair[0], pair[1])),
-            _ => false,
-        })
+        bus_overlap_segments
+            .iter()
+            .any(|segment| point_on_kicad_segment(at, segment[0], segment[1]))
     };
     let has_non_bus_owner = |at| {
         endpoint_members(at).iter().any(|member| {
@@ -11989,6 +11984,8 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             Vec<Vec<[f64; 2]>>,
             Vec<(usize, [f64; 2], [f64; 2])>,
             Vec<(usize, [f64; 2], [f64; 2])>,
+            Vec<[[f64; 2]; 2]>,
+            Vec<[[f64; 2]; 2]>,
             bool,
         ),
     > = BTreeMap::new();
@@ -12046,6 +12043,8 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             rule_area_polygons,
             wire_candidates_cached,
             bus_candidates_cached,
+            wire_overlap_segments,
+            bus_overlap_segments,
             has_netclass_fields_cached,
         ) = schematic_line_cache
             .entry(schematic.path.clone())
@@ -12091,6 +12090,26 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                             )),
                             _ => None,
                         })
+                        .collect(),
+                    schematic
+                        .screen
+                        .items
+                        .iter()
+                        .filter_map(|item| match item {
+                            SchItem::Wire(line) => Some(&line.points),
+                            _ => None,
+                        })
+                        .flat_map(|points| points.windows(2).map(|pair| [pair[0], pair[1]]))
+                        .collect(),
+                    schematic
+                        .screen
+                        .items
+                        .iter()
+                        .filter_map(|item| match item {
+                            SchItem::Bus(line) => Some(&line.points),
+                            _ => None,
+                        })
+                        .flat_map(|points| points.windows(2).map(|pair| [pair[0], pair[1]]))
                         .collect(),
                     schematic_has_netclass_fields(schematic),
                 )
@@ -12212,7 +12231,12 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             .filter_map(|(index, item)| match item {
                 SchItem::BusEntry(entry) => Some((
                     index,
-                    bus_entry_preferred_wire_endpoint(schematic, &point_snapshot, entry),
+                    bus_entry_preferred_wire_endpoint(
+                        &point_snapshot,
+                        entry,
+                        wire_overlap_segments,
+                        bus_overlap_segments,
+                    ),
                 )),
                 _ => None,
             })
