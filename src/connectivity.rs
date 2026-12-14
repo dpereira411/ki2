@@ -101,6 +101,18 @@ pub(crate) struct ProjectedSymbolPin {
     pub(crate) visible: bool,
 }
 
+// Projected pins carry a unique pin_index from the constructor's
+// enumerate over placed library pins, so the common position hit is
+// O(1); hand-built vecs without that shape keep the linear scan.
+fn projected_pin_by_index(
+    pins: &[ProjectedSymbolPin],
+    pin_index: usize,
+) -> Option<&ProjectedSymbolPin> {
+    pins.get(pin_index)
+        .filter(|pin| pin.pin_index == pin_index)
+        .or_else(|| pins.iter().find(|pin| pin.pin_index == pin_index))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ReducedNetNode {
     pub(crate) reference: String,
@@ -2046,7 +2058,7 @@ pub(crate) fn merge_inputs_from_cache(
                                 pins
                             }
                         };
-                        if let Some(pin) = pins.iter().find(|p| p.pin_index == pin_index)
+                        if let Some(pin) = projected_pin_by_index(&pins, pin_index)
                         {
                             if let Some(name) = pin
                                 .name
@@ -2219,7 +2231,7 @@ pub(crate) fn merge_inputs_from_cache(
             } => {
                 let projected = projected_by_parent
                     .get(&screen_item_index)
-                    .and_then(|pins| pins.iter().find(|p| p.pin_index == pin_index));
+                    .and_then(|pins| projected_pin_by_index(pins, pin_index));
                 let electrical = projected.and_then(|p| p.electrical_type.as_deref());
                 let (_global_parent, local_parent) = is_power_parent(screen_item_index);
                 let is_global = occurrence.global_power_pins.contains(&item);
@@ -12379,7 +12391,7 @@ where
             };
             let (shown_reference, shown_value, reference, unit_pins) = &entry_owned;
 
-            let Some(pin) = unit_pins.iter().find(|pin| pin.pin_index == pin_index) else {
+            let Some(pin) = projected_pin_by_index(&unit_pins, pin_index) else {
                 continue;
             };
             let Some(base_pin_number) = pin.number.clone() else {
@@ -12579,7 +12591,7 @@ fn strong_driver_matches_identity(
                     pins
                 }
             };
-            let Some(pin) = pins.iter().find(|p| p.pin_index == pin_index) else {
+            let Some(pin) = projected_pin_by_index(&pins, pin_index) else {
                 return false;
             };
             matches!(
@@ -23098,7 +23110,7 @@ where
                     }
                 };
                 let (shown_reference, unit_pins) = &entry_owned;
-                let Some(pin) = unit_pins.iter().find(|pin| pin.pin_index == pin_index) else {
+                let Some(pin) = projected_pin_by_index(&unit_pins, pin_index) else {
                     continue;
                 };
                 if !connection_member_matches_projected_symbol_pin(member, symbol, pin) {
@@ -23356,7 +23368,7 @@ where
                     }
                 };
                 let (shown_reference, unit_pins) = &entry_owned;
-                let Some(pin) = unit_pins.iter().find(|pin| pin.pin_index == pin_index) else {
+                let Some(pin) = projected_pin_by_index(&unit_pins, pin_index) else {
                     continue;
                 };
                 if !connection_member_matches_projected_symbol_pin(member, symbol, pin) {

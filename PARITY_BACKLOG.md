@@ -564,7 +564,10 @@ This file is the authoritative execution backlog for parity work in this reposit
     per-member linear find by instance path); identical measured.
     Adapter subgraph lookups in the occurrence builder likewise
     indexed by source item once per occurrence (earliest
-    unabsorbed candidate; identical measured). Sheet
+    unabsorbed candidate; identical measured). Projected pin
+    lookups by pin_index likewise use the position fast path with
+    scan fallback (constructor pin_index values are unique);
+    identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
