@@ -523,7 +523,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     skips non-jumper symbols entirely; identical measured. Split-layer
     hit tests shortcut exact endpoint hits via endpoint sets; identical.
     DSU point->component assignment restructured to one pass per point
-    (endpoint map + single interior scan); identical measured.
+    (endpoint map + single interior scan); identical measured. DSU
+    segment-item/root merges likewise hoisted/deduped; identical.
     Level-C gate synthesis likewise consumes the shared segment view.
     Strong-driver
     symbol cache likewise shared across components in one graph build.

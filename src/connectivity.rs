@@ -12031,14 +12031,16 @@ fn collect_connection_components_with_options(
 
     let mut segment_items_by_root =
         BTreeMap::<usize, BTreeSet<(usize, ConnectionMemberKind)>>::new();
+    let mut merged_roots = BTreeSet::new();
     for (segment_component_index, segment_component) in segment_components.iter().enumerate() {
         let Some(point_indexes) = component_points.get(&segment_component_index) else {
             continue;
         };
-        for point_index in point_indexes {
-            let root = dsu.find(*point_index);
-            let source_items = segment_items_by_root.entry(root).or_default();
-            source_items.extend(segment_component.iter().filter_map(|segment_index| {
+        // Component segment items are point-independent; compute once
+        // per component instead of per point.
+        let component_items: BTreeSet<(usize, ConnectionMemberKind)> = segment_component
+            .iter()
+            .filter_map(|segment_index| {
                 let source_item_index = segment_source_items.get(*segment_index).copied()?;
                 let kind = if *segment_index < wire_count {
                     ConnectionMemberKind::Wire
@@ -12048,11 +12050,22 @@ fn collect_connection_components_with_options(
                     ConnectionMemberKind::BusEntry
                 };
                 Some((source_item_index, kind))
-            }));
+            })
+            .collect();
+        for point_index in point_indexes {
+            let root = dsu.find(*point_index);
+            if !merged_roots.insert((root, segment_component_index)) {
+                continue;
+            }
+            segment_items_by_root
+                .entry(root)
+                .or_default()
+                .extend(component_items.iter().copied());
         }
     }
 
     let mut groups = BTreeMap::<usize, ConnectionComponent>::new();
+    let mut applied_segment_roots = BTreeSet::new();
 
     for (index, (point, _)) in layered_points.into_iter().enumerate() {
         let root = dsu.find(index);
@@ -12061,13 +12074,16 @@ fn collect_connection_components_with_options(
             members: Vec::new(),
             source_items: BTreeMap::new(),
         });
-        if let Some(source_items) = segment_items_by_root.get(&root) {
-            for (source_item_index, kind) in source_items {
-                entry
-                    .source_items
-                    .entry(*source_item_index)
-                    .or_default()
-                    .insert(*kind);
+        // Segment items are root-constant; merge once per root.
+        if applied_segment_roots.insert(root) {
+            if let Some(source_items) = segment_items_by_root.get(&root) {
+                for (source_item_index, kind) in source_items {
+                    entry
+                        .source_items
+                        .entry(*source_item_index)
+                        .or_default()
+                        .insert(*kind);
+                }
             }
         }
         for (source_item_index, kinds) in point.source_items {
