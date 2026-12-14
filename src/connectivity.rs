@@ -5947,6 +5947,7 @@ impl LiveReducedSubgraph {
             return;
         }
 
+        let parents_by_child = live_hierarchy_parent_map(live_subgraphs);
         let mut stack = vec![start.clone()];
         let mut visited = Vec::<LiveReducedSubgraphHandle>::new();
         let mut visited_set = BTreeSet::<usize>::new();
@@ -5955,7 +5956,9 @@ impl LiveReducedSubgraph {
 
         while let Some(handle) = stack.pop() {
             visited.push(handle.clone());
-            for parent_handle in live_subgraph_parent_handles_from_handle(live_subgraphs, &handle, None) {
+            for parent_handle in
+                live_subgraph_parent_handles_from_handle(live_subgraphs, &handle, Some(&parents_by_child))
+            {
                 if parent_handle.borrow().hier_sheet_pins.is_empty() {
                     continue;
                 }
@@ -6122,14 +6125,18 @@ impl LiveReducedSubgraph {
         start: &LiveReducedSubgraphHandle,
         _live_subgraphs: &[LiveReducedSubgraphHandle],
     ) -> Vec<LiveReducedSubgraphHandle> {
+        let parents_by_child = live_hierarchy_parent_map(_live_subgraphs);
         let mut queue = VecDeque::from([start.clone()]);
         let mut visited = BTreeSet::from([live_subgraph_handle_id(start)]);
         let mut component = Vec::new();
 
         while let Some(handle) = queue.pop_front() {
             component.push(handle.clone());
-            for parent_handle in live_subgraph_parent_handles_from_handle(_live_subgraphs, &handle, None)
-            {
+            for parent_handle in live_subgraph_parent_handles_from_handle(
+                _live_subgraphs,
+                &handle,
+                Some(&parents_by_child),
+            ) {
                 if parent_handle.borrow().hier_sheet_pins.is_empty() {
                     continue;
                 }
@@ -7801,6 +7808,27 @@ fn live_subgraph_parent_handle_from_handle(
 // subgraphs that already reference the child in `hier_child_handles`.
 type LiveHierarchyParentMap = BTreeMap<usize, Vec<LiveReducedSubgraphHandle>>;
 
+fn live_hierarchy_parent_map(
+    live_subgraphs: &[LiveReducedSubgraphHandle],
+) -> LiveHierarchyParentMap {
+    let mut parents_by_child: LiveHierarchyParentMap = BTreeMap::new();
+    for candidate in live_subgraphs {
+        let mut child_addrs = BTreeSet::new();
+        for child in &candidate.borrow().hier_child_handles {
+            if let Some(child_handle) = child.upgrade() {
+                child_addrs.insert(Rc::as_ptr(&child_handle) as usize);
+            }
+        }
+        for child_addr in child_addrs {
+            parents_by_child
+                .entry(child_addr)
+                .or_default()
+                .push(candidate.clone());
+        }
+    }
+    parents_by_child
+}
+
 fn live_subgraph_parent_handles_from_handle(
     live_subgraphs: &[LiveReducedSubgraphHandle],
     handle: &LiveReducedSubgraphHandle,
@@ -7984,21 +8012,7 @@ fn apply_live_reduced_driver_connections_from_handles(
             .or_insert(position);
     }
     // Child -> parent handles (handle order) for hierarchy projection.
-    let mut hierarchy_parents: LiveHierarchyParentMap = BTreeMap::new();
-    for candidate in live_subgraphs {
-        let mut child_addrs = BTreeSet::new();
-        for child in &candidate.borrow().hier_child_handles {
-            if let Some(child_handle) = child.upgrade() {
-                child_addrs.insert(Rc::as_ptr(&child_handle) as usize);
-            }
-        }
-        for child_addr in child_addrs {
-            hierarchy_parents
-                .entry(child_addr)
-                .or_default()
-                .push(candidate.clone());
-        }
-    }
+    let hierarchy_parents = live_hierarchy_parent_map(live_subgraphs);
     for (index, handle) in live_subgraphs.iter().enumerate() {
         let live = handle.borrow();
         let reduced = &mut reduced_subgraphs[index];

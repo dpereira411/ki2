@@ -505,6 +505,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     uses a first-wins connection-position map; identical measured.
     Hierarchy parent projection likewise uses a child->parents map
     built in the apply pass (propagation callers keep the scan); identical.
+    Propagation walks now build that map once per walk via the shared
+    helper; identical everywhere measured.
     Net-map symbol-pin cache now shared across occurrences within
     one graph build (keyed instance+schematic+symbol); identical.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
