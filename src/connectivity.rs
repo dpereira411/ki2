@@ -2798,8 +2798,14 @@ fn cached_point_inputs(
             return inputs.clone();
         }
         let inputs = ReducedSchematicPointInputs {
-            components: collect_connection_components_with_options(schematic, true, sheet_path, None)
-                .0,
+            components: collect_connection_components_with_options(
+                schematic,
+                true,
+                sheet_path,
+                None,
+                None,
+            )
+            .0,
             wire_segments: collect_wire_segments(schematic),
             junctions: collect_reduced_junction_points(schematic),
             directive_label_indices: collect_reduced_directive_label_indices(schematic),
@@ -8380,6 +8386,7 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
                         true,
                         Some(sheet_path),
                         None,
+                        None,
                     )
                     .0,
                     collect_wire_segments(schematic),
@@ -11416,15 +11423,88 @@ impl DisjointSet {
 // replaced_by: buildItemSubGraphs()/AddItem() over native ConnectedItems adjacency
 // remove_when: Gate 2 cutover replaces DSU grouping with live subgraph membership
 pub(crate) fn collect_connection_components(schematic: &Schematic) -> Vec<ConnectionComponent> {
-    collect_connection_components_with_options(schematic, true, None, None).0
+    collect_connection_components_with_options(schematic, true, None, None, None).0
 }
 
 fn collect_reduced_graph_connection_components(
     schematic: &Schematic,
     sheet_path: Option<&LoadedSheetPath>,
     point_snapshot: Option<&BTreeMap<PointKey, ConnectionPointSnapshot>>,
+    segments: Option<&ReducedSchematicSegments<'_>>,
 ) -> (Vec<ConnectionComponent>, bool) {
-    collect_connection_components_with_options(schematic, false, sheet_path, point_snapshot)
+    collect_connection_components_with_options(
+        schematic,
+        false,
+        sheet_path,
+        point_snapshot,
+        segments,
+    )
+}
+
+struct ReducedSchematicSegments<'a> {
+    wire_segments: &'a [[[f64; 2]; 2]],
+    bus_segments: &'a [[[f64; 2]; 2]],
+    segment_source_items: &'a [usize],
+    junctions: &'a [[f64; 2]],
+    has_bus_entry: bool,
+}
+
+struct ReducedSchematicSegmentsOwned {
+    wire_segments: Vec<[[f64; 2]; 2]>,
+    bus_segments: Vec<[[f64; 2]; 2]>,
+    segment_source_items: Vec<usize>,
+    junctions: Vec<[f64; 2]>,
+    has_bus_entry: bool,
+}
+
+impl ReducedSchematicSegmentsOwned {
+    fn from_schematic(schematic: &Schematic) -> Self {
+        let wire_segments = collect_wire_segments(schematic);
+        let mut bus_segments = Vec::new();
+        let mut segment_source_items = Vec::new();
+        for (item_index, item) in schematic.screen.items.iter().enumerate() {
+            match item {
+                SchItem::Wire(line) => {
+                    segment_source_items.extend(
+                        line.points
+                            .windows(2)
+                            .filter(|pair| !points_equal(pair[0], pair[1]))
+                            .map(|_| item_index),
+                    );
+                }
+                SchItem::Bus(line) => {
+                    for pair in line.points.windows(2) {
+                        if !points_equal(pair[0], pair[1]) {
+                            bus_segments.push([pair[0], pair[1]]);
+                            segment_source_items.push(item_index);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Self {
+            wire_segments,
+            bus_segments,
+            segment_source_items,
+            junctions: collect_reduced_junction_points(schematic),
+            has_bus_entry: schematic
+                .screen
+                .items
+                .iter()
+                .any(|item| matches!(item, SchItem::BusEntry(_))),
+        }
+    }
+
+    fn as_view(&self) -> ReducedSchematicSegments<'_> {
+        ReducedSchematicSegments {
+            wire_segments: &self.wire_segments,
+            bus_segments: &self.bus_segments,
+            segment_source_items: &self.segment_source_items,
+            junctions: &self.junctions,
+            has_bus_entry: self.has_bus_entry,
+        }
+    }
 }
 
 fn collect_connection_components_with_options(
@@ -11432,6 +11512,7 @@ fn collect_connection_components_with_options(
     include_bus_entry_segments: bool,
     sheet_path: Option<&LoadedSheetPath>,
     point_snapshot: Option<&BTreeMap<PointKey, ConnectionPointSnapshot>>,
+    segments: Option<&ReducedSchematicSegments<'_>>,
 ) -> (Vec<ConnectionComponent>, bool) {
     // The DSU oracle must be occurrence-scoped like the cache it gates:
     // projected pins (unit selection) come from this sheet occurrence.
@@ -11444,56 +11525,25 @@ fn collect_connection_components_with_options(
         }
     };
     let points = point_snapshot.values().cloned().collect::<Vec<_>>();
-    let mut segments = collect_wire_segments(schematic);
+    let owned_segments;
+    let owned_view;
+    let segments_data = match segments {
+        Some(segments) => segments,
+        None => {
+            owned_segments = ReducedSchematicSegmentsOwned::from_schematic(schematic);
+            owned_view = owned_segments.as_view();
+            &owned_view
+        }
+    };
+    let mut segments = segments_data.wire_segments.to_vec();
     let wire_count = segments.len();
-    let mut segment_source_items = Vec::new();
-    for (item_index, item) in schematic.screen.items.iter().enumerate() {
-        if let SchItem::Wire(line) = item {
-            segment_source_items.extend(
-                line.points
-                    .windows(2)
-                    .filter(|pair| !points_equal(pair[0], pair[1]))
-                    .map(|_| item_index),
-            );
-        }
-    }
-    segments.extend(
-        schematic
-            .screen
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                SchItem::Bus(line) => Some(
-                    line.points
-                        .windows(2)
-                        .filter_map(|pair| {
-                            (!points_equal(pair[0], pair[1])).then_some([pair[0], pair[1]])
-                        })
-                        .collect::<Vec<_>>(),
-                ),
-                _ => None,
-            })
-            .flatten(),
-    );
-    for (item_index, item) in schematic.screen.items.iter().enumerate() {
-        if let SchItem::Bus(line) = item {
-            segment_source_items.extend(
-                line.points
-                    .windows(2)
-                    .filter(|pair| !points_equal(pair[0], pair[1]))
-                    .map(|_| item_index),
-            );
-        }
-    }
+    let mut segment_source_items = segments_data.segment_source_items.to_vec();
+    segments.extend(segments_data.bus_segments.iter().copied());
     let bus_end = segments.len();
     // KiCad attaches a bus entry to its bus separately from its wire. Keep the
     // tapped bus in its own component where a wire overlaps that geometry.
     let split_bus_wires = !include_bus_entry_segments
-        && schematic
-            .screen
-            .items
-            .iter()
-            .any(|item| matches!(item, SchItem::BusEntry(_)))
+        && segments_data.has_bus_entry
         && segments[..wire_count].iter().any(|wire| {
             segments[wire_count..].iter().any(|bus| {
                 bus.iter()
@@ -11512,17 +11562,9 @@ fn collect_connection_components_with_options(
             |(item_index, item)| matches!(item, SchItem::BusEntry(_)).then_some(item_index),
         ));
     }
-    let junctions = schematic
-        .screen
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            SchItem::Junction(junction) => Some(junction.at),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let junctions = segments_data.junctions;
     let bus_start = split_bus_wires.then_some(wire_count);
-    let segment_components = segment_components(&segments, &junctions, bus_start);
+    let segment_components = segment_components(&segments, junctions, bus_start);
     let mut layered_points = Vec::new();
     for mut point in points {
         if !split_bus_wires {
@@ -12308,6 +12350,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             Vec<(usize, [f64; 2], [f64; 2])>,
             Vec<[[f64; 2]; 2]>,
             Vec<[[f64; 2]; 2]>,
+            Vec<[[f64; 2]; 2]>,
+            Vec<usize>,
+            Vec<[f64; 2]>,
+            bool,
             bool,
         ),
     > = BTreeMap::new();
@@ -12370,6 +12416,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             bus_candidates_cached,
             wire_overlap_segments,
             bus_overlap_segments,
+            bus_segments_cached,
+            segment_source_items_cached,
+            junctions_cached,
+            has_bus_entry_cached,
             has_netclass_fields_cached,
         ) = schematic_line_cache
             .entry(schematic.path.clone())
@@ -12436,6 +12486,51 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                         })
                         .flat_map(|points| points.windows(2).map(|pair| [pair[0], pair[1]]))
                         .collect(),
+                    schematic
+                        .screen
+                        .items
+                        .iter()
+                        .filter_map(|item| match item {
+                            SchItem::Bus(line) => Some(
+                                line.points
+                                    .windows(2)
+                                    .filter_map(|pair| {
+                                        (!points_equal(pair[0], pair[1]))
+                                            .then_some([pair[0], pair[1]])
+                                    })
+                                    .collect::<Vec<_>>(),
+                            ),
+                            _ => None,
+                        })
+                        .flatten()
+                        .collect(),
+                    schematic
+                        .screen
+                        .items
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(index, item)| match item {
+                            SchItem::Wire(line) => line
+                                .points
+                                .windows(2)
+                                .filter(|pair| !points_equal(pair[0], pair[1]))
+                                .map(|_| index)
+                                .collect::<Vec<_>>(),
+                            SchItem::Bus(line) => line
+                                .points
+                                .windows(2)
+                                .filter(|pair| !points_equal(pair[0], pair[1]))
+                                .map(|_| index)
+                                .collect::<Vec<_>>(),
+                            _ => Vec::new(),
+                        })
+                        .collect(),
+                    collect_reduced_junction_points(schematic),
+                    schematic
+                        .screen
+                        .items
+                        .iter()
+                        .any(|item| matches!(item, SchItem::BusEntry(_))),
                     schematic_has_netclass_fields(schematic),
                 )
             });
@@ -12446,8 +12541,19 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         // dangling directive links are aggregated per final component
         // below via collect_reduced_subgraph_directive_label_links.
 
-        let (dsu_components, split_bus_wires) =
-            collect_reduced_graph_connection_components(schematic, Some(sheet_path), Some(&point_snapshot));
+        let segments_view = ReducedSchematicSegments {
+            wire_segments,
+            bus_segments: bus_segments_cached,
+            segment_source_items: segment_source_items_cached,
+            junctions: junctions_cached,
+            has_bus_entry: *has_bus_entry_cached,
+        };
+        let (dsu_components, split_bus_wires) = collect_reduced_graph_connection_components(
+            schematic,
+            Some(sheet_path),
+            Some(&point_snapshot),
+            Some(&segments_view),
+        );
         // Gate 2 cutover seam: when the cache-derived (build + merge)
         // partition over this occurrence's universe exactly matches the DSU
         // partition, production components come from the cache path;
@@ -12472,6 +12578,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                             true,
                             Some(sheet_path),
                             Some(&point_snapshot),
+                            Some(&segments_view),
                         )
                         .0;
                     &unsplit
@@ -32250,7 +32357,7 @@ mod tests {
             let occurrence =
                 super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index, None);
             let (dsu_components, split_bus_wires) =
-                super::collect_reduced_graph_connection_components(sch, Some(sheet_path), None);
+                super::collect_reduced_graph_connection_components(sch, Some(sheet_path), None, None);
             assert!(!split_bus_wires, "fixture screen unexpectedly splits bus wires");
             let derived = super::cache_derived_connection_components(
                 &occurrence,
@@ -32298,7 +32405,7 @@ mod tests {
         // segments excluded) as constituents, unsplit DSU components as
         // the bus-linked gate oracle.
         let (split_components, split_bus_wires) =
-            super::collect_reduced_graph_connection_components(sch, Some(sheet_path), None);
+            super::collect_reduced_graph_connection_components(sch, Some(sheet_path), None, None);
         assert!(!split_bus_wires, "fixture screen should not split bus wires");
         let dsu_components = super::collect_connection_components(sch);
         assert!(
@@ -39873,7 +39980,7 @@ mod tests {
         .expect("write schematic");
 
         let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
-        let (components, _) = super::collect_connection_components_with_options(&schematic, false, None, None);
+        let (components, _) = super::collect_connection_components_with_options(&schematic, false, None, None, None);
 
         let wire_item_index = schematic
             .screen
@@ -39946,7 +40053,7 @@ mod tests {
         .expect("write schematic");
 
         let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
-        let (components, _) = super::collect_connection_components_with_options(&schematic, false, None, None);
+        let (components, _) = super::collect_connection_components_with_options(&schematic, false, None, None, None);
 
         assert_eq!(components.len(), 2, "{components:#?}");
         assert!(components.iter().any(|component| {
