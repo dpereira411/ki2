@@ -9985,6 +9985,7 @@ fn cache_derived_connection_components(
     dsu_components: &[ConnectionComponent],
     oracle_components: &[ConnectionComponent],
     point_snapshot: Option<&BTreeMap<PointKey, ConnectionPointSnapshot>>,
+    segments: Option<&ReducedSchematicSegments<'_>>,
 ) -> Option<(Vec<ConnectionComponent>, Vec<MergeSubgraph>, bool)> {
     let is_driver = |item: &ConnectionItemIdentity| {
         matches!(
@@ -10203,24 +10204,18 @@ fn cache_derived_connection_components(
                     &owned_snapshot
                 }
             };
-            let wire_segments = collect_wire_segments(schematic);
-            let bus_segments: Vec<[[f64; 2]; 2]> = schematic
-                .screen
-                .items
-                .iter()
-                .filter_map(|item| match item {
-                    SchItem::Bus(line) => Some(
-                        line.points
-                            .windows(2)
-                            .filter_map(|pair| {
-                                (!points_equal(pair[0], pair[1])).then_some([pair[0], pair[1]])
-                            })
-                            .collect::<Vec<_>>(),
-                    ),
-                    _ => None,
-                })
-                .flatten()
-                .collect();
+            let owned_segments;
+            let owned_view;
+            let segments_data = match segments {
+                Some(segments) => segments,
+                None => {
+                    owned_segments = ReducedSchematicSegmentsOwned::from_schematic(schematic);
+                    owned_view = owned_segments.as_view();
+                    &owned_view
+                }
+            };
+            let wire_segments = segments_data.wire_segments;
+            let bus_segments = segments_data.bus_segments;
             let mut identity_group: BTreeMap<ConnectionItemIdentity, usize> = BTreeMap::new();
             for (gi, items) in linked_identities.iter().enumerate() {
                 for item in items {
@@ -12592,6 +12587,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     &dsu_components,
                     oracle,
                     Some(&point_snapshot),
+                    Some(&segments_view),
                 ) {
                     Some((derived, merged, variable_name_fallback)) => {
                         if !variable_name_fallback {
@@ -32366,6 +32362,7 @@ mod tests {
                 &dsu_components,
                 &dsu_components,
                 None,
+                None,
             );
             assert!(
                 derived.is_some(),
@@ -32415,6 +32412,7 @@ mod tests {
                 sheet_path,
                 &split_components,
                 &dsu_components,
+                None,
                 None,
             )
             .is_some(),

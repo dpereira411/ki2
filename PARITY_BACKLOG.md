@@ -512,6 +512,7 @@ This file is the authoritative execution backlog for parity work in this reposit
     builder, DSU oracle, gate synthesis, and bus-entry selection. DSU
     wire/bus segments, source-item alignment, junctions, and bus-entry
     flag likewise cached per schematic and shared; identical measured.
+    Level-C gate synthesis likewise consumes the shared segment view.
     Strong-driver
     symbol cache likewise shared across components in one graph build.
     Candidate-resolution symbol cache likewise shared across builder
