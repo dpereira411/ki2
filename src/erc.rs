@@ -623,8 +623,7 @@ fn apply_marker_equivalence_filter(
                             )
                         })
                         .collect();
-                    let traversal = index.traversal_with_inserts_after_erc_wave(
-                        &schematic.screen,
+                    let traversal = index.traversal_with_inserts(
                         &inserts,
                         crate::screen_rtree::Rect {
                             min: [55, i32::MIN, i32::MIN],

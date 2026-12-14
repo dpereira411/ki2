@@ -5042,6 +5042,23 @@ fn erc_off_grid_reports_once_per_symbol_on_shared_fixture() {
         35,
         "{diagnostics:#?}"
     );
+    // Equivalence-filter traversal-order regressions (native-verified
+    // counts): the R#1-RV#1 stub's wire_dangling marker loses its
+    // len2 collision against the LM358N lib marker, and the pin-3
+    // different-unit-net marker wins its collision against a lib
+    // marker. Both flips were wrong while the filter simulation
+    // replayed a clone-side ERC reinsert wave on top of the
+    // occurrence-aware load passes.
+    let count = |code: &str| {
+        diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == code)
+            .count()
+    };
+    assert_eq!(diagnostics.len(), 144, "{diagnostics:#?}");
+    assert_eq!(count("erc-wire-dangling"), 32);
+    assert_eq!(count("erc-different-unit-net"), 3);
+    assert_eq!(count("erc-lib-symbol-issues"), 73);
 }
 
 #[test]

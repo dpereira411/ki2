@@ -167,12 +167,17 @@ Allowed `local_kind` values:
       against the dangling marker in the exact-wire variant)
   blocker: insertion order is simulated post-ERC R-tree OfType traversal
     (`screen_rtree.rs::overlapping_upstream`, validated against DFS on a synthetic split
-    tree; inserts phase-ordered by upstream RunErc sequence, applied to a clone after
-    `traversal_with_inserts_after_erc_wave` ERC-time reinsert churn). Exact on full video
-    (1656=1656, lib 370/endpoints 1000), standalone lib/endpoints, and
-    test_multiunit_reannotate base (45=45). Remaining: standalone footprint-link
-    21 vs 20 (same-rect twin kept in a different leaf), and same-position
-    equivalence needs serialized-string/occurrence identity ki2 lacks.
+    tree; inserts phase-ordered by upstream RunErc sequence onto a clone of the
+    load-time tree). RESOLVED 2026-12-14: an LLDB InsertRect capture on
+    complex_hierarchy_shared showed ki2's load insert sequence is identical to
+    upstream's (268/268, no extra ERC-time wave inserts before markers), so the
+    clone-side ERC-wave churn was removed — it double-churned after the
+    occurrence-aware load passes landed. Exact on full video (1656=1656),
+    standalone lib/endpoints/footprint, test_multiunit_reannotate base and _5,
+    and complex_hierarchy_shared (144=144, both len2 flip pairs now match).
+    Remaining: standalone bus_pci pin_not_connected 22 vs native 18 (root-screen
+    traversal order for the PTWR/PTBE/PTBURST-/SYSRST- hier-label markers), and
+    same-position equivalence needs serialized-string/occurrence identity ki2 lacks.
     TestMultUnitPinConflicts encounter order now simulates the m_nets hash table
     (`erc.rs::simulated_net_map_order`, exact vs captured order; reannotate_5 56=56).
   notes: only diagnostics carrying marker position/identity participate; squared lengths use
@@ -205,17 +210,10 @@ Allowed `local_kind` values:
     including PT_NC pins whose connections do not propagate
     (`live_same_sheet_pin_endpoint_has_owner`). Layered live copies of one
     wire item must not emit duplicate floating/endpoint events per sheet
-    occurrence (deduped in the live producers). Remaining:
-    complex_hierarchy_shared wire_dangling 34 vs native 32 is NOT a
-    membership diff (traced 2026-12-14): the extra pair is the R#1-RV#1
-    stub wire at (1371600,1625600), whose marker is len2-equivalent to
-    the LM358N lib marker at swapped coords (1625600,1371600); native
-    traversal inserts the lib marker first (wire marker dropped in
-    visitMarkers), ki2's simulated traversal orders the wire marker
-    first. Same flip class as the different_unit_net residual there
-    (pin-3 DUN marker at (1498600,1346200) vs lib marker at
-    (1854200,787400): native keeps DUN, ki2 keeps lib). Both need the
-    exact post-ERC R-tree shape (Gate 1); do not tune by fixture.
+    occurrence (deduped in the live producers). RESOLVED 2026-12-14:
+    complex_hierarchy_shared wire_dangling is now 32=32 and
+    different_unit_net 3=3 by removing the clone-side ERC-wave churn
+    from the equivalence-filter simulation (see visitMarkers entry).
 
 - upstream: SCH_SYMBOL::UpdatePins() duplicate-number binding, altPinMap, body-style gate
   local: `src/connectivity.rs::projected_symbol_pin_info_with_unit`

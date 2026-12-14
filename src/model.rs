@@ -79,8 +79,7 @@ pub struct Screen {
     // remove_when: screen indexing reads settings from the live schematic owner
     pub text_offset_ratio: f64,
     // True only for the project root sheet's screen; the loader stamps
-    // this after loading. (The ERC-time screen-index churn wave treats
-    // the root screen differently from child screens.)
+    // this after loading.
     pub is_root_screen: bool,
     // Number of sheet-path occurrences of this screen in the loaded
     // hierarchy (`SCH_SHEET_LIST` entries naming this screen's file).
