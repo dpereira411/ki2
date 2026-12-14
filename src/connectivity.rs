@@ -14969,17 +14969,30 @@ fn collect_reduced_subgraph_local_membership(
     label_links.sort_by_key(|link| link.source_item_index);
     label_links.dedup();
 
-    let mut no_connect_points = connected_component
-        .members
-        .iter()
-        .filter(|member| member.kind == ConnectionMemberKind::NoConnectMarker)
-        .map(|member| ReducedNoConnectPoint {
-            schematic_path: schematic.path.clone(),
-            at: point_key(member.at),
-        })
-        .collect::<Vec<_>>();
-    no_connect_points.sort();
-    no_connect_points.dedup();
+    let mut no_connect_points_with_index: Vec<(usize, ReducedNoConnectPoint)> =
+        connected_component
+            .members
+            .iter()
+            .filter(|member| member.kind == ConnectionMemberKind::NoConnectMarker)
+            .map(|member| {
+                (
+                    member.source_item.screen_item_index(),
+                    ReducedNoConnectPoint {
+                        schematic_path: schematic.path.clone(),
+                        at: point_key(member.at),
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+    // upstream: pointer-ordered m_items set iteration (allocation order =
+    // screen order for sequentially parsed items), as for wire/bus/label items.
+    no_connect_points_with_index.sort_by_key(|(index, _)| *index);
+    let mut seen_no_connect_points = std::collections::BTreeSet::new();
+    let no_connect_points: Vec<ReducedNoConnectPoint> = no_connect_points_with_index
+        .into_iter()
+        .map(|(_, point)| point)
+        .filter(|point| seen_no_connect_points.insert((point.schematic_path.clone(), point.at)))
+        .collect();
 
     let component_points = connected_component
         .members
