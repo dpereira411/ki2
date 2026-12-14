@@ -11958,6 +11958,11 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             inputs.project,
             inputs.current_variant,
         );
+        // Line segments are schematic facts computed once per occurrence
+        // (upstream items are shared across components) instead of per
+        // component/label rescans in local membership and dangling checks.
+        let wire_segments = collect_wire_segments(schematic);
+        let line_overlap_segments = collect_line_overlap_segments(schematic);
         // four-way junction points are aggregated per final component
         // below via collect_reduced_subgraph_four_way_junction_points.
         // junction endpoints are aggregated per final component below
@@ -12023,7 +12028,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         for component in &components {
             dangling_directive_label_links
                 .extend(collect_reduced_subgraph_directive_label_links(
-                    schematic, component,
+                    schematic,
+                    component,
+                    &wire_segments,
+                    &line_overlap_segments,
                 ));
             four_way_junction_points
                 .extend(collect_reduced_subgraph_four_way_junction_points(
@@ -12076,6 +12084,58 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 _ => None,
             })
             .collect::<BTreeMap<_, _>>();
+        // Wire/bus/bus-entry candidates for subgraph membership, computed
+        // once per occurrence in screen order instead of per-component
+        // screen scans in local membership.
+        let line_candidates = ReducedSubgraphLineCandidates {
+            wires: schematic
+                .screen
+                .items
+                .iter()
+                .enumerate()
+                .filter_map(|(index, item)| match item {
+                    SchItem::Wire(line) => Some((
+                        index,
+                        line.points.first().copied()?,
+                        line.points.last().copied()?,
+                    )),
+                    _ => None,
+                })
+                .collect(),
+            buses: schematic
+                .screen
+                .items
+                .iter()
+                .enumerate()
+                .filter_map(|(index, item)| match item {
+                    SchItem::Bus(line) => Some((
+                        index,
+                        line.points.first().copied()?,
+                        line.points.last().copied()?,
+                    )),
+                    _ => None,
+                })
+                .collect(),
+            bus_entries: schematic
+                .screen
+                .items
+                .iter()
+                .enumerate()
+                .filter_map(|(index, item)| match item {
+                    SchItem::BusEntry(entry) => {
+                        let wire_side = bus_entry_wire_sides[&index];
+                        let end = bus_entry_end_point(entry);
+                        let bus_side = if points_equal(wire_side, entry.at) {
+                            end
+                        } else {
+                            entry.at
+                        };
+                        Some((index, wire_side, bus_side))
+                    }
+                    _ => None,
+                })
+                .collect(),
+        };
         let mut mapped_components = BTreeSet::new();
 
         for entry in collect_reduced_net_map(
@@ -12381,8 +12441,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     inputs.project,
                     inputs.current_variant,
                     connected_component,
-                    &bus_entry_wire_sides,
                     split_bus_wires,
+                    &line_candidates,
+                    &wire_segments,
+                    &line_overlap_segments,
                 );
                 let (hier_sheet_pins, hier_ports) = collect_reduced_subgraph_hierarchy_membership(
                     &bus_aliases,
@@ -12661,8 +12723,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     inputs.project,
                     inputs.current_variant,
                     &connected_component,
-                    &bus_entry_wire_sides,
                     split_bus_wires,
+                    &line_candidates,
+                    &wire_segments,
+                    &line_overlap_segments,
                 );
             let (hier_sheet_pins, hier_ports) = collect_reduced_subgraph_hierarchy_membership(
                 &bus_aliases,
@@ -14982,6 +15046,15 @@ fn reduced_label_kind_sort_key(kind: LabelKind) -> u8 {
 // reduced label payload keeps schematic path, source screen-item index, and UUID so the live query
 // can preserve label identity even when labels share coordinates. Remaining divergence is fuller
 // live item identity plus in-place connection updates.
+// Per-occurrence wire/bus/bus-entry candidates (screen index, start,
+// end) for subgraph local membership, computed once by the graph
+// builder instead of per-component screen scans.
+struct ReducedSubgraphLineCandidates {
+    wires: Vec<(usize, [f64; 2], [f64; 2])>,
+    buses: Vec<(usize, [f64; 2], [f64; 2])>,
+    bus_entries: Vec<(usize, [f64; 2], [f64; 2])>,
+}
+
 fn collect_reduced_subgraph_local_membership(
     bus_aliases: &[crate::model::BusAlias],
     schematics: &[Schematic],
@@ -14991,8 +15064,10 @@ fn collect_reduced_subgraph_local_membership(
     project: Option<&LoadedProjectSettings>,
     current_variant: Option<&str>,
     connected_component: &ConnectionComponent,
-    bus_entry_wire_sides: &BTreeMap<usize, [f64; 2]>,
     split_bus_wires: bool,
+    line_candidates: &ReducedSubgraphLineCandidates,
+    wire_segments: &[[[f64; 2]; 2]],
+    line_overlap_segments: &[[[f64; 2]; 2]],
 ) -> (
     Vec<ReducedLabelLink>,
     Vec<ReducedNoConnectPoint>,
@@ -15006,7 +15081,6 @@ fn collect_reduced_subgraph_local_membership(
         project,
         current_variant,
     );
-    let wire_segments = collect_wire_segments(schematic);
     // upstream: subgraph label links derive from the component's own
     // label members by item identity, not a per-member screen scan
     // matched back by point with a consumed set.
@@ -15078,9 +15152,10 @@ fn collect_reduced_subgraph_local_membership(
             at: point_key(label.at),
             kind: label.kind,
             dangling: label_is_dangling_on_component(
-                schematic,
                 connected_component,
                 label.at,
+                wire_segments,
+                line_overlap_segments,
             ),
             non_endpoint_wire_segment_count: label_non_endpoint_wire_segment_count(
                 &wire_segments,
@@ -15142,30 +15217,23 @@ fn collect_reduced_subgraph_local_membership(
             point_key_set_contains(&component_points, at)
         }
     };
-    let mut bus_items_with_index: Vec<(usize, ReducedSubgraphWireItem)> = schematic
-        .screen
-        .items
+    let mut bus_items_with_index: Vec<(usize, ReducedSubgraphWireItem)> = line_candidates
+        .buses
         .iter()
-        .enumerate()
-        .filter_map(|(index, item)| match item {
-            SchItem::Bus(line) => {
-                let start = line.points.first().copied()?;
-                let end = line.points.last().copied()?;
-                (owns_endpoint(ConnectionMemberKind::Bus, start)
-                    || owns_endpoint(ConnectionMemberKind::Bus, end))
-                .then_some((
-                    index,
-                    ReducedSubgraphWireItem {
-                        schematic_path: schematic.path.clone(),
-                        start: point_key(start),
-                        end: point_key(end),
-                        is_bus_entry: false,
-                        start_is_wire_side: false,
-                        connected_bus_subgraph_index: None,
-                    },
-                ))
-            }
-            _ => None,
+        .filter_map(|(index, start, end)| {
+            (owns_endpoint(ConnectionMemberKind::Bus, *start)
+                || owns_endpoint(ConnectionMemberKind::Bus, *end))
+            .then_some((
+                *index,
+                ReducedSubgraphWireItem {
+                    schematic_path: schematic.path.clone(),
+                    start: point_key(*start),
+                    end: point_key(*end),
+                    is_bus_entry: false,
+                    start_is_wire_side: false,
+                    connected_bus_subgraph_index: None,
+                },
+            ))
         })
         .collect::<Vec<_>>();
     // upstream: pointer-ordered m_items set iteration (allocation order =
@@ -15177,52 +15245,43 @@ fn collect_reduced_subgraph_local_membership(
         .collect();
     bus_items.dedup();
 
-    let mut wire_items_with_index: Vec<(usize, ReducedSubgraphWireItem)> = schematic
-        .screen
-        .items
+    let mut wire_items_with_index: Vec<(usize, ReducedSubgraphWireItem)> = line_candidates
+        .wires
         .iter()
-        .enumerate()
-        .filter_map(|(index, item)| match item {
-            SchItem::Wire(line) => {
-                let start = line.points.first().copied()?;
-                let end = line.points.last().copied()?;
-                (owns_endpoint(ConnectionMemberKind::Wire, start)
-                    || owns_endpoint(ConnectionMemberKind::Wire, end))
-                .then_some((
-                    index,
+        .filter_map(|(index, start, end)| {
+            (owns_endpoint(ConnectionMemberKind::Wire, *start)
+                || owns_endpoint(ConnectionMemberKind::Wire, *end))
+            .then_some((
+                *index,
+                ReducedSubgraphWireItem {
+                    schematic_path: schematic.path.clone(),
+                    start: point_key(*start),
+                    end: point_key(*end),
+                    is_bus_entry: false,
+                    start_is_wire_side: false,
+                    connected_bus_subgraph_index: None,
+                },
+            ))
+        })
+        .collect::<Vec<_>>();
+    wire_items_with_index.extend(
+        line_candidates
+            .bus_entries
+            .iter()
+            .filter_map(|(index, wire_side, bus_side)| {
+                owns_endpoint(ConnectionMemberKind::BusEntry, *wire_side).then_some((
+                    *index,
                     ReducedSubgraphWireItem {
                         schematic_path: schematic.path.clone(),
-                        start: point_key(start),
-                        end: point_key(end),
-                        is_bus_entry: false,
-                        start_is_wire_side: false,
-                        connected_bus_subgraph_index: None,
-                    },
-                ))
-            }
-            SchItem::BusEntry(entry) => {
-                let wire_side = bus_entry_wire_sides[&index];
-                let end = bus_entry_end_point(entry);
-                let bus_side = if points_equal(wire_side, entry.at) {
-                    end
-                } else {
-                    entry.at
-                };
-                owns_endpoint(ConnectionMemberKind::BusEntry, wire_side).then_some((
-                    index,
-                    ReducedSubgraphWireItem {
-                        schematic_path: schematic.path.clone(),
-                        start: point_key(wire_side),
-                        end: point_key(bus_side),
+                        start: point_key(*wire_side),
+                        end: point_key(*bus_side),
                         is_bus_entry: true,
                         start_is_wire_side: true,
                         connected_bus_subgraph_index: None,
                     },
                 ))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+            }),
+    );
     // upstream: subgraph m_items is a pointer-ordered set; for wires parsed
     // sequentially, allocation order is screen (file) order. Keep wire
     // items in screen-index order instead of geometry order so
@@ -20299,10 +20358,26 @@ fn assign_reduced_connected_bus_subgraph_indexes(
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
+// All Wire/Bus/Polyline segment windows of a schematic (including
+// zero-length windows), for label-overlap dangling checks.
+fn collect_line_overlap_segments(schematic: &Schematic) -> Vec<[[f64; 2]; 2]> {
+    let mut segments = Vec::new();
+    for item in &schematic.screen.items {
+        let points = match item {
+            SchItem::Wire(line) | SchItem::Bus(line) => &line.points,
+            SchItem::Polyline(line) => &line.points,
+            _ => continue,
+        };
+        segments.extend(points.windows(2).map(|pair| [pair[0], pair[1]]));
+    }
+    segments
+}
+
 fn label_is_dangling_on_component(
-    schematic: &Schematic,
     connected_component: &ConnectionComponent,
     at: [f64; 2],
+    wire_segments: &[[[f64; 2]; 2]],
+    line_overlap_segments: &[[[f64; 2]; 2]],
 ) -> bool {
     let overlapping_label_count = connected_component
         .members
@@ -20325,23 +20400,18 @@ fn label_is_dangling_on_component(
 
     // upstream: SCH_TEXT dangling state via overlap with any connected item;
     //   bus lines count as connections just like wire lines
-    if collect_wire_segments(schematic)
+    // (segments precomputed once per schematic by callers).
+    if wire_segments
         .iter()
         .any(|segment| point_on_kicad_segment(at, segment[0], segment[1]))
     {
         return false;
     }
 
-    if schematic.screen.items.iter().any(|item| {
-        let points = match item {
-            SchItem::Wire(line) | SchItem::Bus(line) => &line.points,
-            SchItem::Polyline(line) => &line.points,
-            _ => return false,
-        };
-        points
-            .windows(2)
-            .any(|pair| point_on_kicad_segment(at, pair[0], pair[1]))
-    }) {
+    if line_overlap_segments
+        .iter()
+        .any(|segment| point_on_kicad_segment(at, segment[0], segment[1]))
+    {
         return false;
     }
 
@@ -20377,6 +20447,8 @@ fn label_non_endpoint_wire_segment_count(wire_segments: &[[[f64; 2]; 2]], at: [f
 pub(crate) fn collect_reduced_label_component_snapshots(
     schematic: &Schematic,
 ) -> Vec<ReducedLabelComponentSnapshot> {
+    let wire_segments = collect_wire_segments(schematic);
+    let line_overlap_segments = collect_line_overlap_segments(schematic);
     collect_connection_components(schematic)
         .into_iter()
         .filter_map(|connected_component| {
@@ -20395,9 +20467,10 @@ pub(crate) fn collect_reduced_label_component_snapshots(
                             at: label.at,
                             kind: label.kind,
                             dangling: label_is_dangling_on_component(
-                                schematic,
                                 &connected_component,
                                 label.at,
+                                &wire_segments,
+                                &line_overlap_segments,
                             ),
                         })
                     }
@@ -20422,6 +20495,8 @@ pub(crate) fn collect_reduced_label_component_snapshots(
 fn collect_reduced_subgraph_directive_label_links(
     schematic: &Schematic,
     connected_component: &ConnectionComponent,
+    wire_segments: &[[[f64; 2]; 2]],
+    line_overlap_segments: &[[[f64; 2]; 2]],
 ) -> Vec<ReducedDirectiveLabelLink> {
     schematic
         .screen
@@ -20434,7 +20509,12 @@ fn collect_reduced_subgraph_directive_label_links(
                         member.kind == ConnectionMemberKind::Label
                             && points_equal(member.at, label.at)
                     })
-                    && label_is_dangling_on_component(schematic, connected_component, label.at)
+                    && label_is_dangling_on_component(
+                        connected_component,
+                        label.at,
+                        wire_segments,
+                        line_overlap_segments,
+                    )
                     && !schematic.screen.items.iter().any(|area_item| {
                         matches!(
                             area_item,
