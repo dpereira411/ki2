@@ -3565,7 +3565,6 @@ fn clone_live_bus_member_into_live_bus_member(
 ) {
     let existing_local_name = target.local_name.clone();
     let existing_vector_index = target.vector_index;
-    let existing_members = target.members.clone();
 
     target.net_code = source.net_code;
     target.name = source.name.clone();
@@ -3583,6 +3582,7 @@ fn clone_live_bus_member_into_live_bus_member(
     if matches!(target.kind, ReducedBusMemberKind::Bus)
         && matches!(source.kind, ReducedBusMemberKind::Bus)
     {
+        let existing_members = target.members.clone();
         if existing_members.is_empty() {
             target.members = source.members.clone();
         } else {
@@ -3933,7 +3933,6 @@ impl LiveProjectBusMember {
     fn project_onto_reduced(&self, target: &mut ReducedBusMember) {
         let existing_local_name = target.local_name.clone();
         let existing_vector_index = target.vector_index;
-        let existing_members = target.members.clone();
 
         target.net_code = self.net_code;
         target.name = self.name.clone();
@@ -3951,6 +3950,7 @@ impl LiveProjectBusMember {
         if matches!(target.kind, ReducedBusMemberKind::Bus)
             && matches!(self.kind, ReducedBusMemberKind::Bus)
         {
+            let existing_members = target.members.clone();
             if existing_members.is_empty() {
                 target.members = live_bus_members_project_fresh(&self.members);
             } else {
@@ -4317,7 +4317,6 @@ impl LiveProjectConnection {
     // identity on the shared owner.
     fn clone_from_live_connection(&mut self, source: &LiveProjectConnection) {
         let existing_local_name = self.local_name.clone();
-        let existing_members = self.members.clone();
 
         self.net_code = source.net_code;
         self.connection_type = source.connection_type;
@@ -4342,6 +4341,7 @@ impl LiveProjectConnection {
             source.connection_type,
             ReducedProjectConnectionType::Bus | ReducedProjectConnectionType::BusGroup
         ) {
+            let existing_members = self.members.clone();
             if existing_members.is_empty() {
                 self.members = source.members.clone();
             } else {
@@ -4406,7 +4406,6 @@ impl LiveProjectConnection {
         sheet_instance_path: &str,
     ) {
         let existing_local_name = self.local_name.clone();
-        let existing_members = self.members.clone();
 
         self.net_code = source.net_code;
         self.connection_type = match source.kind {
@@ -4425,6 +4424,7 @@ impl LiveProjectConnection {
             ReducedProjectConnectionType::Bus | ReducedProjectConnectionType::BusGroup
         ) && matches!(source.kind, ReducedBusMemberKind::Bus)
         {
+            let existing_members = self.members.clone();
             if existing_members.is_empty() {
                 self.members = source.members.clone();
             } else {
@@ -4595,7 +4595,6 @@ impl LiveProjectConnection {
     // connection cloning in a free helper outside the owner graph.
     fn project_onto_reduced(&self, target: &mut ReducedProjectConnection) {
         let existing_local_name = target.local_name.clone();
-        let existing_members = target.members.clone();
 
         target.net_code = self.net_code;
         target.connection_type = self.connection_type;
@@ -4613,6 +4612,7 @@ impl LiveProjectConnection {
             self.connection_type,
             ReducedProjectConnectionType::Bus | ReducedProjectConnectionType::BusGroup
         ) {
+            let existing_members = target.members.clone();
             if existing_members.is_empty() {
                 target.members = live_bus_members_project_fresh(&self.members);
             } else {
