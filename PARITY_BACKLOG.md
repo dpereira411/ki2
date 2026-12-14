@@ -90,7 +90,13 @@ This file is the authoritative execution backlog for parity work in this reposit
   (pointer-order set iteration over ASLR-varying heap layout);
   ki2's deterministic west-first output matches one observed native
   variant. No deterministic fix exists; treat as Gate 1
-  pointer-order residual.
+  pointer-order residual. Post-phase0 traversal test 2026-12-14:
+  ki2's iterator port on the simulated post-phase-0 tree (phase-0
+  markers inserted, hier pnc excluded) still yields all 23 hier
+  labels including PTWR/PTBE/PTBURST-/SYSRST-, so the normal-run
+  skip is not reproduced by tree shape alone in ki2's simulation —
+  it depends on upstream's exact allocator-ordered shapes that
+  LLDB captures themselves perturb.
   Partial progress 2026-12-14: ercCheckMultipleDrivers secondary
   selection now follows upstream (first eligible driver in
   m_drivers pointer order instead of ki2's max-ranked pick), fixing
