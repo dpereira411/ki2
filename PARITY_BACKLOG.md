@@ -621,7 +621,15 @@ This file is the authoritative execution backlog for parity work in this reposit
   stays exact only with the inverted rank). Remaining cause is
   likely the ERC-time reinsert wave (resolved pens/rects at second
   build) not modeled in ki2's load-time tree simulation.
-  Gate 1 class. Junction/wire/bus-entry
+  Gate 1 class. Measured eliminations for the full-mode flip
+  (2026-12-14): reverse-Vec insertion order flips full to exact but
+  breaks _5/standalone composition (coincidence, rejected);
+  relink pass order via upstream iterator instead of DFS filtered
+  walk changes nothing (standalone stays exact, tstamps pass).
+  Remaining identified cause: upstream's final tree at ERC time has
+  been through the second buildConnectionGraph (ERC recalc)
+  remove/reinsert wave with resolved pens, which ki2's load-time
+  simulation does not model. Junction/wire/bus-entry
   pen resolution now mirrors upstream project netclass widths
   (unset -> -1 propagated through BOX2I inflate semantics; 2-point
   polylines use default line width via LAYER_NOTES conversion).
