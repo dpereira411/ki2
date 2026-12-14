@@ -12354,6 +12354,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     &bus_aliases,
                     &sheet_path.schematic_path,
                     &sheet_path.instance_path,
+                    Some(sheet_path),
                     &connected_component,
                     &sheet_path_prefix,
                     |label| {
@@ -21389,6 +21390,7 @@ fn collect_reduced_strong_drivers<FLabel, FSheet, FSymbol>(
     bus_aliases: &[crate::model::BusAlias],
     schematic_path: &std::path::Path,
     sheet_instance_path: &str,
+    sheet_path: Option<&LoadedSheetPath>,
     connected_component: &ConnectionComponent,
     sheet_path_prefix: &str,
     mut shown_label_text: FLabel,
@@ -21410,16 +21412,50 @@ where
         .any(|member| member.kind == ConnectionMemberKind::NoConnectMarker);
     let escape_netname = |text: &str| crate::string_utils::escape_string_netname(text);
 
-    for item in &schematic.screen.items {
-        match item {
-            SchItem::Label(label)
-                if label.kind != LabelKind::Directive
-                    && !label_uses_connectivity_dependent_text(label)
-                    && connected_component.members.iter().any(|member| {
-                        member.kind == ConnectionMemberKind::Label
-                            && points_equal(member.at, label.at)
-                    }) =>
-            {
+    // upstream: ResolveDrivers iterates the subgraph's own driver items
+    // (m_drivers in item order); enumerate from the component's label /
+    // sheet-pin / symbol-pin members by source identity in screen/pin
+    // order instead of a screen scan matched back by point.
+    let mut driver_members: Vec<(&ConnectionMember, usize, usize)> = connected_component
+        .members
+        .iter()
+        .filter_map(|member| match member.source_item {
+            ConnectionItemIdentity::ScreenItem {
+                screen_item_index,
+            } if member.kind == ConnectionMemberKind::Label => {
+                Some((member, screen_item_index, 0))
+            }
+            ConnectionItemIdentity::SheetPin {
+                screen_item_index,
+                pin_index,
+            } => Some((member, screen_item_index, pin_index)),
+            ConnectionItemIdentity::SymbolPin {
+                screen_item_index,
+                pin_index,
+            } => Some((member, screen_item_index, pin_index)),
+            _ => None,
+        })
+        .collect();
+    driver_members.sort_by_key(|(_, index, pin_index)| (*index, *pin_index));
+    driver_members.dedup_by_key(|(_, index, pin_index)| (*index, *pin_index));
+
+    let mut symbol_pin_cache: BTreeMap<
+        usize,
+        (Option<String>, Vec<ProjectedSymbolPin>),
+    > = BTreeMap::new();
+
+    for (member, item_index, pin_index) in driver_members {
+        match member.kind {
+            ConnectionMemberKind::Label => {
+                let Some(SchItem::Label(label)) = schematic.screen.items.get(item_index) else {
+                    continue;
+                };
+                if label.kind == LabelKind::Directive
+                    || label_uses_connectivity_dependent_text(label)
+                    || !points_equal(member.at, label.at)
+                {
+                    continue;
+                }
                 let text = escape_netname(&shown_label_text(label));
                 let source = match label.kind {
                     LabelKind::Global => ReducedNetNameSource::GlobalLabel,
@@ -21455,140 +21491,150 @@ where
                     0,
                 ));
             }
-            SchItem::Sheet(sheet) => {
-                for pin in sheet.pins.iter().filter(|pin| {
-                    connected_component.members.iter().any(|member| {
-                        member.kind == ConnectionMemberKind::SheetPin
-                            && points_equal(member.at, pin.at)
-                    })
-                }) {
-                    // Sheet-pin text can already contain a slash-delimited hierarchical path.
-                    // EscapeString(CTX_NETNAME) must apply to the displayed pin name only when
-                    // it is a net-name token, not to structural path separators in that text.
-                    let shown = shown_sheet_pin_text(sheet, pin);
-                    let full_name = reduced_driver_full_name(
-                        &shown,
-                        ReducedNetNameSource::SheetPin,
-                        sheet_path_prefix,
-                    );
-
-                    drivers.push((
-                        ReducedProjectStrongDriver {
-                            kind: ReducedProjectDriverKind::SheetPin,
-                            priority: reduced_sheet_pin_driver_priority(),
-                            connection: build_reduced_project_driver_connection(
-                                schematic,
-                                bus_aliases,
-                                sheet_instance_path,
-                                shown.clone(),
-                                full_name,
-                                sheet_path_prefix,
-                            ),
-                            identity: Some(ReducedProjectDriverIdentity::SheetPin {
-                                schematic_path: schematic_path.to_path_buf(),
-                                at: point_key(pin.at),
-                                child_sheet_uuid: sheet.uuid.clone(),
-                                sheet_pin_rank: reduced_sheet_pin_driver_rank(pin.shape),
-                            }),
-                        },
-                        reduced_sheet_pin_driver_rank(pin.shape),
-                    ));
+            ConnectionMemberKind::SheetPin => {
+                let Some(SchItem::Sheet(sheet)) = schematic.screen.items.get(item_index) else {
+                    continue;
+                };
+                let Some(pin) = sheet.pins.get(pin_index) else {
+                    continue;
+                };
+                if !points_equal(member.at, pin.at) {
+                    continue;
                 }
+                // Sheet-pin text can already contain a slash-delimited hierarchical path.
+                // EscapeString(CTX_NETNAME) must apply to the displayed pin name only when
+                // it is a net-name token, not to structural path separators in that text.
+                let shown = shown_sheet_pin_text(sheet, pin);
+                let full_name = reduced_driver_full_name(
+                    &shown,
+                    ReducedNetNameSource::SheetPin,
+                    sheet_path_prefix,
+                );
+
+                drivers.push((
+                    ReducedProjectStrongDriver {
+                        kind: ReducedProjectDriverKind::SheetPin,
+                        priority: reduced_sheet_pin_driver_priority(),
+                        connection: build_reduced_project_driver_connection(
+                            schematic,
+                            bus_aliases,
+                            sheet_instance_path,
+                            shown.clone(),
+                            full_name,
+                            sheet_path_prefix,
+                        ),
+                        identity: Some(ReducedProjectDriverIdentity::SheetPin {
+                            schematic_path: schematic_path.to_path_buf(),
+                            at: point_key(pin.at),
+                            child_sheet_uuid: sheet.uuid.clone(),
+                            sheet_pin_rank: reduced_sheet_pin_driver_rank(pin.shape),
+                        }),
+                    },
+                    reduced_sheet_pin_driver_rank(pin.shape),
+                ));
             }
-            SchItem::Symbol(symbol) => {
+            ConnectionMemberKind::SymbolPin => {
+                let Some(SchItem::Symbol(symbol)) = schematic.screen.items.get(item_index) else {
+                    continue;
+                };
                 if !allow_symbol(symbol) {
                     continue;
                 }
+                let entry = symbol_pin_cache.entry(item_index).or_insert_with(|| {
+                    // upstream: SCH_SYMBOL::GetPins( &sheet ) per occurrence.
+                    let unit_pins = sheet_path.map_or_else(
+                        || projected_symbol_pin_info(symbol),
+                        |sheet_path| projected_symbol_pin_info_for_sheet(symbol, sheet_path),
+                    );
+                    (shown_symbol_reference(symbol), unit_pins)
+                });
+                let (shown_reference, unit_pins) = entry;
+                let Some(pin) = unit_pins.iter().find(|pin| pin.pin_index == pin_index) else {
+                    continue;
+                };
+                if !connection_member_matches_projected_symbol_pin(member, symbol, pin) {
+                    continue;
+                }
+                if let Some(priority) = reduced_power_pin_driver_priority(symbol, pin) {
+                    if let Some(raw_text) = reduced_power_pin_driver_text(symbol, pin) {
+                        let text = escape_netname(&shown_power_name(&raw_text));
+                        let local_power = symbol
+                            .lib_symbol
+                            .as_ref()
+                            .is_some_and(|lib_symbol| lib_symbol.local_power);
+                        let source = if local_power {
+                            ReducedNetNameSource::LocalPowerPin
+                        } else {
+                            ReducedNetNameSource::GlobalPowerPin
+                        };
+                        let full_name =
+                            reduced_driver_full_name(&text, source, sheet_path_prefix);
 
-                let unit_pins = projected_symbol_pin_info(symbol);
-                let shown_reference = shown_symbol_reference(symbol);
-
-                for pin in unit_pins.iter().filter(|pin| {
-                    connected_component.members.iter().any(|member| {
-                        connection_member_matches_projected_symbol_pin(member, symbol, pin)
+                        drivers.push((
+                            ReducedProjectStrongDriver {
+                                kind: ReducedProjectDriverKind::PowerPin,
+                                priority,
+                                connection: build_reduced_project_driver_connection(
+                                    schematic,
+                                    bus_aliases,
+                                    sheet_instance_path,
+                                    text.clone(),
+                                    full_name,
+                                    if local_power { sheet_path_prefix } else { "" },
+                                ),
+                                identity: Some(ReducedProjectDriverIdentity::SymbolPin {
+                                    schematic_path: schematic_path.to_path_buf(),
+                                    sheet_instance_path: sheet_instance_path.to_string(),
+                                    symbol_uuid: symbol.uuid.clone(),
+                                    at: point_key(pin.at),
+                                    pin_number: pin.number.clone(),
+                                }),
+                            },
+                            0,
+                        ));
+                    }
+                } else if symbol.in_netlist
+                    && !reduced_symbol_lib_reference_starts_with_hash(symbol)
+                    // upstream: SCH_CONNECTION::IsDriver() admits a
+                    // regular pin as driver only when its symbol is
+                    // annotated for this sheet path (instance-based).
+                    && symbol.instances.iter().any(|instance| {
+                        instance.path == sheet_instance_path
+                            && instance.reference.as_deref().is_some_and(|reference| {
+                                !reference.is_empty() && !reference.ends_with('?')
+                            })
                     })
-                }) {
-                    if let Some(priority) = reduced_power_pin_driver_priority(symbol, pin) {
-                        if let Some(raw_text) = reduced_power_pin_driver_text(symbol, pin) {
-                            let text = escape_netname(&shown_power_name(&raw_text));
-                            let local_power = symbol
-                                .lib_symbol
-                                .as_ref()
-                                .is_some_and(|lib_symbol| lib_symbol.local_power);
-                            let source = if local_power {
-                                ReducedNetNameSource::LocalPowerPin
-                            } else {
-                                ReducedNetNameSource::GlobalPowerPin
-                            };
-                            let full_name =
-                                reduced_driver_full_name(&text, source, sheet_path_prefix);
-
-                            drivers.push((
-                                ReducedProjectStrongDriver {
-                                    kind: ReducedProjectDriverKind::PowerPin,
-                                    priority,
-                                    connection: build_reduced_project_driver_connection(
-                                        schematic,
-                                        bus_aliases,
-                                        sheet_instance_path,
-                                        text.clone(),
-                                        full_name,
-                                        if local_power { sheet_path_prefix } else { "" },
-                                    ),
-                                    identity: Some(ReducedProjectDriverIdentity::SymbolPin {
-                                        schematic_path: schematic_path.to_path_buf(),
-                                        sheet_instance_path: sheet_instance_path.to_string(),
-                                        symbol_uuid: symbol.uuid.clone(),
-                                        at: point_key(pin.at),
-                                        pin_number: pin.number.clone(),
-                                    }),
-                                },
-                                0,
-                            ));
-                        }
-                    } else if symbol.in_netlist
-                        && !reduced_symbol_lib_reference_starts_with_hash(symbol)
-                        // upstream: SCH_CONNECTION::IsDriver() admits a
-                        // regular pin as driver only when its symbol is
-                        // annotated for this sheet path (instance-based).
-                        && symbol.instances.iter().any(|instance| {
-                            instance.path == sheet_instance_path
-                                && instance.reference.as_deref().is_some_and(|reference| {
-                                    !reference.is_empty() && !reference.ends_with('?')
-                                })
-                        })
-                    {
-                        if let Some(text) = reduced_symbol_pin_default_net_name(
-                            symbol,
-                            pin,
-                            &unit_pins,
-                            force_no_connect,
-                            shown_reference.as_deref(),
-                            project,
-                        ) {
-                            drivers.push((
-                                ReducedProjectStrongDriver {
-                                    kind: ReducedProjectDriverKind::Pin,
-                                    priority: reduced_pin_driver_priority(),
-                                    connection: build_reduced_project_driver_connection(
-                                        schematic,
-                                        bus_aliases,
-                                        sheet_instance_path,
-                                        text.clone(),
-                                        text,
-                                        "",
-                                    ),
-                                    identity: Some(ReducedProjectDriverIdentity::SymbolPin {
-                                        schematic_path: schematic_path.to_path_buf(),
-                                        sheet_instance_path: sheet_instance_path.to_string(),
-                                        symbol_uuid: symbol.uuid.clone(),
-                                        at: point_key(pin.at),
-                                        pin_number: pin.number.clone(),
-                                    }),
-                                },
-                                0,
-                            ));
-                        }
+                {
+                    if let Some(text) = reduced_symbol_pin_default_net_name(
+                        symbol,
+                        pin,
+                        unit_pins,
+                        force_no_connect,
+                        shown_reference.as_deref(),
+                        project,
+                    ) {
+                        drivers.push((
+                            ReducedProjectStrongDriver {
+                                kind: ReducedProjectDriverKind::Pin,
+                                priority: reduced_pin_driver_priority(),
+                                connection: build_reduced_project_driver_connection(
+                                    schematic,
+                                    bus_aliases,
+                                    sheet_instance_path,
+                                    text.clone(),
+                                    text,
+                                    "",
+                                ),
+                                identity: Some(ReducedProjectDriverIdentity::SymbolPin {
+                                    schematic_path: schematic_path.to_path_buf(),
+                                    sheet_instance_path: sheet_instance_path.to_string(),
+                                    symbol_uuid: symbol.uuid.clone(),
+                                    at: point_key(pin.at),
+                                    pin_number: pin.number.clone(),
+                                }),
+                            },
+                            0,
+                        ));
                     }
                 }
             }
@@ -36513,6 +36559,7 @@ mod tests {
             &schematic.screen.bus_aliases,
             &path,
             "",
+            None,
             &component,
             "",
             |label| label.text.clone(),
@@ -36795,6 +36842,7 @@ mod tests {
             &schematic.screen.bus_aliases,
             &sheet_path.schematic_path,
             &sheet_path.instance_path,
+            Some(&sheet_path),
             &component,
             "",
             |label| label.text.clone(),
@@ -36932,6 +36980,7 @@ mod tests {
             &schematic.screen.bus_aliases,
             &path,
             "",
+            None,
             &component,
             "",
             |label| label.text.clone(),
@@ -37016,6 +37065,7 @@ mod tests {
             &schematic.screen.bus_aliases,
             &path,
             "",
+            None,
             &component,
             "",
             |label| label.text.clone(),
@@ -37111,6 +37161,7 @@ mod tests {
             &schematic.screen.bus_aliases,
             &path,
             "",
+            None,
             &component,
             "",
             |label| label.text.clone(),

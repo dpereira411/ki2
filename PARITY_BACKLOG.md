@@ -445,7 +445,11 @@ This file is the authoritative execution backlog for parity work in this reposit
     local membership/dangling checks, instead of per-component screen
     scans and per-label segment recomputation; count-identical.
     Directive links likewise member-driven with rule-area polygons
-    precomputed once per occurrence; count-identical.
+    precomputed once per occurrence; count-identical. Strong-driver
+    collection likewise member-driven (unified label/sheet-pin/
+    symbol-pin members in screen/pin order, occurrence-projected
+    symbol pins cached per symbol) instead of a per-component screen
+    scan matched by point; count-identical, netlist byte-identical.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC
