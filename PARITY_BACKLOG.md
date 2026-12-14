@@ -522,6 +522,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     DSU jumper grouping now indexes layered points by pin identity and
     skips non-jumper symbols entirely; identical measured. Split-layer
     hit tests shortcut exact endpoint hits via endpoint sets; identical.
+    DSU point->component assignment restructured to one pass per point
+    (endpoint map + single interior scan); identical measured.
     Level-C gate synthesis likewise consumes the shared segment view.
     Strong-driver
     symbol cache likewise shared across components in one graph build.

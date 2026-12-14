@@ -11834,29 +11834,60 @@ fn collect_connection_components_with_options(
 
     let mut dsu = DisjointSet::new(layered_points.len());
     let mut component_points = BTreeMap::<usize, Vec<usize>>::new();
-
-    for (segment_component_index, segment_component) in segment_components.iter().enumerate() {
+    {
+        // Single pass per point: endpoint hits via exact PointKey map,
+        // interior hits via one segment scan (skipping segments whose
+        // component already hit). Per-component point order preserved
+        // (points visited ascending); layer filtering as before.
+        let mut component_of_segment = vec![0usize; segments.len()];
+        for (component_index, component) in segment_components.iter().enumerate() {
+            for segment_index in component {
+                component_of_segment[*segment_index] = component_index;
+            }
+        }
+        let mut by_endpoint: BTreeMap<PointKey, Vec<usize>> = BTreeMap::new();
+        for (segment_index, segment) in segments.iter().enumerate() {
+            by_endpoint
+                .entry(point_key(segment[0]))
+                .or_default()
+                .push(segment_index);
+            by_endpoint
+                .entry(point_key(segment[1]))
+                .or_default()
+                .push(segment_index);
+        }
         for (point_index, (point, on_bus)) in layered_points.iter().enumerate() {
-            if segment_component.iter().copied().any(|segment_index| {
-                if on_bus.is_some_and(|on_bus| on_bus != (segment_index >= wire_count)) {
-                    return false;
+            let layer_matches = |segment_index: usize| {
+                on_bus.is_none_or(|on_bus| on_bus == (segment_index >= wire_count))
+            };
+            let mut hit_components = BTreeSet::new();
+            if let Some(candidates) = by_endpoint.get(&point_key(point.at)) {
+                for segment_index in candidates {
+                    if layer_matches(*segment_index) {
+                        hit_components.insert(component_of_segment[*segment_index]);
+                    }
                 }
-                let segment = segments[segment_index];
-                if points_equal(point.at, segment[0]) || points_equal(point.at, segment[1]) {
-                    return true;
+            }
+            let qualifies_interior = point.members.iter().any(|member| {
+                !matches!(
+                    member.kind,
+                    ConnectionMemberKind::SymbolPin | ConnectionMemberKind::NoConnectMarker
+                )
+            });
+            if qualifies_interior {
+                for (segment_index, segment) in segments.iter().enumerate() {
+                    let component_index = component_of_segment[segment_index];
+                    if hit_components.contains(&component_index) || !layer_matches(segment_index) {
+                        continue;
+                    }
+                    if point_on_kicad_segment(point.at, segment[0], segment[1]) {
+                        hit_components.insert(component_index);
+                    }
                 }
-
-                // A pin or no-connect marker alone has no virtual wire point
-                // in CONNECTION_GRAPH::updateItemConnectivity.
-                point.members.iter().any(|member| {
-                    !matches!(
-                        member.kind,
-                        ConnectionMemberKind::SymbolPin | ConnectionMemberKind::NoConnectMarker
-                    )
-                }) && point_on_kicad_segment(point.at, segment[0], segment[1])
-            }) {
+            }
+            for component_index in hit_components {
                 component_points
-                    .entry(segment_component_index)
+                    .entry(component_index)
                     .or_default()
                     .push(point_index);
             }
