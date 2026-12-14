@@ -15002,37 +15002,39 @@ fn collect_reduced_subgraph_local_membership(
             point_key_set_contains(&component_points, at)
         }
     };
-    let mut bus_items = schematic
+    let mut bus_items_with_index: Vec<(usize, ReducedSubgraphWireItem)> = schematic
         .screen
         .items
         .iter()
-        .filter_map(|item| match item {
+        .enumerate()
+        .filter_map(|(index, item)| match item {
             SchItem::Bus(line) => {
                 let start = line.points.first().copied()?;
                 let end = line.points.last().copied()?;
                 (owns_endpoint(ConnectionMemberKind::Bus, start)
                     || owns_endpoint(ConnectionMemberKind::Bus, end))
-                .then_some(ReducedSubgraphWireItem {
-                    schematic_path: schematic.path.clone(),
-                    start: point_key(start),
-                    end: point_key(end),
-                    is_bus_entry: false,
-                    start_is_wire_side: false,
-                    connected_bus_subgraph_index: None,
-                })
+                .then_some((
+                    index,
+                    ReducedSubgraphWireItem {
+                        schematic_path: schematic.path.clone(),
+                        start: point_key(start),
+                        end: point_key(end),
+                        is_bus_entry: false,
+                        start_is_wire_side: false,
+                        connected_bus_subgraph_index: None,
+                    },
+                ))
             }
             _ => None,
         })
         .collect::<Vec<_>>();
-    bus_items.sort_by_key(|item| {
-        (
-            item.start.0,
-            item.start.1,
-            item.end.0,
-            item.end.1,
-            item.is_bus_entry,
-        )
-    });
+    // upstream: pointer-ordered m_items set iteration (allocation order =
+    // screen order for sequentially parsed items), as for wire_items.
+    bus_items_with_index.sort_by_key(|(index, _)| *index);
+    let mut bus_items: Vec<ReducedSubgraphWireItem> = bus_items_with_index
+        .into_iter()
+        .map(|(_, item)| item)
+        .collect();
     bus_items.dedup();
 
     let mut wire_items_with_index: Vec<(usize, ReducedSubgraphWireItem)> = schematic

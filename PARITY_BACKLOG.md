@@ -379,7 +379,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     order instead of geometry sorting, matching upstream's
     pointer-ordered m_items set iteration for sequentially parsed
     wires; counts unchanged everywhere (standalone 386, video 1656,
-    chs 144, reann5 56, ERC corpus 28 strict + 5 alias).
+    chs 144, reann5 56, ERC corpus 28 strict + 5 alias). Same slice
+    applied to bus_items the same day, also count-identical.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC
