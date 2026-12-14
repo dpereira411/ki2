@@ -14,6 +14,26 @@ This file is the authoritative execution backlog for parity work in this reposit
   Video BOM `--sort-field Value` is byte-identical to native; regression
   `cli_bom_sort_by_value_matches_native_equivalence_class_order`. Remaining
   Gate 1 item below is unchanged.
+- [x] ERC corpus residuals (2026-12-14): `noconnects` now exact (23=23).
+  Dangling state is screen-level by item type upstream
+  (`SCH_LINE::UpdateDanglingState`): a pin at a wire endpoint owns it
+  even when the pin is PT_NC (connections don't propagate, but the
+  endpoint is not dangling) — ki2's subgraph-scoped owner check flagged
+  the stub's near end; layered live copies of one wire also duplicated
+  floating/endpoint events (deduped per sheet occurrence in the live
+  producers). `TestOffGridEndpoints` ported faithfully: integer-IU grid
+  modulus, at most one marker per line (start else end), per bus-entry
+  point, and per symbol (first off-grid non-NC pin per unique screen;
+  ki2 previously deduped pins per schematic file: 25 vs native 35 on
+  complex_hierarchy_shared, now 35=35), marker positions threaded into
+  the equivalence filter. QA ERC corpus re-measured 2026-12-14:
+  30/33 projects category-exact (3 remaining diffs are ki2 code-name
+  aliases, counts equal); only real residual is
+  complex_hierarchy_shared wire_dangling 34 vs 32 and
+  different_unit_net 2 vs 3 (Gate 1 subgraph membership/encounter-order
+  class). Strict netlist corpus re-verified 2026-12-14: 31/31 projects
+  byte-identical kicadsexpr (tool/date lines normalized) and XML
+  membership-identical, plus issue14818/issue16003 sexpr identical.
 - [ ] Finish Gate 1's source port. Start with duplicate-number child binding in
   `SCH_SYMBOL::UpdatePins()` and explicit jumper selection through `GetPin(number)`.
   KiCad uses a pointer-ordered set when matching children and chooses the first matching

@@ -110,15 +110,16 @@ struct ReducedErcPinContext {
 // stores schematic geometry in millimeters, but it exists so the typed project connection-grid
 // setting can drive the same endpoint-on-grid rule without inventing an ad hoc tolerance per call.
 fn point_is_on_grid(at: [f64; 2], grid_size_mm: f64) -> bool {
-    const EPSILON: f64 = 1e-6;
-
-    if grid_size_mm <= 0.0 {
+    // upstream: integer IU modulus `(pos % gridSize) != 0` in
+    // TestOffGridEndpoints(); float division tolerance can misclassify
+    // endpoints that round onto the grid in IU.
+    let grid_iu = (grid_size_mm * 10000.0).round() as i32;
+    if grid_iu <= 0 {
         return true;
     }
-
     [at[0], at[1]].into_iter().all(|coordinate| {
-        let scaled = coordinate / grid_size_mm;
-        (scaled - scaled.round()).abs() <= EPSILON
+        let iu = (coordinate * 10000.0).round() as i32;
+        iu % grid_iu == 0
     })
 }
 
@@ -4272,7 +4273,9 @@ pub fn check_off_grid_endpoints(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let graph = project.reduced_project_net_graph(false);
     let mut checked_schematic_paths = BTreeSet::new();
-    let mut reported_pin_schematic_paths = BTreeSet::new();
+    // upstream: at most one marker per symbol (first off-grid non-NC
+    // pin, then break), per unique screen.
+    let mut reported_pin_symbols = BTreeSet::new();
     let grid_size_mm = project
         .project
         .as_ref()
@@ -4290,8 +4293,8 @@ pub fn check_off_grid_endpoints(project: &SchematicProject) -> Vec<Diagnostic> {
 
         for item in &schematic.screen.items {
             match item {
-                SchItem::Wire(line) => {
-                    if line
+                SchItem::Wire(line) | SchItem::Bus(line) => {
+                    let off_grid_point = line
                         .points
                         .first()
                         .copied()
@@ -4301,38 +4304,8 @@ pub fn check_off_grid_endpoints(project: &SchematicProject) -> Vec<Diagnostic> {
                                 .last()
                                 .copied()
                                 .filter(|point| !point_is_on_grid(*point, grid_size_mm))
-                        })
-                        .is_some()
-                    {
-                        diagnostics.push(Diagnostic {
-                            severity: Severity::Warning,
-                            code: "erc-endpoint-off-grid",
-                            kind: crate::diagnostic::DiagnosticKind::Validation,
-                            message: "Symbol pin or wire end off connection grid".to_string(),
-                            path: Some(schematic.path.clone()),
-                            span: None,
-                            line: None,
-                            column: None,
-                            marker_subgraph_rank: None,
-                            marker_position_iu: None,
-                            marker_identity: None,
                         });
-                    }
-                }
-                SchItem::Bus(line) => {
-                    if line
-                        .points
-                        .first()
-                        .copied()
-                        .filter(|point| !point_is_on_grid(*point, grid_size_mm))
-                        .or_else(|| {
-                            line.points
-                                .last()
-                                .copied()
-                                .filter(|point| !point_is_on_grid(*point, grid_size_mm))
-                        })
-                        .is_some()
-                    {
+                    if let Some(point) = off_grid_point {
                         diagnostics.push(Diagnostic {
                             severity: Severity::Warning,
                             code: "erc-endpoint-off-grid",
@@ -4343,13 +4316,19 @@ pub fn check_off_grid_endpoints(project: &SchematicProject) -> Vec<Diagnostic> {
                             line: None,
                             column: None,
                             marker_subgraph_rank: None,
-                            marker_position_iu: None,
-                            marker_identity: None,
+                            marker_position_iu: Some(marker_iu(point)),
+                            marker_identity: Some(format!(
+                                "wire:{}:{:?}:{:?}",
+                                schematic.path.display(),
+                                line.points.first(),
+                                line.points.last()
+                            )),
                         });
                     }
                 }
                 SchItem::BusEntry(entry) => {
-                    for point in [entry.at, crate::connectivity::bus_entry_end_point(entry)] {
+                    let end = crate::connectivity::bus_entry_end_point(entry);
+                    for point in [entry.at, end] {
                         if point_is_on_grid(point, grid_size_mm) {
                             continue;
                         }
@@ -4364,8 +4343,13 @@ pub fn check_off_grid_endpoints(project: &SchematicProject) -> Vec<Diagnostic> {
                             line: None,
                             column: None,
                             marker_subgraph_rank: None,
-                            marker_position_iu: None,
-                            marker_identity: None,
+                            marker_position_iu: Some(marker_iu(point)),
+                            marker_identity: Some(format!(
+                                "wire:{}:{:?}:{:?}",
+                                schematic.path.display(),
+                                entry.at,
+                                end
+                            )),
                         });
                     }
                 }
@@ -4388,7 +4372,16 @@ pub fn check_off_grid_endpoints(project: &SchematicProject) -> Vec<Diagnostic> {
             continue;
         };
 
-        if !reported_pin_schematic_paths.insert(pin.schematic_path.clone()) {
+        // upstream breaks after the first off-grid pin per symbol and
+        // iterates unique screens, so dedup by (screen file, symbol),
+        // not by occurrence or by file alone.
+        let symbol_key = (
+            pin.schematic_path.clone(),
+            pin.symbol_uuid
+                .clone()
+                .unwrap_or_else(|| pin.sheet_instance_path.clone()),
+        );
+        if !reported_pin_symbols.insert(symbol_key) {
             continue;
         }
 
@@ -4402,8 +4395,13 @@ pub fn check_off_grid_endpoints(project: &SchematicProject) -> Vec<Diagnostic> {
             line: None,
             column: None,
             marker_subgraph_rank: None,
-            marker_position_iu: None,
-            marker_identity: None,
+            marker_position_iu: Some(marker_iu_from_point_key(pin.at)),
+            marker_identity: Some(format!(
+                "{}#{}#{}",
+                pin.symbol_uuid.clone().unwrap_or_default(),
+                pin.number.clone().unwrap_or_default(),
+                pin.schematic_path.display()
+            )),
         });
     }
 

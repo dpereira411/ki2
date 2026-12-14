@@ -16344,7 +16344,41 @@ pub(crate) fn reduced_project_wire_endpoint_has_graph_owner(
         subgraph,
         endpoint,
         !wire_item.is_bus_entry,
-    )
+    ) || (!wire_item.is_bus_entry
+        && reduced_same_sheet_pin_endpoint_has_owner(graph, wire_item, endpoint))
+}
+
+// upstream: SCH_LINE::UpdateDanglingState() endpoint ownership is
+// screen-level by item type (any PIN_END at the endpoint counts for a
+// wire, including PT_NC pins whose connections do not propagate), not
+// scoped to the wire's own subgraph.
+fn reduced_same_sheet_pin_endpoint_has_owner(
+    graph: &ReducedProjectNetGraph,
+    wire_item: &ReducedSubgraphWireItem,
+    endpoint: PointKey,
+) -> bool {
+    let endpoint_at = [f64::from_bits(endpoint.0), f64::from_bits(endpoint.1)];
+    graph.subgraphs.iter().any(|subgraph| {
+        subgraph.base_pins.iter().any(|pin| {
+            pin.schematic_path == wire_item.schematic_path
+                && point_key_matches(pin.key.at, endpoint_at)
+        })
+    })
+}
+
+fn live_same_sheet_pin_endpoint_has_owner(
+    graph: &ReducedProjectNetGraph,
+    wire_item: &LiveReducedSubgraphWireItem,
+    endpoint: PointKey,
+) -> bool {
+    let endpoint_at = [f64::from_bits(endpoint.0), f64::from_bits(endpoint.1)];
+    graph.live_subgraphs.iter().any(|subgraph_handle| {
+        subgraph_handle.borrow().base_pins.iter().any(|base_pin| {
+            let pin = base_pin.borrow();
+            pin.pin.schematic_path == wire_item.schematic_path
+                && point_key_matches(pin.pin.key.at, endpoint_at)
+        })
+    })
 }
 
 fn live_reduced_subgraph_endpoint_has_owner(
@@ -16585,7 +16619,7 @@ fn live_reduced_wire_endpoint_has_graph_owner(
         subgraph_handle,
         endpoint,
         wire_item.is_bus,
-    )
+    ) || (!wire_item.is_bus && live_same_sheet_pin_endpoint_has_owner(graph, &wire_item, endpoint))
 }
 
 // upstream: SCH_BUS_WIRE_ENTRY::UpdateDanglingState()
@@ -19874,14 +19908,27 @@ pub(crate) fn reduced_project_dangling_wire_endpoint_events(
     let mut endpoints = Vec::new();
 
     if !graph.live_subgraphs.is_empty() {
+        // Upstream iterates each screen item in exactly one subgraph's
+        // m_items; layered live copies of the same wire item must not
+        // emit duplicate endpoint events for one sheet occurrence.
+        let mut seen: BTreeSet<(String, String, PointKey, bool)> = BTreeSet::new();
         for (rank, subgraph) in live_reduced_project_run_erc_subgraph_handles(graph)
             .into_iter()
             .enumerate()
         {
+            let sheet_instance_path = subgraph.borrow().sheet_instance_path.clone();
             for mut endpoint in live_reduced_subgraph_dangling_wire_endpoints(graph, &subgraph) {
                 endpoint.subgraph_rank = live_subgraph_creation_rank(graph, &subgraph);
-                endpoints.push(endpoint);
+                if seen.insert((
+                    sheet_instance_path.clone(),
+                    endpoint.identity.clone(),
+                    endpoint.at,
+                    endpoint.is_bus_entry,
+                )) {
+                    endpoints.push(endpoint);
+                }
             }
+            let _ = rank;
         }
     } else {
         for (rank, index) in reduced_project_run_erc_subgraph_indexes(graph)
@@ -19918,14 +19965,25 @@ pub(crate) fn reduced_project_floating_wire_events(
     let mut events = Vec::new();
 
     if !graph.live_subgraphs.is_empty() {
+        // See dangling-endpoint dedup: one floating-wire marker per
+        // wire item per sheet occurrence (upstream ercCheckFloatingWires
+        // fires once per driver-less subgraph, and a screen item belongs
+        // to exactly one subgraph).
+        let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
         for (rank, subgraph) in live_reduced_project_run_erc_subgraph_handles(graph)
             .into_iter()
             .enumerate()
         {
             if let Some(mut event) = live_reduced_subgraph_floating_wire(&subgraph) {
                 event.subgraph_rank = live_subgraph_creation_rank(graph, &subgraph);
-                events.push(event);
+                if seen.insert((
+                    subgraph.borrow().sheet_instance_path.clone(),
+                    event.identity.clone(),
+                )) {
+                    events.push(event);
+                }
             }
+            let _ = rank;
         }
     } else {
         for (rank, index) in reduced_project_run_erc_subgraph_indexes(graph)

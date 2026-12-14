@@ -179,6 +179,36 @@ Allowed `local_kind` values:
     i64 dot product (upstream VECTOR2<int> extended_type is int64_t, vector2d.h
     VECTOR2_TRAITS<int>)
 
+- upstream: ERC_TESTER::TestOffGridEndpoints()
+  local: `src/erc.rs::check_off_grid_endpoints`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - `tests/validate.rs::erc_off_grid_reports_once_per_symbol_on_shared_fixture`
+      (35 markers on complex_hierarchy_shared, matching native kicad-cli count)
+    - `tests/validate.rs::erc_reports_off_grid_endpoints_from_project_grid`
+  notes: per line at most one marker (start, else end), per bus-entry point, and per
+    symbol at most one (first off-grid non-NC pin, then break) per unique screen.
+    Grid test is integer-IU modulo; marker positions/identities are threaded so
+    off-grid markers participate in the visitMarkers equivalence filter.
+
+- upstream: CONNECTION_GRAPH::ercCheckFloatingWires() + ercCheckDanglingWireEndpoints()
+  local: `src/connectivity.rs::live_reduced_subgraph_floating_wire`,
+    `live_reduced_subgraph_dangling_wire_endpoints`
+  status: partial
+  local_kind: local-only-transitional
+  evidence:
+    - `tests/validate.rs::erc_noconnects_stub_wire_matches_native_counts`
+      (noconnects fixture exact at 23=23: one wire_dangling, one endpoint)
+  notes: dangling state is screen-level by item type upstream
+    (`SCH_LINE::UpdateDanglingState`): any pin at a wire endpoint owns it,
+    including PT_NC pins whose connections do not propagate
+    (`live_same_sheet_pin_endpoint_has_owner`). Layered live copies of one
+    wire item must not emit duplicate floating/endpoint events per sheet
+    occurrence (deduped in the live producers). Remaining:
+    complex_hierarchy_shared wire_dangling 34 vs native 32 (one extra
+    floating network per occurrence; Gate 1 subgraph membership class).
+
 - upstream: SCH_SYMBOL::UpdatePins() duplicate-number binding, altPinMap, body-style gate
   local: `src/connectivity.rs::projected_symbol_pin_info_with_unit`
   status: partial

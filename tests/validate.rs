@@ -4997,6 +4997,54 @@ fn erc_allows_multiunit_pin_number_on_same_net() {
 }
 
 #[test]
+fn erc_noconnects_stub_wire_matches_native_counts() {
+    // Regression: the PT_NC pin stub wire must produce exactly one
+    // wire_dangling, one unconnected-wire-endpoint (far end; the pin at
+    // the near end owns it in upstream's screen-level dangling state),
+    // and one no-connect-connected marker. Layered live copies of the
+    // wire item must not duplicate the floating/endpoint events.
+    let path = support::upstream_fixture("netlists/noconnects/noconnects.kicad_sch");
+    let loaded = load_schematic_tree(&path).expect("load tree");
+    let project = SchematicProject::from_load_result(loaded);
+    let diagnostics = erc::run(&project);
+    let count = |code: &str| {
+        diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == code)
+            .count()
+    };
+    assert_eq!(diagnostics.len(), 23, "{diagnostics:#?}");
+    assert_eq!(count("erc-wire-dangling"), 1);
+    assert_eq!(count("erc-unconnected-wire-endpoint"), 1);
+    assert_eq!(count("erc-nc-pin-connected"), 1);
+    assert_eq!(count("erc-pin-not-connected"), 10);
+    assert_eq!(count("erc-power-pin-not-driven"), 7);
+    assert_eq!(count("erc-pin-not-driven"), 2);
+    assert_eq!(count("erc-lib-symbol-mismatch"), 1);
+}
+
+#[test]
+fn erc_off_grid_reports_once_per_symbol_on_shared_fixture() {
+    // Regression: upstream TestOffGridEndpoints breaks after the first
+    // off-grid pin PER SYMBOL (per unique screen); ki2 previously
+    // deduplicated per schematic file and under-reported (25 vs the
+    // native 35 on this fixture, verified with kicad-cli).
+    let path =
+        support::upstream_fixture("netlists/complex_hierarchy_shared/complex_hierarchy.kicad_sch");
+    let loaded = load_schematic_tree(&path).expect("load tree");
+    let project = SchematicProject::from_load_result(loaded);
+    let diagnostics = erc::run(&project);
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "erc-endpoint-off-grid")
+            .count(),
+        35,
+        "{diagnostics:#?}"
+    );
+}
+
+#[test]
 fn erc_reports_off_grid_endpoints_from_project_grid() {
     let dir = std::env::temp_dir().join(format!(
         "ki2_erc_off_grid_{}",
