@@ -4908,6 +4908,55 @@ impl LiveReducedBasePin {
     }
 }
 
+fn live_connection_snapshot_eq(
+    lhs: &LiveProjectConnectionHandle,
+    rhs: &LiveProjectConnectionHandle,
+) -> bool {
+    Rc::ptr_eq(lhs, rhs) || lhs.borrow().snapshot() == rhs.borrow().snapshot()
+}
+
+fn live_connection_snapshot_cmp(
+    lhs: &LiveProjectConnectionHandle,
+    rhs: &LiveProjectConnectionHandle,
+) -> Ordering {
+    if Rc::ptr_eq(lhs, rhs) {
+        Ordering::Equal
+    } else {
+        lhs.borrow().snapshot().cmp(&rhs.borrow().snapshot())
+    }
+}
+
+fn live_optional_driver_snapshot_eq(
+    lhs: &Option<LiveProjectStrongDriverHandle>,
+    rhs: &Option<LiveProjectStrongDriverHandle>,
+) -> bool {
+    match (lhs, rhs) {
+        (None, None) => true,
+        (Some(lhs), Some(rhs)) => {
+            Rc::ptr_eq(lhs, rhs) || lhs.borrow().snapshot() == rhs.borrow().snapshot()
+        }
+        _ => false,
+    }
+}
+
+fn live_optional_driver_snapshot_cmp(
+    lhs: &Option<LiveProjectStrongDriverHandle>,
+    rhs: &Option<LiveProjectStrongDriverHandle>,
+) -> Ordering {
+    match (lhs, rhs) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(lhs), Some(rhs)) => {
+            if Rc::ptr_eq(lhs, rhs) {
+                Ordering::Equal
+            } else {
+                lhs.borrow().snapshot().cmp(&rhs.borrow().snapshot())
+            }
+        }
+    }
+}
+
 fn live_optional_driver_snapshot(
     driver: &Option<LiveProjectStrongDriverHandle>,
 ) -> Option<ReducedProjectStrongDriver> {
@@ -4916,23 +4965,13 @@ fn live_optional_driver_snapshot(
 
 impl PartialEq for LiveReducedHierSheetPinLink {
     fn eq(&self, other: &Self) -> bool {
-        (
-            &self.schematic_path,
-            self.at,
-            &self.child_sheet_uuid,
-            &self.shown_text_local_name,
-            self.connection.borrow().snapshot(),
-            self.driver_connection.borrow().snapshot(),
-            live_optional_driver_snapshot(&self.driver),
-        ) == (
-            &other.schematic_path,
-            other.at,
-            &other.child_sheet_uuid,
-            &other.shown_text_local_name,
-            other.connection.borrow().snapshot(),
-            other.driver_connection.borrow().snapshot(),
-            live_optional_driver_snapshot(&other.driver),
-        )
+        self.schematic_path == other.schematic_path
+            && self.at == other.at
+            && self.child_sheet_uuid == other.child_sheet_uuid
+            && self.shown_text_local_name == other.shown_text_local_name
+            && live_connection_snapshot_eq(&self.connection, &other.connection)
+            && live_connection_snapshot_eq(&self.driver_connection, &other.driver_connection)
+            && live_optional_driver_snapshot_eq(&self.driver, &other.driver)
     }
 }
 
@@ -4946,44 +4985,30 @@ impl PartialOrd for LiveReducedHierSheetPinLink {
 
 impl Ord for LiveReducedHierSheetPinLink {
     fn cmp(&self, other: &Self) -> Ordering {
-        (
-            &self.schematic_path,
-            self.at,
-            &self.child_sheet_uuid,
-            &self.shown_text_local_name,
-            self.connection.borrow().snapshot(),
-            self.driver_connection.borrow().snapshot(),
-            live_optional_driver_snapshot(&self.driver),
-        )
-            .cmp(&(
-                &other.schematic_path,
-                other.at,
-                &other.child_sheet_uuid,
-                &other.shown_text_local_name,
-                other.connection.borrow().snapshot(),
-                other.driver_connection.borrow().snapshot(),
-                live_optional_driver_snapshot(&other.driver),
-            ))
+        self.schematic_path
+            .cmp(&other.schematic_path)
+            .then_with(|| self.at.cmp(&other.at))
+            .then_with(|| self.child_sheet_uuid.cmp(&other.child_sheet_uuid))
+            .then_with(|| {
+                self.shown_text_local_name
+                    .cmp(&other.shown_text_local_name)
+            })
+            .then_with(|| live_connection_snapshot_cmp(&self.connection, &other.connection))
+            .then_with(|| {
+                live_connection_snapshot_cmp(&self.driver_connection, &other.driver_connection)
+            })
+            .then_with(|| live_optional_driver_snapshot_cmp(&self.driver, &other.driver))
     }
 }
 
 impl PartialEq for LiveReducedHierPortLink {
     fn eq(&self, other: &Self) -> bool {
-        (
-            &self.schematic_path,
-            self.at,
-            &self.shown_text_local_name,
-            self.connection.borrow().snapshot(),
-            self.driver_connection.borrow().snapshot(),
-            live_optional_driver_snapshot(&self.driver),
-        ) == (
-            &other.schematic_path,
-            other.at,
-            &other.shown_text_local_name,
-            other.connection.borrow().snapshot(),
-            other.driver_connection.borrow().snapshot(),
-            live_optional_driver_snapshot(&other.driver),
-        )
+        self.schematic_path == other.schematic_path
+            && self.at == other.at
+            && self.shown_text_local_name == other.shown_text_local_name
+            && live_connection_snapshot_eq(&self.connection, &other.connection)
+            && live_connection_snapshot_eq(&self.driver_connection, &other.driver_connection)
+            && live_optional_driver_snapshot_eq(&self.driver, &other.driver)
     }
 }
 
@@ -4997,46 +5022,31 @@ impl PartialOrd for LiveReducedHierPortLink {
 
 impl Ord for LiveReducedHierPortLink {
     fn cmp(&self, other: &Self) -> Ordering {
-        (
-            &self.schematic_path,
-            self.at,
-            &self.shown_text_local_name,
-            self.connection.borrow().snapshot(),
-            self.driver_connection.borrow().snapshot(),
-            live_optional_driver_snapshot(&self.driver),
-        )
-            .cmp(&(
-                &other.schematic_path,
-                other.at,
-                &other.shown_text_local_name,
-                other.connection.borrow().snapshot(),
-                other.driver_connection.borrow().snapshot(),
-                live_optional_driver_snapshot(&other.driver),
-            ))
+        self.schematic_path
+            .cmp(&other.schematic_path)
+            .then_with(|| self.at.cmp(&other.at))
+            .then_with(|| {
+                self.shown_text_local_name
+                    .cmp(&other.shown_text_local_name)
+            })
+            .then_with(|| live_connection_snapshot_cmp(&self.connection, &other.connection))
+            .then_with(|| {
+                live_connection_snapshot_cmp(&self.driver_connection, &other.driver_connection)
+            })
+            .then_with(|| live_optional_driver_snapshot_cmp(&self.driver, &other.driver))
     }
 }
 
 impl PartialEq for LiveReducedBasePin {
     fn eq(&self, other: &Self) -> bool {
-        (
-            self.pin.schematic_path.clone(),
-            self.pin.key.clone(),
-            self.pin.number.clone(),
-            self.pin.electrical_type.clone(),
-            self.export_nodes.clone(),
-            self.connection.borrow().snapshot(),
-            self.driver_connection.borrow().snapshot(),
-            live_optional_driver_snapshot(&self.driver),
-        ) == (
-            other.pin.schematic_path.clone(),
-            other.pin.key.clone(),
-            other.pin.number.clone(),
-            other.pin.electrical_type.clone(),
-            other.export_nodes.clone(),
-            other.connection.borrow().snapshot(),
-            other.driver_connection.borrow().snapshot(),
-            live_optional_driver_snapshot(&other.driver),
-        )
+        self.pin.schematic_path == other.pin.schematic_path
+            && self.pin.key == other.pin.key
+            && self.pin.number == other.pin.number
+            && self.pin.electrical_type == other.pin.electrical_type
+            && self.export_nodes == other.export_nodes
+            && live_connection_snapshot_eq(&self.connection, &other.connection)
+            && live_connection_snapshot_eq(&self.driver_connection, &other.driver_connection)
+            && live_optional_driver_snapshot_eq(&self.driver, &other.driver)
     }
 }
 
@@ -5050,26 +5060,18 @@ impl PartialOrd for LiveReducedBasePin {
 
 impl Ord for LiveReducedBasePin {
     fn cmp(&self, other: &Self) -> Ordering {
-        (
-            self.pin.schematic_path.clone(),
-            self.pin.key.clone(),
-            self.pin.number.clone(),
-            self.pin.electrical_type.clone(),
-            self.export_nodes.clone(),
-            self.connection.borrow().snapshot(),
-            self.driver_connection.borrow().snapshot(),
-            live_optional_driver_snapshot(&self.driver),
-        )
-            .cmp(&(
-                other.pin.schematic_path.clone(),
-                other.pin.key.clone(),
-                other.pin.number.clone(),
-                other.pin.electrical_type.clone(),
-                other.export_nodes.clone(),
-                other.connection.borrow().snapshot(),
-                other.driver_connection.borrow().snapshot(),
-                live_optional_driver_snapshot(&other.driver),
-            ))
+        self.pin
+            .schematic_path
+            .cmp(&other.pin.schematic_path)
+            .then_with(|| self.pin.key.cmp(&other.pin.key))
+            .then_with(|| self.pin.number.cmp(&other.pin.number))
+            .then_with(|| self.pin.electrical_type.cmp(&other.pin.electrical_type))
+            .then_with(|| self.export_nodes.cmp(&other.export_nodes))
+            .then_with(|| live_connection_snapshot_cmp(&self.connection, &other.connection))
+            .then_with(|| {
+                live_connection_snapshot_cmp(&self.driver_connection, &other.driver_connection)
+            })
+            .then_with(|| live_optional_driver_snapshot_cmp(&self.driver, &other.driver))
     }
 }
 
@@ -54694,31 +54696,17 @@ mod tests {
 }
 impl PartialEq for LiveReducedLabelLink {
     fn eq(&self, other: &Self) -> bool {
-        (
-            &self.schematic_path,
-            self.source_item_index,
-            &self.label_uuid,
-            self.at,
-            self.kind,
-            self.dangling,
-            self.non_endpoint_wire_segment_count,
-            &self.shown_text_local_name,
-            self.connection.borrow().snapshot(),
-            self.driver_connection.borrow().snapshot(),
-            live_optional_driver_snapshot(&self.driver),
-        ) == (
-            &other.schematic_path,
-            other.source_item_index,
-            &other.label_uuid,
-            other.at,
-            other.kind,
-            other.dangling,
-            other.non_endpoint_wire_segment_count,
-            &other.shown_text_local_name,
-            other.connection.borrow().snapshot(),
-            other.driver_connection.borrow().snapshot(),
-            live_optional_driver_snapshot(&other.driver),
-        )
+        self.schematic_path == other.schematic_path
+            && self.source_item_index == other.source_item_index
+            && self.label_uuid == other.label_uuid
+            && self.at == other.at
+            && self.kind == other.kind
+            && self.dangling == other.dangling
+            && self.non_endpoint_wire_segment_count == other.non_endpoint_wire_segment_count
+            && self.shown_text_local_name == other.shown_text_local_name
+            && live_connection_snapshot_eq(&self.connection, &other.connection)
+            && live_connection_snapshot_eq(&self.driver_connection, &other.driver_connection)
+            && live_optional_driver_snapshot_eq(&self.driver, &other.driver)
     }
 }
 
