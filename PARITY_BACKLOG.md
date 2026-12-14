@@ -1831,6 +1831,11 @@ those routes.
     components are adopted on every measured sheet occurrence, so the DSU
     builder now serves only as gate oracle on these inputs. Retirement of
     the DSU builder as fallback remains gated on non-corpus inputs.
+    Update 2026-12-14: instrumented sweep over 119 inputs (31 corpus
+    projects' sheets + 47 top-level QA fixtures + sub-sheets) via the ERC
+    path shows ZERO gate fallbacks and ZERO missing-occurrence fallbacks,
+    so the non-corpus retirement criterion is met on measured inputs;
+    the DSU builder itself stays as the adoption-gate oracle regardless.
     CleanUp audit 2026-12-14: upstream CLI load runs SCHEMATIC::CleanUp
     (GLOBAL_CLEANUP) before connectivity rebuild; probe with duplicate
     junctions/NC markers and overlapping collinear wires shows identical
