@@ -14958,7 +14958,8 @@ fn build_reduced_project_symbol_pin_inventory(
                 .as_ref()
                 .is_some_and(|lib_symbol| lib_symbol.duplicate_pin_numbers_are_jumpers);
 
-            let projected_pins = projected_symbol_pin_info(symbol)
+            // upstream: SCH_SYMBOL::GetPins( &sheet ) per occurrence.
+            let projected_pins = projected_symbol_pin_info_for_sheet(symbol, sheet_path)
                 .into_iter()
                 .map(|pin| ReducedProjectSymbolPin {
                     schematic_path: schematic.path.clone(),
