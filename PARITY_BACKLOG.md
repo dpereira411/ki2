@@ -650,6 +650,17 @@ This file is the authoritative execution backlog for parity work in this reposit
   buildItemSubGraphs encounter order) — standalone lib drops to 116
   (wrong drop), full still flipped, _5/base/multinetclasses exact.
   Reverted; phase-only ordering remains best measured state.
+  Parser-order rank experiment (2026-12-14): ranks = min
+  source_items screen index per live subgraph, both directions —
+  ascending breaks _5 (58) and standalone composition (isolated 21,
+  pin_not_driven 9); inverted reproduces current HEAD exactly
+  (ki2 handle walk is already reverse parser order). Full stays
+  flipped in both. Also: the rect3_full LLDB capture's footprint
+  phase is non-authoritative (libraries unloaded under LLDB:
+  189 missing-library markers vs native final 150; ki2 generation
+  matches native in both modes — full generated 150 final 150,
+  standalone generated 21 with the extra being the filter-drop
+  twin documented above, not a generation gap).
   Measured eliminations for the full-mode flip
   (2026-12-14): reverse-Vec insertion order flips full to exact but
   breaks _5/standalone composition (coincidence, rejected);
