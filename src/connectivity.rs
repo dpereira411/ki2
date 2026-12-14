@@ -12585,6 +12585,9 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     let net_map_symbol_cache = ReducedNetMapSymbolCache::default();
     let strong_driver_symbol_cache = ReducedStrongDriverSymbolCache::default();
     let candidate_symbol_cache = ReducedStrongDriverSymbolCache::default();
+    let child_sheet_path_cache: std::cell::RefCell<
+        BTreeMap<(String, Option<String>), Option<usize>>,
+    > = std::cell::RefCell::new(BTreeMap::new());
     let pin_projection_cache = ReducedSymbolPinProjectionCache::default();
     // Schematic-level line facts shared across occurrences of the same
     // schematic (segments, rule polygons, wire/bus candidates, flag).
@@ -13176,8 +13179,12 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                         )
                     },
                     |sheet, pin| {
-                        let Some(child_sheet_path) =
-                            child_sheet_path_for_sheet(inputs.sheet_paths, sheet_path, sheet)
+                        let Some(child_sheet_path) = child_sheet_path_cached(
+                            &child_sheet_path_cache,
+                            inputs.sheet_paths,
+                            sheet_path,
+                            sheet,
+                        )
                         else {
                             return pin.name.clone();
                         };
@@ -13495,8 +13502,12 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     )
                 },
                 |sheet, pin| {
-                    let Some(child_sheet_path) =
-                        child_sheet_path_for_sheet(inputs.sheet_paths, sheet_path, sheet)
+                    let Some(child_sheet_path) = child_sheet_path_cached(
+                        &child_sheet_path_cache,
+                        inputs.sheet_paths,
+                        sheet_path,
+                        sheet,
+                    )
                     else {
                         return pin.name.clone();
                     };
@@ -16375,6 +16386,29 @@ fn collect_reduced_subgraph_local_membership(
     wire_items.dedup();
 
     (label_links, no_connect_points, bus_items, wire_items)
+}
+
+fn child_sheet_path_cached<'a>(
+    cache: &std::cell::RefCell<BTreeMap<(String, Option<String>), Option<usize>>>,
+    sheet_paths: &'a [LoadedSheetPath],
+    parent_path: &LoadedSheetPath,
+    sheet: &crate::model::Sheet,
+) -> Option<&'a LoadedSheetPath> {
+    let key = (
+        parent_path.instance_path.clone(),
+        sheet.uuid.clone(),
+    );
+    let cached = cache.borrow().get(&key).copied();
+    let index = match cached {
+        Some(index) => index,
+        None => {
+            let index = child_sheet_path_for_sheet(sheet_paths, parent_path, sheet)
+                .and_then(|found| sheet_paths.iter().position(|c| std::ptr::eq(c, found)));
+            cache.borrow_mut().insert(key, index);
+            index
+        }
+    };
+    index.and_then(|index| sheet_paths.get(index))
 }
 
 fn child_sheet_path_for_sheet<'a>(

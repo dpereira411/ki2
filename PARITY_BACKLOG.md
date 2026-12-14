@@ -508,7 +508,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     subgraph handle order likewise cached on the graph; identical. Live
     creation ranks likewise cached per source index at construction
     (screen-index-minimum basis unchanged); identical measured. Live
-    handles likewise indexed by sheet instance at construction. Occurrence
+    handles likewise indexed by sheet instance at construction.
+    Builder shown-text child-sheet lookups likewise cached per
+    (parent instance, sheet uuid); identical measured. Occurrence
     point snapshot now built once in the builder and shared by cache
     builder, DSU oracle, gate synthesis, and bus-entry selection. DSU
     wire/bus segments, source-item alignment, junctions, and bus-entry
