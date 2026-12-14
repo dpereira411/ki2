@@ -11016,20 +11016,24 @@ impl DisjointSet {
 // replaced_by: buildItemSubGraphs()/AddItem() over native ConnectedItems adjacency
 // remove_when: Gate 2 cutover replaces DSU grouping with live subgraph membership
 pub(crate) fn collect_connection_components(schematic: &Schematic) -> Vec<ConnectionComponent> {
-    collect_connection_components_with_options(schematic, true).0
+    collect_connection_components_with_options(schematic, true, None).0
 }
 
 fn collect_reduced_graph_connection_components(
     schematic: &Schematic,
+    sheet_path: Option<&LoadedSheetPath>,
 ) -> (Vec<ConnectionComponent>, bool) {
-    collect_connection_components_with_options(schematic, false)
+    collect_connection_components_with_options(schematic, false, sheet_path)
 }
 
 fn collect_connection_components_with_options(
     schematic: &Schematic,
     include_bus_entry_segments: bool,
+    sheet_path: Option<&LoadedSheetPath>,
 ) -> (Vec<ConnectionComponent>, bool) {
-    let point_snapshot = collect_connection_points(schematic);
+    // The DSU oracle must be occurrence-scoped like the cache it gates:
+    // projected pins (unit selection) come from this sheet occurrence.
+    let point_snapshot = collect_connection_points_for_sheet(schematic, sheet_path);
     let points = point_snapshot.values().cloned().collect::<Vec<_>>();
     let mut segments = collect_wire_segments(schematic);
     let wire_count = segments.len();
@@ -11887,7 +11891,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         );
 
         let (dsu_components, split_bus_wires) =
-            collect_reduced_graph_connection_components(schematic);
+            collect_reduced_graph_connection_components(schematic, Some(sheet_path));
         // Gate 2 cutover seam: when the cache-derived (build + merge)
         // partition over this occurrence's universe exactly matches the DSU
         // partition, production components come from the cache path;
@@ -30581,7 +30585,7 @@ mod tests {
             let occurrence =
                 super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index);
             let (dsu_components, split_bus_wires) =
-                super::collect_reduced_graph_connection_components(sch);
+                super::collect_reduced_graph_connection_components(sch, Some(sheet_path));
             assert!(!split_bus_wires, "fixture screen unexpectedly splits bus wires");
             let derived = super::cache_derived_connection_components(
                 &occurrence,
@@ -30628,7 +30632,7 @@ mod tests {
         // segments excluded) as constituents, unsplit DSU components as
         // the bus-linked gate oracle.
         let (split_components, split_bus_wires) =
-            super::collect_reduced_graph_connection_components(sch);
+            super::collect_reduced_graph_connection_components(sch, Some(sheet_path));
         assert!(!split_bus_wires, "fixture screen should not split bus wires");
         let dsu_components = super::collect_connection_components(sch);
         assert!(
@@ -38055,7 +38059,7 @@ mod tests {
         .expect("write schematic");
 
         let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
-        let (components, _) = super::collect_connection_components_with_options(&schematic, false);
+        let (components, _) = super::collect_connection_components_with_options(&schematic, false, None);
 
         let wire_item_index = schematic
             .screen
@@ -38128,7 +38132,7 @@ mod tests {
         .expect("write schematic");
 
         let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
-        let (components, _) = super::collect_connection_components_with_options(&schematic, false);
+        let (components, _) = super::collect_connection_components_with_options(&schematic, false, None);
 
         assert_eq!(components.len(), 2, "{components:#?}");
         assert!(components.iter().any(|component| {
