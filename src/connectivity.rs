@@ -1985,6 +1985,23 @@ pub(crate) fn merge_inputs_from_cache(
             .get(&item)
             .copied()
             .unwrap_or(ReducedProjectConnectionType::None);
+        let short_name = derived_name(occurrence, schematic, item);
+        // upstream: SCH_CONNECTION::ConfigureFromLabel() derives the
+        // connection type (and bus members) from the driver name at
+        // ResolveDrivers() time; items whose cache type is unset
+        // (labels, sheet pins) take their type from the parsed name.
+        let ty = if ty == ReducedProjectConnectionType::None {
+            if reduced_bus_vector_members(&short_name).is_some() {
+                ReducedProjectConnectionType::Bus
+            } else if crate::net_settings::NetSettings::parse_bus_group(&short_name).is_some()
+            {
+                ReducedProjectConnectionType::BusGroup
+            } else {
+                ReducedProjectConnectionType::Net
+            }
+        } else {
+            ty
+        };
         let members = match item {
             ConnectionItemIdentity::ScreenItem {
                 screen_item_index,
@@ -1994,11 +2011,16 @@ pub(crate) fn merge_inputs_from_cache(
                 }
                 _ => Vec::new(),
             },
+            ConnectionItemIdentity::SheetPin { .. } => {
+                reduced_bus_vector_members(&short_name).unwrap_or_default()
+            }
             _ => Vec::new(),
         };
         MergeConnection {
-            short_name: derived_name(occurrence, schematic, item),
-            is_bus: ty == ReducedProjectConnectionType::Bus || !members.is_empty(),
+            short_name,
+            is_bus: ty == ReducedProjectConnectionType::Bus
+                || ty == ReducedProjectConnectionType::BusGroup
+                || !members.is_empty(),
             type_code: type_code(ty),
             members,
         }
