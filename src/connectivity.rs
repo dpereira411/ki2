@@ -5200,7 +5200,22 @@ fn live_connection_snapshot_eq(
     lhs: &LiveProjectConnectionHandle,
     rhs: &LiveProjectConnectionHandle,
 ) -> bool {
-    Rc::ptr_eq(lhs, rhs) || lhs.borrow().snapshot() == rhs.borrow().snapshot()
+    if Rc::ptr_eq(lhs, rhs) {
+        return true;
+    }
+    // Snapshot equality requires every scalar field to match; reject
+    // on those before cloning member trees into snapshots.
+    let scalars_match = {
+        let lhs = lhs.borrow();
+        let rhs = rhs.borrow();
+        lhs.net_code == rhs.net_code
+            && lhs.connection_type == rhs.connection_type
+            && lhs.name == rhs.name
+            && lhs.local_name == rhs.local_name
+            && lhs.full_local_name == rhs.full_local_name
+            && lhs.sheet_instance_path == rhs.sheet_instance_path
+    };
+    scalars_match && lhs.borrow().snapshot() == rhs.borrow().snapshot()
 }
 
 fn live_connection_snapshot_cmp(
@@ -5208,10 +5223,26 @@ fn live_connection_snapshot_cmp(
     rhs: &LiveProjectConnectionHandle,
 ) -> Ordering {
     if Rc::ptr_eq(lhs, rhs) {
-        Ordering::Equal
-    } else {
-        lhs.borrow().snapshot().cmp(&rhs.borrow().snapshot())
+        return Ordering::Equal;
     }
+    // Same scalar field order as the derived snapshot Ord; only
+    // member-equal scalars fall through to the snapshot comparison
+    // (which then sees equal scalars and compares members).
+    let scalar_cmp = {
+        let lhs = lhs.borrow();
+        let rhs = rhs.borrow();
+        lhs.net_code
+            .cmp(&rhs.net_code)
+            .then_with(|| lhs.connection_type.cmp(&rhs.connection_type))
+            .then_with(|| lhs.name.cmp(&rhs.name))
+            .then_with(|| lhs.local_name.cmp(&rhs.local_name))
+            .then_with(|| lhs.full_local_name.cmp(&rhs.full_local_name))
+            .then_with(|| lhs.sheet_instance_path.cmp(&rhs.sheet_instance_path))
+    };
+    if scalar_cmp != Ordering::Equal {
+        return scalar_cmp;
+    }
+    lhs.borrow().snapshot().cmp(&rhs.borrow().snapshot())
 }
 
 fn live_optional_driver_snapshot_eq(
