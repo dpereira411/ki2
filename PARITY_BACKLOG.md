@@ -562,6 +562,19 @@ This file is the authoritative execution backlog for parity work in this reposit
   at 9), so some wave-1/wave-2 state interaction (bucket_list
   retention through clear, or wave-1 do_rehash leftovers) remains
   unidentified. Do not land a fitted simulator.
+  RESOLVED (2026-12-14): the wave-2 key netcodes at insertion time are
+  sequential (1..N in m_driver_subgraphs order), not final XML codes
+  (LLDB bucket dump at first wave-2 insert: Pad1_1 lands in bucket 42
+  = code 1). With sequential codes the modern-scheme simulator
+  reproduces the captured final order **exactly (24/24)**. Ported to
+  `erc.rs::simulated_net_map_order` (CityHash64 + modern
+  __hash_table mechanics, two-pass with clear retaining bucket
+  count) and used for `TestMultUnitPinConflicts` encounter order.
+  `test_multiunit_reannotate_5` now matches native exactly (56=56,
+  pin-8 marker dropped by equivalence at the colliding position);
+  regression `simulated_net_map_order_matches_captured_libcxx_order`.
+  Full video and reannotate base remain exact; standalone root-mode
+  divergence unchanged.
   Final linked-list order captured at TestMultUnitPinConflicts entry
   (LLDB walk of m_nets, ERC_TESTER+224, bucket_count=47, size=24):
   Pad8(U2C plain), U2A-Pad2, U2-Pad7, U2C-Pad4, U2B-Pad6, U2B-Pad5,

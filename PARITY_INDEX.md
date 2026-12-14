@@ -170,9 +170,10 @@ Allowed `local_kind` values:
     tree; inserts phase-ordered by upstream RunErc sequence). Exact on full video
     (1656=1656 all categories) and test_multiunit_reannotate base (45=45). Remaining:
     standalone bus_pci in root mode diverges (lib 118 vs native 117; relink pass count
-    ruled out — root-mode simulated tree shape, Gate 1 class), reannotate_5
-    different_unit_net +1, and same-position equivalence needs serialized-string/
-    occurrence identity ki2 lacks.
+    ruled out — root-mode simulated tree shape, Gate 1 class), and same-position
+    equivalence needs serialized-string/occurrence identity ki2 lacks.
+    TestMultUnitPinConflicts encounter order now simulates the m_nets hash table
+    (`erc.rs::simulated_net_map_order`, exact vs captured order; reannotate_5 56=56).
   notes: only diagnostics carrying marker position/identity participate; squared lengths use
     wrapping i32 dot product mirroring VECTOR2<int> operator* overflow
 

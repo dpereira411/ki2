@@ -3101,6 +3101,363 @@ fn global_power_conflict_key(
     })
 }
 
+// upstream: std::__1::__hash_table (libc++) mechanics + std::hash<wstring>
+//   (CityHash64 over UTF-32LE bytes) keyed by NET_NAME_CODE_CACHE_KEY
+//   {name, netcode} with hash = wxhash(name) ^ netcode*19937, as used by
+//   CONNECTION_GRAPH::m_net_code_to_subgraphs_map (GetNetMap()).
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: simulates the two buildConnectionGraph insertion waves
+//   (first build, clear retaining bucket count, rebuild) with the
+//   rebuild insertion sequence and sequential key codes taken from the
+//   collected net entries; validated exactly (24/24 positions) against
+//   the captured final m_nets iteration order on test_multiunit_reannotate_5.
+fn cityhash64(bytes: &[u8]) -> u64 {
+    fn load64(b: &[u8], off: usize) -> u64 {
+        u64::from_le_bytes(b[off..off + 8].try_into().unwrap())
+    }
+    fn load32(b: &[u8], off: usize) -> u64 {
+        u32::from_le_bytes(b[off..off + 4].try_into().unwrap()) as u64
+    }
+    fn rotate(v: u64, s: u32) -> u64 {
+        if s == 0 {
+            v
+        } else {
+            (v >> s) | v.wrapping_shl(64 - s)
+        }
+    }
+    fn rotate1(v: u64, s: u64) -> u64 {
+        rotate(v, s as u32)
+    }
+    fn shift_mix(v: u64) -> u64 {
+        v ^ (v >> 47)
+    }
+    const K0: u64 = 0xc3a5c85c97cb3127;
+    const K1: u64 = 0xb492b66fbe98f273;
+    const K2: u64 = 0x9ae16a3b2f90404f;
+    const K3: u64 = 0xc949d7c7509e6557;
+    fn hash_len_16(u: u64, v: u64) -> u64 {
+        const MUL: u64 = 0x9ddfea08eb382d69;
+        let mut a = (u ^ v).wrapping_mul(MUL);
+        a ^= a >> 47;
+        let mut b = (v ^ a).wrapping_mul(MUL);
+        b ^= b >> 47;
+        b = b.wrapping_mul(MUL);
+        b
+    }
+    fn hash_len_0_to_16(s: &[u8]) -> u64 {
+        let len = s.len() as u64;
+        if s.len() > 8 {
+            let a = load64(s, 0);
+            let b = load64(s, s.len() - 8);
+            return hash_len_16(a, rotate1(b.wrapping_add(len), len)) ^ b;
+        }
+        if s.len() >= 4 {
+            let a = load32(s, 0);
+            let b = load32(s, s.len() - 4);
+            return hash_len_16(len.wrapping_add(a << 3), b);
+        }
+        if !s.is_empty() {
+            let a = s[0] as u32;
+            let b = s[s.len() >> 1] as u32;
+            let c = s[s.len() - 1] as u32;
+            let y = a.wrapping_add(b << 8);
+            let z = (s.len() as u32).wrapping_add(c << 2);
+            return shift_mix((y as u64).wrapping_mul(K2) ^ (z as u64).wrapping_mul(K3))
+                .wrapping_mul(K2);
+        }
+        K2
+    }
+    fn hash_len_17_to_32(s: &[u8]) -> u64 {
+        let len = s.len() as u64;
+        let a = load64(s, 0).wrapping_mul(K1);
+        let b = load64(s, 8);
+        let c = load64(s, s.len() - 8).wrapping_mul(K2);
+        let d = load64(s, s.len() - 16).wrapping_mul(K0);
+        hash_len_16(
+            rotate(a.wrapping_sub(b), 43)
+                .wrapping_add(rotate(c, 30))
+                .wrapping_add(d),
+            a.wrapping_add(rotate(b ^ K3, 20))
+                .wrapping_sub(c)
+                .wrapping_add(len),
+        )
+    }
+    fn weak32(w: u64, x: u64, y: u64, z: u64, a0: u64, b0: u64) -> (u64, u64) {
+        let mut a = a0.wrapping_add(w);
+        let mut b = rotate(b0.wrapping_add(a).wrapping_add(z), 21);
+        let c = a;
+        a = a.wrapping_add(x);
+        a = a.wrapping_add(y);
+        b = b.wrapping_add(rotate(a, 44));
+        (a.wrapping_add(z), b.wrapping_add(c))
+    }
+    fn weak32s(s: &[u8], off: usize, a: u64, b: u64) -> (u64, u64) {
+        weak32(
+            load64(s, off),
+            load64(s, off + 8),
+            load64(s, off + 16),
+            load64(s, off + 24),
+            a,
+            b,
+        )
+    }
+    fn hash_len_33_to_64(s: &[u8]) -> u64 {
+        let len = s.len() as u64;
+        let mut z = load64(s, 24);
+        let mut a = load64(s, 0).wrapping_add(len.wrapping_add(load64(s, s.len() - 16)).wrapping_mul(K0));
+        let mut b = rotate(a.wrapping_add(z), 52);
+        let mut c = rotate(a, 37);
+        a = a.wrapping_add(load64(s, 8));
+        c = c.wrapping_add(rotate(a, 7));
+        a = a.wrapping_add(load64(s, 16));
+        let vf = a.wrapping_add(z);
+        let vs = b.wrapping_add(rotate(a, 31)).wrapping_add(c);
+        a = load64(s, 16).wrapping_add(load64(s, s.len() - 32));
+        z = z.wrapping_add(load64(s, s.len() - 8));
+        b = rotate(a.wrapping_add(z), 52);
+        c = rotate(a, 37);
+        a = a.wrapping_add(load64(s, s.len() - 24));
+        c = c.wrapping_add(rotate(a, 7));
+        a = a.wrapping_add(load64(s, s.len() - 16));
+        let wf = a.wrapping_add(z);
+        let ws = b.wrapping_add(rotate(a, 31)).wrapping_add(c);
+        let r = shift_mix(
+            vf.wrapping_add(ws)
+                .wrapping_mul(K2)
+                .wrapping_add(wf.wrapping_add(vs).wrapping_mul(K0)),
+        );
+        shift_mix(r.wrapping_mul(K0).wrapping_add(vs)).wrapping_mul(K2)
+    }
+    let len = bytes.len();
+    if len <= 32 {
+        if len <= 16 {
+            return hash_len_0_to_16(bytes);
+        }
+        return hash_len_17_to_32(bytes);
+    }
+    if len <= 64 {
+        return hash_len_33_to_64(bytes);
+    }
+    let mut x = load64(bytes, len - 40);
+    let mut y = load64(bytes, len - 16).wrapping_add(load64(bytes, len - 56));
+    let mut z = hash_len_16(
+        load64(bytes, len - 48).wrapping_add(len as u64),
+        load64(bytes, len - 24),
+    );
+    let mut v = weak32s(bytes, len - 64, len as u64, z);
+    let mut w = weak32s(bytes, len - 32, y.wrapping_add(K1), x);
+    x = x.wrapping_mul(K1).wrapping_add(load64(bytes, 0));
+    let mut remaining = (len - 1) & !63usize;
+    let mut off = 0usize;
+    loop {
+        x = rotate(
+            x.wrapping_add(y)
+                .wrapping_add(v.0)
+                .wrapping_add(load64(bytes, off + 8)),
+            37,
+        )
+        .wrapping_mul(K1);
+        y = rotate(
+            y.wrapping_add(v.1)
+                .wrapping_add(load64(bytes, off + 48)),
+            42,
+        )
+        .wrapping_mul(K1);
+        x ^= w.1;
+        y = y.wrapping_add(v.0).wrapping_add(load64(bytes, off + 40));
+        z = rotate(z.wrapping_add(w.0), 33).wrapping_mul(K1);
+        v = weak32s(bytes, off, v.1.wrapping_mul(K1), x.wrapping_add(w.0));
+        w = weak32s(
+            bytes,
+            off + 32,
+            z.wrapping_add(w.1),
+            y.wrapping_add(load64(bytes, off + 16)),
+        );
+        std::mem::swap(&mut z, &mut x);
+        off += 64;
+        remaining -= 64;
+        if remaining == 0 {
+            break;
+        }
+    }
+    hash_len_16(
+        hash_len_16(v.0, w.0)
+            .wrapping_add(shift_mix(y).wrapping_mul(K1))
+            .wrapping_add(z),
+        hash_len_16(v.1, w.1).wrapping_add(x),
+    )
+}
+
+fn wx_net_name_hash(name: &str) -> u64 {
+    let mut bytes = Vec::with_capacity(name.len() * 4);
+    for ch in name.chars() {
+        bytes.extend_from_slice(&(ch as u32).to_le_bytes());
+    }
+    cityhash64(&bytes)
+}
+
+struct LibcxxHashNode {
+    hash: u64,
+    key_index: usize,
+    next: Option<usize>,
+}
+
+// upstream: std::__1::__hash_table insertion/rehash mechanics (modern
+// __node_insert_unique_prepare/__do_rehash scheme) over explicit keys
+struct LibcxxHashTableSim {
+    bucket_count: usize,
+    size: usize,
+    buckets: Vec<Option<usize>>,
+    nodes: Vec<LibcxxHashNode>,
+}
+
+impl LibcxxHashTableSim {
+    fn new() -> Self {
+        Self {
+            bucket_count: 0,
+            size: 0,
+            buckets: Vec::new(),
+            // node 0 = sentinel (__first_node_)
+            nodes: vec![LibcxxHashNode {
+                hash: 0,
+                key_index: usize::MAX,
+                next: None,
+            }],
+        }
+    }
+    fn constrain(hash: u64, bc: usize) -> usize {
+        if bc & (bc - 1) == 0 {
+            (hash as usize) & (bc - 1)
+        } else {
+            (hash % bc as u64) as usize
+        }
+    }
+    fn is_hash_pow2(bc: usize) -> bool {
+        bc > 2 && (bc & (bc - 1)) == 0
+    }
+    fn next_prime_ge(n: usize) -> usize {
+        if n <= 2 {
+            return 2;
+        }
+        let mut x = n;
+        loop {
+            if (2..x).filter(|p| x % p == 0).take(1).next().is_none() {
+                return x;
+            }
+            x += 1;
+        }
+    }
+    fn do_rehash(&mut self, new_bc: usize) {
+        self.buckets = vec![None; new_bc];
+        self.bucket_count = new_bc;
+        let mut pp: usize = 0;
+        let Some(mut cp) = self.nodes[pp].next else { return };
+        let chash = Self::constrain(self.nodes[cp].hash, new_bc);
+        self.buckets[chash] = Some(pp);
+        let mut phash = chash;
+        pp = cp;
+        let mut cp = self.nodes[pp].next;
+        while let Some(cur) = cp {
+            let chash = Self::constrain(self.nodes[cur].hash, new_bc);
+            if chash == phash {
+                pp = cur;
+            } else if self.buckets[chash].is_none() {
+                self.buckets[chash] = Some(pp);
+                pp = cur;
+                phash = chash;
+            } else {
+                let bp = self.buckets[chash].unwrap();
+                let np_next = self.nodes[cur].next;
+                self.nodes[pp].next = np_next;
+                let bp_next = self.nodes[bp].next;
+                self.nodes[cur].next = bp_next;
+                self.nodes[bp].next = Some(cur);
+            }
+            cp = self.nodes[pp].next;
+        }
+    }
+    fn rehash(&mut self, mut n: usize) {
+        if n == 1 {
+            n = 2;
+        } else if n & (n - 1) != 0 {
+            n = Self::next_prime_ge(n);
+        }
+        if n > self.bucket_count {
+            self.do_rehash(n);
+        }
+    }
+    fn prepare(&mut self) {
+        let bc = self.bucket_count;
+        if bc == 0 || (self.size + 1) as f32 > bc as f32 * 1.0 {
+            let target = (2 * bc + usize::from(!Self::is_hash_pow2(bc))).max(self.size + 1);
+            self.rehash(target);
+        }
+    }
+    fn insert(&mut self, hash: u64, key_index: usize) {
+        self.prepare();
+        let bc = self.bucket_count;
+        let chash = Self::constrain(hash, bc);
+        let nd = self.nodes.len();
+        self.nodes.push(LibcxxHashNode {
+            hash,
+            key_index,
+            next: None,
+        });
+        match self.buckets[chash] {
+            None => {
+                let head = self.nodes[0].next;
+                self.nodes[nd].next = head;
+                self.nodes[0].next = Some(nd);
+                self.buckets[chash] = Some(0);
+                if let Some(next_node) = head {
+                    let nb = Self::constrain(self.nodes[next_node].hash, bc);
+                    self.buckets[nb] = Some(nd);
+                }
+            }
+            Some(pn) => {
+                let pn_next = self.nodes[pn].next;
+                self.nodes[nd].next = pn_next;
+                self.nodes[pn].next = Some(nd);
+            }
+        }
+        self.size += 1;
+    }
+    fn clear(&mut self) {
+        self.nodes.truncate(1);
+        self.nodes[0].next = None;
+        self.buckets = vec![None; self.bucket_count];
+        self.size = 0;
+    }
+    fn iteration_order(&self) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut cur = self.nodes[0].next;
+        while let Some(node) = cur {
+            out.push(self.nodes[node].key_index);
+            cur = self.nodes[node].next;
+        }
+        out
+    }
+}
+
+// Simulate m_nets (NET_MAP) iteration order for the given insertion
+// sequence of (name, sequential netcode): first build wave, clear
+// retaining bucket count, rebuild wave — matching the captured
+// native order on test_multiunit_reannotate_5 exactly.
+fn simulated_net_map_order(keys: &[(String, i32)]) -> Vec<usize> {
+    let mut table = LibcxxHashTableSim::new();
+    for pass in 0..2 {
+        if pass == 1 {
+            table.clear();
+        }
+        for (index, (name, code)) in keys.iter().enumerate() {
+            let hash = wx_net_name_hash(name) ^ ((*code as u64).wrapping_mul(19937));
+            table.insert(hash, index);
+        }
+    }
+    table.iteration_order()
+}
+
 // Upstream parity: reduced local analogue for `ERC_TESTER::TestMultUnitPinConflicts()`. This is
 // not a 1:1 KiCad marker pass because the Rust tree still uses reduced graph-owned symbol-pin
 // inventory plus reduced subgraph ownership instead of live `CONNECTION_SUBGRAPH`-owned `SCH_PIN`
@@ -3108,40 +3465,68 @@ fn global_power_conflict_key(
 // instead of re-projecting lib pins at report time. Remaining divergence is fuller graph
 // ownership and KiCad marker attachment.
 // divergence: upstream iterates the unordered_map m_nets (hash order);
-// ki2 iterates symbol-pin inventories in graph order, which matches the
-// measured native encounter order on the synthetic multiunit fixture but
-// reverses message/marker-pin order on reannotate_5 (ki2's plain/_1 copy
-// assignment follows its subgraph order, upstream's follows R-tree
-// traversal order — Gate 1 class). Unannotated (unit-less) symbols are
-// still skipped, as before.
+// ki2 now simulates that iteration order (see simulated_net_map_order)
+// over collected net entries with sequential insertion codes, walked
+// in simulated order. Unannotated (unit-less) symbols are still
+// skipped, as before.
 pub fn check_mult_unit_pin_conflicts(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let mut pin_to_net = BTreeMap::<String, String>::new();
     let graph = project.reduced_project_net_graph(false);
 
+    // upstream: SCH_PIN::GetParentSymbol()->IsMultiUnit() per placed symbol
+    let mut multiunit_by_symbol = BTreeMap::<(String, String), bool>::new();
     for pin_inventory in reduced_project_symbol_pin_inventories(&graph) {
-        if pin_inventory.unit_count < 2 || pin_inventory.unit.is_none() {
+        if pin_inventory.unit.is_none() {
             continue;
         }
-
-        let Some(reference) = pin_inventory
-            .pins
-            .iter()
-            .find_map(|pin| pin.reference.clone())
-        else {
-            continue;
-        };
-
         for pin in &pin_inventory.pins {
+            multiunit_by_symbol.insert(
+                (
+                    pin.sheet_instance_path.clone(),
+                    pin.symbol_uuid.clone().unwrap_or_default(),
+                ),
+                pin_inventory.unit_count >= 2,
+            );
+        }
+    }
+
+    // upstream: TestMultUnitPinConflicts() iterates m_nets (NET_MAP) in
+    //   unordered_map iteration order, then subgraph items. Simulate that
+    //   order over collected net entries with sequential insertion codes.
+    let entries = collect_reduced_project_net_map(project, false);
+    let keys: Vec<(String, i32)> = entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (entry.name.clone(), (index + 1) as i32))
+        .collect();
+    let order = simulated_net_map_order(&keys);
+
+    for entry_index in order {
+        let entry = &entries[entry_index];
+        for pin in &entry.base_pins {
             let Some(ref pin_number) = pin.number else {
                 continue;
             };
+            let Some(reference) = pin.reference.clone() else {
+                continue;
+            };
+            if !multiunit_by_symbol
+                .get(&(
+                    pin.key.sheet_instance_path.clone(),
+                    pin.key.symbol_uuid.clone().unwrap_or_default(),
+                ))
+                .copied()
+                .unwrap_or(false)
+            {
+                continue;
+            }
 
-            let net_name = reduced_project_symbol_pin_net_name(&graph, pin);
+            let net_name = &entry.name;
             let key = format!("{reference}:{pin_number}");
 
             if let Some(existing_net) = pin_to_net.get(&key) {
-                if *existing_net != net_name {
+                if *existing_net != *net_name {
                     diagnostics.push(Diagnostic {
                         severity: Severity::Error,
                         code: "erc-different-unit-net",
@@ -3154,17 +3539,17 @@ pub fn check_mult_unit_pin_conflicts(project: &SchematicProject) -> Vec<Diagnost
                         span: None,
                         line: None,
                         column: None,
-                        marker_position_iu: Some(marker_iu_from_point_key(pin.at)),
+                        marker_position_iu: Some(marker_iu_from_point_key(pin.key.at)),
                         marker_identity: Some(format!(
                             "{}#{}#{}",
-                            pin.symbol_uuid.clone().unwrap_or_default(),
+                            pin.key.symbol_uuid.clone().unwrap_or_default(),
                             pin_number,
                             pin.schematic_path.display()
                         )),
                     });
                 }
             } else {
-                pin_to_net.insert(key, net_name);
+                pin_to_net.insert(key, net_name.clone());
             }
         }
     }
@@ -3961,7 +4346,7 @@ pub fn check_field_name_whitespace(project: &SchematicProject) -> Vec<Diagnostic
 mod tests {
     use super::{
         ReducedErcPinContext, ReducedPinType, dedup_reused_screen_erc_pins,
-        reduced_missing_driver_marker_pin,
+        reduced_missing_driver_marker_pin, simulated_net_map_order, wx_net_name_hash,
     };
     use crate::core::SchematicProject;
     use crate::loader::load_schematic_tree;
@@ -3984,6 +4369,81 @@ mod tests {
             symbol_uuid: Some("sym".to_string()),
             pin_type,
         }
+    }
+
+    // upstream: std::__1::__hash_table + std::hash<wstring> mechanics;
+    // expected values captured from the shipped binary under LLDB
+    // (test_multiunit_reannotate_5 final m_nets iteration order) and
+    // system std::hash<wstring> for the hash values.
+    #[test]
+    fn simulated_net_map_order_matches_captured_libcxx_order() {
+        assert_eq!(wx_net_name_hash("NET_A"), 7350155935196059556);
+        assert_eq!(
+            wx_net_name_hash("unconnected-(U2B-+-Pad5)_1"),
+            7979841678400694210
+        );
+        let wave2 = [
+            "unconnected-(U2-Pad1)_1",
+            "unconnected-(U2A---Pad2)_1",
+            "unconnected-(U2A-+-Pad3)_1",
+            "unconnected-(U2C-V--Pad4)_1",
+            "unconnected-(U2C-V+-Pad8)_1",
+            "unconnected-(U1C-V--Pad4)",
+            "unconnected-(U1C-V+-Pad8)",
+            "unconnected-(U1-Pad1)",
+            "unconnected-(U1A---Pad2)",
+            "unconnected-(U1A-+-Pad3)",
+            "unconnected-(U2B-+-Pad5)_1",
+            "unconnected-(U2B-_-Pad6)_1",
+            "unconnected-(U2-Pad7)_1",
+            "unconnected-(U1B-+-Pad5)",
+            "unconnected-(U1B-_-Pad6)",
+            "unconnected-(U1-Pad7)",
+            "unconnected-(U2B-+-Pad5)",
+            "unconnected-(U2B-_-Pad6)",
+            "unconnected-(U2-Pad7)",
+            "unconnected-(U2-Pad1)",
+            "unconnected-(U2A---Pad2)",
+            "unconnected-(U2A-+-Pad3)",
+            "unconnected-(U2C-V--Pad4)",
+            "unconnected-(U2C-V+-Pad8)",
+        ];
+        let keys: Vec<(String, i32)> = wave2
+            .iter()
+            .enumerate()
+            .map(|(i, name)| (name.to_string(), (i + 1) as i32))
+            .collect();
+        let order = simulated_net_map_order(&keys);
+        let names: Vec<&str> = order.iter().map(|i| wave2[*i]).collect();
+        assert_eq!(
+            names,
+            [
+                "unconnected-(U2C-V+-Pad8)",
+                "unconnected-(U2A---Pad2)",
+                "unconnected-(U2-Pad7)",
+                "unconnected-(U2C-V--Pad4)",
+                "unconnected-(U2B-_-Pad6)",
+                "unconnected-(U2B-+-Pad5)",
+                "unconnected-(U1-Pad7)",
+                "unconnected-(U1B-_-Pad6)",
+                "unconnected-(U1B-+-Pad5)",
+                "unconnected-(U2A-+-Pad3)",
+                "unconnected-(U2-Pad7)_1",
+                "unconnected-(U2B-_-Pad6)_1",
+                "unconnected-(U1A-+-Pad3)",
+                "unconnected-(U1A---Pad2)",
+                "unconnected-(U1C-V+-Pad8)",
+                "unconnected-(U1C-V--Pad4)",
+                "unconnected-(U2C-V+-Pad8)_1",
+                "unconnected-(U2-Pad1)",
+                "unconnected-(U2C-V--Pad4)_1",
+                "unconnected-(U2A-+-Pad3)_1",
+                "unconnected-(U2A---Pad2)_1",
+                "unconnected-(U2B-+-Pad5)_1",
+                "unconnected-(U1-Pad1)",
+                "unconnected-(U2-Pad1)_1",
+            ]
+        );
     }
 
     #[test]
