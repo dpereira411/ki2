@@ -393,6 +393,14 @@ This file is the authoritative execution backlog for parity work in this reposit
     four-way junction / junction endpoint lists the same day: upstream
     ercCheckDirectiveLabels/TestFourWayJunction iterate m_sheetList in
     sheet order with per-sheet builders; count-identical everywhere.
+    Bus-entry conflict audit 2026-12-14: upstream test_names is
+    std::set<wxString> (sorted builders kept), but the reported net
+    name is m_driver_connection->Name(), not a test_names pick; ki2 now
+    uses fallback_net_name (driver connection) with set fallback only
+    when empty. Native probe on the ADDR9/ALT9 fixture reports /ALT9;
+    validate expectation updated accordingly. bus_members object sort
+    kept: aggregated unions feed cross-subgraph equality, unlike the
+    single-label ConfigureFromLabel expansion order (vector_index).
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC

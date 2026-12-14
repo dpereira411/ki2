@@ -17650,11 +17650,16 @@ pub(crate) fn reduced_project_bus_entry_conflicts(
             return;
         }
 
-        let net_name = candidate
-            .test_names
-            .first()
-            .cloned()
-            .unwrap_or(candidate.fallback_net_name);
+        // upstream: ercCheckBusEntryConnections reports
+        // m_driver_connection->Name(), not a test_names pick; test_names
+        // only gates membership (upstream std::set<wxString>, hence the
+        // sorted builders). fallback_net_name carries the driver
+        // connection name; fall back to the set only if it is empty.
+        let net_name = if !candidate.fallback_net_name.is_empty() {
+            candidate.fallback_net_name.clone()
+        } else {
+            candidate.test_names.first().cloned().unwrap_or_default()
+        };
 
         conflicts.push(ReducedProjectBusEntryConflict {
             bus_entry_path: candidate.bus_entry_path,

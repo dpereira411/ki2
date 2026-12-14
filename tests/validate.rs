@@ -4418,9 +4418,13 @@ fn erc_reports_one_bus_entry_conflict_from_driver_name() {
         .filter(|diagnostic| diagnostic.code == "erc-bus-entry-conflict")
         .collect::<Vec<_>>();
     assert_eq!(conflicts.len(), 1, "{diagnostics:#?}");
+    // upstream ercCheckBusEntryConnections: net name is
+    // m_driver_connection->Name() (ALT9 label driver), not the
+    // alphabetical first test name; verified against native kicad-cli
+    // ERC on this fixture (net_not_bus_member /ALT9).
     assert_eq!(
         conflicts[0].message,
-        "Net /ADDR9 is graphically connected to bus DATA[0..7] but is not a member of that bus at 0, 0"
+        "Net /ALT9 is graphically connected to bus DATA[0..7] but is not a member of that bus at 0, 0"
     );
 
     let _ = fs::remove_file(path);
