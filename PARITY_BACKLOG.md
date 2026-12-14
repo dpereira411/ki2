@@ -525,7 +525,10 @@ This file is the authoritative execution backlog for parity work in this reposit
     exact-index miss to the per-symbol range of the respective
     index, epsilon/number/name filtered, earliest handle position
     winning (scan fallback when the position index is absent);
-    identical measured. Sheet
+    identical measured. Bus-entry wire-owner/bus-connection owner
+    lookups likewise stop at index misses when those indexes are
+    built (scan conditions are exactly the index keys/conditions;
+    scan fallback for hand-built graphs); identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

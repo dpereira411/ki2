@@ -17739,6 +17739,14 @@ fn live_reduced_connected_bus_subgraph_index_for_wire_item(
         ))
         .and_then(|(position, _)| graph.live_subgraphs.get(*position))
         .or_else(|| {
+            // The wire-owner index is populated per bus-entry wire
+            // item at graph construction with exactly the scan's key
+            // fields (this fn only runs for bus-entry items), so a
+            // miss on a built index is final; hand-built graphs with
+            // an empty index keep the scan.
+            if !graph.live_bus_entry_identities.wire_owner.is_empty() {
+                return None;
+            }
             graph.live_subgraphs.iter().find(|handle| {
                 let subgraph = handle.borrow();
                 subgraph.sheet_instance_path == owner_subgraph.sheet_instance_path
@@ -17775,6 +17783,13 @@ fn live_reduced_connected_bus_subgraph_index_for_wire_item(
         ))
     {
         return Some(*source_index);
+    }
+    // The bus-connection index is populated per non-empty-bus-items
+    // subgraph at graph construction with exactly the scan's
+    // conditions, so a miss on a built index is final; hand-built
+    // graphs with an empty index keep the scan.
+    if !graph.live_bus_entry_identities.bus_connection_owner.is_empty() {
+        return None;
     }
     graph.live_subgraphs.iter().find_map(|candidate| {
         let candidate_connection =
