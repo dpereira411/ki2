@@ -605,11 +605,13 @@ fn apply_marker_equivalence_filter(
                 let existing = &diagnostics[*kept_index];
                 let existing_pos = existing.marker_position_iu.unwrap();
                 // Same-position equivalence needs the exact serialized
-                // string (sheet-specific markers serialized per occurrence
-                // survive upstream); ki2 identities lack the occurrence,
-                // so only distinct-position squared-length ties drop here.
+                // string: sheet-specific markers (e.g. pin-to-pin) differ
+                // per occurrence upstream and survive, but non-sheet-specific
+                // footprint-link duplicates serialize identically and the
+                // ordered set keeps only the first.
                 if existing_pos == pos {
-                    return false;
+                    return diag.code == "erc-footprint-link-issues"
+                        && serialized(existing, existing_pos) == ser;
                 }
                 let existing_ser = serialized(existing, existing_pos);
                 !less(pos, &ser, existing_pos, &existing_ser)
@@ -3990,7 +3992,7 @@ pub fn check_footprint_link_issues(project: &SchematicProject) -> Vec<Diagnostic
                 }
             };
             let dedup_key = (
-                sheet_path.schematic_path.to_string_lossy().into_owned(),
+                sheet_path.instance_path.clone(),
                 symbol.uuid.clone().unwrap_or_default(),
                 message.clone(),
             );

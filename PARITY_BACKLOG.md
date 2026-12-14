@@ -610,8 +610,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   full-video pair the other way (lib 369, endpoints 1001): with
   rects now verified exact vs native (initial 888/888, linked
   multiset equal in both modes), the remaining full-mode divergence
-  is marker-set/order (unpopulated upstream markers absent from
-  ki2's simulated inserts), Gate 1 class. Junction/wire/bus-entry
+  is marker insertion order: ki2 now generates the same created
+  counts per category as native in full mode (endpoints 1005, lib
+  371, footprint 189 per-occurrence with same-position equivalence
+  dedup for non-sheet-specific duplicates, labels 134, multiple 2),
+  but inserts them check-by-check within the RunERC phase whereas
+  upstream interleaves per subgraph; a round-robin-by-generation
+  approximation was measured and does not flip the pair back.
+  Gate 1 class. Junction/wire/bus-entry
   pen resolution now mirrors upstream project netclass widths
   (unset -> -1 propagated through BOX2I inflate semantics; 2-point
   polylines use default line width via LAYER_NOTES conversion).
