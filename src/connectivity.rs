@@ -15035,7 +15035,7 @@ fn collect_reduced_subgraph_local_membership(
     });
     bus_items.dedup();
 
-    let mut wire_items = schematic
+    let mut wire_items_with_index: Vec<(usize, ReducedSubgraphWireItem)> = schematic
         .screen
         .items
         .iter()
@@ -15046,14 +15046,17 @@ fn collect_reduced_subgraph_local_membership(
                 let end = line.points.last().copied()?;
                 (owns_endpoint(ConnectionMemberKind::Wire, start)
                     || owns_endpoint(ConnectionMemberKind::Wire, end))
-                .then_some(ReducedSubgraphWireItem {
-                    schematic_path: schematic.path.clone(),
-                    start: point_key(start),
-                    end: point_key(end),
-                    is_bus_entry: false,
-                    start_is_wire_side: false,
-                    connected_bus_subgraph_index: None,
-                })
+                .then_some((
+                    index,
+                    ReducedSubgraphWireItem {
+                        schematic_path: schematic.path.clone(),
+                        start: point_key(start),
+                        end: point_key(end),
+                        is_bus_entry: false,
+                        start_is_wire_side: false,
+                        connected_bus_subgraph_index: None,
+                    },
+                ))
             }
             SchItem::BusEntry(entry) => {
                 let wire_side = bus_entry_wire_sides[&index];
@@ -15063,7 +15066,8 @@ fn collect_reduced_subgraph_local_membership(
                 } else {
                     entry.at
                 };
-                owns_endpoint(ConnectionMemberKind::BusEntry, wire_side).then_some(
+                owns_endpoint(ConnectionMemberKind::BusEntry, wire_side).then_some((
+                    index,
                     ReducedSubgraphWireItem {
                         schematic_path: schematic.path.clone(),
                         start: point_key(wire_side),
@@ -15072,20 +15076,20 @@ fn collect_reduced_subgraph_local_membership(
                         start_is_wire_side: true,
                         connected_bus_subgraph_index: None,
                     },
-                )
+                ))
             }
             _ => None,
         })
         .collect::<Vec<_>>();
-    wire_items.sort_by_key(|item| {
-        (
-            item.start.0,
-            item.start.1,
-            item.end.0,
-            item.end.1,
-            item.is_bus_entry,
-        )
-    });
+    // upstream: subgraph m_items is a pointer-ordered set; for wires parsed
+    // sequentially, allocation order is screen (file) order. Keep wire
+    // items in screen-index order instead of geometry order so
+    // wires[0] (floating-marker anchor) follows allocation order.
+    wire_items_with_index.sort_by_key(|(index, _)| *index);
+    let mut wire_items: Vec<ReducedSubgraphWireItem> = wire_items_with_index
+        .into_iter()
+        .map(|(_, item)| item)
+        .collect();
     wire_items.dedup();
 
     (label_links, no_connect_points, bus_items, wire_items)

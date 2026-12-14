@@ -374,7 +374,12 @@ This file is the authoritative execution backlog for parity work in this reposit
     counts on standalone bus_pci, full video, complex_hierarchy_shared
     and reannotate_5 — adjacency order is not load-bearing for any
     measured output (BFS membership is order-insensitive here);
-    reverted, no port landed.
+    reverted, no port landed. Wire-item order slice landed same day:
+    reduced subgraph wire_items now keep screen (file/allocation)
+    order instead of geometry sorting, matching upstream's
+    pointer-ordered m_items set iteration for sequentially parsed
+    wires; counts unchanged everywhere (standalone 386, video 1656,
+    chs 144, reann5 56, ERC corpus 28 strict + 5 alias).
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC
