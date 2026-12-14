@@ -1715,6 +1715,12 @@ those routes.
     adoption criteria (prefer cache when DSU differs only by interior merges),
     not to DSU assignment. Probe: pin at bus interior + bus entry, no junction
     (native: pin unconnected singleton; ki2 pre-fix: joined to bus net).
+    CleanUp audit 2026-12-14: upstream CLI load runs SCHEMATIC::CleanUp
+    (GLOBAL_CLEANUP) before connectivity rebuild; probe with duplicate
+    junctions/NC markers and overlapping collinear wires shows identical
+    ERC counts and netlist membership vs ki2 (producers dedup by
+    point/subgraph), so no CleanUp port is needed for CLI-load observables;
+    in-session GUI cleanup remains out of scope for this loader.
     Directive-label audit 2026-12-14: SCH_DIRECTIVE_LABEL derives from
     SCH_LABEL_BASE (connectable), so ki2's inclusion of directive labels in
     the label-overlap and dangling-segment cache branches is upstream-correct;
