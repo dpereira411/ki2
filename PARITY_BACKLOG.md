@@ -38,9 +38,18 @@ This file is the authoritative execution backlog for parity work in this reposit
   pairs now match (wire_dangling 32=32, different_unit_net 3=3, fixture
   total 144=144); full video (1656), standalone bus_pci lib/endpoints/
   footprint, and reannotate_5 unchanged. Remaining ERC residual is
-  standalone bus_pci pin_not_connected 22 vs native 18 (root-screen
-  traversal order for PTWR/PTBE/PTBURST-/SYSRST- hier-label markers,
-  Gate 1 class). Strict netlist corpus re-verified 2026-12-14: 31/31 projects
+  standalone bus_pci pin_not_connected 22 vs native 18 (stable across
+  repeated normal native runs; traced further 2026-12-14 by LLDB
+  InsertRect capture on standalone bus_pci: ki2's load insert sequence
+  is geometry-identical to upstream's (1395/1395) and DFS equals the
+  upstream iterator on this tree, but upstream marker creation order
+  diverges from ki2's phase/creation-rank order from the first markers
+  (upstream inserts upstream-only stub markers at (3060700,1562100)
+  etc. and creates no PTBE/PTWR/PTBURST- pin-not-connected markers in
+  normal runs — under LLDB the same binary DOES create them, so
+  creation itself is layout-dependent), and SYSRST- is created but
+  dropped in visitMarkers. Gate 1 pointer-order class; do not fit.
+  Strict netlist corpus re-verified 2026-12-14: 31/31 projects
   byte-identical kicadsexpr (tool/date lines normalized) and XML
   membership-identical, plus issue14818/issue16003 sexpr identical.
 - [ ] Finish Gate 1's source port. Start with duplicate-number child binding in
