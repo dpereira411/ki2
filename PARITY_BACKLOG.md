@@ -444,6 +444,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     computed once per occurrence in the graph builder and passed to
     local membership/dangling checks, instead of per-component screen
     scans and per-label segment recomputation; count-identical.
+    Directive links likewise member-driven with rule-area polygons
+    precomputed once per occurrence; count-identical.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC

@@ -11963,6 +11963,17 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         // component/label rescans in local membership and dangling checks.
         let wire_segments = collect_wire_segments(schematic);
         let line_overlap_segments = collect_line_overlap_segments(schematic);
+        let rule_area_polygons: Vec<Vec<[f64; 2]>> = schematic
+            .screen
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                SchItem::Shape(shape) if shape.kind == ShapeKind::RuleArea => {
+                    Some(shape.points.clone())
+                }
+                _ => None,
+            })
+            .collect();
         // four-way junction points are aggregated per final component
         // below via collect_reduced_subgraph_four_way_junction_points.
         // junction endpoints are aggregated per final component below
@@ -12032,6 +12043,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     component,
                     &wire_segments,
                     &line_overlap_segments,
+                    &rule_area_polygons,
                 ));
             four_way_junction_points
                 .extend(collect_reduced_subgraph_four_way_junction_points(
@@ -20497,39 +20509,47 @@ fn collect_reduced_subgraph_directive_label_links(
     connected_component: &ConnectionComponent,
     wire_segments: &[[[f64; 2]; 2]],
     line_overlap_segments: &[[[f64; 2]; 2]],
+    rule_area_polygons: &[Vec<[f64; 2]>],
 ) -> Vec<ReducedDirectiveLabelLink> {
-    schematic
-        .screen
-        .items
+    // Member-driven (component label members by source identity) with
+    // rule-area polygons precomputed once per occurrence by the caller.
+    let mut label_members: Vec<(&ConnectionMember, usize)> = connected_component
+        .members
         .iter()
-        .filter_map(|item| match item {
-            SchItem::Label(label)
-                if label.kind == LabelKind::Directive
-                    && connected_component.members.iter().any(|member| {
-                        member.kind == ConnectionMemberKind::Label
-                            && points_equal(member.at, label.at)
-                    })
-                    && label_is_dangling_on_component(
-                        connected_component,
-                        label.at,
-                        wire_segments,
-                        line_overlap_segments,
-                    )
-                    && !schematic.screen.items.iter().any(|area_item| {
-                        matches!(
-                            area_item,
-                            SchItem::Shape(shape)
-                                if shape.kind == ShapeKind::RuleArea
-                                    && point_in_polygon(label.at, &shape.points)
-                        )
-                    }) =>
-            {
-                Some(ReducedDirectiveLabelLink {
-                    schematic_path: schematic.path.clone(),
-                    at: point_key(label.at),
-                })
+        .filter_map(|member| match member.source_item {
+            ConnectionItemIdentity::ScreenItem {
+                screen_item_index,
+            } if member.kind == ConnectionMemberKind::Label => {
+                Some((member, screen_item_index))
             }
             _ => None,
+        })
+        .collect();
+    label_members.sort_by_key(|(_, index)| *index);
+    label_members.dedup_by_key(|(_, index)| *index);
+
+    label_members
+        .into_iter()
+        .filter_map(|(member, label_index)| {
+            let label = match schematic.screen.items.get(label_index) {
+                Some(SchItem::Label(label)) => label,
+                _ => return None,
+            };
+            (label.kind == LabelKind::Directive
+                && points_equal(member.at, label.at)
+                && label_is_dangling_on_component(
+                    connected_component,
+                    label.at,
+                    wire_segments,
+                    line_overlap_segments,
+                )
+                && !rule_area_polygons
+                    .iter()
+                    .any(|polygon| point_in_polygon(label.at, polygon)))
+            .then_some(ReducedDirectiveLabelLink {
+                schematic_path: schematic.path.clone(),
+                at: point_key(label.at),
+            })
         })
         .collect()
 }
