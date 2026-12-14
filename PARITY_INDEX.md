@@ -159,19 +159,20 @@ Allowed `local_kind` values:
   status: partial
   local_kind: upstream-native
   evidence:
-    - `tests/erc_lib_symbol_mismatch.rs::cli_erc_bus_pci_standalone_lib_issue_count_root_mode_divergence`
-      (standalone root mode: ki2 118 vs native 117, tracked divergence; full-video and
-      reannotate counts exact under traversal order — dangling endpoint and symbol position
-      have equal squared length 7600791250000 so the ordered set discards the later markers)
+    - `tests/erc_lib_symbol_mismatch.rs::cli_erc_bus_pci_standalone_matches_native_lib_issue_count`
+      (standalone matches native at 117 after junction-diameter and hier-label integer
+      bounds fixes verified against captured native rects; full-video pair flipped by
+      remaining marker-set divergence)
     - LLDB CompareMarkers call-pair capture on the ddmin repro (lib marker compared only
       against the dangling marker in the exact-wire variant)
   blocker: insertion order is simulated post-ERC R-tree OfType traversal
     (`screen_rtree.rs::overlapping_upstream`, validated against DFS on a synthetic split
     tree; inserts phase-ordered by upstream RunErc sequence). Exact on full video
     (1656=1656 all categories) and test_multiunit_reannotate base (45=45). Remaining:
-    standalone bus_pci in root mode diverges (lib 118 vs native 117; relink pass count
-    ruled out — root-mode simulated tree shape, Gate 1 class), and same-position
-    equivalence needs serialized-string/occurrence identity ki2 lacks.
+    standalone now matches (117); full-video pair flips (lib 369 vs 370) from
+    marker-insert set/order divergence (unpopulated upstream markers absent from
+    ki2's simulated inserts; rects verified exact vs native in both modes), and
+    same-position equivalence needs serialized-string/occurrence identity ki2 lacks.
     TestMultUnitPinConflicts encounter order now simulates the m_nets hash table
     (`erc.rs::simulated_net_map_order`, exact vs captured order; reannotate_5 56=56).
   notes: only diagnostics carrying marker position/identity participate; squared lengths use

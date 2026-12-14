@@ -84,6 +84,12 @@ pub struct Screen {
     // complex_hierarchy_shared: root initial + 3 relinks, children
     // initial + 4 relinks); the loader stamps this after loading.
     pub is_root_screen: bool,
+    // upstream: default netclass schematic wire/bus widths in IU
+    // (NETCLASS::GetWireWidth()/GetBusWidth()); -1 when the loaded project
+    // leaves them unset, which upstream propagates into pen resolution at
+    // R-tree insert time. The loader stamps the project values.
+    pub default_wire_width_iu: i32,
+    pub default_bus_width_iu: i32,
 }
 
 #[derive(Debug, Clone, PartialEq)]

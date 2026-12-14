@@ -52417,6 +52417,8 @@ mod tests {
                 lib_symbols: Vec::new(),
                 text_offset_ratio: 0.15,
                 is_root_screen: false,
+                default_wire_width_iu: 1524,
+                default_bus_width_iu: 3048,
                 items: vec![
                     SchItem::Label(label),
                     SchItem::Wire(crate::model::Line {

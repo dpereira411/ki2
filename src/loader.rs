@@ -1447,8 +1447,24 @@ pub fn load_schematic_tree(root: &Path) -> Result<LoadResult, Error> {
         .as_ref()
         .map(|project| project.schematic.text_offset_ratio)
         .unwrap_or(0.15);
+    // upstream: NETCLASS::GetWireWidth()/GetBusWidth() of the default
+    // netclass feed SCH_LINE/SCH_BUS_ENTRY pen resolution at R-tree insert
+    // time; stamp them (unset in project JSON -> -1, upstream value_or(-1)).
+    let (default_wire_width_iu, default_bus_width_iu) = match &project {
+        Some(project) => {
+            let net_settings =
+                crate::net_settings::NetSettings::from_project_json(&project.json);
+            (
+                net_settings.default_netclass.wire_width_iu.unwrap_or(-1),
+                net_settings.default_netclass.bus_width_iu.unwrap_or(-1),
+            )
+        }
+        None => (1524, 3048),
+    };
     for schematic in &mut loader.schematics {
         schematic.screen.text_offset_ratio = text_offset_ratio;
+        schematic.screen.default_wire_width_iu = default_wire_width_iu;
+        schematic.screen.default_bus_width_iu = default_bus_width_iu;
         schematic.screen.is_root_screen = schematic.path == root_path;
     }
     Ok(LoadResult {

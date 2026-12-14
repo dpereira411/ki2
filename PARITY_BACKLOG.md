@@ -600,8 +600,23 @@ This file is the authoritative execution backlog for parity work in this reposit
   mode — residual simulated-tree shape divergence on this large
   screen (Gate 1 class; native rect capture for bus_pci would be
   needed to localize the differing split).
-  `cli_erc_bus_pci_standalone_matches_native_lib_issue_count` renamed to
-  `..._root_mode_divergence` asserting the current 118.
+  RESOLVED for standalone (2026-12-14): native rect capture diffed
+  against ki2's projection localized two bugs: junction default
+  diameter was 914400 IU (100x; fixed to the 36mil settings default
+  9144) and hier-label bounds differed by 1 IU on 12 labels (fixed by
+  integer GetBodyBoundingBox arithmetic). Standalone now matches
+  native (lib 117, endpoints 187; footprint still 21 vs 20 from
+  pre-existing generation composition). The same rect fixes flip the
+  full-video pair the other way (lib 369, endpoints 1001): with
+  rects now verified exact vs native (initial 888/888, linked
+  multiset equal in both modes), the remaining full-mode divergence
+  is marker-set/order (unpopulated upstream markers absent from
+  ki2's simulated inserts), Gate 1 class. Junction/wire/bus-entry
+  pen resolution now mirrors upstream project netclass widths
+  (unset -> -1 propagated through BOX2I inflate semantics; 2-point
+  polylines use default line width via LAYER_NOTES conversion).
+  `cli_erc_bus_pci_standalone_matches_native_lib_issue_count`
+  restored asserting 117.
   Continue investigating
   unconnected endpoints at marker/item identity level before adding suppression. A fresh KiCad
   10.0.0 JSON report groups all endpoint markers under the root sheet, so its reported sheet path

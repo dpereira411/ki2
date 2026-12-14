@@ -11,7 +11,7 @@ use crate::string_utils::escape_string_netname;
 
 pub const DEFAULT_NETCLASS: &str = "Default";
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct NetClass {
     pub name: String,
     pub priority: i32,
@@ -25,6 +25,11 @@ pub struct NetClass {
     pub has_diff_pair_gap: bool,
     pub has_wire_width: bool,
     pub has_bus_width: bool,
+    // upstream: NETCLASS::GetWireWidth()/GetBusWidth() schematic values (IU);
+    // None mirrors m_wireWidth/m_busWidth unset (GetWireWidth() == -1).
+    // Project JSON stores these in mils (getInSchUnits: MilsToIU).
+    pub wire_width_iu: Option<i32>,
+    pub bus_width_iu: Option<i32>,
     pub tuning_profile: String,
 }
 
@@ -55,6 +60,8 @@ impl NetClass {
             has_diff_pair_gap: init_with_defaults,
             has_wire_width: init_with_defaults,
             has_bus_width: init_with_defaults,
+            wire_width_iu: init_with_defaults.then_some(1524),
+            bus_width_iu: init_with_defaults.then_some(3048),
             tuning_profile: String::new(),
         }
     }
@@ -161,7 +168,7 @@ fn wildcard_anchored_matches(pattern: &str, term: &str) -> bool {
     p == pattern.len()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NetSettings {
     pub default_netclass: NetClass,
     pub netclasses: BTreeMap<String, NetClass>,
@@ -211,6 +218,14 @@ fn read_net_class(entry: &Value) -> NetClass {
     nc.has_diff_pair_gap = has_number("diff_pair_gap");
     nc.has_wire_width = has_number("wire_width");
     nc.has_bus_width = has_number("bus_width");
+    nc.wire_width_iu = entry
+        .get("wire_width")
+        .and_then(Value::as_f64)
+        .map(|mils| (mils * 254.0).round() as i32);
+    nc.bus_width_iu = entry
+        .get("bus_width")
+        .and_then(Value::as_f64)
+        .map(|mils| (mils * 254.0).round() as i32);
     nc
 }
 

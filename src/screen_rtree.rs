@@ -585,19 +585,46 @@ fn build_screen_rtree(screen: &Screen) -> ScreenRTree {
     let initial_rects = screen
         .items
         .iter()
-        .map(|item| indexed_item_rect_inner(item, true, false, screen.text_offset_ratio))
+        .map(|item| {
+            indexed_item_rect_inner(
+                item,
+                true,
+                false,
+                screen.text_offset_ratio,
+                screen.default_wire_width_iu,
+                screen.default_bus_width_iu,
+            )
+        })
         .collect::<Vec<_>>();
     let linked_rects = screen
         .items
         .iter()
-        .map(|item| indexed_item_rect_inner(item, false, false, screen.text_offset_ratio))
+        .map(|item| {
+            indexed_item_rect_inner(
+                item,
+                false,
+                false,
+                screen.text_offset_ratio,
+                screen.default_wire_width_iu,
+                screen.default_bus_width_iu,
+            )
+        })
         .collect::<Vec<_>>();
     // The helper-loader pass runs after UpdateSymbolInstanceData, so symbol
     // rectangles there use instance-applied field values instead of file values
     let applied_rects = screen
         .items
         .iter()
-        .map(|item| indexed_item_rect_inner(item, false, true, screen.text_offset_ratio))
+        .map(|item| {
+            indexed_item_rect_inner(
+                item,
+                false,
+                true,
+                screen.text_offset_ratio,
+                screen.default_wire_width_iu,
+                screen.default_bus_width_iu,
+            )
+        })
         .collect::<Vec<_>>();
     for (index, rect) in initial_rects.iter().copied().enumerate() {
         // KiCad calls UpdateLocalLibSymbolLinks before resolveGroups. Group
@@ -657,7 +684,24 @@ fn build_screen_rtree(screen: &Screen) -> ScreenRTree {
 // match the KiCad enum and parser sequence
 fn indexed_item_rect(item: &SchItem, before_library_link: bool) -> Rect {
     // Standalone screens carry the SCHEMATIC_SETTINGS default ratio.
-    indexed_item_rect_inner(item, before_library_link, false, 0.15)
+    indexed_item_rect_inner(item, before_library_link, false, 0.15, 1524, 3048)
+}
+
+// upstream: BOX2::Inflate(delta, delta) integer semantics incl. the
+// deflate clamp when the box size would go negative
+fn inflate_box_iu(min: [i32; 2], max: [i32; 2], delta: i32) -> ([i32; 2], [i32; 2]) {
+    let mut pos = min;
+    let mut size = [max[0] - min[0], max[1] - min[1]];
+    for axis in 0..2 {
+        if size[axis] < -2 * delta {
+            pos[axis] += size[axis] / 2;
+            size[axis] = 0;
+        } else {
+            pos[axis] -= delta;
+            size[axis] += 2 * delta;
+        }
+    }
+    (pos, [pos[0] + size[0], pos[1] + size[1]])
 }
 
 fn indexed_item_rect_inner(
@@ -665,16 +709,36 @@ fn indexed_item_rect_inner(
     before_library_link: bool,
     applied_values: bool,
     text_offset_ratio: f64,
+    default_wire_width_iu: i32,
+    default_bus_width_iu: i32,
 ) -> Rect {
-    if let Some((line, is_bus)) = match item {
-        SchItem::Wire(line) => Some((line, false)),
-        SchItem::Bus(line) => Some((line, true)),
-        SchItem::Polyline(line) if line.points.len() == 2 => Some((line, false)),
+    if let Some((line, is_bus, is_polyline)) = match item {
+        SchItem::Wire(line) => Some((line, false, false)),
+        SchItem::Bus(line) => Some((line, true, false)),
+        SchItem::Polyline(line) if line.points.len() == 2 => Some((line, false, true)),
         _ => None,
     } {
         let start = line.points.first().copied().unwrap_or([0.0, 0.0]);
         let end = line.points.last().copied().unwrap_or(start);
-        let pen_width = ki_round(line_pen_width(line.stroke.as_ref(), is_bus) * IU_PER_MM);
+        // upstream: SCH_LINE::GetPenWidth() — explicit stroke width wins;
+        // otherwise the effective netclass wire/bus width (which is -1
+        // when the project leaves it unset, propagated through the
+        // integer bbox/inflate arithmetic below). Two-point polylines are
+        // converted by the parser to LAYER_NOTES lines, whose pen falls
+        // back to SCHEMATIC_SETTINGS::m_DefaultLineWidth (6 mil default).
+        let pen_width = line
+            .stroke
+            .as_ref()
+            .and_then(|stroke| stroke.width)
+            .filter(|width| *width > 0.0)
+            .map(|width| ki_round(width * IU_PER_MM))
+            .unwrap_or(if is_polyline {
+                1524
+            } else if is_bus {
+                default_bus_width_iu
+            } else {
+                default_wire_width_iu
+            });
         let half_width = pen_width / 2;
         let start = [
             ki_round(start[0] * IU_PER_MM),
@@ -685,17 +749,20 @@ fn indexed_item_rect_inner(
         // SCH_LINE::GetBoundingBox() uses integer half-width truncation and adds
         // one IU to its right and bottom edges; EE_RTREE then inflates by the
         // full pen width. Keep those operations in integer IU order.
+        let (min, max) = inflate_box_iu(
+            [
+                start[0].min(end[0]) - half_width,
+                start[1].min(end[1]) - half_width,
+            ],
+            [
+                start[0].max(end[0]) + half_width + 1,
+                start[1].max(end[1]) + half_width + 1,
+            ],
+            pen_width,
+        );
         return Rect {
-            min: [
-                60,
-                start[0].min(end[0]) - half_width - pen_width,
-                start[1].min(end[1]) - half_width - pen_width,
-            ],
-            max: [
-                60,
-                start[0].max(end[0]) + half_width + 1 + pen_width,
-                start[1].max(end[1]) + half_width + 1 + pen_width,
-            ],
+            min: [60, min[0], min[1]],
+            max: [60, max[0], max[1]],
         };
     }
 
@@ -713,19 +780,31 @@ fn indexed_item_rect_inner(
             ki_round(entry.size[1] * IU_PER_MM),
         ];
         let end = [start[0] + size[0], start[1] + size[1]];
-        let pen = ki_round(index_pen_width(item) * IU_PER_MM);
+        // upstream: SCH_BUS_WIRE_ENTRY::GetPenWidth() — explicit stroke
+        // width wins; otherwise effective netclass wire width (-1 when
+        // the project leaves it unset).
+        let pen = entry
+            .stroke
+            .as_ref()
+            .and_then(|stroke| stroke.width)
+            .filter(|width| *width > 0.0)
+            .map(|width| ki_round(width * IU_PER_MM))
+            .unwrap_or(default_wire_width_iu);
         let bbox_inflate = pen / 2 + 1;
+        let (min, max) = inflate_box_iu(
+            [
+                start[0].min(end[0]) - bbox_inflate,
+                start[1].min(end[1]) - bbox_inflate,
+            ],
+            [
+                start[0].max(end[0]) + bbox_inflate,
+                start[1].max(end[1]) + bbox_inflate,
+            ],
+            pen,
+        );
         return Rect {
-            min: [
-                58,
-                start[0].min(end[0]) - bbox_inflate - pen,
-                start[1].min(end[1]) - bbox_inflate - pen,
-            ],
-            max: [
-                58,
-                start[0].max(end[0]) + bbox_inflate + pen,
-                start[1].max(end[1]) + bbox_inflate + pen,
-            ],
+            min: [58, min[0], min[1]],
+            max: [58, max[0], max[1]],
         };
     }
 
@@ -739,7 +818,7 @@ fn indexed_item_rect_inner(
         let diameter = junction
             .diameter
             .map(|diameter| ki_round(diameter * IU_PER_MM))
-            .unwrap_or(914_400);
+            .unwrap_or(9_144);
         let radius = (diameter / 2).max(1);
         return Rect {
             min: [56, center[0] - radius, center[1] - radius],
@@ -1067,23 +1146,48 @@ fn label_bounds(label: &crate::model::Label, text_offset_ratio: f64) -> Option<B
             rotated
         }
         LabelKind::Hierarchical => {
-            let height = text_height + pen + text_offset;
-            let length = (text.max_x - text.min_x) + height;
-            let anchor = label.at;
-            let delta = match derived_label_spin(label) {
-                crate::model::LabelSpin::Left => [-length, height],
-                crate::model::LabelSpin::Up => [height, -length],
-                crate::model::LabelSpin::Right => [length, height],
-                crate::model::LabelSpin::Bottom => [height, length],
+            // upstream: SCH_HIERLABEL::GetBodyBoundingBox() in integer IU:
+            //   height = GetTextHeight() + penWidth + GetTextOffset()
+            //   length = GetTextBox().GetWidth() + height
+            //   spin shifts origin by DANGLING_SYMBOL_SIZE and height/2
+            //   (integer division), box normalized. Float composition
+            //   differs by 1 IU on some labels (measured vs native rects).
+            let text_height_iu = ki_round(text_height * IU_PER_MM);
+            let pen_iu = ki_round(pen * IU_PER_MM);
+            let margin_iu = ki_round(text_offset_ratio * text_height_iu as f64);
+            let height = text_height_iu + pen_iu + margin_iu;
+            let (text_min_x, _, text_max_x, _) = text.integer_edges();
+            let length = (text_max_x - text_min_x) + height;
+            let dangling_iu = 3048; // DANGLING_SYMBOL_SIZE 12 mil
+            let anchor = [
+                ki_round(label.at[0] * IU_PER_MM),
+                ki_round(label.at[1] * IU_PER_MM),
+            ];
+            let (origin, delta) = match derived_label_spin(label) {
+                crate::model::LabelSpin::Left => (
+                    [anchor[0] + dangling_iu, anchor[1] - height / 2],
+                    [-length, height],
+                ),
+                crate::model::LabelSpin::Up => (
+                    [anchor[0] - height / 2, anchor[1] + dangling_iu],
+                    [height, -length],
+                ),
+                crate::model::LabelSpin::Right => (
+                    [anchor[0] - dangling_iu, anchor[1] - height / 2],
+                    [length, height],
+                ),
+                crate::model::LabelSpin::Bottom => (
+                    [anchor[0] - height / 2, anchor[1] - dangling_iu],
+                    [height, length],
+                ),
             };
-            let dangling = 0.3048;
-            let origin = match derived_label_spin(label) {
-                crate::model::LabelSpin::Left => [anchor[0] + dangling, anchor[1] - height * 0.5],
-                crate::model::LabelSpin::Up => [anchor[0] - height * 0.5, anchor[1] + dangling],
-                crate::model::LabelSpin::Right => [anchor[0] - dangling, anchor[1] - height * 0.5],
-                crate::model::LabelSpin::Bottom => [anchor[0] - height * 0.5, anchor[1] - dangling],
-            };
-            Bounds::from_points([origin, [origin[0] + delta[0], origin[1] + delta[1]]])?
+            let corner = [origin[0] + delta[0], origin[1] + delta[1]];
+            Bounds {
+                min_x: (origin[0].min(corner[0])) as f64 / IU_PER_MM,
+                min_y: (origin[1].min(corner[1])) as f64 / IU_PER_MM,
+                max_x: (origin[0].max(corner[0])) as f64 / IU_PER_MM,
+                max_y: (origin[1].max(corner[1])) as f64 / IU_PER_MM,
+            }
         }
         LabelKind::Global => {
             let margin = text_height * 0.375;

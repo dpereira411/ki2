@@ -1474,6 +1474,8 @@ impl KiCadSchematicParser {
                 symbol_instances: Vec::new(),
                 text_offset_ratio: 0.15,
                 is_root_screen: false,
+                default_wire_width_iu: 1524,
+                default_bus_width_iu: 3048,
             },
             pending_groups: Vec::new(),
         }
