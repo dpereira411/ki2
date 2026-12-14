@@ -491,6 +491,7 @@ This file is the authoritative execution backlog for parity work in this reposit
     point inputs (segments/junctions/indices/flag); identical. Live
     sheet-pin lookups likewise use a first-wins live sheet-pin index
     built at graph construction (scan retained as fallback); identical.
+    Live item lookups likewise use a first-wins live item index; identical.
     Net-map symbol-pin cache now shared across occurrences within
     one graph build (keyed instance+schematic+symbol); identical.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
