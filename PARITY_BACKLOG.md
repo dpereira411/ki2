@@ -645,7 +645,22 @@ This file is the authoritative execution backlog for parity work in this reposit
   drivers), so floating stubs are merged into driven subgraphs
   upstream keeps separate (Gate 1/2 connectivity). Those missing
   inserts also shift east-region splits. Future LLDB captures
-  must symlink SharedSupport/footprints+template first.
+  must symlink SharedSupport/footprints+template first. Stub
+  trace (2026-12-14): the (306.07,156.21) wire_dangling subgraph
+  is the south+east segments meeting at a junction item; ki2's
+  netlist joins the whole network (west segment too) into driven
+  net Net-(U11-MODE_16/32) via W1 pin2 (306.07,158.75) and R5
+  pin1 (311.15,156.21), both symbols placed at 90 degrees.
+  Upstream source audit: ercCheckFloatingWires fires iff
+  m_driver null after ResolveDrivers; pin drivers require
+  SCH_CONNECTION::IsDriver (power pin or symbol IsAnnotated for
+  the sheet path — instance-based, reference not ending '?');
+  ki2's cache builder implements the same annotated gate from
+  field reference text. Why upstream keeps south+east separate
+  and driver-less (pin transform at 90 degrees, instance
+  annotation state synthesized at load, or junction point
+  grouping in updateItemConnectivity) is unresolved — needs
+  LLDB inspection of the subgraph at ercCheckFloatingWires.
   The same rect fixes flip the
   full-video pair the other way (lib 369, endpoints 1001): with
   rects now verified exact vs native (initial 888/888, linked
