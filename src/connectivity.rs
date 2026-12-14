@@ -2662,8 +2662,18 @@ fn connection_component_at(schematic: &Schematic, at: [f64; 2]) -> Option<Connec
 // cleared wholesale when full.
 thread_local! {
     static REDUCED_COMPONENT_CACHE: std::cell::RefCell<
-        BTreeMap<(std::path::PathBuf, String, u64), Vec<ConnectionComponent>>,
+        BTreeMap<(std::path::PathBuf, String, u64), ReducedSchematicPointInputs>,
     > = std::cell::RefCell::new(BTreeMap::new());
+}
+
+#[derive(Clone)]
+struct ReducedSchematicPointInputs {
+    components: Vec<ConnectionComponent>,
+    wire_segments: Vec<[[f64; 2]; 2]>,
+    junctions: Vec<[f64; 2]>,
+    directive_label_indices: Vec<usize>,
+    rule_area_indices: Vec<usize>,
+    has_netclass_fields: bool,
 }
 
 fn schematic_content_fingerprint(schematic: &Schematic) -> u64 {
@@ -2679,10 +2689,10 @@ fn schematic_content_fingerprint(schematic: &Schematic) -> u64 {
     hasher.finish()
 }
 
-fn cached_connection_components(
+fn cached_point_inputs(
     schematic: &Schematic,
     sheet_path: Option<&LoadedSheetPath>,
-) -> Vec<ConnectionComponent> {
+) -> ReducedSchematicPointInputs {
     let key = (
         schematic.path.clone(),
         sheet_path
@@ -2692,17 +2702,30 @@ fn cached_connection_components(
     );
     REDUCED_COMPONENT_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if let Some(components) = cache.get(&key) {
-            return components.clone();
+        if let Some(inputs) = cache.get(&key) {
+            return inputs.clone();
         }
-        let components =
-            collect_connection_components_with_options(schematic, true, sheet_path).0;
+        let inputs = ReducedSchematicPointInputs {
+            components: collect_connection_components_with_options(schematic, true, sheet_path).0,
+            wire_segments: collect_wire_segments(schematic),
+            junctions: collect_reduced_junction_points(schematic),
+            directive_label_indices: collect_reduced_directive_label_indices(schematic),
+            rule_area_indices: collect_reduced_rule_area_indices(schematic),
+            has_netclass_fields: schematic_has_netclass_fields(schematic),
+        };
         if cache.len() >= 32 {
             cache.clear();
         }
-        cache.insert(key, components.clone());
-        components
+        cache.insert(key, inputs.clone());
+        inputs
     })
+}
+
+fn cached_connection_components(
+    schematic: &Schematic,
+    sheet_path: Option<&LoadedSheetPath>,
+) -> Vec<ConnectionComponent> {
+    cached_point_inputs(schematic, sheet_path).components
 }
 
 fn connection_component_at_for_sheet(
@@ -22146,18 +22169,17 @@ where
     F: FnMut(&Label) -> Option<String>,
     H: FnMut(&Label) -> Option<String>,
 {
-    let connected_component = connection_component_at_for_sheet(schematic, at, sheet_path);
-    let wire_segments = collect_wire_segments(schematic);
-    let junctions = collect_reduced_junction_points(schematic);
+    let inputs = cached_point_inputs(schematic, sheet_path);
+    let connected_component = connection_component_in(&inputs.components, at);
     collect_reduced_netclasses_on_component(
         schematic,
         at,
-        connected_component.as_ref(),
-        &wire_segments,
-        &junctions,
-        &collect_reduced_directive_label_indices(schematic),
-        &collect_reduced_rule_area_indices(schematic),
-        schematic_has_netclass_fields(schematic),
+        connected_component,
+        &inputs.wire_segments,
+        &inputs.junctions,
+        &inputs.directive_label_indices,
+        &inputs.rule_area_indices,
+        inputs.has_netclass_fields,
         directive_netclass,
         label_netclass,
     )
@@ -22319,19 +22341,18 @@ where
     G: FnMut(&Label) -> String,
     H: FnMut(&Label) -> Option<String>,
 {
-    let connected_component = connection_component_at_for_sheet(schematic, at, sheet_path);
-    let wire_segments = collect_wire_segments(schematic);
-    let junctions = collect_reduced_junction_points(schematic);
+    let inputs = cached_point_inputs(schematic, sheet_path);
+    let connected_component = connection_component_in(&inputs.components, at);
     resolve_reduced_netclass_on_component(
         schematic,
         at,
         sheet_path,
-        connected_component.as_ref(),
-        &wire_segments,
-        &junctions,
-        &collect_reduced_directive_label_indices(schematic),
-        &collect_reduced_rule_area_indices(schematic),
-        schematic_has_netclass_fields(schematic),
+        connected_component,
+        &inputs.wire_segments,
+        &inputs.junctions,
+        &inputs.directive_label_indices,
+        &inputs.rule_area_indices,
+        inputs.has_netclass_fields,
         directive_netclass,
         shown_label_text,
         label_netclass,
