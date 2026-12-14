@@ -15336,20 +15336,26 @@ fn resolve_reduced_project_subgraph_index_at(
                 .copied()
         })
         .or_else(|| {
-            graph
-                .live_subgraphs
-                .is_empty()
-                .then(|| {
-                    graph
-                        .point_subgraph_identities
-                        .iter()
-                        .find_map(|(key, index)| {
-                            (key.sheet_instance_path == sheet_path.instance_path
-                                && point_key_matches(key.at, at))
-                            .then_some(*index)
-                        })
-                })
-                .flatten()
+            graph.live_subgraphs.is_empty().then(|| {
+                // Per-instance range of the reduced point index: the
+                // same BTreeMap-order subset the former full scan
+                // filtered, without visiting other instances' keys.
+                let start = ReducedProjectPointIdentityKey {
+                    sheet_instance_path: sheet_path.instance_path.clone(),
+                    at: PointKey(0, 0),
+                };
+                let end = ReducedProjectPointIdentityKey {
+                    sheet_instance_path: sheet_path.instance_path.clone(),
+                    at: PointKey(u64::MAX, u64::MAX),
+                };
+                graph
+                    .point_subgraph_identities
+                    .range(start..=end)
+                    .find_map(|(key, index)| {
+                        point_key_matches(key.at, at).then_some(*index)
+                    })
+            })
+            .flatten()
         })
 }
 

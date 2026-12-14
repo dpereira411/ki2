@@ -548,7 +548,10 @@ This file is the authoritative execution backlog for parity work in this reposit
     fallback for hand-built graphs); identical measured. Bus-entry
     attachment likewise uses a once-built earliest endpoint-owner
     map so per-item interior scans stop at the endpoint owner
-    (first-match semantics preserved); identical measured. Sheet
+    (first-match semantics preserved); identical measured. Reduced
+    point-index fallback in resolve_*_index_at likewise scoped to
+    the per-instance BTreeMap range (same iteration subset/order);
+    identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
