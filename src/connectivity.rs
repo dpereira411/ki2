@@ -11942,7 +11942,11 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             Some(occurrence) => {
                 let unsplit;
                 let oracle: &[ConnectionComponent] = if split_bus_wires {
-                    unsplit = collect_connection_components(schematic);
+                    // Occurrence-scoped unsplit oracle (projected pins),
+                    // matching the gate's occurrence universe.
+                    unsplit =
+                        collect_connection_components_with_options(schematic, true, Some(sheet_path))
+                            .0;
                     &unsplit
                 } else {
                     &dsu_components
