@@ -15389,6 +15389,13 @@ fn live_reduced_project_subgraph_index_for_label(
             ))
             .copied()
             .or_else(|| {
+                // The item index is populated per source_items key at
+                // graph construction with exactly the scan's
+                // condition, so a miss on a built index is final;
+                // hand-built graphs with an empty index keep the scan.
+                if !graph.live_item_subgraph_identities.is_empty() {
+                    return None;
+                }
                 live_reduced_project_subgraph_index_for_item(
                     &graph.live_subgraphs,
                     &sheet_path.instance_path,

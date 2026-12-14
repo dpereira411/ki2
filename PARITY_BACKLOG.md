@@ -532,7 +532,11 @@ This file is the authoritative execution backlog for parity work in this reposit
     projection in project_onto_reduced likewise stops at a
     connection_positions miss when the map is built (sole caller
     builds it from the same live slice with the identical identity
-    test; scan fallback for empty maps); identical measured. Sheet
+    test; scan fallback for empty maps); identical measured. Label lookup's
+    item-index fallback likewise stops at a miss when
+    live_item_subgraph_identities is built (populated per
+    source_items key with the identical condition; scan fallback
+    for hand-built graphs); identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
