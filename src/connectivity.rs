@@ -21393,45 +21393,57 @@ pub(crate) fn connected_wire_segment_indices(
     junctions: &[[f64; 2]],
     anchor: [f64; 2],
 ) -> Vec<usize> {
-    let mut connected = Vec::new();
-    let mut frontier = Vec::new();
-
+    // Indexed equivalent of the previous full rescans: endpoint and
+    // junction containment maps built once per call, expansion via
+    // map lookups. Result is the same sorted deduped set.
+    let mut by_endpoint: BTreeMap<PointKey, Vec<usize>> = BTreeMap::new();
     for (index, segment) in segments.iter().enumerate() {
-        if point_on_kicad_segment(anchor, segment[0], segment[1]) {
-            connected.push(index);
+        by_endpoint.entry(point_key(segment[0])).or_default().push(index);
+        by_endpoint.entry(point_key(segment[1])).or_default().push(index);
+    }
+    let mut by_junction: Vec<Vec<usize>> = Vec::new();
+    let mut segment_junctions: Vec<Vec<usize>> = vec![Vec::new(); segments.len()];
+    for (junction_index, junction) in junctions.iter().enumerate() {
+        let mut containing = Vec::new();
+        for (index, segment) in segments.iter().enumerate() {
+            if point_on_kicad_segment(*junction, segment[0], segment[1]) {
+                containing.push(index);
+                segment_junctions[index].push(junction_index);
+            }
+        }
+        by_junction.push(containing);
+    }
+
+    let mut connected_set = BTreeSet::new();
+    let mut frontier = Vec::new();
+    for (index, segment) in segments.iter().enumerate() {
+        if point_on_kicad_segment(anchor, segment[0], segment[1])
+            && connected_set.insert(index)
+        {
             frontier.push(index);
         }
     }
 
     while let Some(current) = frontier.pop() {
         let segment = segments[current];
-
-        for (index, other) in segments.iter().enumerate() {
-            if connected.contains(&index) {
-                continue;
+        let mut neighbors: Vec<usize> = Vec::new();
+        if let Some(list) = by_endpoint.get(&point_key(segment[0])) {
+            neighbors.extend(list.iter().copied());
+        }
+        if let Some(list) = by_endpoint.get(&point_key(segment[1])) {
+            neighbors.extend(list.iter().copied());
+        }
+        for junction_index in &segment_junctions[current] {
+            neighbors.extend(by_junction[*junction_index].iter().copied());
+        }
+        for index in neighbors {
+            if connected_set.insert(index) {
+                frontier.push(index);
             }
-
-            let shares_endpoint = points_equal(segment[0], other[0])
-                || points_equal(segment[0], other[1])
-                || points_equal(segment[1], other[0])
-                || points_equal(segment[1], other[1]);
-            let joined_by_junction = junctions.iter().copied().any(|junction| {
-                point_on_kicad_segment(junction, segment[0], segment[1])
-                    && point_on_kicad_segment(junction, other[0], other[1])
-            });
-
-            if !shares_endpoint && !joined_by_junction {
-                continue;
-            }
-
-            connected.push(index);
-            frontier.push(index);
         }
     }
 
-    connected.sort_unstable();
-    connected.dedup();
-    connected
+    connected_set.into_iter().collect()
 }
 
 // Upstream parity: reduced local analogue for the connected-wire label-name query KiCad reaches
