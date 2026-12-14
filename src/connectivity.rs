@@ -7624,6 +7624,28 @@ fn live_reduced_subgraph_extra_projection_eq(
 // reduced base-pin payload on the live owner, including schematic-path identity, instead of
 // collapsing the active pin carrier down to only its key before comparison or projection helpers
 // use it.
+// Snapshot equality for a base-pin pair without cloning both
+// projected pins: LiveReducedBasePin::eq covers the snapshot's
+// schematic_path/key/number/electrical_type/connection/
+// driver_connection/driver fields (connections/drivers via the
+// scalar-gated snapshot helpers), and the remaining snapshot
+// fields are compared directly here.
+fn live_base_pin_handles_snapshot_eq(
+    lhs: &LiveReducedBasePinHandle,
+    rhs: &LiveReducedBasePinHandle,
+) -> bool {
+    if Rc::ptr_eq(lhs, rhs) {
+        return true;
+    }
+    let lhs = lhs.borrow();
+    let rhs = rhs.borrow();
+    lhs.eq(&*rhs)
+        && lhs.pin.reference == rhs.pin.reference
+        && lhs.pin.visible == rhs.pin.visible
+        && lhs.pin.is_power_symbol == rhs.pin.is_power_symbol
+        && lhs.preserved_local_name.is_some() == rhs.preserved_local_name.is_some()
+}
+
 fn live_base_pin_handle_snapshot(base_pin: &LiveReducedBasePinHandle) -> ReducedProjectBasePin {
     let base_pin = base_pin.borrow();
     ReducedProjectBasePin {
@@ -7709,8 +7731,7 @@ impl PartialEq for LiveReducedSubgraph {
             })
             && self.base_pins.len() == other.base_pins.len()
             && self.base_pins.iter().zip(other.base_pins.iter()).all(|(lhs, rhs)| {
-                Rc::ptr_eq(lhs, rhs)
-                    || live_base_pin_handle_snapshot(lhs) == live_base_pin_handle_snapshot(rhs)
+                live_base_pin_handles_snapshot_eq(lhs, rhs)
             })
             && self
                 .base_pins

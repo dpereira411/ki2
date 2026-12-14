@@ -586,6 +586,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     (and identity for eq; connection excluded as shown-text
     overrides can mask raw differences); identical measured. Subgraph
     equality's driver zip likewise reuses that gated helper;
+    identical measured. Subgraph equality's base-pin zip likewise
+    compares live pin fields plus snapshot-only reference/visible/
+    power/preserve flags instead of cloning both pin snapshots;
     identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
