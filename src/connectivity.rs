@@ -53231,6 +53231,84 @@ mod upstream_connectivity_algo_tests {
         assert_ne!(u3, u2, "normal pin stacked with NC pin should not connect to it");
     }
 
+    // Upstream: qa/tests/eeschema/test_nc_pin_connectivity.cpp
+    // ::StackedNCPinsOnSameSymbol (two PT_NC pins, numbers 1 and 2, at the
+    // same position on one symbol land in different subgraphs) and
+    // ::StackedNCPinsOnSameSymbolERC (no pin-to-pin / no-connect-connected
+    // findings).
+    #[test]
+    fn upstream_stacked_nc_pins_on_same_symbol_not_connected() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let path = env::temp_dir().join(format!(
+            "ki2_stacked_nc_same_symbol_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            r#"(kicad_sch
+  (version 20260306)
+  (generator "ki2")
+  (uuid "53059000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (lib_symbols
+    (symbol "TEST:symnc2"
+      (pin_names (offset 0.127))
+      (in_bom yes) (on_board yes)
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "symnc2" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "symnc2_1_1"
+        (pin no_connect line (at 0 0 180) (length 2.54)
+          (name "NC1" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1)))))
+        (pin no_connect line (at 0 0 180) (length 2.54)
+          (name "NC2" (effects (font (size 1 1))))
+          (number "2" (effects (font (size 1 1))))))))
+  (symbol (lib_id "TEST:symnc2") (at 10 10 0) (unit 1)
+    (uuid "53059000-0000-0000-0000-0000000000aa")
+    (property "Reference" "U1" (at 10 10 0) (effects (font (size 1 1))))
+    (property "Value" "symnc2" (at 10 10 0) (effects (font (size 1 1))))))"#,
+        )
+        .expect("write schematic");
+        let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let graph = project.reduced_project_net_graph(false);
+
+        let owner_of = |number: &str| {
+            graph
+                .subgraphs
+                .iter()
+                .position(|sg| {
+                    sg.base_pins.iter().any(|bp| {
+                        bp.reference.as_deref() == Some("U1")
+                            && bp.number.as_deref() == Some(number)
+                    })
+                })
+                .unwrap_or_else(|| panic!("no subgraph for U1 pin {number}"))
+        };
+        assert_ne!(
+            owner_of("1"),
+            owner_of("2"),
+            "stacked NC pins on same symbol should be in different subgraphs"
+        );
+
+        let diagnostics = crate::erc::run(&project);
+        let _ = std::fs::remove_file(&path);
+        assert!(
+            diagnostics.iter().all(|d| {
+                d.code != "erc-no-connect-connected" && d.code != "erc-pin-to-pin"
+            }),
+            "stacked NC pins on same symbol must not raise pin-to-pin/no-connect findings: {:?}",
+            diagnostics
+                .iter()
+                .filter(|d| d.code.contains("no-connect") || d.code.contains("pin-to-pin"))
+                .collect::<Vec<_>>()
+        );
+    }
+
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp
     // (BUS1 through OUT_1 to GND via stale bus-member replay).
     #[test]
