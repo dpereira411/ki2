@@ -64,6 +64,14 @@ This file is the authoritative execution backlog for parity work in this reposit
   markers per segment) while ki2's adapter gives them drivers —
   Gate 2/3 absorption/driver-resolution divergence, not junction
   grouping (minimal junction repro matches upstream exactly).
+  Refined same day: native floating markers at those junctions list
+  ONLY the south+east stub wires — the west segment (to the U11 pin)
+  is in a different upstream subgraph, while ki2 joins west+south+east
+  into one driverless subgraph (marker at the west start). The
+  separation point is the junction point group in
+  updateItemConnectivity for those specific junctions (layer/propagation
+  specifics vs the minimal repro, which joins); needs LLDB AddItem
+  membership capture at buildItemSubGraphs to localize exactly.
   Partial progress 2026-12-14: ercCheckMultipleDrivers secondary
   selection now follows upstream (first eligible driver in
   m_drivers pointer order instead of ki2's max-ranked pick), fixing
