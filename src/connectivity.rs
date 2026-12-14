@@ -15630,16 +15630,44 @@ fn live_reduced_project_subgraph_index_for_sheet_pin(
     ) {
         return Some(*index);
     }
-    graph.live_subgraphs.iter().find_map(|subgraph| {
-        let subgraph = subgraph.borrow();
-        (subgraph.sheet_instance_path == sheet_path.instance_path
-            && subgraph.hier_sheet_pins.iter().any(|candidate| {
-                let candidate = candidate.borrow();
-                candidate.child_sheet_uuid.as_deref() == child_sheet_uuid
-                    && point_key_matches(candidate.at, at)
-            }))
-        .then_some(subgraph.source_index)
-    })
+    if graph.live_handle_positions.is_empty() {
+        // Hand-built graphs without the cached indexes: scan.
+        return graph.live_subgraphs.iter().find_map(|subgraph| {
+            let subgraph = subgraph.borrow();
+            (subgraph.sheet_instance_path == sheet_path.instance_path
+                && subgraph.hier_sheet_pins.iter().any(|candidate| {
+                    let candidate = candidate.borrow();
+                    candidate.child_sheet_uuid.as_deref() == child_sheet_uuid
+                        && point_key_matches(candidate.at, at)
+                }))
+            .then_some(subgraph.source_index)
+        });
+    }
+    // The sheet-pin index holds every live sheet pin by
+    // (instance, point, child uuid); among epsilon matches for this
+    // child in the instance's range, the scan's winner is the
+    // earliest handle position.
+    let start = ReducedProjectSheetPinIdentityKey {
+        sheet_instance_path: sheet_path.instance_path.clone(),
+        at: PointKey(0, 0),
+        child_sheet_uuid: None,
+    };
+    graph
+        .live_sheet_pin_subgraph_identities
+        .range(start..)
+        .take_while(|(key, _index)| key.sheet_instance_path == sheet_path.instance_path)
+        .filter(|(key, _index)| {
+            key.child_sheet_uuid.as_deref() == child_sheet_uuid
+                && point_key_matches(key.at, at)
+        })
+        .filter_map(|(_key, index)| {
+            graph
+                .live_handle_positions
+                .get(index)
+                .map(|position| (*position, *index))
+        })
+        .min_by_key(|(position, _index)| *position)
+        .map(|(_position, index)| index)
 }
 
 // upstream: CONNECTION_GRAPH::GetSubgraphForItem() sheet-pin branch or none

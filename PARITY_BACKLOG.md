@@ -516,7 +516,11 @@ This file is the authoritative execution backlog for parity work in this reposit
     (scan fallback when the position index is absent); identical.
     Live no-connect lookup likewise scopes its exact-index miss to
     the per-instance range of the live no-connect index (scan
-    fallback when the position index is absent); identical. Sheet
+    fallback when the position index is absent); identical. Live
+    sheet-pin lookup likewise scopes its exact-index miss to the
+    per-instance range of the live sheet-pin index, filtered by
+    child uuid and earliest handle position (scan fallback when
+    the position index is absent); identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
