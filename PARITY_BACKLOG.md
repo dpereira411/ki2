@@ -1701,6 +1701,17 @@ those routes.
    binding or effective order where a concrete behavior-changing case remains unresolved.
    Accept arbitrary ordering differences only when their lack of effect is established.
    Final ERC and netlist agreement alone cannot establish item-level parity.
+    DSU-oracle divergence found 2026-12-14: a pin at a bus-segment interior
+    point with a bus-entry member (no junction) is merged into the bus
+    component by the DSU geometric assignment (any non-pin member qualifies),
+    while the cache correctly keeps it separate (upstream bus_connection_ok
+    blocks entry-pin pairing when a bus is present). Restricting DSU interior
+    assignment to Junction/Label(>=2 segments) regressed massively (video ERC
+    1656 -> 3045, 7 unit tests) because the permissive assignment is
+    load-bearing for the cache-adoption gate oracle; the fix belongs to the
+    adoption criteria (prefer cache when DSU differs only by interior merges),
+    not to DSU assignment. Probe: pin at bus interior + bus entry, no junction
+    (native: pin unconnected singleton; ki2 pre-fix: joined to bus net).
 2. Port `CONNECTION_GRAPH::buildItemSubGraphs()` and `CONNECTION_SUBGRAPH::AddItem()` over that
    per-item cache. Use explicit adjacency fixtures while Gate 1 cases are unresolved. Verify
    that a reused screen can share schematic items while each sheet occurrence retains its own item connections and
