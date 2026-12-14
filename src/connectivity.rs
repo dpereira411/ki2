@@ -22251,23 +22251,32 @@ where
         })
         .or_else(|| {
             let connected_component = connected_component.as_ref()?;
-            let mut labels = schematic
-                .screen
-                .items
+            // Member-driven: component label members by source identity
+            // instead of a screen scan matched back by point.
+            let mut labels = connected_component
+                .members
                 .iter()
-                .filter_map(|item| match item {
-                    SchItem::Label(label)
-                        if label.kind != LabelKind::Directive
-                            && connected_component.members.iter().any(|member| {
-                                member.kind == ConnectionMemberKind::Label
-                                    && points_equal(member.at, label.at)
-                            }) =>
-                    {
-                        Some(label)
+                .filter_map(|member| match member.source_item {
+                    ConnectionItemIdentity::ScreenItem {
+                        screen_item_index,
+                    } if member.kind == ConnectionMemberKind::Label => {
+                        match schematic.screen.items.get(screen_item_index) {
+                            Some(SchItem::Label(label))
+                                if label.kind != LabelKind::Directive
+                                    && points_equal(member.at, label.at) =>
+                            {
+                                Some(label)
+                            }
+                            _ => None,
+                        }
                     }
                     _ => None,
                 })
                 .collect::<Vec<_>>();
+            let mut seen_labels = std::collections::BTreeSet::new();
+            labels.retain(|label| {
+                seen_labels.insert((label.uuid.clone(), point_key(label.at)))
+            });
 
             labels.sort_by(|lhs, rhs| {
                 reduced_label_driver_priority(rhs)
