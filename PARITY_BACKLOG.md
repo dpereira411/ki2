@@ -479,7 +479,10 @@ This file is the authoritative execution backlog for parity work in this reposit
     power-pin names and DSU jumper grouping likewise
     occurrence-projected; identical everywhere measured. Bus-entry
     wire-side selection likewise uses cached wire/bus segment lists
-    instead of two screen scans per entry; identical. Live point
+    instead of two screen scans per entry; identical. Test-only
+    snapshot chain (label-component snapshots, dangling-directive
+    points, four-way snapshot points) deleted; tests assert the
+    graph-owned owners directly. Live point
     lookups now use a first-wins live point index built at graph
     construction (epsilon scan retained as fallback); identical.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped

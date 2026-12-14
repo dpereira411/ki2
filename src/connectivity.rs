@@ -91,18 +91,6 @@ pub(crate) struct ConnectionComponent {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ReducedLabelComponentLabel {
-    pub(crate) at: [f64; 2],
-    pub(crate) kind: LabelKind,
-    pub(crate) dangling: bool,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct ReducedLabelComponentSnapshot {
-    pub(crate) labels: Vec<ReducedLabelComponentLabel>,
-}
-
-#[derive(Clone, Debug)]
 pub(crate) struct ProjectedSymbolPin {
     pub(crate) pin_index: usize,
     pub(crate) at: [f64; 2],
@@ -11010,28 +10998,6 @@ fn collect_reduced_subgraph_junction_endpoints(
         .collect()
 }
 
-pub(crate) fn collect_reduced_four_way_junction_points(schematic: &Schematic) -> Vec<[f64; 2]> {
-    collect_connection_points(schematic)
-        .into_values()
-        .filter_map(|point| {
-            let junction_items = point
-                .members
-                .iter()
-                .filter(|member| {
-                    matches!(
-                        member.kind,
-                        ConnectionMemberKind::SymbolPin
-                            | ConnectionMemberKind::SheetPin
-                            | ConnectionMemberKind::Wire
-                    )
-                })
-                .count();
-
-            (junction_items >= 4).then_some(point.at)
-        })
-        .collect()
-}
-
 fn segment_components(
     segments: &[[[f64; 2]; 2]],
     junctions: &[[f64; 2]],
@@ -20604,65 +20570,6 @@ fn label_non_endpoint_wire_segment_count(wire_segments: &[[[f64; 2]; 2]], at: [f
         .count()
 }
 
-// Upstream parity: reduced local analogue for the label-item `IsDangling()` facts consumed by
-// `CONNECTION_GRAPH::ercCheckLabels()` and `ercCheckDirectiveLabels()`. This is not a 1:1 KiCad
-// subgraph snapshot because the Rust tree still lacks live `SCH_TEXT*` objects and graph-owned
-// label item state. It exists for remaining per-label dangling probes while the shared project
-// subgraph owner carries broader label/pin/no-connect grouping facts.
-pub(crate) fn collect_reduced_label_component_snapshots(
-    schematic: &Schematic,
-) -> Vec<ReducedLabelComponentSnapshot> {
-    let wire_segments = collect_wire_segments(schematic);
-    let line_overlap_segments = collect_line_overlap_segments(schematic);
-    collect_connection_components(schematic)
-        .into_iter()
-        .filter_map(|connected_component| {
-            // Member-driven: component label members by source identity
-            // in screen order, instead of a screen scan matched by point.
-            let mut label_members: Vec<(&ConnectionMember, usize)> = connected_component
-                .members
-                .iter()
-                .filter_map(|member| match member.source_item {
-                    ConnectionItemIdentity::ScreenItem {
-                        screen_item_index,
-                    } if member.kind == ConnectionMemberKind::Label => {
-                        Some((member, screen_item_index))
-                    }
-                    _ => None,
-                })
-                .collect();
-            label_members.sort_by_key(|(_, index)| *index);
-            label_members.dedup_by_key(|(_, index)| *index);
-
-            let labels = label_members
-                .into_iter()
-                .filter_map(|(member, label_index)| {
-                    let label = match schematic.screen.items.get(label_index) {
-                        Some(SchItem::Label(label)) => label,
-                        _ => return None,
-                    };
-                    points_equal(member.at, label.at).then_some(ReducedLabelComponentLabel {
-                        at: label.at,
-                        kind: label.kind,
-                        dangling: label_is_dangling_on_component(
-                            &connected_component,
-                            label.at,
-                            &wire_segments,
-                            &line_overlap_segments,
-                        ),
-                    })
-                })
-                .collect::<Vec<_>>();
-
-            if labels.is_empty() {
-                return None;
-            }
-
-            Some(ReducedLabelComponentSnapshot { labels })
-        })
-        .collect()
-}
-
 // Upstream parity: per-component directive-label membership for
 // `CONNECTION_GRAPH::ercCheckDirectiveLabels()` (SCH_DIRECTIVE_LABEL::
 // IsDangling() = dangling state and no connected rule area). Computed
@@ -20714,39 +20621,6 @@ fn collect_reduced_subgraph_directive_label_links(
                 schematic_path: schematic.path.clone(),
                 at: point_key(label.at),
             })
-        })
-        .collect()
-}
-
-// Upstream parity: reduced local analogue for the directive-label dangling branch in
-// `CONNECTION_GRAPH::ercCheckDirectiveLabels()`. This is not a 1:1 graph item query because the
-// Rust tree still derives dangling state from reduced label-component snapshots, but it keeps the
-// directive-specific label filter on the connectivity owner instead of having ERC inspect reduced
-// snapshot internals. Remaining divergence is fuller live `SCH_TEXT` item ownership and marker
-// attachment.
-pub(crate) fn collect_reduced_dangling_directive_label_points(
-    schematic: &Schematic,
-) -> Vec<[f64; 2]> {
-    let rule_areas = schematic
-        .screen
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            SchItem::Shape(shape) if shape.kind == ShapeKind::RuleArea => Some(shape),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-
-    collect_reduced_label_component_snapshots(schematic)
-        .into_iter()
-        .flat_map(|component| component.labels.into_iter())
-        .filter_map(|label| {
-            (label.kind == LabelKind::Directive
-                && label.dangling
-                && !rule_areas
-                    .iter()
-                    .any(|rule_area| point_in_polygon(label.at, &rule_area.points)))
-            .then_some(label.at)
         })
         .collect()
 }
@@ -38652,9 +38526,6 @@ mod tests {
         .expect("write schematic");
 
         let schematic = parse_schematic_file(&path).expect("parse schematic");
-        let points = super::collect_reduced_four_way_junction_points(&schematic);
-
-        assert_eq!(points, vec![[0.0, 0.0]]);
 
         let loaded = load_schematic_tree(&path).expect("load tree");
         let project = SchematicProject::from_load_result(loaded);
@@ -38675,7 +38546,7 @@ mod tests {
     }
 
     #[test]
-    fn reduced_label_component_snapshot_counts_non_endpoint_wire_segments() {
+    fn reduced_label_link_counts_non_endpoint_wire_segments() {
         let path = env::temp_dir().join(format!(
             "ki2_connectivity_label_wire_touch_count_{}.kicad_sch",
             SystemTime::now()
@@ -38695,16 +38566,6 @@ mod tests {
   (wire (pts (xy 0 -10) (xy 0 10))))"#,
         )
         .expect("write schematic");
-
-        let schematic = parse_schematic_file(&path).expect("parse schematic");
-        let snapshots = super::collect_reduced_label_component_snapshots(&schematic);
-        let label = snapshots
-            .iter()
-            .flat_map(|snapshot| snapshot.labels.iter())
-            .find(|label| label.kind == LabelKind::Local)
-            .expect("local label snapshot");
-
-        assert!(!label.dangling);
 
         let loaded = load_schematic_tree(&path).expect("load tree");
         let project = SchematicProject::from_load_result(loaded);
@@ -38758,7 +38619,7 @@ mod tests {
     }
 
     #[test]
-    fn reduced_dangling_directive_label_points_filter_directives() {
+    fn reduced_dangling_directive_label_links_filter_directives() {
         let path = env::temp_dir().join(format!(
             "ki2_connectivity_dangling_directive_labels_{}.kicad_sch",
             SystemTime::now()
@@ -38779,9 +38640,6 @@ mod tests {
         .expect("write schematic");
 
         let schematic = parse_schematic_file(&path).expect("parse schematic");
-        let points = super::collect_reduced_dangling_directive_label_points(&schematic);
-
-        assert_eq!(points, vec![[0.0, 0.0]]);
 
         let loaded = load_schematic_tree(&path).expect("load tree");
         let project = SchematicProject::from_load_result(loaded);
@@ -38799,7 +38657,7 @@ mod tests {
     }
 
     #[test]
-    fn reduced_dangling_directive_label_points_treat_overlapping_directives_as_connected() {
+    fn reduced_dangling_directive_label_links_treat_overlapping_directives_as_connected() {
         let path = env::temp_dir().join(format!(
             "ki2_connectivity_directive_overlap_{}.kicad_sch",
             SystemTime::now()
@@ -38819,11 +38677,6 @@ mod tests {
         )
         .expect("write schematic");
 
-        let schematic = parse_schematic_file(&path).expect("parse schematic");
-        let points = super::collect_reduced_dangling_directive_label_points(&schematic);
-
-        assert!(points.is_empty(), "{points:#?}");
-
         let loaded = load_schematic_tree(&path).expect("load tree");
         let project = SchematicProject::from_load_result(loaded);
         let graph = project.reduced_project_net_graph(false);
@@ -38835,7 +38688,7 @@ mod tests {
     }
 
     #[test]
-    fn reduced_dangling_directive_label_points_skip_labels_inside_rule_area() {
+    fn reduced_dangling_directive_label_links_skip_labels_inside_rule_area() {
         let path = env::temp_dir().join(format!(
             "ki2_connectivity_directive_rule_area_{}.kicad_sch",
             SystemTime::now()
@@ -38854,11 +38707,6 @@ mod tests {
   (directive_label "D" (at 5 5 0) (effects (font (size 1 1)))))"#,
         )
         .expect("write schematic");
-
-        let schematic = parse_schematic_file(&path).expect("parse schematic");
-        let points = super::collect_reduced_dangling_directive_label_points(&schematic);
-
-        assert!(points.is_empty(), "{points:#?}");
 
         let loaded = load_schematic_tree(&path).expect("load tree");
         let project = SchematicProject::from_load_result(loaded);
