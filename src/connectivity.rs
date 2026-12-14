@@ -20516,29 +20516,40 @@ pub(crate) fn collect_reduced_label_component_snapshots(
     collect_connection_components(schematic)
         .into_iter()
         .filter_map(|connected_component| {
-            let labels = schematic
-                .screen
-                .items
+            // Member-driven: component label members by source identity
+            // in screen order, instead of a screen scan matched by point.
+            let mut label_members: Vec<(&ConnectionMember, usize)> = connected_component
+                .members
                 .iter()
-                .filter_map(|item| match item {
-                    SchItem::Label(label)
-                        if connected_component.members.iter().any(|member| {
-                            member.kind == ConnectionMemberKind::Label
-                                && points_equal(member.at, label.at)
-                        }) =>
-                    {
-                        Some(ReducedLabelComponentLabel {
-                            at: label.at,
-                            kind: label.kind,
-                            dangling: label_is_dangling_on_component(
-                                &connected_component,
-                                label.at,
-                                &wire_segments,
-                                &line_overlap_segments,
-                            ),
-                        })
+                .filter_map(|member| match member.source_item {
+                    ConnectionItemIdentity::ScreenItem {
+                        screen_item_index,
+                    } if member.kind == ConnectionMemberKind::Label => {
+                        Some((member, screen_item_index))
                     }
                     _ => None,
+                })
+                .collect();
+            label_members.sort_by_key(|(_, index)| *index);
+            label_members.dedup_by_key(|(_, index)| *index);
+
+            let labels = label_members
+                .into_iter()
+                .filter_map(|(member, label_index)| {
+                    let label = match schematic.screen.items.get(label_index) {
+                        Some(SchItem::Label(label)) => label,
+                        _ => return None,
+                    };
+                    points_equal(member.at, label.at).then_some(ReducedLabelComponentLabel {
+                        at: label.at,
+                        kind: label.kind,
+                        dangling: label_is_dangling_on_component(
+                            &connected_component,
+                            label.at,
+                            &wire_segments,
+                            &line_overlap_segments,
+                        ),
+                    })
                 })
                 .collect::<Vec<_>>();
 

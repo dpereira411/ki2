@@ -464,7 +464,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     subgraph point; collect-branch label scan member-driven; identical.
     Directive/rule-area indices and netclass-fields flag likewise
     hoisted per schematic into both netclass on-component variants;
-    identical.
+    identical. Label-component snapshots likewise member-driven by
+    source identity instead of point-matched screen scan; identical.
 - [x] Replace epsilon-based point-on-segment checks in connectivity consumers with the source-mapped
   integer-IU `kimath::IsPointOnSegment()` projection. Boundary regressions cover coordinates that
   round onto and just beyond an endpoint or line. The full Rust suite passes; the video ERC
