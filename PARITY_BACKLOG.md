@@ -499,7 +499,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     label-owner lookup likewise uses a UUID index (UUID-less labels
     keep the geometric scan); identical everywhere measured. Live
     no-connect lookups likewise use a first-wins index; identical. Live
-    bus-entry owner/connection lookups likewise indexed; identical. Live
+    bus-entry owner/connection lookups likewise indexed; identical.
+    Reduced hierarchy child->parents likewise indexed at construction
+    (scan fallback for hand-built graphs); identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
     Connected-bus projection during live-to-reduced application likewise
     uses a first-wins connection-position map; identical measured. Live
