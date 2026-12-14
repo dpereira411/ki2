@@ -6089,6 +6089,14 @@ impl LiveReducedSubgraph {
                         .get(&(Rc::as_ptr(connection) as usize))
                         .copied()
                         .or_else(|| {
+                            // The sole caller builds connection_positions
+                            // from this same slice with the identical
+                            // effective-connection identity test, so a
+                            // miss on a built map is final; empty maps
+                            // (hand-built callers) keep the scan.
+                            if !connection_positions.is_empty() {
+                                return None;
+                            }
                             live_subgraphs.iter().position(|candidate| {
                                 let candidate_connection =
                                     live_reduced_subgraph_effective_driver_connection_from_handle(
@@ -8283,7 +8291,8 @@ fn apply_live_reduced_driver_connections_from_handles(
     live_subgraphs: &[LiveReducedSubgraphHandle],
 ) {
     // First handle position per effective driver-connection identity,
-    // for connected-bus index projection below (scan fallback retained).
+    // for connected-bus index projection below (scan fallback only
+    // for empty maps).
     let mut connection_positions: BTreeMap<usize, usize> = BTreeMap::new();
     for (position, handle) in live_subgraphs.iter().enumerate() {
         let connection = live_reduced_subgraph_effective_driver_connection_from_handle(handle);

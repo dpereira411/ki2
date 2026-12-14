@@ -528,7 +528,11 @@ This file is the authoritative execution backlog for parity work in this reposit
     identical measured. Bus-entry wire-owner/bus-connection owner
     lookups likewise stop at index misses when those indexes are
     built (scan conditions are exactly the index keys/conditions;
-    scan fallback for hand-built graphs); identical measured. Sheet
+    scan fallback for hand-built graphs); identical measured. Connected-bus
+    projection in project_onto_reduced likewise stops at a
+    connection_positions miss when the map is built (sole caller
+    builds it from the same live slice with the identical identity
+    test; scan fallback for empty maps); identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
