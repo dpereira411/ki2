@@ -537,6 +537,19 @@ This file is the authoritative execution backlog for parity work in this reposit
   (prepend, grow-after) but trigger sequence still not exact. Exact
   libc++ version mechanics in the shipped binary remain
   unidentified; do not land a fitted simulator.
+  Final linked-list order captured at TestMultUnitPinConflicts entry
+  (LLDB walk of m_nets, ERC_TESTER+224, bucket_count=47, size=24):
+  Pad8(U2C plain), U2A-Pad2, U2-Pad7, U2C-Pad4, U2B-Pad6, U2B-Pad5,
+  U1-Pad7, U1B-Pad6, U1B-Pad5, U2A-Pad3, U2-Pad7_1, U2B-Pad6_1,
+  U1A-Pad3, U1A-Pad2, U1C-Pad8, U1C-Pad4, U2C-Pad8_1, U2-Pad1,
+  U2C-Pad4_1, U2A-Pad3_1, U2A-Pad2_1, U2B-Pad5_1, U1-Pad1, U2-Pad1_1.
+  Modern-scheme simulation matches 5/24 positions exactly (7/8
+  pairs); a first-node bucket_list variant matches 6/24. The shipped
+  insert/rehash detail (likely the __node_insert_unique_perform
+  empty-bucket fixup or __do_rehash splice order in the exact Apple
+  libc++ version) remains unidentified — do not land a fitted
+  simulator. wx hash verified exact against system libc++
+  std::hash<wstring> (CityHash64 over UTF-32LE).
   (lib 118 vs native 117, endpoints 186 vs 187, footprint 21 vs 20):
   root relink pass count (3 vs 4) was experimentally ruled out, so the
   root-mode simulated tree shape still differs from upstream's.
