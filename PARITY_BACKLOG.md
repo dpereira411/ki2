@@ -597,7 +597,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     decorate-sorts with once-computed natural-num keys (exact
     str-num comparator semantics); identical measured. Net-map
     grouping likewise snapshots base pins only at insertion (key-set
-    dedup, lazy fallback vec); identical measured. Sheet
+    dedup, lazy fallback vec); identical measured. Net-map export-node
+    records likewise only projected when the net exports nodes;
+    identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

@@ -15214,20 +15214,28 @@ fn live_reduced_project_net_map_entries(
             .as_ref()
             .map(|live| live_reduced_subgraph_exports_nodes(live, &net_identity.name))
             .unwrap_or_else(|| reduced_subgraph_exports_nodes(subgraph, &net_identity.name));
-        let node_records = live_subgraph
-            .as_ref()
-            .map(|live| live_subgraph_export_nodes(live))
-            .unwrap_or_else(|| {
-                subgraph
-                    .nodes
-                    .iter()
-                    .cloned()
-                    .map(|node| {
-                        let owner = reduced_export_node_owner(&node, &base_pins).cloned();
-                        (node, owner)
+        // Node records are filtered out wholesale below when the net
+        // exports no nodes; skip snapshotting pins/nodes then.
+        let node_records: Vec<(ReducedNetNode, Option<ReducedProjectBasePin>)> =
+            if export_nodes {
+                live_subgraph
+                    .as_ref()
+                    .map(|live| live_subgraph_export_nodes(live))
+                    .unwrap_or_else(|| {
+                        subgraph
+                            .nodes
+                            .iter()
+                            .cloned()
+                            .map(|node| {
+                                let owner =
+                                    reduced_export_node_owner(&node, &base_pins).cloned();
+                                (node, owner)
+                            })
+                            .collect()
                     })
-                    .collect()
-            });
+            } else {
+                Vec::new()
+            };
         for (node, owner) in node_records.into_iter().filter(|_| export_nodes) {
             let key = reduced_export_node_key(&node, owner.as_ref());
             let candidate = (
