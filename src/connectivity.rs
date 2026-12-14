@@ -4614,7 +4614,7 @@ impl LiveProjectConnection {
             ReducedProjectConnectionType::Bus | ReducedProjectConnectionType::BusGroup
         ) {
             if existing_members.is_empty() {
-                target.members = live_bus_member_handles_to_snapshots(&self.members);
+                target.members = live_bus_members_project_fresh(&self.members);
             } else {
                 target.members = existing_members;
 
@@ -4628,15 +4628,13 @@ impl LiveProjectConnection {
                 if target.members.len() > self.members.len() {
                     target.members.truncate(self.members.len());
                 } else if target.members.len() < self.members.len() {
-                    target.members.extend(
-                        self.members[target.members.len()..]
-                            .iter()
-                            .map(live_bus_member_handle_snapshot),
-                    );
+                    target.members.extend(live_bus_members_project_fresh(
+                        &self.members[target.members.len()..],
+                    ));
                 }
             }
         } else {
-            target.members = live_bus_member_handles_to_snapshots(&self.members);
+            target.members = live_bus_members_project_fresh(&self.members);
         }
     }
 }
