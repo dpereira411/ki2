@@ -1715,6 +1715,12 @@ those routes.
     adoption criteria (prefer cache when DSU differs only by interior merges),
     not to DSU assignment. Probe: pin at bus interior + bus entry, no junction
     (native: pin unconnected singleton; ki2 pre-fix: joined to bus net).
+    Adoption-rate measurement 2026-12-14 (instrumented gate-fail counter):
+    zero DSU fallbacks across all 31 corpus projects plus video, standalone
+    bus_pci, reannotate_5 and the interior-pin probe — cache-derived
+    components are adopted on every measured sheet occurrence, so the DSU
+    builder now serves only as gate oracle on these inputs. Retirement of
+    the DSU builder as fallback remains gated on non-corpus inputs.
     CleanUp audit 2026-12-14: upstream CLI load runs SCHEMATIC::CleanUp
     (GLOBAL_CLEANUP) before connectivity rebuild; probe with duplicate
     junctions/NC markers and overlapping collinear wires shows identical
