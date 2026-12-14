@@ -258,9 +258,11 @@ Allowed `local_kind` values:
     them upstream either; global app-settings templates now merge in the loader). Built-in
     `--preset` names intentionally render empty to match upstream 10.0.0's dangling-pointer
     preset lookup; `--sort-field Value` equivalence classes (e.g. `22uF`/`22uH`) still diverge
-    in row order: the libc++ `std::sort` permutation is now emulated and verified
-    permutation-identical to system libc++, so the remaining diff is input sheet/row order
-    (Hierarchy() vs loader sheet_paths order, Gate 1 class; see `PARITY_BACKLOG.md`)
+    in row order: the libc++ `std::sort` permutation is emulated and verified
+    permutation-identical to system libc++ on tagged random inputs, input row order verified
+    identical via an all-equivalent-values probe, and pairwise comparator answers match
+    native — the residual permutation diff inside equivalence classes is unlocated
+    (possibly libc++ version skew in small-sort selection; Gate 1 class)
 
 - upstream: EESCHEMA_JOBS_HANDLER::JobExportPythonBom (legacy python-bom XML)
   local: `src/netlist.rs::render_reduced_python_bom_xml_netlist`, `ki2 python-bom` in `src/main.rs`

@@ -788,11 +788,15 @@ fn rebuild_rows<'a>(
 // upstream: libc++ __introsort (pdqsort-based std::sort in __algorithm/sort.h)
 // divergence: the sort below is a faithful port of the branching
 //   __introsort (verified permutation-identical to system libc++
-//   std::sort on tagged random inputs, including inside
-//   comparator-equivalence classes such as "22uF" vs "22uH"); rows are
-//   built in EE_RTREE symbol traversal order per sheet occurrence.
-//   Remaining --sort-field Value divergence on video is input sheet
-//   order (Hierarchy() vs loader sheet_paths order), Gate 1 class.
+//   std::sort on tagged random inputs); rows are built in EE_RTREE
+//   symbol traversal order per sheet occurrence (verified identical
+//   input order via an all-equivalent-values probe), and pairwise
+//   ValueStringCompare answers match native on the displaced pairs.
+//   Remaining --sort-field Value divergence on video is confined to
+//   comparator-equivalence classes (e.g. "22uF" vs "22uH"): the exact
+//   permutation inside those classes still differs, likely a libc++
+//   version skew in small-sort/branchless selection between the SDK
+//   headers ported here and KiCad's built-in instantiations.
 //   The depth-zero heap-sort fallback is approximated with a stable sort
 //   (unreachable for realistic row counts at depth 2*log2(n)).
 // local_only_reason: none
