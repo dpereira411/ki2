@@ -4719,7 +4719,6 @@ fn clone_live_connection_owner_into_live_bus_member(
 ) {
     let existing_local_name = target.local_name.clone();
     let existing_vector_index = target.vector_index;
-    let existing_members = target.members.clone();
 
     target.net_code = source.net_code;
     target.name = source.name.clone();
@@ -4743,6 +4742,7 @@ fn clone_live_connection_owner_into_live_bus_member(
             ReducedProjectConnectionType::Bus | ReducedProjectConnectionType::BusGroup
         )
     {
+        let existing_members = target.members.clone();
         if existing_members.is_empty() {
             target.members = source.members.clone();
         } else {
