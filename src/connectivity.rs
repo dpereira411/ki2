@@ -3777,10 +3777,38 @@ fn live_bus_member_handles_cmp(
     right: &LiveProjectBusMemberHandle,
 ) -> Ordering {
     if Rc::ptr_eq(left, right) {
-        Ordering::Equal
-    } else {
-        live_bus_member_handle_snapshot(left).cmp(&live_bus_member_handle_snapshot(right))
+        return Ordering::Equal;
     }
+    // Same field order as the derived snapshot Ord (net_code, name,
+    // local_name, full_local_name, vector_index, kind, members), but
+    // compared live: scalars decide most comparisons without cloning
+    // either member tree, and members recurse pairwise.
+    let scalar_cmp = {
+        let left = left.borrow();
+        let right = right.borrow();
+        left.net_code
+            .cmp(&right.net_code)
+            .then_with(|| left.name.cmp(&right.name))
+            .then_with(|| left.local_name.cmp(&right.local_name))
+            .then_with(|| left.full_local_name.cmp(&right.full_local_name))
+            .then_with(|| left.vector_index.cmp(&right.vector_index))
+            .then_with(|| left.kind.cmp(&right.kind))
+    };
+    if scalar_cmp != Ordering::Equal {
+        return scalar_cmp;
+    }
+    let (left_members, right_members) = {
+        let left = left.borrow();
+        let right = right.borrow();
+        (left.members.clone(), right.members.clone())
+    };
+    for (left_member, right_member) in left_members.iter().zip(right_members.iter()) {
+        let member_cmp = live_bus_member_handles_cmp(left_member, right_member);
+        if member_cmp != Ordering::Equal {
+            return member_cmp;
+        }
+    }
+    left_members.len().cmp(&right_members.len())
 }
 
 fn live_bus_member_handles_clone_eq(
