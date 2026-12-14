@@ -11322,6 +11322,29 @@ fn segment_components(
     junctions: &[[f64; 2]],
     bus_start: Option<usize>,
 ) -> Vec<Vec<usize>> {
+    // Indexed equivalent of the previous full rescans: endpoint and
+    // junction-containment maps built once; neighborhood expansion in
+    // ascending candidate order preserves the original stack/pop
+    // discovery order of each component.
+    let mut by_endpoint: BTreeMap<PointKey, Vec<usize>> = BTreeMap::new();
+    for (index, segment) in segments.iter().enumerate() {
+        by_endpoint.entry(point_key(segment[0])).or_default().push(index);
+        by_endpoint.entry(point_key(segment[1])).or_default().push(index);
+    }
+    let mut by_junction: Vec<Vec<usize>> = Vec::new();
+    let mut segment_junctions: Vec<Vec<usize>> = vec![Vec::new(); segments.len()];
+    for (junction_index, junction) in junctions.iter().enumerate() {
+        let mut containing = Vec::new();
+        for (index, segment) in segments.iter().enumerate() {
+            if point_on_kicad_segment(*junction, segment[0], segment[1]) {
+                containing.push(index);
+                segment_junctions[index].push(junction_index);
+            }
+        }
+        by_junction.push(containing);
+    }
+
+    let layer_of = |index: usize| bus_start.is_some_and(|start| index >= start);
     let mut components = Vec::new();
     let mut seen = vec![false; segments.len()];
 
@@ -11338,23 +11361,19 @@ fn segment_components(
             component.push(current);
             let current_segment = segments[current];
 
-            for (candidate, other) in segments.iter().enumerate() {
-                if seen[candidate]
-                    || bus_start.is_some_and(|start| (current >= start) != (candidate >= start))
-                {
-                    continue;
-                }
+            let mut neighbors = BTreeSet::new();
+            if let Some(list) = by_endpoint.get(&point_key(current_segment[0])) {
+                neighbors.extend(list.iter().copied());
+            }
+            if let Some(list) = by_endpoint.get(&point_key(current_segment[1])) {
+                neighbors.extend(list.iter().copied());
+            }
+            for junction_index in &segment_junctions[current] {
+                neighbors.extend(by_junction[*junction_index].iter().copied());
+            }
 
-                let shares_endpoint = points_equal(current_segment[0], other[0])
-                    || points_equal(current_segment[0], other[1])
-                    || points_equal(current_segment[1], other[0])
-                    || points_equal(current_segment[1], other[1]);
-                let joined_by_junction = junctions.iter().copied().any(|junction| {
-                    point_on_kicad_segment(junction, current_segment[0], current_segment[1])
-                        && point_on_kicad_segment(junction, other[0], other[1])
-                });
-
-                if !shares_endpoint && !joined_by_junction {
+            for candidate in neighbors {
+                if seen[candidate] || layer_of(candidate) != layer_of(current) {
                     continue;
                 }
 

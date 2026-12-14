@@ -532,7 +532,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     Hierarchy parent projection likewise uses a child->parents map
     built in the apply pass (propagation callers keep the scan); identical.
     Connected-wire segment traversal now indexed by endpoint/junction
-    containment (same sorted result); identical everywhere measured.
+    containment (same sorted result); identical everywhere measured. DSU
+    segment grouping likewise indexed (discovery/stack order preserved).
     Propagation walks now build that map once per walk via the shared
     helper; identical everywhere measured. Hierarchy-chain bus recursion
     now reuses the caller-collected global list (stable: stored driver
