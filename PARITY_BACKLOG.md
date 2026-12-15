@@ -608,7 +608,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     projects fresh members in discard/append branches; identical.
     Clone/project member helpers likewise clone existing members
     only in the preserved both-bus branch (connection-to-member
-    clone included); identical measured. Sheet
+    clone included); identical measured. Clone/project helpers likewise
+    check existing local name in place instead of cloning it; identical.
+    Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
