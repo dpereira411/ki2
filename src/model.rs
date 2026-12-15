@@ -366,15 +366,24 @@ impl LibSymbol {
     // replaced_by: none
     // remove_when: none
     pub fn unit_pin_info(&self) -> Vec<UnitPinInfo> {
+        // Bit transform preserving f64::total_cmp order exactly
+        // (including -0.0 and NaN payloads) for cached sort keys.
+        fn total_cmp_key(value: f64) -> u64 {
+            let bits = value.to_bits();
+            if bits >> 63 == 1 {
+                !bits
+            } else {
+                bits | (1u64 << 63)
+            }
+        }
         let unit_count = self.unit_count().max(1);
         let mut units = Vec::new();
 
         for unit_idx in 1..=unit_count {
             let mut pin_list = self.graphical_pins(unit_idx, 0);
-            pin_list.sort_by(|a, b| {
-                let a = a.at.unwrap_or([0.0, 0.0]);
-                let b = b.at.unwrap_or([0.0, 0.0]);
-                a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1]))
+            pin_list.sort_by_cached_key(|pin| {
+                let at = pin.at.unwrap_or([0.0, 0.0]);
+                (total_cmp_key(at[0]), total_cmp_key(at[1]))
             });
 
             let mut seen_numbers = std::collections::HashSet::new();
@@ -1952,21 +1961,27 @@ impl Shape {
             return Vec::new();
         }
 
-        intersections.sort_by(|a, b| {
-            let key_a = if slope < 0.0 {
-                a[0] - a[1]
-            } else {
-                a[0] + a[1]
-            };
-            let key_b = if slope < 0.0 {
-                b[0] - b[1]
-            } else {
-                b[0] + b[1]
-            };
-            key_a
-                .partial_cmp(&key_b)
+        let mut decorated_intersections: Vec<(f64, [f64; 2])> = intersections
+            .into_iter()
+            .map(|point| {
+                (
+                    if slope < 0.0 {
+                        point[0] - point[1]
+                    } else {
+                        point[0] + point[1]
+                    },
+                    point,
+                )
+            })
+            .collect();
+        decorated_intersections.sort_by(|a, b| {
+            a.0.partial_cmp(&b.0)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
+        let intersections: Vec<[f64; 2]> = decorated_intersections
+            .into_iter()
+            .map(|(_key, point)| point)
+            .collect();
 
         let mut segments = Vec::new();
         for pair in intersections.chunks(2) {

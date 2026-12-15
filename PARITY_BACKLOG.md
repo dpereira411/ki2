@@ -680,7 +680,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     orderings likewise cache sort keys; identical measured. Loaded sheet paths
     likewise decorate-sort; identical measured. Connection snapshot eq/cmp
     likewise compare live members; identical measured. Bus-member eq likewise
-    recurses live; identical measured. Sheet
+    recurses live; identical measured. Model float sorts likewise cache keys;
+    identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
