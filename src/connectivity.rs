@@ -3675,10 +3675,14 @@ fn assign_reduced_connection_net_codes(
     net_codes: &mut BTreeMap<String, usize>,
 ) {
     if !connection.name.is_empty() {
-        let next_code = net_codes.len() + 1;
-        connection.net_code = *net_codes
-            .entry(connection.name.clone())
-            .or_insert(next_code);
+        connection.net_code = match net_codes.get(connection.name.as_str()) {
+            Some(&code) => code,
+            None => {
+                let code = net_codes.len() + 1;
+                net_codes.insert(connection.name.clone(), code);
+                code
+            }
+        };
     } else {
         connection.net_code = 0;
     }
@@ -3724,10 +3728,14 @@ fn assign_reduced_bus_member_net_codes(
                 queue.push(child_path);
             }
         } else if !member.full_local_name.is_empty() {
-            let next_code = net_codes.len() + 1;
-            member.net_code = *net_codes
-                .entry(member.full_local_name.clone())
-                .or_insert(next_code);
+            member.net_code = match net_codes.get(member.full_local_name.as_str()) {
+                Some(&code) => code,
+                None => {
+                    let code = net_codes.len() + 1;
+                    net_codes.insert(member.full_local_name.clone(), code);
+                    code
+                }
+            };
         } else {
             member.net_code = 0;
         }
@@ -9214,8 +9222,14 @@ fn rebuild_reduced_project_graph_name_caches(
             .clone();
 
         if !owner_name.is_empty() {
-            let next_code = net_codes.len() + 1;
-            let code = *net_codes.entry(owner_name.clone()).or_insert(next_code);
+            let code = match net_codes.get(owner_name.as_str()) {
+                Some(&code) => code,
+                None => {
+                    let code = net_codes.len() + 1;
+                    net_codes.insert(owner_name.clone(), code);
+                    code
+                }
+            };
             subgraph.code = code;
             assign_reduced_connection_net_codes(
                 reduced_project_effective_driver_connection_mut(subgraph),
