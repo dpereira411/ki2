@@ -92,8 +92,10 @@ Allowed `local_kind` values:
     half-stroke from `EDA_SHAPE::getBoundingBox()` before `EE_RTREE` adds the full pen width;
     three-point and legacy-center arcs include the swept cardinal extrema from
     `EDA_SHAPE::computeArcBBox()`; centered/right-justified italic text uses the upstream
-    `ITALIC_TILT` offset. Pre-20230122 library three-point arc center fixup, marked-up text, outline
-    font selection, and resolved field text remain unmodeled.
+    `ITALIC_TILT` offset. Pre-20230122 library three-point arc adjustment ported 2026-12-15
+    (`screen_rtree::legacy_library_arc_adjustment_mm` gated in `parser::parse_symbol_arc`:
+    >180deg arcs swap to their complement, 180deg centers recompute at 179.5deg);
+    marked-up text, outline font selection, and resolved field text remain unmodeled.
 
 - upstream: CONNECTION_GRAPH::buildItemSubGraphs / CONNECTION_SUBGRAPH::AddItem / Absorb + processSubGraphs merge loop
   local: `src/connectivity.rs::{build_item_subgraphs,merge_subgraphs,merge_inputs_from_cache}`

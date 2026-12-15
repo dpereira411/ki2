@@ -4201,6 +4201,21 @@ impl KiCadSchematicParser {
             item.radius = None;
             item.arc_start_angle = None;
             item.arc_end_angle = None;
+            // upstream: parseSymbolArc() — for m_requiredVersion <= 20230121,
+            //   arcs sweeping >180deg are swapped to their complement and
+            //   exactly-180deg arcs get a 179.5deg-recomputed center
+            if self.version.unwrap_or(0) <= 20230121 {
+                if let Some((new_start, new_end, new_center)) =
+                    crate::screen_rtree::legacy_library_arc_adjustment_mm(
+                        start_point,
+                        mid_point,
+                        end_point,
+                    )
+                {
+                    item.points = vec![new_start, new_end];
+                    item.arc_center = Some(new_center);
+                }
+            }
         } else if saw_angles {
             item.points = vec![end_point, start_point];
             item.arc_center = arc_center;
@@ -9499,6 +9514,43 @@ mod parser_tests {
     fn malformed_kiid_path_segment_uses_kicad_random_fallback_shape() {
         let generated = kiid_from_string("invalid");
         assert_eq!(generated.get_version_num(), 4);
+    }
+
+    // upstream: SCH_IO_KICAD_SEXPR_PARSER::parseSymbolArc() applies its
+    //   complement/179.5deg adjustment only when m_requiredVersion <= 20230121
+    #[test]
+    fn legacy_library_version_adjusts_semicircle_arc_at_parse() {
+        fn only_arc(version: i32) -> crate::model::LibDrawItem {
+            let source = format!(
+                "(kicad_symbol_lib (version {version}) (generator \"test\") \
+                 (symbol \"ARC180\" \
+                 (arc (start -1 0) (mid 0 1) (end 1 0) \
+                 (stroke (width 0) (type default)) (fill (type none)))))"
+            );
+            let tokens = lex(&source).expect("lex");
+            let mut parser =
+                KiCadSchematicParser::new(PathBuf::from("legacy.kicad_sym"), source, tokens);
+            let symbols = parser.parse_symbol_library().expect("parse symbol library");
+            symbols[0]
+                .units
+                .iter()
+                .flat_map(|unit| unit.draw_items.iter())
+                .find(|item| item.kind == "arc")
+                .expect("arc draw item")
+                .clone()
+        }
+
+        let legacy = only_arc(20230121);
+        assert_eq!(legacy.points.len(), 2);
+        let center = legacy.arc_center.expect("adjusted center");
+        assert_eq!(center[0], 0.0);
+        // Library Y is negated at parse (parse_xy2_lib), so the 179.5deg
+        // center offset lands at +44 IU internally.
+        assert!((center[1] - 0.0044).abs() < 0.0002);
+
+        let current = only_arc(20230122);
+        assert_eq!(current.points.len(), 3);
+        assert_eq!(current.arc_center, None);
     }
 }
 

@@ -1326,7 +1326,8 @@ fn shape_bounds(
 // upstream: EDA_SHAPE::computeArcBBox() and EDA_SHAPE::SetArcGeometry()
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: pre-20230122 parser center adjustment for three-point library arcs remains unported
+// divergence: none for library arcs (parser applies the pre-20230122
+//   adjustment); schematic three-point arcs have no upstream gate
 fn arc_bounds_from_three_points(points: &[[f64; 2]], filled: bool) -> Option<Bounds> {
     if points.len() < 3 {
         return None;
@@ -1644,6 +1645,94 @@ fn calc_arc_center_float(start: [f64; 2], mid: [f64; 2], end: [f64; 2]) -> [f64;
         rounded_10
     } else {
         [center_x, center_y]
+    }
+}
+
+// upstream: kimath::CalcArcCenter( VECTOR2D, VECTOR2D, EDA_ANGLE )
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: f64 IU inputs; the integer overload rounds/clamps like
+//   calc_arc_center_ius instead of constructing VECTOR2I directly
+fn calc_arc_center_from_chord_float(
+    start: [f64; 2],
+    end: [f64; 2],
+    angle_deg: f64,
+) -> [f64; 2] {
+    let (mut start, mut end, mut angle) = (start, end, angle_deg);
+    if angle < 0.0 {
+        std::mem::swap(&mut start, &mut end);
+        angle = -angle;
+    }
+    if angle > 180.0 {
+        std::mem::swap(&mut start, &mut end);
+        angle = 360.0 - angle;
+    }
+    let chord_vec = [end[0] - start[0], end[1] - start[1]];
+    let chord = chord_vec[0].hypot(chord_vec[1]);
+    let r = (chord / 2.0) / (angle / 2.0).to_radians().sin();
+    let d_squared = r * r - chord * chord / 4.0;
+    let d = if d_squared > 0.0 { d_squared.sqrt() } else { 0.0 };
+    let resize = |len: f64| {
+        let scale = len / chord;
+        [chord_vec[0] * scale, chord_vec[1] * scale]
+    };
+    let vc = resize(chord / 2.0);
+    let vec2 = resize(d);
+    // RotatePoint( vec2, -ANGLE_90 ): (x, y) -> (-y, x)
+    let rotated = [-vec2[1], vec2[0]];
+    [
+        start[0] + vc[0] + rotated[0],
+        start[1] + vc[1] + rotated[1],
+    ]
+}
+
+fn calc_arc_center_from_chord_ius(start: [i32; 2], end: [i32; 2], angle_deg: f64) -> [i32; 2] {
+    let start = [f64::from(start[0]), f64::from(start[1])];
+    let end = [f64::from(end[0]), f64::from(end[1])];
+    let center = calc_arc_center_from_chord_float(start, end, angle_deg);
+    center.map(|coordinate| {
+        ki_round(coordinate.clamp(f64::from(i32::MIN + 100), f64::from(i32::MAX - 100)))
+    })
+}
+
+// upstream: SCH_IO_KICAD_SEXPR_PARSER::parseSymbolArc() adjustment for
+//   m_requiredVersion <= 20230121, applied after SetArcGeometry(start, mid, end)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: the version gate stays with the caller (parser file version);
+//   millimeter points stand in for upstream VECTOR2I parse points, quantized
+//   back to IU here exactly as bounds reconstruction does
+pub(crate) fn legacy_library_arc_adjustment_mm(
+    start_mm: [f64; 2],
+    mid_mm: [f64; 2],
+    end_mm: [f64; 2],
+) -> Option<([f64; 2], [f64; 2], [f64; 2])> {
+    let start = point_to_iu(start_mm);
+    let mid = point_to_iu(mid_mm);
+    let end = point_to_iu(end_mm);
+    let center = calc_arc_center_ius(start, mid, end);
+    // SetArcGeometry() may swap the endpoints when the serialized midpoint
+    // lies on the complementary arc; the legacy branch then sees the
+    // post-swap endpoints.
+    let (start, end) = if arc_midpoint_requires_swap(start, end, center, mid) {
+        (end, start)
+    } else {
+        (start, end)
+    };
+    let start_angle = arc_angle(start, center);
+    let end_angle = normalized_end_angle(start_angle, arc_angle(end, center));
+    let arc_angle_deg = end_angle - start_angle;
+    let to_mm = |p: [i32; 2]| [f64::from(p[0]) / IU_PER_MM, f64::from(p[1]) / IU_PER_MM];
+    if arc_angle_deg > 180.0 {
+        // Change arc to its complement (360deg - arc_angle): swap ends and
+        // recompute the center from the swapped chord.
+        let new_center = calc_arc_center_from_chord_ius(end, start, 360.0 - arc_angle_deg);
+        Some((to_mm(end), to_mm(start), to_mm(new_center)))
+    } else if arc_angle_deg == 180.0 {
+        let new_center = calc_arc_center_from_chord_ius(start, end, 179.5);
+        Some((to_mm(start), to_mm(end), to_mm(new_center)))
+    } else {
+        None
     }
 }
 
@@ -2492,7 +2581,8 @@ mod integer_transform_tests {
 mod rtree_type_axis_tests {
     use super::{
         arc_bounds_from_center, derived_label_spin, index_pen_width, indexed_item_rect,
-        label_bounds, lib_draw_bounds, pin_decoration_bounds, Rect, ScreenRTree,
+        label_bounds, legacy_library_arc_adjustment_mm, lib_draw_bounds, pin_decoration_bounds,
+        Rect, ScreenRTree,
     };
     use crate::model::{
         BusEntry, Fill, FillType, Group, Junction, Label, LabelKind, LabelSpin, LibDrawItem,
@@ -2754,6 +2844,48 @@ mod rtree_type_axis_tests {
         arc.arc_center = None;
         let bounds = lib_draw_bounds(&arc).expect("three-point library arc bounds");
         assert_eq!(bounds.integer_edges(), (-10_000, -10_000, 9_848, 10_000));
+    }
+
+    #[test]
+    fn legacy_library_arc_adjustment_swaps_major_arc_to_complement() {
+        // Start 90deg -> end 0deg sweeps 270deg CCW with the midpoint on the
+        // major arc; upstream swaps the ends and recomputes the center, which
+        // for a 90deg complement returns the true circle center.
+        let (new_start, new_end, center) = legacy_library_arc_adjustment_mm(
+            [0.0, 1.0],
+            [-0.7071, -0.7071],
+            [1.0, 0.0],
+        )
+        .expect("270deg legacy arc is adjusted");
+
+        assert_eq!(new_start, [1.0, 0.0]);
+        assert_eq!(new_end, [0.0, 1.0]);
+        assert!(center[0].abs() < 0.0001 && center[1].abs() < 0.0001);
+    }
+
+    #[test]
+    fn legacy_library_arc_adjustment_recomputes_semicircle_center_at_179_5_degrees() {
+        // Exactly-180deg sweep: upstream keeps the endpoints (after the
+        // SetArcGeometry midpoint test) and recomputes the center for a
+        // 179.5deg arc, offsetting it ~44 IU from the chord midpoint.
+        let (new_start, new_end, center) =
+            legacy_library_arc_adjustment_mm([-1.0, 0.0], [0.0, 1.0], [1.0, 0.0])
+                .expect("180deg legacy arc is adjusted");
+
+        assert_eq!(new_start, [1.0, 0.0]);
+        assert_eq!(new_end, [-1.0, 0.0]);
+        assert_eq!(center[0], 0.0);
+        assert!((center[1] + 0.0044).abs() < 0.0002);
+    }
+
+    #[test]
+    fn legacy_library_arc_adjustment_leaves_minor_arc_untouched() {
+        assert!(legacy_library_arc_adjustment_mm(
+            [1.0, 0.0],
+            [0.7071, 0.7071],
+            [0.0, 1.0],
+        )
+        .is_none());
     }
 
     #[test]

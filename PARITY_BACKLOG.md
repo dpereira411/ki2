@@ -1733,8 +1733,11 @@ This file is the authoritative execution backlog for parity work in this reposit
   representation. Thirteen focused R-tree regressions and the full test suite pass. XML remains 31/31;
   `kicadsexpr` remains 29/31 with the same two timestamp-order groups, so this general geometry
   correction does not close either residual ordering difference. KiCad's pre-20230122
-  `parseSymbolArc()` center adjustment for three-point library arcs remains unported; bounds use the
-  parsed geometry there and do not claim strict parity for that legacy version gate. The fixture-
+  `parseSymbolArc()` center adjustment for three-point library arcs ported 2026-12-15:
+  for file versions <= 20230121 the parser now swaps >180deg arcs to their complement
+  and recomputes exactly-180deg centers at 179.5deg (kimath chord-center port in
+  `screen_rtree::legacy_library_arc_adjustment_mm`, gated in `parse_symbol_arc`);
+  version 20230122+ parses unchanged. The fixture-
   enabled suite also exposed a page-token regression in
   `dynamic_power_fixture_child_local_power_value_uses_sheet_number_text`: symbol shown-text
   resolution passed only the current child path, so its parent sheet and serialized page were
