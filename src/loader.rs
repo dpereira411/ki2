@@ -5049,7 +5049,7 @@ fn ordered_sheet_paths<'a>(
 }
 
 fn upsert_symbol_state_property(properties: &mut Vec<Property>, kind: PropertyKind, value: String) {
-    let canonical = kind.canonical_key().to_ascii_uppercase();
+    let canonical = kind.canonical_key();
 
     if let Some(property) = properties.iter_mut().find(|property| property.kind == kind) {
         property.value = value;
@@ -5210,11 +5210,10 @@ pub(crate) fn resolved_label_text_property_value_without_connectivity(
     label: &crate::model::Label,
     field_name: &str,
 ) -> Option<String> {
-    let token_upper = field_name.to_ascii_uppercase();
     let property = label
         .properties
         .iter()
-        .find(|property| property_matches_upper_name(property, &token_upper))?;
+        .find(|property| property_matches_upper_name(property, field_name))?;
 
     Some(resolve_text_variables(
         &property.value,
@@ -5234,10 +5233,9 @@ pub(crate) fn resolved_label_text_property_value_without_connectivity(
 }
 
 fn resolved_text_property_value(properties: &[Property], field_name: &str) -> Option<String> {
-    let canonical = field_name.to_ascii_uppercase();
     properties
         .iter()
-        .find(|property| property_matches_upper_name(property, &canonical))
+        .find(|property| property_matches_upper_name(property, field_name))
         .map(|property| property.value.clone())
 }
 
