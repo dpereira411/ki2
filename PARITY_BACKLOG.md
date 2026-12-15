@@ -84,10 +84,21 @@ This file is the authoritative execution backlog for parity work in this reposit
   at the original position and dropped downstream there — the
   visitMarkers set with its inconsistent comparator (exact-position
   pair plus a same-length class whose visible/file-position
-  members were not found; computed pin-endpoint positions were not
-  exhaustively searched) — not creation-side absence as concluded
-  in 9494ca5, which is superseded. Gate 1 pointer-order class; do
-  not fit.
+  members were not found) — not creation-side absence as concluded
+  in 9494ca5, which is superseded. Follow-up search 2026-12-15:
+  only four checks default to IGNORE severity (single_global_label,
+  footprint_filters, simulation_model, four_way_junction — exactly
+  the ignored_checks in native output), project drc_exclusions is
+  empty, and no same-length marker exists at global-label, symbol,
+  junction, wire-endpoint, or any visible native marker position;
+  computed pin positions are covered exhaustively by the visible
+  native marker items. So no third same-length marker is available
+  to the set at all in normal runs, yet the moved-label experiment
+  shows creation+visibility at a different position — the drop
+  mechanism at the original position remains unresolved between
+  creation-side absence (position-dependent somehow) and an
+  unidentified same-length marker source. Gate 1 pointer-order
+  class; do not fit.
   Partial progress 2026-12-14: live_subgraph_creation_rank was changed
   to exact member-identity positions (pin members resolve to their own
   SymbolPin cache entry instead of collapsing to their symbol's first
