@@ -533,7 +533,7 @@ fn apply_configured_rule_severity(
 // whereas upstream every screen marker participates. Squared-length
 // ordering uses wrapping i32 dot product, mirroring VECTOR2<int>
 // operator* overflow in the upstream build.
-fn marker_iu(at: [f64; 2]) -> (i32, i32) {
+pub(crate) fn marker_iu(at: [f64; 2]) -> (i32, i32) {
     (
         (at[0] * 10000.0).round() as i32,
         (at[1] * 10000.0).round() as i32,
@@ -2866,27 +2866,15 @@ pub fn check_hierarchical_sheets(project: &SchematicProject) -> Vec<Diagnostic> 
     // follows the upstream iteration owner).
     {
         use std::collections::HashMap;
-        let mut traversal_rank: HashMap<std::path::PathBuf, HashMap<(i32, i32), usize>> =
-            HashMap::new();
+        let mut traversal_rank: HashMap<
+            std::path::PathBuf,
+            std::rc::Rc<HashMap<(i32, i32), usize>>,
+        > = HashMap::new();
         for schematic in &project.schematics {
-            let index = project.cached_screen_item_index(schematic);
-            let order = index.traversal_with_inserts(
-                &[],
-                crate::screen_rtree::Rect {
-                    min: [66, i32::MIN, i32::MIN],
-                    max: [66, i32::MAX, i32::MAX],
-                },
+            traversal_rank.insert(
+                schematic.path.clone(),
+                project.cached_label_traversal_ranks(schematic),
             );
-            for (rank, item_index) in order.iter().enumerate() {
-                if let Some(crate::model::SchItem::Label(label)) =
-                    schematic.screen.items.get(*item_index)
-                {
-                    traversal_rank
-                        .entry(schematic.path.clone())
-                        .or_default()
-                        .insert(marker_iu(label.at), rank);
-                }
-            }
         }
         let is_root_hier = |diag: &Diagnostic| {
             diag.code == "erc-pin-not-connected"

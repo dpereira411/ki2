@@ -54,6 +54,8 @@ pub struct SchematicProject {
     symbol_iteration_order_cache: RefCell<HashMap<usize, std::rc::Rc<Vec<usize>>>>,
     symbol_uuid_rank_cache:
         RefCell<HashMap<usize, std::rc::Rc<HashMap<String, usize>>>>,
+    label_traversal_rank_cache:
+        RefCell<HashMap<usize, std::rc::Rc<HashMap<(i32, i32), usize>>>>,
     symbol_occurrences_cache:
         RefCell<Option<std::rc::Rc<Vec<crate::erc::SymbolOccurrence>>>>,
     symbol_item_index_cache:
@@ -145,6 +147,7 @@ impl SchematicProject {
             symbol_traversal_rank_cache: RefCell::new(HashMap::new()),
             symbol_iteration_order_cache: RefCell::new(HashMap::new()),
             symbol_uuid_rank_cache: RefCell::new(HashMap::new()),
+            label_traversal_rank_cache: RefCell::new(HashMap::new()),
             symbol_occurrences_cache: RefCell::new(None),
             symbol_item_index_cache: RefCell::new(HashMap::new()),
             screen_item_index_cache: RefCell::new(HashMap::new()),
@@ -674,6 +677,37 @@ impl SchematicProject {
         }
         let ranks = std::rc::Rc::new(ranks);
         self.symbol_uuid_rank_cache
+            .borrow_mut()
+            .insert(key, ranks.clone());
+        ranks
+    }
+
+    pub(crate) fn cached_label_traversal_ranks(
+        &self,
+        schematic: &Schematic,
+    ) -> std::rc::Rc<HashMap<(i32, i32), usize>> {
+        let key = schematic as *const Schematic as usize;
+        if let Some(ranks) = self.label_traversal_rank_cache.borrow().get(&key) {
+            return ranks.clone();
+        }
+        let index = self.cached_screen_item_index(schematic);
+        let order = index.traversal_with_inserts(
+            &[],
+            crate::screen_rtree::Rect {
+                min: [66, i32::MIN, i32::MIN],
+                max: [66, i32::MAX, i32::MAX],
+            },
+        );
+        let mut ranks: HashMap<(i32, i32), usize> = HashMap::new();
+        for (rank, item_index) in order.iter().enumerate() {
+            if let Some(crate::model::SchItem::Label(label)) =
+                schematic.screen.items.get(*item_index)
+            {
+                ranks.insert(crate::erc::marker_iu(label.at), rank);
+            }
+        }
+        let ranks = std::rc::Rc::new(ranks);
+        self.label_traversal_rank_cache
             .borrow_mut()
             .insert(key, ranks.clone());
         ranks
