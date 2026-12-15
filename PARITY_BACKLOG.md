@@ -740,7 +740,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     identical measured. Label name caches likewise nested by sheet; identical
     measured. ERC dedup sets likewise nested for borrowed checks; identical
     measured. Remaining ERC dedup sets likewise borrowed; identical measured.
-    Named label entries likewise cached on the graph; identical measured.
+    Named label entries likewise cached on the graph; identical measured. Label
+    name caches likewise cached on the graph; identical measured.
     Schematic lookup likewise exact-hits before canonicalizing; identical
     measured. Netlist BOM-exclusion checks likewise use indexed sheet lookup
     and cached sheet state; identical measured. Symbol-by-UUID lookups likewise
