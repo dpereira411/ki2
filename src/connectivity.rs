@@ -1556,8 +1556,10 @@ pub(crate) struct ReducedProjectNetGraph {
     live_hierarchy_parents: LiveHierarchyParentMap,
     reduced_hier_child_index_map: BTreeMap<usize, Vec<usize>>,
     live_subgraphs_by_name: BTreeMap<String, Vec<LiveReducedSubgraphHandle>>,
+    // Nested by sheet instance path, then name, so lookups borrow
+    // both keys instead of cloning them into a tuple key.
     live_subgraphs_by_sheet_and_name:
-        BTreeMap<(String, String), Vec<LiveReducedSubgraphHandle>>,
+        BTreeMap<String, BTreeMap<String, Vec<LiveReducedSubgraphHandle>>>,
     live_run_erc_handles: Vec<LiveReducedSubgraphHandle>,
     live_creation_ranks: BTreeMap<usize, usize>,
     live_handles_by_instance: BTreeMap<String, Vec<LiveReducedSubgraphHandle>>,
@@ -7702,8 +7704,8 @@ impl LiveReducedSubgraph {
         &self,
         subgraphs_by_name: &mut BTreeMap<String, Vec<LiveReducedSubgraphHandle>>,
         subgraphs_by_sheet_and_name: &mut BTreeMap<
-            (String, String),
-            Vec<LiveReducedSubgraphHandle>,
+            String,
+            BTreeMap<String, Vec<LiveReducedSubgraphHandle>>,
         >,
         subgraph_handle: &LiveReducedSubgraphHandle,
     ) {
@@ -7721,7 +7723,9 @@ impl LiveReducedSubgraph {
         }
 
         subgraphs_by_sheet_and_name
-            .entry((self.sheet_instance_path.clone(), name))
+            .entry(self.sheet_instance_path.clone())
+            .or_default()
+            .entry(name)
             .or_default()
             .push(subgraph_handle.clone());
     }
@@ -8697,11 +8701,11 @@ fn build_live_reduced_name_handle_caches_from_handles(
     live_subgraphs: &[LiveReducedSubgraphHandle],
 ) -> (
     BTreeMap<String, Vec<LiveReducedSubgraphHandle>>,
-    BTreeMap<(String, String), Vec<LiveReducedSubgraphHandle>>,
+    BTreeMap<String, BTreeMap<String, Vec<LiveReducedSubgraphHandle>>>,
 ) {
     let mut subgraphs_by_name = BTreeMap::<String, Vec<LiveReducedSubgraphHandle>>::new();
     let mut subgraphs_by_sheet_and_name =
-        BTreeMap::<(String, String), Vec<LiveReducedSubgraphHandle>>::new();
+        BTreeMap::<String, BTreeMap<String, Vec<LiveReducedSubgraphHandle>>>::new();
 
     for handle in live_subgraphs {
         let subgraph = handle.borrow();
@@ -8731,7 +8735,9 @@ fn live_reduced_subgraphs_by_name(
 
 fn live_reduced_subgraphs_by_sheet_and_name(
     graph: &ReducedProjectNetGraph,
-) -> std::borrow::Cow<'_, BTreeMap<(String, String), Vec<LiveReducedSubgraphHandle>>> {
+) -> std::borrow::Cow<
+    '_, BTreeMap<String, BTreeMap<String, Vec<LiveReducedSubgraphHandle>>>,
+> {
     if graph.live_subgraphs_by_sheet_and_name.is_empty() && !graph.live_subgraphs.is_empty() {
         std::borrow::Cow::Owned(
             build_live_reduced_name_handle_caches_from_handles(&graph.live_subgraphs).1,
@@ -8788,7 +8794,10 @@ fn recache_live_reduced_subgraph_name_from_handles(
 // not update prefix-only vector-bus aliases after a rename.
 fn recache_live_reduced_subgraph_name_handle_cache_from_handles(
     subgraphs_by_name: &mut BTreeMap<String, Vec<LiveReducedSubgraphHandle>>,
-    subgraphs_by_sheet_and_name: &mut BTreeMap<(String, String), Vec<LiveReducedSubgraphHandle>>,
+    subgraphs_by_sheet_and_name: &mut BTreeMap<
+        String,
+        BTreeMap<String, Vec<LiveReducedSubgraphHandle>>,
+    >,
     subgraph_handle: &LiveReducedSubgraphHandle,
     old_name: &str,
 ) {
@@ -8797,8 +8806,10 @@ fn recache_live_reduced_subgraph_name_handle_cache_from_handles(
     }
 
     let subgraph = subgraph_handle.borrow();
-    let sheet_key = (subgraph.sheet_instance_path.clone(), old_name.to_string());
-    if let Some(handles) = subgraphs_by_sheet_and_name.get_mut(&sheet_key) {
+    if let Some(handles) = subgraphs_by_sheet_and_name
+        .get_mut(subgraph.sheet_instance_path.as_str())
+        .and_then(|by_name| by_name.get_mut(old_name))
+    {
         handles.retain(|handle| !Rc::ptr_eq(handle, subgraph_handle));
     }
 
@@ -8808,7 +8819,9 @@ fn recache_live_reduced_subgraph_name_handle_cache_from_handles(
         .or_default()
         .push(subgraph_handle.clone());
     subgraphs_by_sheet_and_name
-        .entry((subgraph.sheet_instance_path.clone(), name))
+        .entry(subgraph.sheet_instance_path.clone())
+        .or_default()
+        .entry(name)
         .or_default()
         .push(subgraph_handle.clone());
 }
@@ -19081,7 +19094,8 @@ fn live_same_sheet_named_neighbor_endpoint_has_owner(
     drop(subgraph);
 
     live_reduced_subgraphs_by_sheet_and_name(graph)
-        .get(&(sheet_instance_path, name))
+        .get(sheet_instance_path.as_str())
+        .and_then(|by_name| by_name.get(name.as_str()))
         .iter()
         .flat_map(|handles| handles.iter())
         .filter(|neighbor| !Rc::ptr_eq(neighbor, subgraph_handle))
@@ -25417,7 +25431,8 @@ mod tests {
     ) -> Option<ReducedProjectSubgraphEntry> {
         if !graph.live_subgraphs.is_empty() {
             return super::live_reduced_subgraphs_by_sheet_and_name(graph)
-                .get(&(sheet_path.instance_path.clone(), net_name.to_string()))
+                .get(sheet_path.instance_path.as_str())
+                .and_then(|by_name| by_name.get(net_name))
                 .into_iter()
                 .flat_map(|handles| handles.iter())
                 .find_map(|handle| {
@@ -42953,13 +42968,15 @@ mod tests {
             .collect::<Vec<_>>();
         let mut by_name = BTreeMap::<String, Vec<LiveReducedSubgraphHandle>>::new();
         let mut by_sheet_and_name =
-            BTreeMap::<(String, String), Vec<LiveReducedSubgraphHandle>>::new();
+            BTreeMap::<String, BTreeMap<String, Vec<LiveReducedSubgraphHandle>>>::new();
         by_name
             .entry("/OLD".to_string())
             .or_default()
             .push(handles[0].clone());
         by_sheet_and_name
-            .entry((String::new(), "/OLD".to_string()))
+            .entry(String::new())
+            .or_default()
+            .entry("/OLD".to_string())
             .or_default()
             .push(handles[0].clone());
 
