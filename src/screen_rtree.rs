@@ -546,12 +546,17 @@ impl ScreenItemIndex {
 
     /// Clone the index tree, insert additional items in the given order, and
     /// return upstream-iterator traversal order of the queried data indices.
+    /// With no inserts the clone is skipped and the cached tree is queried
+    /// directly (identical order).
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn traversal_with_inserts(
         &self,
         inserts: &[(Rect, usize)],
         query: Rect,
     ) -> Vec<usize> {
+        if inserts.is_empty() {
+            return self.tree.overlapping_upstream(query);
+        }
         let mut tree = self.tree.clone();
         for (rect, data) in inserts {
             tree.insert(*rect, *data);
