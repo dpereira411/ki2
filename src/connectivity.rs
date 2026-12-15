@@ -12556,12 +12556,17 @@ fn collect_connection_components_with_options(
                 kept.push(member);
             }
         }
-        let kept_symbol_uuids: BTreeSet<Option<String>> =
-            kept.iter().map(|m| m.symbol_uuid.clone()).collect();
+        // Some(uuid) membership in the former BTreeSet<Option<String>>
+        // is string membership here; lookup below borrows instead of
+        // cloning an Option<String> per drained member.
+        let kept_symbol_uuids: BTreeSet<String> = kept
+            .iter()
+            .filter_map(|m| m.symbol_uuid.clone())
+            .collect();
         group.members = kept;
         for member in drained {
             if let Some(uuid) = &member.symbol_uuid {
-                if !kept_symbol_uuids.contains(&Some(uuid.clone())) {
+                if !kept_symbol_uuids.contains(uuid.as_str()) {
                     if let Some(symbol_index) = symbol_index_by_uuid.get(uuid) {
                         if let Some(kinds) = group.source_items.get_mut(symbol_index) {
                             kinds.remove(&ConnectionMemberKind::SymbolPin);
