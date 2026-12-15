@@ -4720,96 +4720,93 @@ fn sort_loaded_sheet_paths(sheet_paths: &mut [LoadedSheetPath]) {
         .map(|(index, path)| (path.instance_path.clone(), index))
         .collect();
 
-    sheet_paths.sort_by(|a, b| compare_loaded_sheet_paths(a, b, &original_order));
+    // Decorate-sort key mirroring compare_loaded_sheet_paths:
+    // Some(page) before None, numeric pages (i64 parse) before
+    // text pages, then original index, instance path, schematic path.
+    sheet_paths.sort_by_cached_key(|path| {
+        let (page_rank, page_key) = match &path.page {
+            Some(page) => (0u8, page_sort_key(page)),
+            None => (1u8, page_sort_key("")),
+        };
+        (
+            page_rank,
+            page_key,
+            original_order.get(&path.instance_path).copied(),
+            path.instance_path.clone(),
+            path.schematic_path.clone(),
+        )
+    });
 }
 
-fn compare_loaded_sheet_paths(
-    a: &LoadedSheetPath,
-    b: &LoadedSheetPath,
-    original_order: &HashMap<String, usize>,
-) -> std::cmp::Ordering {
-    let page_cmp = match (&a.page, &b.page) {
-        (Some(a_page), Some(b_page)) => compare_page_numbers(a_page, b_page),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => std::cmp::Ordering::Equal,
-    };
-
-    if page_cmp != std::cmp::Ordering::Equal {
-        return page_cmp;
-    }
-
-    original_order
-        .get(&a.instance_path)
-        .cmp(&original_order.get(&b.instance_path))
-        .then_with(|| a.instance_path.cmp(&b.instance_path))
-        .then_with(|| a.schematic_path.cmp(&b.schematic_path))
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum PageSortKey {
+    Numeric(i64),
+    Text(Vec<PageSortChunk>),
 }
 
-fn compare_page_numbers(a: &str, b: &str) -> std::cmp::Ordering {
-    if a == b {
-        return std::cmp::Ordering::Equal;
-    }
+#[derive(Clone)]
+enum PageSortChunk {
+    Char(char),
+    Num(char, String),
+}
 
-    match (a.parse::<i64>(), b.parse::<i64>()) {
-        (Ok(a_num), Ok(b_num)) => return a_num.cmp(&b_num),
-        (Ok(_), Err(_)) => return std::cmp::Ordering::Less,
-        (Err(_), Ok(_)) => return std::cmp::Ordering::Greater,
-        (Err(_), Err(_)) => {}
-    }
-
-    let mut a_chars = a.chars().peekable();
-    let mut b_chars = b.chars().peekable();
-
-    loop {
-        match (a_chars.peek().copied(), b_chars.peek().copied()) {
-            (None, None) => return std::cmp::Ordering::Equal,
-            (None, Some(_)) => return std::cmp::Ordering::Less,
-            (Some(_), None) => return std::cmp::Ordering::Greater,
-            (Some(a_ch), Some(b_ch)) if a_ch.is_ascii_digit() && b_ch.is_ascii_digit() => {
-                let mut a_digits = String::new();
-                let mut b_digits = String::new();
-
-                while let Some(ch) = a_chars.peek().copied() {
-                    if !ch.is_ascii_digit() {
-                        break;
-                    }
-                    a_digits.push(ch);
-                    a_chars.next();
-                }
-
-                while let Some(ch) = b_chars.peek().copied() {
-                    if !ch.is_ascii_digit() {
-                        break;
-                    }
-                    b_digits.push(ch);
-                    b_chars.next();
-                }
-
-                let a_trimmed = a_digits.trim_start_matches('0');
-                let b_trimmed = b_digits.trim_start_matches('0');
-                let a_cmp_digits = if a_trimmed.is_empty() { "0" } else { a_trimmed };
-                let b_cmp_digits = if b_trimmed.is_empty() { "0" } else { b_trimmed };
-
-                match a_cmp_digits.len().cmp(&b_cmp_digits.len()) {
-                    std::cmp::Ordering::Equal => match a_cmp_digits.cmp(b_cmp_digits) {
-                        std::cmp::Ordering::Equal => {}
-                        ordering => return ordering,
-                    },
-                    ordering => return ordering,
-                }
-            }
-            (Some(a_ch), Some(b_ch)) => {
-                a_chars.next();
-                b_chars.next();
-
-                match a_ch.cmp(&b_ch) {
-                    std::cmp::Ordering::Equal => {}
-                    ordering => return ordering,
-                }
-            }
+impl PartialEq for PageSortChunk {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (PageSortChunk::Char(a), PageSortChunk::Char(b)) => a == b,
+            (PageSortChunk::Num(_, a), PageSortChunk::Num(_, b)) => a == b,
+            _ => false,
         }
     }
+}
+
+impl Eq for PageSortChunk {}
+
+impl PartialOrd for PageSortChunk {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for PageSortChunk {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match (self, other) {
+            (PageSortChunk::Char(a), PageSortChunk::Char(b)) => a.cmp(b),
+            (PageSortChunk::Num(_, a), PageSortChunk::Num(_, b)) => {
+                a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+            }
+            (PageSortChunk::Num(first, _), PageSortChunk::Char(b)) => first.cmp(b),
+            (PageSortChunk::Char(a), PageSortChunk::Num(first, _)) => a.cmp(first),
+        }
+    }
+}
+
+fn page_sort_key(page: &str) -> PageSortKey {
+    if let Ok(number) = page.parse::<i64>() {
+        return PageSortKey::Numeric(number);
+    }
+    let mut chunks = Vec::new();
+    let mut chars = page.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch.is_ascii_digit() {
+            let first = ch;
+            let mut digits = String::new();
+            digits.push(ch);
+            while let Some(next) = chars.peek().copied() {
+                if !next.is_ascii_digit() {
+                    break;
+                }
+                digits.push(next);
+                chars.next();
+            }
+            let trimmed = digits.trim_start_matches('0');
+            let normalized = if trimmed.is_empty() { "0" } else { trimmed };
+            chunks.push(PageSortChunk::Num(first, normalized.to_string()));
+        } else {
+            chunks.push(PageSortChunk::Char(ch));
+        }
+    }
+    PageSortKey::Text(chunks)
 }
 
 pub(crate) fn property_matches_upper_name(property: &Property, upper: &str) -> bool {
