@@ -690,7 +690,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     refresh likewise indexes sheet/schematic lookups; identical measured. Graph
     builder likewise indexes schematic lookup; identical measured. Symbol-pin
     inventory likewise indexes schematic lookup; identical measured. Bus-entry
-    conflicts likewise index candidate lookups; identical measured.
+    conflicts likewise index candidate lookups; identical measured. Sheet
+    parent lookup likewise avoids per-candidate allocation; identical measured.
     Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live

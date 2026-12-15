@@ -4857,8 +4857,12 @@ fn find_sheet_for_loaded_path<'a>(
     let parent_sheet_path = sheet_paths
         .iter()
         .filter(|sheet_path| {
-            parent_symbol_path == sheet_path.symbol_path
-                || parent_symbol_path.starts_with(&(sheet_path.symbol_path.clone() + "/"))
+            // Equivalent to `parent == cand || parent.starts_with(cand + "/")`
+            // without allocating the per-candidate suffixed string.
+            match parent_symbol_path.strip_prefix(sheet_path.symbol_path.as_str()) {
+                Some(rest) => rest.is_empty() || rest.starts_with('/'),
+                None => false,
+            }
         })
         .max_by_key(|sheet_path| sheet_path.symbol_path.len())?;
     let parent = schematics
