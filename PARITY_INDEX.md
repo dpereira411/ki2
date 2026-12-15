@@ -426,6 +426,8 @@ Allowed `local_kind` values:
     - `tests/validate.rs::erc_symbol_special_text_vars_resolve_like_upstream`
     - `tests/validate.rs::erc_symbol_pin_function_text_vars_resolve_like_upstream`
     - `loader::pin_function_compare_order_tests::pin_function_search_uses_kicad_compare_order`
+    - `tests/validate.rs::netlist_net_name_pin_function_distinguishes_local_and_global_power`
+      (recacheName prepend: local-power `/LGND` + `/A/LGND`, global-power `VCC`)
     - per-token kicad-cli 10.0.0 ERC differential (special tokens resolve in
       both; unknown and lowercase `${unit}` unresolved in both) and netlist
       value differential for pin functions

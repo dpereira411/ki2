@@ -17771,9 +17771,8 @@ pub(crate) fn resolve_reduced_project_net_for_symbol_pin(
 //   with an empty local name (callers prepend the sheet path for Name())
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: local-power pin drivers also return the local name (the
-//   prepend distinction needs lib-symbol power flavor the reduced driver
-//   identity does not separate here)
+// divergence: local-power detection reads the driver connection's
+//   full_local_name path prefix instead of lib-symbol power flavor
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -17803,11 +17802,15 @@ pub(crate) fn resolve_reduced_project_net_connection_name_for_symbol_pin(
                     | ReducedProjectDriverIdentity::LabelOccurrence { kind: 1, .. }
             )
         );
+        // upstream: recacheName prepends the sheet path for local-power
+        //   pin drivers only (IsLocalPower); global-power and normal pin
+        //   drivers return the bare connection name. Local-power driver
+        //   connections carry the path prefix in full_local_name.
+        let is_local_power = primary.kind() == ReducedProjectDriverKind::PowerPin
+            && conn.full_local_name != conn.local_name;
         let prepend = !is_global_label
-            && !matches!(
-                primary.kind(),
-                ReducedProjectDriverKind::Pin | ReducedProjectDriverKind::PowerPin
-            );
+            && primary.kind() != ReducedProjectDriverKind::Pin
+            && (primary.kind() != ReducedProjectDriverKind::PowerPin || is_local_power);
         return Some((
             if prepend {
                 conn.name.clone()
@@ -17835,11 +17838,11 @@ pub(crate) fn resolve_reduced_project_net_connection_name_for_symbol_pin(
                 | ReducedProjectDriverIdentity::LabelOccurrence { kind: 1, .. }
         )
     );
+    let is_local_power = driver.kind == ReducedProjectDriverKind::PowerPin
+        && conn.full_local_name != conn.local_name;
     let prepend = !is_global_label
-        && !matches!(
-            driver.kind,
-            ReducedProjectDriverKind::Pin | ReducedProjectDriverKind::PowerPin
-        );
+        && driver.kind != ReducedProjectDriverKind::Pin
+        && (driver.kind != ReducedProjectDriverKind::PowerPin || is_local_power);
     Some((
         if prepend {
             conn.name.clone()

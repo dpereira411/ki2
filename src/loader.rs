@@ -6373,9 +6373,23 @@ fn resolve_symbol_pin_text_var(
         });
 
         return match token_kind {
-            SymbolPinTextVarKind::NetName => graph_net
-                .as_ref()
-                .map(|net| net.name.clone())
+            // upstream: NET_NAME(pin) reads SCH_CONNECTION::Name() with the
+            //   recacheName prepend rule (global/normal/global-power drivers
+            //   return the bare local name; local-power and label drivers
+            //   return the path-prefixed name)
+            SymbolPinTextVarKind::NetName => reduced_graph
+                .and_then(|graph| {
+                    crate::connectivity::resolve_reduced_project_net_connection_name_for_symbol_pin(
+                        graph,
+                        candidate_path,
+                        symbol,
+                        pin_at,
+                        lib_pin.name.as_deref(),
+                        lib_pin.number.as_deref(),
+                    )
+                })
+                .and_then(|(conn_name, _local, has_driver)| has_driver.then_some(conn_name))
+                .or_else(|| graph_net.as_ref().map(|net| net.name.clone()))
                 .or_else(|| {
                     resolve_reduced_net_name_for_symbol_pin(
                         schematic,
@@ -6565,7 +6579,7 @@ fn resolve_symbol_pin_text_var(
                 return match token_kind {
                     SymbolPinTextVarKind::NetName => reduced_graph
                         .and_then(|graph| {
-                            resolve_reduced_project_net_for_symbol_pin(
+                            crate::connectivity::resolve_reduced_project_net_connection_name_for_symbol_pin(
                                 graph,
                                 alternate_path,
                                 candidate_symbol,
@@ -6574,7 +6588,23 @@ fn resolve_symbol_pin_text_var(
                                 lib_pin.number.as_deref(),
                             )
                         })
-                        .map(|net| net.name)
+                        .and_then(|(conn_name, _local, has_driver)| {
+                            has_driver.then_some(conn_name)
+                        })
+                        .or_else(|| {
+                            reduced_graph
+                                .and_then(|graph| {
+                                    resolve_reduced_project_net_for_symbol_pin(
+                                        graph,
+                                        alternate_path,
+                                        candidate_symbol,
+                                        pin_at,
+                                        lib_pin.name.as_deref(),
+                                        lib_pin.number.as_deref(),
+                                    )
+                                })
+                                .map(|net| net.name)
+                        })
                         .or_else(|| {
                             resolve_reduced_net_name_for_symbol_pin(
                                 schematic,

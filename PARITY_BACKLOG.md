@@ -2123,7 +2123,12 @@ Loader / hierarchy:
   searches ported 2026-12-15 (candidates sorted by cmp_kicad_draw_order at the
   REFERENCE-family, BASE/ALT_LIST, delegated NET_*/PIN_NAME, and alt-unit
   pin-unit searches, so storage order no longer matters for converter-built
-  lib symbols; sexpr/legacy parser storage was already compare-sorted)
+  lib symbols; sexpr/legacy parser storage was already compare-sorted);
+  local-power vs global-power prepend distinction in NET_NAME(pin) ported
+  2026-12-15 (recacheName rule in resolve_reduced_project_net_connection_name_
+  for_symbol_pin: local-power drivers prepend the sheet path, global-power
+  and normal-pin drivers return the bare local name; verified against
+  kicad-cli: root local "/LGND", global "VCC", child local "/A/LGND")
 
 Connection graph:
 - this is the primary active subsystem
