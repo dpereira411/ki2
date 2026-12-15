@@ -17966,8 +17966,8 @@ fn reduced_project_sheet_pin_dangling_by_index(
                 .hier_sheet_pins
                 .iter()
                 .filter(|pin| pin.borrow().at == pin_point)
-                .count()
-                <= 1
+                .nth(1)
+                .is_none()
             && !subgraph
                 .hier_sheet_pins
                 .iter()
@@ -17988,8 +17988,8 @@ fn reduced_project_sheet_pin_dangling_by_index(
             .hier_sheet_pins
             .iter()
             .filter(|pin| pin.at == pin_point)
-            .count()
-            <= 1
+            .nth(1)
+            .is_none()
         && !subgraph
             .hier_sheet_pins
             .iter()
@@ -22361,11 +22361,12 @@ fn label_is_dangling_on_component(
     wire_segments: &[[[f64; 2]; 2]],
     line_overlap_segments: &[[[f64; 2]; 2]],
 ) -> bool {
-    let overlapping_label_count = connected_component
+    let overlapping_label_count_exceeds_one = connected_component
         .members
         .iter()
         .filter(|member| points_equal(member.at, at) && member.kind == ConnectionMemberKind::Label)
-        .count();
+        .nth(1)
+        .is_some();
 
     if connected_component.members.iter().any(|member| {
         points_equal(member.at, at)
@@ -22375,7 +22376,7 @@ fn label_is_dangling_on_component(
                     | ConnectionMemberKind::SheetPin
                     | ConnectionMemberKind::NoConnectMarker
             )
-    }) || overlapping_label_count > 1
+    }) || overlapping_label_count_exceeds_one
     {
         return false;
     }
