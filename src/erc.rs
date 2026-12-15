@@ -615,12 +615,9 @@ fn apply_marker_equivalence_filter(
         // RunErc phase order (stable within a phase), with the exact
         // upstream marker box ([55,pos]..[55,pos+19500]).
         let mut order: Vec<usize> = {
-            let schematic = path.as_ref().and_then(|path| {
-                project
-                    .schematics
-                    .iter()
-                    .find(|schematic| &schematic.path == path)
-            });
+            let schematic = path
+                .as_ref()
+                .and_then(|path| project.schematic(path));
             match schematic {
                 Some(schematic) => {
                     // One screen index build serves both the symbol
@@ -1029,11 +1026,7 @@ fn collect_symbol_occurrences(project: &SchematicProject) -> Vec<SymbolOccurrenc
     let mut occurrences = Vec::new();
 
     for (sheet_ordinal, sheet_path) in project.sheet_paths.iter().enumerate() {
-        let Some(schematic) = project
-            .schematics
-            .iter()
-            .find(|schematic| schematic.path == sheet_path.schematic_path)
-        else {
+        let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
             continue;
         };
 
@@ -1779,11 +1772,7 @@ pub fn check_unresolved_text_variables(project: &SchematicProject) -> Vec<Diagno
     let mut diagnostics = Vec::new();
 
     for sheet_path in &project.sheet_paths {
-        let Some(schematic) = project
-            .schematics
-            .iter()
-            .find(|schematic| schematic.path == sheet_path.schematic_path)
-        else {
+        let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
             continue;
         };
 
@@ -2363,11 +2352,7 @@ pub fn check_missing_netclasses(project: &SchematicProject) -> Vec<Diagnostic> {
         .unwrap_or_else(|| "Default".to_string());
 
     for sheet_path in &project.sheet_paths {
-        let Some(schematic) = project
-            .schematics
-            .iter()
-            .find(|schematic| schematic.path == sheet_path.schematic_path)
-        else {
+        let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
             continue;
         };
 
