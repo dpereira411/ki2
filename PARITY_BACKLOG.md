@@ -698,7 +698,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     token lookups likewise match allocation-free; identical measured. BOM field
     lookup likewise reuses built symbol state; identical measured. ERC shown-text
     likewise builds symbol state once per symbol; identical measured. Netlist
-    component state likewise shares the base build; identical measured.
+    component state likewise shares the base build; identical measured. Sheet
+    flag checks likewise skip property clones; identical measured.
     Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live

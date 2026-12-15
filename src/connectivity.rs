@@ -9,7 +9,7 @@ use crate::loader::{
     points_equal, reduced_net_name_sheet_path_prefix, reduced_shown_sheet_pin_text,
     resolve_point_connectivity_text_var, resolve_schematic_text_var, resolve_sheet_text_var,
     resolve_text_variables, resolved_label_text_property_value_without_connectivity,
-    resolved_sheet_text_state, resolved_symbol_text_property_value,
+    resolved_symbol_text_property_value,
     shown_label_text_without_connectivity, shown_sheet_pin_text,
 };
 use crate::model::{
@@ -13142,13 +13142,12 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
 
     for sheet_path in inputs.sheet_paths {
         if for_board
-            && !resolved_sheet_text_state(
+            && !crate::loader::resolved_sheet_on_board(
                 inputs.schematics,
                 inputs.sheet_paths,
                 sheet_path,
                 inputs.current_variant,
             )
-            .map(|state| state.on_board)
             .unwrap_or(true)
         {
             continue;

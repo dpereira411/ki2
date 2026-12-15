@@ -5,8 +5,9 @@ use crate::connectivity::collect_reduced_project_net_map;
 use crate::core::SchematicProject;
 use crate::loader::{
     resolve_schematic_text_var, resolve_sheet_text_var, resolve_text_variables,
-    resolved_label_text_property_value_without_connectivity, resolved_sheet_text_state,
-    resolved_symbol_text_property_value, resolved_symbol_text_state,
+    resolved_label_text_property_value_without_connectivity, resolved_sheet_in_bom,
+    resolved_sheet_on_board, resolved_sheet_text_state, resolved_symbol_text_property_value,
+    resolved_symbol_text_state,
 };
 use crate::model::{LabelKind, Property, SchItem, ShapeKind, Symbol};
 use crate::screen_rtree::symbol_iteration_order;
@@ -775,13 +776,12 @@ fn collect_ordered_netlist_symbols<'a>(
 
     for sheet_path in exporter_sheet_paths(project) {
         if for_board
-            && !resolved_sheet_text_state(
+            && !resolved_sheet_on_board(
                 &project.schematics,
                 &project.sheet_paths,
                 sheet_path,
                 project.current_variant(),
             )
-            .map(|state| state.on_board)
             .unwrap_or(true)
         {
             continue;
@@ -796,13 +796,12 @@ fn collect_ordered_netlist_symbols<'a>(
         // replaced_by: none
         // remove_when: none
         if for_bom
-            && !resolved_sheet_text_state(
+            && !resolved_sheet_in_bom(
                 &project.schematics,
                 &project.sheet_paths,
                 sheet_path,
                 project.current_variant(),
             )
-            .map(|state| state.in_bom)
             .unwrap_or(true)
         {
             continue;
@@ -1010,13 +1009,12 @@ fn base_pin_excluded_from_bom(
         return false;
     };
 
-    if !resolved_sheet_text_state(
+    if !resolved_sheet_in_bom(
         &project.schematics,
         &project.sheet_paths,
         sheet_path,
         project.current_variant(),
     )
-    .map(|state| state.in_bom)
     .unwrap_or(true)
     {
         return true;

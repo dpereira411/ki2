@@ -5035,6 +5035,54 @@ pub(crate) fn resolved_sheet_text_state(
     Some(state)
 }
 
+fn resolved_sheet_flags(
+    schematics: &[Schematic],
+    sheet_paths: &[LoadedSheetPath],
+    loaded_path: &LoadedSheetPath,
+    current_variant: Option<&str>,
+) -> Option<(bool, bool, bool, bool)> {
+    let sheet = find_sheet_for_loaded_path(schematics, sheet_paths, loaded_path)?;
+    let mut flags = (
+        sheet.excluded_from_sim,
+        sheet.in_bom,
+        sheet.on_board,
+        sheet.dnp,
+    );
+    if let Some(variant) = current_variant.and_then(|variant_name| {
+        sheet
+            .instances
+            .iter()
+            .find(|instance| instance.path == loaded_path.instance_path)
+            .and_then(|instance| instance.variants.get(variant_name))
+    }) {
+        flags = (
+            variant.excluded_from_sim,
+            variant.in_bom,
+            variant.on_board,
+            variant.dnp,
+        );
+    }
+    Some(flags)
+}
+
+pub(crate) fn resolved_sheet_on_board(
+    schematics: &[Schematic],
+    sheet_paths: &[LoadedSheetPath],
+    loaded_path: &LoadedSheetPath,
+    current_variant: Option<&str>,
+) -> Option<bool> {
+    resolved_sheet_flags(schematics, sheet_paths, loaded_path, current_variant).map(|flags| flags.2)
+}
+
+pub(crate) fn resolved_sheet_in_bom(
+    schematics: &[Schematic],
+    sheet_paths: &[LoadedSheetPath],
+    loaded_path: &LoadedSheetPath,
+    current_variant: Option<&str>,
+) -> Option<bool> {
+    resolved_sheet_flags(schematics, sheet_paths, loaded_path, current_variant).map(|flags| flags.1)
+}
+
 fn ordered_sheet_paths<'a>(
     sheet_paths: &'a [LoadedSheetPath],
     current_path: &'a LoadedSheetPath,
