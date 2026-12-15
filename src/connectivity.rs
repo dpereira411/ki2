@@ -327,7 +327,7 @@ impl ReducedProjectSubgraphEntry {
 // promotion branch until a fuller live `CONNECTION_SUBGRAPH` owner stores that state directly.
 fn reduced_project_subgraph_has_process_strong_driver(
     subgraphs: &[ReducedProjectSubgraphEntry],
-    subgraphs_by_sheet_and_name: &BTreeMap<(String, String), Vec<usize>>,
+    subgraphs_by_sheet_and_name: &BTreeMap<String, BTreeMap<String, Vec<usize>>>,
     subgraph_index: usize,
 ) -> bool {
     let Some(subgraph) = subgraphs.get(subgraph_index) else {
@@ -361,7 +361,8 @@ fn reduced_project_subgraph_has_process_strong_driver(
     };
 
     if subgraphs_by_sheet_and_name
-        .get(&(subgraph.sheet_instance_path.clone(), driver_name.clone()))
+        .get(subgraph.sheet_instance_path.as_str())
+        .and_then(|by_name| by_name.get(driver_name))
         .is_some_and(|same_sheet| same_sheet.iter().any(|index| *index != subgraph_index))
     {
         return false;
@@ -399,10 +400,10 @@ fn reduced_project_rebuild_process_name_indexes(
     subgraphs: &[ReducedProjectSubgraphEntry],
 ) -> (
     BTreeMap<String, Vec<usize>>,
-    BTreeMap<(String, String), Vec<usize>>,
+    BTreeMap<String, BTreeMap<String, Vec<usize>>>,
 ) {
     let mut subgraphs_by_name = BTreeMap::<String, Vec<usize>>::new();
-    let mut subgraphs_by_sheet_and_name = BTreeMap::<(String, String), Vec<usize>>::new();
+    let mut subgraphs_by_sheet_and_name = BTreeMap::<String, BTreeMap<String, Vec<usize>>>::new();
 
     for (index, subgraph) in subgraphs.iter().enumerate() {
         let owner_name = reduced_project_effective_driver_connection(subgraph)
@@ -422,7 +423,9 @@ fn reduced_project_rebuild_process_name_indexes(
         }
 
         subgraphs_by_sheet_and_name
-            .entry((subgraph.sheet_instance_path.clone(), owner_name))
+            .entry(subgraph.sheet_instance_path.clone())
+            .or_default()
+            .entry(owner_name)
             .or_default()
             .push(index);
     }
@@ -556,7 +559,7 @@ fn reduced_project_apply_weak_conflict_name(
 fn reduced_project_rename_weak_conflict_subgraphs(
     subgraphs: &mut [ReducedProjectSubgraphEntry],
     subgraphs_by_name: &mut BTreeMap<String, Vec<usize>>,
-    subgraphs_by_sheet_and_name: &mut BTreeMap<(String, String), Vec<usize>>,
+    subgraphs_by_sheet_and_name: &mut BTreeMap<String, BTreeMap<String, Vec<usize>>>,
     skip_sheets: &BTreeSet<String>,
 ) {
     for index in 0..subgraphs.len() {
@@ -1580,7 +1583,7 @@ pub(crate) struct ReducedProjectNetGraph {
     live_creation_ranks: BTreeMap<usize, usize>,
     live_handles_by_instance: BTreeMap<String, Vec<LiveReducedSubgraphHandle>>,
     subgraphs_by_name: BTreeMap<String, Vec<usize>>,
-    subgraphs_by_sheet_and_name: BTreeMap<(String, String), Vec<usize>>,
+    subgraphs_by_sheet_and_name: BTreeMap<String, BTreeMap<String, Vec<usize>>>,
     symbol_pins_by_symbol:
         BTreeMap<ReducedProjectSymbolIdentityKey, ReducedProjectSymbolPinInventory>,
     pin_subgraph_identities: BTreeMap<ReducedNetBasePinKey, usize>,
@@ -7682,7 +7685,7 @@ impl LiveReducedSubgraph {
     fn insert_into_index_name_caches(
         &self,
         subgraphs_by_name: &mut BTreeMap<String, Vec<usize>>,
-        subgraphs_by_sheet_and_name: &mut BTreeMap<(String, String), Vec<usize>>,
+        subgraphs_by_sheet_and_name: &mut BTreeMap<String, BTreeMap<String, Vec<usize>>>,
         subgraph_index: usize,
     ) {
         let name = self.cache_name();
@@ -7699,7 +7702,9 @@ impl LiveReducedSubgraph {
         }
 
         subgraphs_by_sheet_and_name
-            .entry((self.sheet_instance_path.clone(), name))
+            .entry(self.sheet_instance_path.clone())
+            .or_default()
+            .entry(name)
             .or_default()
             .push(subgraph_index);
     }
@@ -8678,10 +8683,10 @@ fn build_live_reduced_name_caches_from_handles(
     live_subgraphs: &[LiveReducedSubgraphHandle],
 ) -> (
     BTreeMap<String, Vec<usize>>,
-    BTreeMap<(String, String), Vec<usize>>,
+    BTreeMap<String, BTreeMap<String, Vec<usize>>>,
 ) {
     let mut subgraphs_by_name = BTreeMap::<String, Vec<usize>>::new();
-    let mut subgraphs_by_sheet_and_name = BTreeMap::<(String, String), Vec<usize>>::new();
+    let mut subgraphs_by_sheet_and_name = BTreeMap::<String, BTreeMap<String, Vec<usize>>>::new();
 
     for (index, handle) in live_subgraphs.iter().enumerate() {
         let subgraph = handle.borrow();
@@ -8752,7 +8757,7 @@ fn live_reduced_subgraphs_by_sheet_and_name(
 fn recache_live_reduced_subgraph_name_from_handles(
     live_subgraphs: &[LiveReducedSubgraphHandle],
     subgraphs_by_name: &mut BTreeMap<String, Vec<usize>>,
-    subgraphs_by_sheet_and_name: &mut BTreeMap<(String, String), Vec<usize>>,
+    subgraphs_by_sheet_and_name: &mut BTreeMap<String, BTreeMap<String, Vec<usize>>>,
     subgraph_index: usize,
     old_name: &str,
 ) {
@@ -8764,8 +8769,10 @@ fn recache_live_reduced_subgraph_name_from_handles(
         .borrow()
         .sheet_instance_path
         .clone();
-    let sheet_key = (sheet_path, old_name.to_string());
-    if let Some(indexes) = subgraphs_by_sheet_and_name.get_mut(&sheet_key) {
+    if let Some(indexes) = subgraphs_by_sheet_and_name
+        .get_mut(sheet_path.as_str())
+        .and_then(|by_name| by_name.get_mut(old_name))
+    {
         indexes.retain(|index| *index != subgraph_index);
     }
 
@@ -8776,7 +8783,9 @@ fn recache_live_reduced_subgraph_name_from_handles(
         .or_default()
         .push(subgraph_index);
     subgraphs_by_sheet_and_name
-        .entry((subgraph.sheet_instance_path.clone(), name))
+        .entry(subgraph.sheet_instance_path.clone())
+        .or_default()
+        .entry(name)
         .or_default()
         .push(subgraph_index);
 }
@@ -9141,11 +9150,11 @@ fn rebuild_reduced_project_graph_name_caches(
     reduced_subgraphs: &mut [ReducedProjectSubgraphEntry],
 ) -> (
     BTreeMap<String, Vec<usize>>,
-    BTreeMap<(String, String), Vec<usize>>,
+    BTreeMap<String, BTreeMap<String, Vec<usize>>>,
 ) {
     let mut net_codes = BTreeMap::<String, usize>::new();
     let mut subgraphs_by_name = BTreeMap::<String, Vec<usize>>::new();
-    let mut subgraphs_by_sheet_and_name = BTreeMap::<(String, String), Vec<usize>>::new();
+    let mut subgraphs_by_sheet_and_name = BTreeMap::<String, BTreeMap<String, Vec<usize>>>::new();
 
     for (index, subgraph) in reduced_subgraphs.iter_mut().enumerate() {
         let owner_name = reduced_project_effective_driver_connection(subgraph)
@@ -9200,7 +9209,9 @@ fn rebuild_reduced_project_graph_name_caches(
                     .push(index);
             }
             subgraphs_by_sheet_and_name
-                .entry((subgraph.sheet_instance_path.clone(), owner_name))
+                .entry(subgraph.sheet_instance_path.clone())
+                .or_default()
+                .entry(owner_name)
                 .or_default()
                 .push(index);
         } else {
@@ -14257,7 +14268,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
 
     let mut reduced_subgraphs = Vec::new();
     let mut subgraphs_by_name = BTreeMap::<String, Vec<usize>>::new();
-    let mut subgraphs_by_sheet_and_name = BTreeMap::<(String, String), Vec<usize>>::new();
+    let mut subgraphs_by_sheet_and_name = BTreeMap::<String, BTreeMap<String, Vec<usize>>>::new();
     let mut pin_subgraph_identities = BTreeMap::new();
     let mut pin_subgraph_identities_by_location = BTreeMap::new();
     let mut point_subgraph_identities = BTreeMap::new();
@@ -14348,7 +14359,9 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 .push(index);
         }
         subgraphs_by_sheet_and_name
-            .entry((subgraph.sheet_instance_path.clone(), owner_name))
+            .entry(subgraph.sheet_instance_path.clone())
+            .or_default()
+            .entry(owner_name)
             .or_default()
             .push(index);
         for base_pin in &subgraph.base_pins {
@@ -25128,7 +25141,8 @@ mod tests {
 
         graph
             .subgraphs_by_sheet_and_name
-            .get(&(sheet_path.instance_path.clone(), net_name.to_string()))
+            .get(sheet_path.instance_path.as_str())
+            .and_then(|by_name| by_name.get(net_name))
             .and_then(|indexes| indexes.first())
             .and_then(|index| test_projected_subgraph_by_index(graph, *index))
     }
@@ -25246,10 +25260,14 @@ mod tests {
             live_creation_ranks: std::collections::BTreeMap::new(),
             live_handles_by_instance: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("unconnected-(R1-Pad1)".to_string(), vec![0, 1])]),
-            subgraphs_by_sheet_and_name: BTreeMap::from([(
-                (String::new(), "unconnected-(R1-Pad1)".to_string()),
-                vec![0, 1],
-            )]),
+            subgraphs_by_sheet_and_name: BTreeMap::from([
+                (
+                    String::new(),
+                    BTreeMap::from([
+                        ("unconnected-(R1-Pad1)".to_string(), vec![0, 1]),
+                    ]),
+                ),
+            ]),
             symbol_pins_by_symbol: BTreeMap::new(),
             pin_subgraph_identities: BTreeMap::new(),
             pin_subgraph_identities_by_location: BTreeMap::new(),
@@ -25316,12 +25334,16 @@ mod tests {
             subgraphs_by_name: BTreeMap::from([("unconnected-(R1-Pad1)".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
                 (
-                    ("/a".to_string(), "unconnected-(R1-Pad1)".to_string()),
-                    vec![0],
+                    "/a".to_string(),
+                    BTreeMap::from([
+                        ("unconnected-(R1-Pad1)".to_string(), vec![0]),
+                    ]),
                 ),
                 (
-                    ("/b".to_string(), "unconnected-(R1-Pad1)".to_string()),
-                    vec![1],
+                    "/b".to_string(),
+                    BTreeMap::from([
+                        ("unconnected-(R1-Pad1)".to_string(), vec![1]),
+                    ]),
                 ),
             ]),
             symbol_pins_by_symbol: BTreeMap::new(),
@@ -25740,10 +25762,14 @@ mod tests {
             live_creation_ranks: std::collections::BTreeMap::new(),
             live_handles_by_instance: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
-            subgraphs_by_sheet_and_name: BTreeMap::from([(
-                (String::new(), "/SIG".to_string()),
-                vec![0, 1],
-            )]),
+            subgraphs_by_sheet_and_name: BTreeMap::from([
+                (
+                    String::new(),
+                    BTreeMap::from([
+                        ("/SIG".to_string(), vec![0, 1]),
+                    ]),
+                ),
+            ]),
             symbol_pins_by_symbol: BTreeMap::new(),
             pin_subgraph_identities: BTreeMap::new(),
             pin_subgraph_identities_by_location: BTreeMap::new(),
@@ -26801,8 +26827,18 @@ mod tests {
             live_handles_by_instance: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
-                (("/a".to_string(), "/SIG".to_string()), vec![0]),
-                (("/b".to_string(), "/SIG".to_string()), vec![1]),
+                (
+                    "/a".to_string(),
+                    BTreeMap::from([
+                        ("/SIG".to_string(), vec![0]),
+                    ]),
+                ),
+                (
+                    "/b".to_string(),
+                    BTreeMap::from([
+                        ("/SIG".to_string(), vec![1]),
+                    ]),
+                ),
             ]),
             symbol_pins_by_symbol: BTreeMap::new(),
             pin_subgraph_identities: BTreeMap::new(),
@@ -26904,10 +26940,14 @@ mod tests {
             live_creation_ranks: std::collections::BTreeMap::new(),
             live_handles_by_instance: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
-            subgraphs_by_sheet_and_name: BTreeMap::from([(
-                (String::new(), "/SIG".to_string()),
-                vec![0, 1],
-            )]),
+            subgraphs_by_sheet_and_name: BTreeMap::from([
+                (
+                    String::new(),
+                    BTreeMap::from([
+                        ("/SIG".to_string(), vec![0, 1]),
+                    ]),
+                ),
+            ]),
             symbol_pins_by_symbol: BTreeMap::new(),
             pin_subgraph_identities: BTreeMap::new(),
             pin_subgraph_identities_by_location: BTreeMap::new(),
@@ -27066,10 +27106,14 @@ mod tests {
             live_creation_ranks: std::collections::BTreeMap::new(),
             live_handles_by_instance: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
-            subgraphs_by_sheet_and_name: BTreeMap::from([(
-                (String::new(), "/SIG".to_string()),
-                vec![0, 1],
-            )]),
+            subgraphs_by_sheet_and_name: BTreeMap::from([
+                (
+                    String::new(),
+                    BTreeMap::from([
+                        ("/SIG".to_string(), vec![0, 1]),
+                    ]),
+                ),
+            ]),
             symbol_pins_by_symbol: BTreeMap::new(),
             pin_subgraph_identities: BTreeMap::new(),
             pin_subgraph_identities_by_location: BTreeMap::new(),
@@ -27218,10 +27262,14 @@ mod tests {
             live_creation_ranks: std::collections::BTreeMap::new(),
             live_handles_by_instance: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG1".to_string(), vec![0])]),
-            subgraphs_by_sheet_and_name: BTreeMap::from([(
-                (String::new(), "/SIG1".to_string()),
-                vec![0],
-            )]),
+            subgraphs_by_sheet_and_name: BTreeMap::from([
+                (
+                    String::new(),
+                    BTreeMap::from([
+                        ("/SIG1".to_string(), vec![0]),
+                    ]),
+                ),
+            ]),
             symbol_pins_by_symbol: BTreeMap::new(),
             pin_subgraph_identities: BTreeMap::new(),
             pin_subgraph_identities_by_location: BTreeMap::new(),
@@ -27420,10 +27468,14 @@ mod tests {
             live_creation_ranks: std::collections::BTreeMap::new(),
             live_handles_by_instance: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0])]),
-            subgraphs_by_sheet_and_name: BTreeMap::from([(
-                (String::new(), "/SIG".to_string()),
-                vec![0],
-            )]),
+            subgraphs_by_sheet_and_name: BTreeMap::from([
+                (
+                    String::new(),
+                    BTreeMap::from([
+                        ("/SIG".to_string(), vec![0]),
+                    ]),
+                ),
+            ]),
             symbol_pins_by_symbol: BTreeMap::new(),
             pin_subgraph_identities: BTreeMap::new(),
             pin_subgraph_identities_by_location: BTreeMap::new(),
@@ -31000,10 +31052,14 @@ mod tests {
                 subgraph
             }],
             subgraphs_by_name: BTreeMap::from([("/LIVE".to_string(), vec![0])]),
-            subgraphs_by_sheet_and_name: BTreeMap::from([(
-                (String::new(), "/LIVE".to_string()),
-                vec![0],
-            )]),
+            subgraphs_by_sheet_and_name: BTreeMap::from([
+                (
+                    String::new(),
+                    BTreeMap::from([
+                        ("/LIVE".to_string(), vec![0]),
+                    ]),
+                ),
+            ]),
             symbol_pins_by_symbol: BTreeMap::new(),
             pin_subgraph_identities: BTreeMap::new(),
             pin_subgraph_identities_by_location: BTreeMap::new(),
@@ -34641,10 +34697,14 @@ mod tests {
             live_creation_ranks: std::collections::BTreeMap::new(),
             live_handles_by_instance: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
-            subgraphs_by_sheet_and_name: BTreeMap::from([(
-                (String::new(), "/SIG".to_string()),
-                vec![0, 1],
-            )]),
+            subgraphs_by_sheet_and_name: BTreeMap::from([
+                (
+                    String::new(),
+                    BTreeMap::from([
+                        ("/SIG".to_string(), vec![0, 1]),
+                    ]),
+                ),
+            ]),
             symbol_pins_by_symbol: BTreeMap::new(),
             pin_subgraph_identities: BTreeMap::new(),
             pin_subgraph_identities_by_location: BTreeMap::new(),
@@ -34864,8 +34924,18 @@ mod tests {
             live_handles_by_instance: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
-                (("/a".to_string(), "/SIG".to_string()), vec![0]),
-                (("/b".to_string(), "/SIG".to_string()), vec![1]),
+                (
+                    "/a".to_string(),
+                    BTreeMap::from([
+                        ("/SIG".to_string(), vec![0]),
+                    ]),
+                ),
+                (
+                    "/b".to_string(),
+                    BTreeMap::from([
+                        ("/SIG".to_string(), vec![1]),
+                    ]),
+                ),
             ]),
             symbol_pins_by_symbol: BTreeMap::new(),
             pin_subgraph_identities: BTreeMap::new(),
@@ -35110,8 +35180,18 @@ mod tests {
             live_handles_by_instance: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
-                (("/a".to_string(), "/SIG".to_string()), vec![0]),
-                (("/b".to_string(), "/SIG".to_string()), vec![1]),
+                (
+                    "/a".to_string(),
+                    BTreeMap::from([
+                        ("/SIG".to_string(), vec![0]),
+                    ]),
+                ),
+                (
+                    "/b".to_string(),
+                    BTreeMap::from([
+                        ("/SIG".to_string(), vec![1]),
+                    ]),
+                ),
             ]),
             symbol_pins_by_symbol: BTreeMap::new(),
             pin_subgraph_identities: BTreeMap::new(),
@@ -35338,10 +35418,14 @@ mod tests {
             live_creation_ranks: std::collections::BTreeMap::new(),
             live_handles_by_instance: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0])]),
-            subgraphs_by_sheet_and_name: BTreeMap::from([(
-                (String::new(), "/SIG".to_string()),
-                vec![0],
-            )]),
+            subgraphs_by_sheet_and_name: BTreeMap::from([
+                (
+                    String::new(),
+                    BTreeMap::from([
+                        ("/SIG".to_string(), vec![0]),
+                    ]),
+                ),
+            ]),
             symbol_pins_by_symbol: BTreeMap::new(),
             pin_subgraph_identities: BTreeMap::new(),
             pin_subgraph_identities_by_location: BTreeMap::new(),
@@ -35576,8 +35660,18 @@ mod tests {
             live_handles_by_instance: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0, 1])]),
             subgraphs_by_sheet_and_name: BTreeMap::from([
-                (("/a".to_string(), "/SIG".to_string()), vec![0]),
-                (("/b".to_string(), "/SIG".to_string()), vec![1]),
+                (
+                    "/a".to_string(),
+                    BTreeMap::from([
+                        ("/SIG".to_string(), vec![0]),
+                    ]),
+                ),
+                (
+                    "/b".to_string(),
+                    BTreeMap::from([
+                        ("/SIG".to_string(), vec![1]),
+                    ]),
+                ),
             ]),
             symbol_pins_by_symbol: BTreeMap::new(),
             pin_subgraph_identities: BTreeMap::new(),
@@ -35780,10 +35874,14 @@ mod tests {
             live_creation_ranks: std::collections::BTreeMap::new(),
             live_handles_by_instance: std::collections::BTreeMap::new(),
             subgraphs_by_name: BTreeMap::from([("/SIG".to_string(), vec![0])]),
-            subgraphs_by_sheet_and_name: BTreeMap::from([(
-                (String::new(), "/SIG".to_string()),
-                vec![0],
-            )]),
+            subgraphs_by_sheet_and_name: BTreeMap::from([
+                (
+                    String::new(),
+                    BTreeMap::from([
+                        ("/SIG".to_string(), vec![0]),
+                    ]),
+                ),
+            ]),
             symbol_pins_by_symbol: BTreeMap::new(),
             pin_subgraph_identities: BTreeMap::new(),
             pin_subgraph_identities_by_location: BTreeMap::new(),
@@ -36341,7 +36439,7 @@ mod tests {
         assert_eq!(subgraphs[0].drivers[0].connection.net_code, 1);
         assert_eq!(by_name.get("/SIG"), Some(&vec![0]));
         assert_eq!(
-            by_sheet_and_name.get(&("".to_string(), "/SIG".to_string())),
+            by_sheet_and_name.get("").and_then(|by_name| by_name.get("/SIG")),
             Some(&vec![0])
         );
         assert!(!by_name.contains_key("/STALE"));
@@ -37582,7 +37680,14 @@ mod tests {
         );
         graph.live_subgraphs[0].borrow_mut().chosen_driver = None;
         graph.subgraphs_by_sheet_and_name =
-            BTreeMap::from([(("/child".to_string(), "/LIVE".to_string()), vec![1])]);
+            BTreeMap::from([
+                (
+                    "/child".to_string(),
+                    BTreeMap::from([
+                        ("/LIVE".to_string(), vec![1]),
+                    ]),
+                ),
+            ]);
 
         let subgraph = test_find_projected_subgraph_by_name(&graph, "/LIVE", &sheet_path)
             .expect("live sheet-local name");
@@ -42331,7 +42436,7 @@ mod tests {
         assert_eq!(by_name.get("/OLD"), Some(&Vec::new()));
         assert_eq!(by_name.get("/NEW"), Some(&vec![0]));
         assert_eq!(
-            by_sheet_and_name.get(&(String::new(), "/NEW".to_string())),
+            by_sheet_and_name.get("").and_then(|by_name| by_name.get("/NEW")),
             Some(&vec![0])
         );
     }
@@ -55540,8 +55645,10 @@ mod tests {
         subgraphs[2].chosen_driver_index = Some(0);
         subgraphs[3].chosen_driver_index = Some(0);
 
-        let unique_sheet_pin_map =
-            BTreeMap::from([(("".to_string(), "/SIG".to_string()), vec![2])]);
+        let unique_sheet_pin_map = BTreeMap::from([(
+            "".to_string(),
+            BTreeMap::from([("/SIG".to_string(), vec![2])]),
+        )]);
         assert!(!super::reduced_project_subgraph_has_process_strong_driver(
             &subgraphs,
             &unique_sheet_pin_map,
@@ -55563,8 +55670,10 @@ mod tests {
             3
         ));
 
-        let conflicting_sheet_pin_map =
-            BTreeMap::from([(("".to_string(), "/SIG".to_string()), vec![2, 3])]);
+        let conflicting_sheet_pin_map = BTreeMap::from([(
+            "".to_string(),
+            BTreeMap::from([("/SIG".to_string(), vec![2, 3])]),
+        )]);
         assert!(!super::reduced_project_subgraph_has_process_strong_driver(
             &subgraphs,
             &conflicting_sheet_pin_map,
@@ -55603,10 +55712,13 @@ mod tests {
         subgraphs[0].chosen_driver_index = Some(0);
         subgraphs[1].chosen_driver_index = Some(0);
 
-        let by_sheet_and_name = BTreeMap::from([
-            (("/child".to_string(), "/child/SIG".to_string()), vec![0]),
-            (("/child".to_string(), "SIG".to_string()), vec![1]),
-        ]);
+        let by_sheet_and_name = BTreeMap::from([(
+            "/child".to_string(),
+            BTreeMap::from([
+                ("/child/SIG".to_string(), vec![0]),
+                ("SIG".to_string(), vec![1]),
+            ]),
+        )]);
 
         assert!(!super::reduced_project_subgraph_has_process_strong_driver(
             &subgraphs,
@@ -55655,7 +55767,7 @@ mod tests {
         assert_eq!(by_name.get("/SIG_1"), Some(&vec![0]));
         assert_eq!(by_name.get("/SIG"), Some(&vec![1]));
         assert_eq!(
-            by_sheet_and_name.get(&("".to_string(), "/SIG_1".to_string())),
+            by_sheet_and_name.get("").and_then(|by_name| by_name.get("/SIG_1")),
             Some(&vec![0])
         );
     }
@@ -55680,7 +55792,7 @@ mod tests {
 
         assert_eq!(by_name.get("/SIG"), Some(&vec![0]));
         assert_eq!(
-            by_sheet_and_name.get(&("".to_string(), "/SIG".to_string())),
+            by_sheet_and_name.get("").and_then(|by_name| by_name.get("/SIG")),
             Some(&vec![0])
         );
         assert!(!by_name.contains_key("/STALE"));
