@@ -1546,7 +1546,7 @@ pub(crate) struct ReducedProjectNetGraph {
     live_no_connect_subgraph_identities: BTreeMap<String, BTreeMap<PointKey, usize>>,
     live_symbol_pin_identities: LiveSymbolPinIdentities,
     live_bus_entry_identities: LiveBusEntryIdentities,
-    live_base_pin_points: std::collections::BTreeSet<(std::path::PathBuf, PointKey)>,
+    live_base_pin_points: BTreeMap<std::path::PathBuf, std::collections::BTreeSet<PointKey>>,
     reduced_base_pin_points: BTreeMap<std::path::PathBuf, std::collections::BTreeSet<PointKey>>,
     live_hierarchy_parents: LiveHierarchyParentMap,
     reduced_hier_child_index_map: BTreeMap<usize, Vec<usize>>,
@@ -14681,7 +14681,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         BTreeMap::new();
     let mut live_symbol_pin_identities = LiveSymbolPinIdentities::default();
     let mut live_bus_entry_identities = LiveBusEntryIdentities::default();
-    let mut live_base_pin_points = std::collections::BTreeSet::new();
+    let mut live_base_pin_points: BTreeMap<
+        std::path::PathBuf,
+        std::collections::BTreeSet<PointKey>,
+    > = BTreeMap::new();
     for (position, handle) in live_subgraphs.iter().enumerate() {
         let subgraph = handle.borrow();
         live_handle_positions
@@ -14722,10 +14725,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         }
         for base_pin in &subgraph.base_pins {
             let candidate = base_pin.borrow();
-            live_base_pin_points.insert((
-                candidate.pin.schematic_path.clone(),
-                candidate.pin.key.at,
-            ));
+            live_base_pin_points
+                .entry(candidate.pin.schematic_path.clone())
+                .or_default()
+                .insert(candidate.pin.key.at);
             let key = &candidate.pin.key;
             live_symbol_pin_identities
                 .strict
@@ -18649,7 +18652,8 @@ fn live_same_sheet_pin_endpoint_has_owner(
 ) -> bool {
     if graph
         .live_base_pin_points
-        .contains(&(wire_item.schematic_path.clone(), endpoint))
+        .get(&wire_item.schematic_path)
+        .is_some_and(|points| points.contains(&endpoint))
     {
         return true;
     }
@@ -18667,15 +18671,12 @@ fn live_same_sheet_pin_endpoint_has_owner(
     // Index holds every live base pin by (path, point); the per-path
     // epsilon match over its range is identical to the former full
     // scan of every live handle.
-    let start = (wire_item.schematic_path.clone(), PointKey(0, 0));
-    let end = (
-        wire_item.schematic_path.clone(),
-        PointKey(u64::MAX, u64::MAX),
-    );
     graph
         .live_base_pin_points
-        .range(start..=end)
-        .any(|(_, key)| point_key_matches(*key, endpoint_at))
+        .get(&wire_item.schematic_path)
+        .into_iter()
+        .flat_map(|points| points.range(PointKey(0, 0)..=PointKey(u64::MAX, u64::MAX)))
+        .any(|key| point_key_matches(*key, endpoint_at))
 }
 
 fn live_reduced_subgraph_endpoint_has_owner(
@@ -24892,7 +24893,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -25251,7 +25252,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -25323,7 +25324,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -25456,7 +25457,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -25753,7 +25754,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -25944,7 +25945,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -26025,7 +26026,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -26105,7 +26106,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -26167,7 +26168,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -26373,7 +26374,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -26664,7 +26665,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -26820,7 +26821,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -26934,7 +26935,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -27100,7 +27101,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -27256,7 +27257,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -27462,7 +27463,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -29090,7 +29091,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -29287,7 +29288,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -30297,7 +30298,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -30469,7 +30470,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -30616,7 +30617,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -30769,7 +30770,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -31015,7 +31016,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -34676,7 +34677,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -34902,7 +34903,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -35047,7 +35048,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -35158,7 +35159,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -35285,7 +35286,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -35397,7 +35398,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -35638,7 +35639,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -35853,7 +35854,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -38344,7 +38345,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -38549,7 +38550,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -44094,7 +44095,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -44265,7 +44266,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -44369,7 +44370,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -44471,7 +44472,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -46195,7 +46196,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -55979,7 +55980,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -56089,7 +56090,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -56185,7 +56186,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -56269,7 +56270,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
@@ -56379,7 +56380,7 @@ mod tests {
             live_no_connect_subgraph_identities: BTreeMap::new(),
             live_symbol_pin_identities: super::LiveSymbolPinIdentities::default(),
             live_bus_entry_identities: super::LiveBusEntryIdentities::default(),
-            live_base_pin_points: std::collections::BTreeSet::new(),
+            live_base_pin_points: std::collections::BTreeMap::new(),
             live_hierarchy_parents: super::LiveHierarchyParentMap::default(),
             reduced_hier_child_index_map: std::collections::BTreeMap::new(),
             reduced_base_pin_points: std::collections::BTreeMap::new(),
