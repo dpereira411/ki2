@@ -748,7 +748,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     identical measured. Core symbol-path sheet lookup likewise indexed;
     identical measured. BOM wildcard matching likewise allocation-free per
     offset; identical measured. Footprint wildcard matching likewise case-folds
-    in place; identical measured. Ordered sheet paths likewise iterate without
+    in place; identical measured. Symbol UUID ranks likewise cached on the
+    project; identical measured. Ordered sheet paths likewise iterate without
     collecting; identical measured. Connected-bus owners likewise indexed by
     connection pointer; identical measured. Live wire/bus items likewise indexed by
     path for dangling checks; identical measured. Loader text-resolution schematic loops

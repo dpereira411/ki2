@@ -52,6 +52,8 @@ pub struct SchematicProject {
     symbol_traversal_rank_cache:
         RefCell<HashMap<usize, std::rc::Rc<std::collections::BTreeMap<usize, usize>>>>,
     symbol_iteration_order_cache: RefCell<HashMap<usize, std::rc::Rc<Vec<usize>>>>,
+    symbol_uuid_rank_cache:
+        RefCell<HashMap<usize, std::rc::Rc<HashMap<String, usize>>>>,
     symbol_occurrences_cache:
         RefCell<Option<std::rc::Rc<Vec<crate::erc::SymbolOccurrence>>>>,
     symbol_item_index_cache:
@@ -142,6 +144,7 @@ impl SchematicProject {
             sheet_paths_by_symbol_path,
             symbol_traversal_rank_cache: RefCell::new(HashMap::new()),
             symbol_iteration_order_cache: RefCell::new(HashMap::new()),
+            symbol_uuid_rank_cache: RefCell::new(HashMap::new()),
             symbol_occurrences_cache: RefCell::new(None),
             symbol_item_index_cache: RefCell::new(HashMap::new()),
             screen_item_index_cache: RefCell::new(HashMap::new()),
@@ -648,6 +651,32 @@ impl SchematicProject {
             .borrow_mut()
             .insert(key, order.clone());
         order
+    }
+
+    pub(crate) fn cached_symbol_uuid_ranks(
+        &self,
+        schematic: &Schematic,
+    ) -> std::rc::Rc<HashMap<String, usize>> {
+        let key = schematic as *const Schematic as usize;
+        if let Some(ranks) = self.symbol_uuid_rank_cache.borrow().get(&key) {
+            return ranks.clone();
+        }
+        let order = self.cached_symbol_iteration_order(schematic);
+        let mut ranks: HashMap<String, usize> = HashMap::new();
+        for (rank, item_index) in order.iter().enumerate() {
+            if let crate::model::SchItem::Symbol(symbol) = &schematic.screen.items[*item_index] {
+                if let Some(uuid) = symbol.uuid.clone() {
+                    // Insert (not or_insert): duplicate UUIDs keep the
+                    // last rank, matching the former HashMap collect.
+                    ranks.insert(uuid, rank);
+                }
+            }
+        }
+        let ranks = std::rc::Rc::new(ranks);
+        self.symbol_uuid_rank_cache
+            .borrow_mut()
+            .insert(key, ranks.clone());
+        ranks
     }
 
     pub(crate) fn cached_screen_item_index(

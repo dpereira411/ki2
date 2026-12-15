@@ -629,25 +629,7 @@ fn apply_marker_equivalence_filter(
                     // (OfType(SCH_SYMBOL_T)); insertion order into the
                     // simulated tree must follow it (symbol_iteration_order
                     // is the load-path traversal projection).
-                    let symbol_rank: std::collections::HashMap<String, usize> = screen_index
-                        .item_order()
-                        .into_iter()
-                        .filter(|item_index| {
-                            matches!(
-                                schematic.screen.items[*item_index],
-                                crate::model::SchItem::Symbol(_)
-                            )
-                        })
-                        .enumerate()
-                            .filter_map(|(rank, item_index)| {
-                                match &schematic.screen.items[item_index] {
-                                    crate::model::SchItem::Symbol(symbol) => {
-                                        symbol.uuid.clone().map(|uuid| (uuid, rank))
-                                    }
-                                    _ => None,
-                                }
-                            })
-                            .collect();
+                    let symbol_rank = project.cached_symbol_uuid_ranks(schematic);
                     insert_order.sort_by_cached_key(|diag_index| {
                         let diag = &diagnostics[*diag_index];
                         let phase = marker_creation_phase(diag.code);
