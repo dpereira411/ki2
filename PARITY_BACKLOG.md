@@ -686,6 +686,7 @@ This file is the authoritative execution backlog for parity work in this reposit
     identical measured. Live handle-id sorts likewise cache keys; identical
     measured. Builder point ordering likewise caches keys; identical measured.
     Creation ranks likewise use per-occurrence rank maps; identical measured.
+    Adapter seed target likewise resolved once; identical measured.
     Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live

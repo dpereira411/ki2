@@ -12854,14 +12854,26 @@ type ReducedSymbolPinProjectionCache = std::cell::RefCell<
     BTreeMap<(String, std::path::PathBuf, usize), std::rc::Rc<Vec<ProjectedSymbolPin>>>,
 >;
 
-fn strong_driver_matches_identity(
-    driver: &ReducedProjectStrongDriver,
+enum StrongDriverTarget {
+    SymbolPin {
+        symbol_uuid: Option<String>,
+        pin_number: Option<String>,
+        at: PointKey,
+    },
+    SheetPin {
+        at: PointKey,
+    },
+    Label {
+        at: PointKey,
+    },
+}
+
+fn strong_driver_target_for_identity(
     identity: ConnectionItemIdentity,
     schematic: &Schematic,
     sheet_path: &crate::loader::LoadedSheetPath,
     pin_projection_cache: &ReducedSymbolPinProjectionCache,
-    exact_at: bool,
-) -> bool {
+) -> Option<StrongDriverTarget> {
     match identity {
         ConnectionItemIdentity::SymbolPin {
             screen_item_index,
@@ -12869,7 +12881,7 @@ fn strong_driver_matches_identity(
         } => {
             let Some(SchItem::Symbol(symbol)) = schematic.screen.items.get(screen_item_index)
             else {
-                return false;
+                return None;
             };
             let cache_key = (
                 sheet_path.instance_path.clone(),
@@ -12893,20 +12905,12 @@ fn strong_driver_matches_identity(
                     pins
                 }
             };
-            let Some(pin) = projected_pin_by_index(&pins, pin_index) else {
-                return false;
-            };
-            matches!(
-                &driver.identity,
-                Some(ReducedProjectDriverIdentity::SymbolPin {
-                    symbol_uuid,
-                    at,
-                    pin_number,
-                    ..
-                }) if symbol_uuid == &symbol.uuid
-                    && pin_number == &pin.number
-                    && (!exact_at || *at == point_key(pin.at))
-            )
+            let pin = projected_pin_by_index(&pins, pin_index)?;
+            Some(StrongDriverTarget::SymbolPin {
+                symbol_uuid: symbol.uuid.clone(),
+                pin_number: pin.number.clone(),
+                at: point_key(pin.at),
+            })
         }
         ConnectionItemIdentity::SheetPin {
             screen_item_index,
@@ -12914,32 +12918,60 @@ fn strong_driver_matches_identity(
         } => {
             let Some(SchItem::Sheet(sheet)) = schematic.screen.items.get(screen_item_index)
             else {
-                return false;
+                return None;
             };
-            let Some(pin) = sheet.pins.get(pin_index) else {
-                return false;
-            };
-            matches!(
-                &driver.identity,
-                Some(ReducedProjectDriverIdentity::SheetPin { at, .. })
-                    if *at == point_key(pin.at)
-            )
+            let pin = sheet.pins.get(pin_index)?;
+            Some(StrongDriverTarget::SheetPin {
+                at: point_key(pin.at),
+            })
         }
         ConnectionItemIdentity::ScreenItem {
             screen_item_index,
         } => {
             let Some(SchItem::Label(label)) = schematic.screen.items.get(screen_item_index)
             else {
-                return false;
+                return None;
             };
-            match &driver.identity {
-                Some(
-                    ReducedProjectDriverIdentity::Label { at, .. }
-                    | ReducedProjectDriverIdentity::LabelOccurrence { at, .. },
-                ) => *at == point_key(label.at),
-                _ => false,
-            }
+            Some(StrongDriverTarget::Label {
+                at: point_key(label.at),
+            })
         }
+    }
+}
+
+fn strong_driver_matches_target(
+    driver: &ReducedProjectStrongDriver,
+    target: &StrongDriverTarget,
+    exact_at: bool,
+) -> bool {
+    match target {
+        StrongDriverTarget::SymbolPin {
+            symbol_uuid,
+            pin_number,
+            at,
+        } => matches!(
+            &driver.identity,
+            Some(ReducedProjectDriverIdentity::SymbolPin {
+                symbol_uuid: driver_uuid,
+                at: driver_at,
+                pin_number: driver_pin_number,
+                ..
+            }) if driver_uuid == symbol_uuid
+                && driver_pin_number == pin_number
+                && (!exact_at || driver_at == at)
+        ),
+        StrongDriverTarget::SheetPin { at } => matches!(
+            &driver.identity,
+            Some(ReducedProjectDriverIdentity::SheetPin { at: driver_at, .. })
+                if driver_at == at
+        ),
+        StrongDriverTarget::Label { at } => match &driver.identity {
+            Some(
+                ReducedProjectDriverIdentity::Label { at: driver_at, .. }
+                | ReducedProjectDriverIdentity::LabelOccurrence { at: driver_at, .. },
+            ) => driver_at == at,
+            _ => false,
+        },
     }
 }
 
@@ -12994,13 +13026,15 @@ fn adapter_seed_index_for(
         return None;
     }
     let chosen = sg.chosen_driver?;
+    let target =
+        strong_driver_target_for_identity(chosen, schematic, sheet_path, pin_projection_cache)?;
     strong_drivers
         .iter()
-        .position(|d| strong_driver_matches_identity(d, chosen, schematic, sheet_path, pin_projection_cache, true))
+        .position(|d| strong_driver_matches_target(d, &target, true))
         .or_else(|| {
             strong_drivers
                 .iter()
-                .position(|d| strong_driver_matches_identity(d, chosen, schematic, sheet_path, pin_projection_cache, false))
+                .position(|d| strong_driver_matches_target(d, &target, false))
         })
 }
 
