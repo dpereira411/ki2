@@ -6745,7 +6745,7 @@ impl LiveReducedSubgraph {
             component.push(handle);
         }
 
-        component.sort_by_key(live_subgraph_handle_id);
+        component.sort_by_cached_key(live_subgraph_handle_id);
         component
     }
 
@@ -6829,7 +6829,7 @@ impl LiveReducedSubgraph {
             }
         }
 
-        promoted.sort_by_key(|handle| live_subgraph_handle_id(handle));
+        promoted.sort_by_cached_key(|handle| live_subgraph_handle_id(handle));
         promoted.dedup_by(|left, right| Rc::ptr_eq(left, right));
         promoted
     }
@@ -7241,13 +7241,11 @@ impl LiveReducedSubgraph {
             }
         }
 
-        recurse_targets.sort_by(|(left_handle, left_member), (right_handle, right_member)| {
-            live_subgraph_handle_id(left_handle)
-                .cmp(&live_subgraph_handle_id(right_handle))
-                .then(
-                    live_bus_member_handle_id(left_member)
-                        .cmp(&live_bus_member_handle_id(right_member)),
-                )
+        recurse_targets.sort_by_cached_key(|(handle, member)| {
+            (
+                live_subgraph_handle_id(handle),
+                live_bus_member_handle_id(member),
+            )
         });
         recurse_targets.dedup_by(|(left_handle, left_member), (right_handle, right_member)| {
             Rc::ptr_eq(left_handle, right_handle) && Rc::ptr_eq(left_member, right_member)
@@ -7634,7 +7632,7 @@ impl LiveReducedSubgraph {
                     candidate_handles
                         .extend(subgraphs_by_name.get(old_name).cloned().unwrap_or_default());
                 }
-                candidate_handles.sort_by_key(live_subgraph_handle_id);
+                candidate_handles.sort_by_cached_key(live_subgraph_handle_id);
                 candidate_handles.dedup_by(|left, right| Rc::ptr_eq(left, right));
 
                 for candidate_handle in candidate_handles {
@@ -11582,7 +11580,7 @@ fn update_item_connectivity(
         // (std::sort + remove_duplicates). For fresh parses allocation
         // order follows file order, so pointer order is screen-index
         // order (pins of a symbol allocated with it, in pin order).
-        members.sort_by_key(|member| {
+        members.sort_by_cached_key(|member| {
             let pin_index = match &member.source_item {
                 ConnectionItemIdentity::SymbolPin { pin_index, .. }
                 | ConnectionItemIdentity::SheetPin { pin_index, .. } => *pin_index,

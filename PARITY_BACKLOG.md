@@ -683,7 +683,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     recurses live; identical measured. Model float sorts likewise cache keys;
     identical measured. Driver ranking bus subsets likewise precomputed;
     identical measured. Library pin draw-order likewise cached-key sorted;
-    identical measured. Sheet
+    identical measured. Live handle-id sorts likewise cache keys; identical
+    measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
