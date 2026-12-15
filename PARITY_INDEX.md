@@ -428,14 +428,15 @@ Allowed `local_kind` values:
     - `loader::pin_function_compare_order_tests::pin_function_search_uses_kicad_compare_order`
     - `tests/validate.rs::netlist_net_name_pin_function_distinguishes_local_and_global_power`
     - `tests/validate.rs::netlist_exclude_tokens_resolve_through_containing_rule_area`
+    - `tests/validate.rs::netlist_op_tokens_resolve_to_no_data_placeholders`
       (recacheName prepend: local-power `/LGND` + `/A/LGND`, global-power `VCC`)
     - per-token kicad-cli 10.0.0 ERC differential (special tokens resolve in
       both; unknown and lowercase `${unit}` unresolved in both) and netlist
       value differential for pin functions
-  blocker: OP(...) operating-point tokens (SPICE subsystem out of scope);
-    rule-area containment uses the reduced field-box projection (raw field
-    text width), so symbols near an area border can differ from upstream's
-    shown-text boxes
+  blocker: label-side OP(...) branch unported (symbol OP ports the
+    no-operating-point-data placeholders only); rule-area containment uses
+    the reduced field-box projection (raw field text width), so symbols
+    near an area border can differ from upstream's shown-text boxes
   notes: token matching is case-sensitive (IsSameAs) after the
     case-insensitive field loop, matching upstream branch order
 

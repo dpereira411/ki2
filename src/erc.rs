@@ -1597,8 +1597,8 @@ fn shown_symbol_property_text(
 //   cross-reference, field loop, special tokens, sheet fallback
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: OP(...) operating-point tokens stay unresolved here
-//   (SPICE subsystem out of scope); field values return raw
+// divergence: field values return raw (single-pass expansion); OP(...)
+//   tokens resolve via the no-operating-point-data placeholder rules
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -1613,6 +1613,11 @@ fn shown_symbol_property_text_with_state(
     resolve_text_variables(
         &property.value,
         &|token| {
+            if let Some(value) =
+                crate::loader::resolve_symbol_op_text_var(symbol, state, sheet_path, token)
+            {
+                return Some(value);
+            }
             if token.contains(':') {
                 if let Some(value) = resolve_cross_reference_text_var(
                     &project.schematics,
@@ -1684,6 +1689,11 @@ fn shown_lib_draw_text_with_state(
     resolve_text_variables(
         text,
         &|token| {
+            if let Some(value) =
+                crate::loader::resolve_symbol_op_text_var(symbol, state, sheet_path, token)
+            {
+                return Some(value);
+            }
             if token.contains(':') {
                 if let Some(value) = resolve_cross_reference_text_var(
                     &project.schematics,

@@ -5891,6 +5891,62 @@ fn netlist_child_sheet_net_class_label_names_net_no_net() {
     let _ = fs::remove_dir_all(dir);
 }
 
+// upstream: SCH_SYMBOL::ResolveTextVar() operating-point branch with no
+//   simulation data loaded — GetOperatingPoint returns "--" for found
+//   signals (empty operating-points map), "?" for a pin the model does
+//   not have, and the token grammar is the anchored OP regex (so
+//   ${OPACITY} and ${OPX} also resolve, lowercase ${op} does not).
+//   Verified against kicad-cli 10.0.0: netlist value
+//   "--|--|?|--|--|--|--|${op}|?" and exactly one ERC unresolved marker.
+#[test]
+fn netlist_op_tokens_resolve_to_no_data_placeholders() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_op_tokens_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("root.kicad_sch");
+    let project_path = dir.join("root.kicad_pro");
+    let report_path = dir.join("root.xml");
+
+    fs::write(&root_path, r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73c00000-0000-0000-0000-000000000001") (paper "A4")
+  (lib_symbols (symbol "Device:R" (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1)))) (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1)))) (symbol "R_1_1" (pin passive line (at 0 0 180) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))) (pin passive line (at 10 0 0) (length 2.54) (name "2" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1))))))))
+  (symbol (lib_id "Device:R") (at 5 0 0) (uuid "73c00000-0000-0000-0000-000000000002") (property "Reference" "R1" (at 5 -2 0) (effects (font (size 1 1)))) (property "Value" "${OP}|${OP:1}|${OP:9}|${OP:power}|${OPACITY}|${OP:1.2V}|${OPX}|${op}|${OP:A}" (at 5 2 0) (effects (font (size 1 1)))) (instances (project "probe" (path "/73c00000-0000-0000-0000-000000000002" (reference "R1") (unit 1)))))
+)"##).expect("write root");
+    fs::write(&project_path, r##"{ "meta": { "filename": "root.kicad_pro", "version": 1 }, "net_settings": { "classes": [{ "name": "Default", "priority": 2147483647 }], "meta": { "version": 3 }, "netclass_assignments": {}, "netclass_patterns": [] }, "sheets": [["73c00000-0000-0000-0000-000000000001", "root"]] }"##).expect("write project");
+
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "xml",
+            "--output",
+            report_path.to_str().expect("path string"),
+            root_path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "netlist must succeed");
+    let xml = fs::read_to_string(&report_path).expect("read netlist");
+    assert!(
+        xml.contains("<value>--|--|?|--|--|--|--|${op}|?</value>"),
+        "{xml}"
+    );
+
+    let load = load_schematic_tree(&root_path).expect("load tree");
+    let project = SchematicProject::from_load_result(load);
+    let unresolved = erc::run(&project)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "erc-unresolved-variable")
+        .count();
+    assert_eq!(unresolved, 1);
+
+    let _ = fs::remove_dir_all(dir);
+}
+
 #[test]
 fn erc_reports_unresolved_text_variables_in_linked_library_items() {
     let path = temp_schematic(

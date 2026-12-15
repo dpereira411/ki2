@@ -5394,8 +5394,9 @@ fn symbol_short_reference(symbol: &crate::model::Symbol, state: &ResolvedSymbolT
 //   (IsSameAs), unlike the case-insensitive field loop before it.
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: OP(...) operating-point tokens stay unresolved (the SPICE
-//   model subsystem is out of scope); the rule-area contribution to
+// divergence: OP(...) tokens are handled by resolve_symbol_op_text_var
+//   ahead of this resolver (no-operating-point-data placeholders only);
+//   the rule-area contribution to
 //   ResolveExcluded* locates the symbol by pointer identity in its
 //   schematic (clone-projected symbols miss it); footprint/description/
 //   keyword texts resolve nested tokens through the sheet/schematic chain
@@ -5613,6 +5614,113 @@ pub(crate) fn resolve_symbol_special_text_var(
         }
         _ => None,
     }
+}
+
+// upstream: SCH_SYMBOL::ResolveTextVar() operating-point branch — token
+//   grammar ^OP(:[^.]*)?(.([0-9])?([a-zA-Z]*))?$ (case-sensitive), pin
+//   matched against model pins by lowercased name/number, unresolved pin
+//   -> "?"; the signal then goes through
+//   SCHEMATIC::GetOperatingPoint, which with an empty operating-points
+//   map (no simulation run, always the case on these CLI paths) returns
+//   "" for spice signals "gnd"/"0" and "--" otherwise
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: model pins are approximated by the selected unit's lib pins
+//   (SIM_LIB_MGR model construction is out of scope); spiceRef is the
+//   lowercased short reference with spice-markup character folding; the
+//   label-side OP branch (SCH_LABEL_BASE) is not ported here
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn resolve_symbol_op_text_var(
+    symbol: &Symbol,
+    state: &ResolvedSymbolTextState,
+    loaded_path: &LoadedSheetPath,
+    token: &str,
+) -> Option<String> {
+    let rest = token.strip_prefix("OP")?;
+    let mut pin_part: Option<String> = None;
+    let mut suffix = rest;
+    if let Some(after_colon) = suffix.strip_prefix(':') {
+        let end = after_colon.find('.').unwrap_or(after_colon.len());
+        pin_part = Some(after_colon[..end].to_ascii_lowercase());
+        suffix = &after_colon[end..];
+    }
+    if !suffix.is_empty() {
+        let chars: Vec<char> = suffix.chars().collect();
+        let mut index = 1usize;
+        if index < chars.len() && chars[index].is_ascii_digit() {
+            index += 1;
+        }
+        while index < chars.len() && chars[index].is_ascii_alphabetic() {
+            index += 1;
+        }
+        if index != chars.len() {
+            return None;
+        }
+    }
+
+    let spice_ref: String = symbol_short_reference(symbol, state)
+        .chars()
+        .map(|ch| {
+            let lower = ch.to_ascii_lowercase();
+            if lower.is_ascii_alphanumeric() || lower == '_' {
+                lower
+            } else {
+                '_'
+            }
+        })
+        .collect();
+
+    let signal = match &pin_part {
+        None => spice_ref.clone(),
+        Some(pin) if pin == "power" => format!("{spice_ref}:power"),
+        Some(pin) => {
+            let unit_selection =
+                crate::rule_area::symbol_unit_selection(symbol, Some(&loaded_path.instance_path));
+            let body_style = symbol.body_style.unwrap_or(1);
+            let model_pins: Vec<&crate::model::LibDrawItem> = symbol
+                .lib_symbol
+                .as_ref()
+                .map(|lib_symbol| {
+                    lib_symbol
+                        .units
+                        .iter()
+                        .filter(|unit| {
+                            unit.unit_number == unit_selection && unit.body_style == body_style
+                        })
+                        .flat_map(|unit| unit.draw_items.iter())
+                        .filter(|item| item.kind == "pin")
+                        .collect()
+                })
+                .unwrap_or_default();
+            let Some(matched) = model_pins.iter().find(|lib_pin| {
+                lib_pin.number.as_deref().is_some_and(|number| {
+                    number.to_ascii_lowercase() == *pin
+                }) || lib_pin.name.as_deref().is_some_and(|name| {
+                    name.to_ascii_lowercase() == *pin
+                })
+            }) else {
+                return Some("?".to_string());
+            };
+            if model_pins.len() == 2 {
+                spice_ref.clone()
+            } else {
+                format!(
+                    "{spice_ref}:{}",
+                    matched.number.as_deref().unwrap_or_default()
+                )
+            }
+        }
+    };
+
+    Some(
+        if signal == "gnd" || signal == "0" {
+            String::new()
+        } else {
+            "--".to_string()
+        },
+    )
 }
 
 // upstream: SCH_SYMBOL::ResolveTextVar() pin-function branch
@@ -5907,6 +6015,11 @@ pub(crate) fn resolved_symbol_text_property_value_with_state(
     Some(resolve_text_variables(
         &value,
         &|nested| {
+            if let Some(value) =
+                resolve_symbol_op_text_var(symbol, state, loaded_path, nested)
+            {
+                return Some(value);
+            }
             if nested.contains(':') {
                 if let Some(value) = resolve_cross_reference_text_var_with_graph(
                     schematics,

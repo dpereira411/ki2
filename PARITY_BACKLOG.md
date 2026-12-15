@@ -2109,7 +2109,14 @@ Loader / hierarchy:
   NET_NAME/SHORT_NET_NAME/NET_CLASS(pin) through pin connections incl. the
   "/<NO NET>" driverless form and "<Unresolved: pin N>" miss form; verified against
   kicad-cli ERC + netlist values). Remaining in this family: OP(...) operating-point
-  tokens (SPICE subsystem, out of scope); rule-area flag contribution to
+  tokens ported 2026-12-15 for the no-operating-point-data case
+  (loader::resolve_symbol_op_text_var ahead of cross-reference in both symbol
+  chains: anchored OP regex incl. the OPACITY quirk, pin match against
+  selected-unit lib pins, misses resolve "?", found signals resolve "--"
+  via the empty operating-points map, "gnd"/"0" spice signals resolve "";
+  verified token-for-token against kicad-cli netlist value + ERC counts;
+  label-side OP branch remains unported, as does any real operating-point
+  data); rule-area flag contribution to
   ResolveExcluded* ported 2026-12-15 (SCH_ITEM::ResolveExcluded* rule-area half:
   connectivity::reduced_symbol_in_excluded_rule_area over the cached rule-area
   containment, flags read from the area item itself — verified against kicad-cli
