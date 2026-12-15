@@ -2475,6 +2475,11 @@ those routes.
    assignments and exported classes for direct fields, rule area directives, and bus members
    before deleting the point-scan path. Preserve the old path until comparison passes, then remove
    it in the same feature that migrates its final caller.
+   Progress 2026-12-15: rule-area cache + child-field collection landed (`src/rule_area.rs`,
+   refresh sweep over `source_items`); point-scan netclass paths deleted. Exported classes
+   match KiCad on `multinetclasses` (upstream TestMultiNetclasses), `component_classes`, and
+   `hierarchical_component_classes`; 31/31 netlist corpus byte-identical. Remaining: live
+   `m_items` pointer membership (Gate 1 class), not class-fact ownership.
    **Gate:** no point-scan ownership remains for migrated class facts; direct fields, rule areas,
    and bus-member results match KiCad.
 
@@ -2531,19 +2536,32 @@ Screen R-tree rectangle fidelity for `tstamps` ordering (resolved 2026-12-13):
 
 Netclass ownership in the live connection graph:
 - blocker:
-  - exporter netclass projection still reads reduced `subgraph.netclasses` snapshots, which are
-    gathered by point scans; KiCad `CONNECTION_SUBGRAPH::GetNetclassesForDriver()` reads the
-    subgraph's owned items, each item's rule-area cache, and direct child fields
+  - exporter netclass projection still reads reduced `subgraph.netclasses` snapshots, but they
+    are now gathered the upstream way (2026-12-15): `src/rule_area.rs` ports
+    `UpdateRuleAreasInScreens`/`RefreshContainedItemsAndDirectives` (border-only directive
+    attachment via integer-IU `CollideEdge(point, 5)`, wire/bus segment, label point,
+    symbol/sheet rect + pin containment) per (screen, sheet occurrence), and the
+    `Recalculate()` refresh sweep unions `GetNetclassesForDriver()` over each subgraph's
+    owned `source_items` (rule-area cache directives + all direct canonical "Netclass"
+    child fields with non-empty shown text). Component classes likewise ported
+    (`GetComponentClassNames` / `getSheetComponentClasses` /
+    `getComponentClassNamesForAllSymbolUnits` with multi-unit gating and sheet-class merge;
+    byte-identical to kicad-cli on both upstream fixtures). Remaining gaps: subgraph items
+    are reduced indexes rather than live `m_items` pointers, rule-area caches rebuild
+    fresh per occurrence instead of reset/refresh in place, symbol/sheet collision boxes
+    are the reduced mm Bounds projection, and shown text resolves through
+    without-connectivity label tokens
   - live label and hierarchical-port driver identities now retain sheet occurrence, but the graph
-    still lacks the per-item/per-sheet `ConnectedItems` cache from `updateItemConnectivity()`,
-    authoritative item membership during construction and absorption, and item-attached rule
-    area and child-field access
+    still lacks the per-item/per-sheet `ConnectedItems` cache from `updateItemConnectivity()`
+    as the authoritative construction/absorption membership source
 - unblock path:
   1. port `updateItemConnectivity()` and its per-item/per-sheet connected-item cache
+     (projection exists; make it authoritative for construction/absorption)
   2. use that cache for `buildItemSubGraphs()`, `AddItem()`, and `Absorb()`
-  3. port rule area cache attachment and direct child field access in the relevant sheet occurrence
-     for `GetNetclassesForDriver()`
-  4. run `CONNECTION_GRAPH::Recalculate()` netclass-driver aggregation against those owned items
+  3. [x] port rule area cache attachment and direct child field access in the relevant sheet occurrence
+     for `GetNetclassesForDriver()` (2026-12-15, `src/rule_area.rs`)
+  4. [x] run `CONNECTION_GRAPH::Recalculate()` netclass-driver aggregation against those owned items
+     (2026-12-15 refresh sweep over `source_items` + cache; bus-member expansion unchanged)
   5. make net-map/export consumers read the graph-assigned effective netclass directly and remove
      reduced snapshot class aggregation
 

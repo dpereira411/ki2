@@ -5,12 +5,11 @@ use crate::connectivity::collect_reduced_project_net_map;
 use crate::core::SchematicProject;
 use crate::loader::{
     resolve_schematic_text_var, resolve_sheet_text_var, resolve_text_variables,
-    resolved_label_text_property_value_without_connectivity,
     resolved_sheet_on_board, resolved_sheet_text_state,
     resolved_symbol_text_property_value_with_state,
     resolved_symbol_text_state,
 };
-use crate::model::{LabelKind, Property, SchItem, ShapeKind, Symbol};
+use crate::model::{Property, SchItem, Symbol};
 use crate::string_utils::unescape_string_netname;
 use time::{OffsetDateTime, macros::format_description};
 
@@ -140,149 +139,21 @@ fn resolved_property_value(properties: &[Property], token: &str) -> Option<Strin
         .map(|property| property.value.clone())
 }
 
-fn point_in_polygon(point: [f64; 2], polygon: &[[f64; 2]]) -> bool {
-    if polygon.len() < 3 {
-        return false;
-    }
-
-    let mut inside = false;
-
-    for (index, start) in polygon.iter().enumerate() {
-        let end = polygon[(index + 1) % polygon.len()];
-
-        let intersects = ((start[1] > point[1]) != (end[1] > point[1]))
-            && (point[0]
-                < ((end[0] - start[0]) * (point[1] - start[1]) / (end[1] - start[1])) + start[0]);
-
-        if intersects {
-            inside = !inside;
-        }
-    }
-
-    inside
-}
-
-// upstream: SCH_RULE_AREA::RefreshContainedItemsAndDirectives `CollideEdge` label attachment
+// upstream: getComponentClassFields lambda in
+//   NETLIST_EXPORTER_XML::getSheetComponentClasses / SCH_SYMBOL::GetComponentClassNames
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: uses a coordinate tolerance instead of the live `SHAPE_POLY_SET::CollideEdge`
-//   clearance calculation
+// divergence: shown text resolves through the loader's without-connectivity
+//   label token path; field ownership is the reduced label property list
 // local_only_reason: none
 // replaced_by: none
-// remove_when: the reduced shape model carries the polygon collision engine
-fn point_on_polygon_boundary(point: [f64; 2], polygon: &[[f64; 2]], tolerance: f64) -> bool {
-    if polygon.len() < 2 {
-        return false;
-    }
-
-    for (index, start) in polygon.iter().enumerate() {
-        let end = polygon[(index + 1) % polygon.len()];
-        let dx = end[0] - start[0];
-        let dy = end[1] - start[1];
-        let length_squared = dx * dx + dy * dy;
-
-        let (closest_x, closest_y) = if length_squared <= f64::EPSILON {
-            (start[0], start[1])
-        } else {
-            let t = (((point[0] - start[0]) * dx + (point[1] - start[1]) * dy) / length_squared)
-                .clamp(0.0, 1.0);
-            (start[0] + t * dx, start[1] + t * dy)
-        };
-
-        let distance_x = point[0] - closest_x;
-        let distance_y = point[1] - closest_y;
-
-        if distance_x * distance_x + distance_y * distance_y <= tolerance * tolerance {
-            return true;
-        }
-    }
-
-    false
-}
-
-// upstream: SCH_RULE_AREA::RefreshContainedItemsAndDirectives `GetPolyShape().Collide( rect )`
-// parity_status: partial
-// local_kind: upstream-native
-// divergence: axis-aligned rectangle approximation with no sheet rotation
-// local_only_reason: none
-// replaced_by: none
-// remove_when: the reduced shape model carries the polygon collision engine
-fn rectangle_intersects_polygon(origin: [f64; 2], size: [f64; 2], polygon: &[[f64; 2]]) -> bool {
-    if polygon.len() < 3 {
-        return false;
-    }
-
-    let corners = [
-        origin,
-        [origin[0] + size[0], origin[1]],
-        [origin[0] + size[0], origin[1] + size[1]],
-        [origin[0], origin[1] + size[1]],
-    ];
-
-    if corners
-        .iter()
-        .any(|corner| point_in_polygon(*corner, polygon))
-        || polygon.iter().any(|vertex| {
-            vertex[0] >= origin[0]
-                && vertex[0] <= origin[0] + size[0]
-                && vertex[1] >= origin[1]
-                && vertex[1] <= origin[1] + size[1]
-        })
-    {
-        return true;
-    }
-
-    let rect_edges = [
-        (corners[0], corners[1]),
-        (corners[1], corners[2]),
-        (corners[2], corners[3]),
-        (corners[3], corners[0]),
-    ];
-
-    rect_edges.iter().any(|(rect_start, rect_end)| {
-        polygon.iter().enumerate().any(|(index, poly_start)| {
-            let poly_end = polygon[(index + 1) % polygon.len()];
-
-            let orientation = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
-                (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-            };
-
-            let o1 = orientation(*rect_start, *rect_end, *poly_start);
-            let o2 = orientation(*rect_start, *rect_end, poly_end);
-            let o3 = orientation(*poly_start, poly_end, *rect_start);
-            let o4 = orientation(*poly_start, poly_end, *rect_end);
-
-            let on_segment = |start: [f64; 2], point: [f64; 2], end: [f64; 2]| {
-                point[0] >= start[0].min(end[0])
-                    && point[0] <= start[0].max(end[0])
-                    && point[1] >= start[1].min(end[1])
-                    && point[1] <= start[1].max(end[1])
-            };
-
-            ((o1 > 0.0 && o2 < 0.0) || (o1 < 0.0 && o2 > 0.0))
-                && ((o3 > 0.0 && o4 < 0.0) || (o3 < 0.0 && o4 > 0.0))
-                || (o1 == 0.0 && on_segment(*rect_start, *poly_start, *rect_end))
-                || (o2 == 0.0 && on_segment(*rect_start, poly_end, *rect_end))
-                || (o3 == 0.0 && on_segment(*poly_start, *rect_start, poly_end))
-                || (o4 == 0.0 && on_segment(*poly_start, *rect_end, poly_end))
-        })
-    })
-}
-
-// upstream: NETLIST_EXPORTER_XML::getSheetComponentClasses `getComponentClassFields` lambda
-// parity_status: partial
-// local_kind: upstream-native
-// divergence: reads reduced directive-label fields instead of live `SCH_FIELD` state; text
-//   resolution goes through the loader helper
-// local_only_reason: none
-// replaced_by: none
-// remove_when: the reduced label model shares the live `SCH_FIELD` text resolver
+// remove_when: none
 fn directive_component_classes(
     project: &SchematicProject,
     sheet_path: &crate::loader::LoadedSheetPath,
     directive: &crate::model::Label,
 ) -> Vec<String> {
-    resolved_label_text_property_value_without_connectivity(
+    crate::loader::resolved_label_text_property_values_without_connectivity(
         &project.schematics,
         &project.sheet_paths,
         sheet_path,
@@ -291,66 +162,64 @@ fn directive_component_classes(
         directive,
         "Component Class",
     )
-    .filter(|value| !value.is_empty())
-    .into_iter()
-    .collect()
 }
 
-fn collect_rule_area_component_classes(
+// upstream: SCH_SYMBOL::GetComponentClassNames( aPath )
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: rule-area ownership reads the reduced per-occurrence cache;
+//   symbol identity resolves through the cached uuid index
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn symbol_component_class_names(
     project: &SchematicProject,
     sheet_path: &crate::loader::LoadedSheetPath,
     symbol: &Symbol,
 ) -> Vec<String> {
-    let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
-        return Vec::new();
-    };
+    let mut classes = crate::loader::resolved_symbol_text_property_values_with_state(
+        &project.schematics,
+        &project.sheet_paths,
+        sheet_path,
+        project.project.as_ref(),
+        project.current_variant(),
+        &project.cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path),
+        "Component Class",
+    );
 
-    schematic
-        .screen
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            SchItem::Shape(shape)
-                if shape.kind == ShapeKind::RuleArea
-                    && point_in_polygon(symbol.at, &shape.points) =>
+    let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
+        return classes;
+    };
+    let Some(symbol_index) = symbol
+        .uuid
+        .as_deref()
+        .and_then(|uuid| project.symbol_item_index_for_uuid(schematic, uuid))
+    else {
+        return classes;
+    };
+    let cache = project.cached_rule_area_cache(schematic, Some(&sheet_path.instance_path));
+    for rule_area_index in cache.rule_areas_for_item(symbol_index) {
+        for directive_index in cache.directives_for_rule_area(rule_area_index) {
+            if let Some(SchItem::Label(label)) =
+                schematic.screen.items.get(*directive_index)
             {
-                Some(shape)
+                classes.extend(directive_component_classes(project, sheet_path, label));
             }
-            _ => None,
-        })
-        .flat_map(|rule_area| {
-            schematic
-                .screen
-                .items
-                .iter()
-                .filter_map(move |item| match item {
-                    SchItem::Label(label)
-                        if label.kind == LabelKind::Directive
-                            && (point_in_polygon(label.at, &rule_area.points)
-                                || point_on_polygon_boundary(
-                                    label.at,
-                                    &rule_area.points,
-                                    0.001,
-                                )) =>
-                    {
-                        Some(label)
-                    }
-                    _ => None,
-                })
-        })
-        .flat_map(|directive| directive_component_classes(project, sheet_path, directive))
-        .collect()
+        }
+    }
+
+    classes
 }
 
 // upstream: NETLIST_EXPORTER_XML::getSheetComponentClasses
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: builds the map from reduced loaded sheet paths instead of a live
-//   `SCH_SHEET_PATH` list keyed by `std::map`; rule-area containment uses the reduced
-//   rectangle/polygon helpers
+// divergence: builds the map from reduced loaded sheet paths (string keys)
+//   instead of a live std::map<SCH_SHEET_PATH, ...>; rule areas read the
+//   per-occurrence cache (sheet item GetRuleAreaCache)
 // local_only_reason: none
 // replaced_by: none
-// remove_when: the reduced hierarchy owns full `SCH_SHEET` objects and rule-area caches
+// remove_when: none
 fn collect_sheet_component_classes(project: &SchematicProject) -> Vec<(String, Vec<String>)> {
     let mut result = Vec::new();
 
@@ -358,8 +227,9 @@ fn collect_sheet_component_classes(project: &SchematicProject) -> Vec<(String, V
         let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
             continue;
         };
+        let cache = project.cached_rule_area_cache(schematic, Some(&sheet_path.instance_path));
 
-        for item in &schematic.screen.items {
+        for (sheet_index, item) in schematic.screen.items.iter().enumerate() {
             let SchItem::Sheet(sheet_item) = item else {
                 continue;
             };
@@ -368,34 +238,13 @@ fn collect_sheet_component_classes(project: &SchematicProject) -> Vec<(String, V
             };
 
             let mut classes = Vec::new();
-
-            for item in &schematic.screen.items {
-                let SchItem::Shape(shape) = item else {
-                    continue;
-                };
-
-                if shape.kind != ShapeKind::RuleArea
-                    || !rectangle_intersects_polygon(sheet_item.at, sheet_item.size, &shape.points)
-                {
-                    continue;
-                }
-
-                for item in &schematic.screen.items {
-                    let SchItem::Label(label) = item else {
-                        continue;
-                    };
-
-                    if label.kind != LabelKind::Directive {
-                        continue;
-                    }
-
-                    if !(point_in_polygon(label.at, &shape.points)
-                        || point_on_polygon_boundary(label.at, &shape.points, 0.001))
+            for rule_area_index in cache.rule_areas_for_item(sheet_index) {
+                for directive_index in cache.directives_for_rule_area(rule_area_index) {
+                    if let Some(SchItem::Label(label)) =
+                        schematic.screen.items.get(*directive_index)
                     {
-                        continue;
+                        classes.extend(directive_component_classes(project, sheet_path, label));
                     }
-
-                    classes.extend(directive_component_classes(project, sheet_path, label));
                 }
             }
 
@@ -421,12 +270,15 @@ fn sheet_path_is_contained_within(path: &str, container: &str) -> bool {
             .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
-// Upstream parity: reduced local analogue for `NETLIST_EXPORTER_XML::getComponentClassNamesForAllSymbolUnits()`.
-// This is not a 1:1 KiCad component-class owner because the Rust tree still lacks KiCad's cached
-// rule-area child-item membership, but it preserves the exported symbol-field and
-// enclosing-rule-area directive-field collection, merges across same-reference units, merges the
-// `getSheetComponentClasses()` sheet-level map, and sorts/deduplicates class names before
-// `<component_classes>` export.
+// upstream: NETLIST_EXPORTER_XML::getComponentClassNamesForAllSymbolUnits
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: sheet list is the loaded project sheet paths and sheet-class
+//   keys are instance-path strings; unit selection reads reduced instance
+//   records (GetUnitSelection fallback m_unit preserved)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 fn collect_component_class_names_for_all_symbol_units(
     project: &SchematicProject,
     symbol: &Symbol,
@@ -434,74 +286,76 @@ fn collect_component_class_names_for_all_symbol_units(
     reference: &str,
     sheet_component_classes: &[(String, Vec<String>)],
 ) -> Vec<String> {
-    let mut class_names = Vec::new();
+    let mut comp_class_names = std::collections::BTreeSet::new();
+    let mut symbol_sheets: Vec<String> = vec![symbol_sheet.instance_path.clone()];
 
-    for candidate_path in &project.sheet_paths {
-        let Some(schematic) = project.schematic(&candidate_path.schematic_path) else {
-            continue;
-        };
+    comp_class_names.extend(symbol_component_class_names(project, symbol_sheet, symbol));
 
-        for item in &schematic.screen.items {
-            let SchItem::Symbol(candidate_symbol) = item else {
+    let primary_unit =
+        crate::rule_area::symbol_unit_selection(symbol, Some(&symbol_sheet.instance_path));
+
+    if crate::rule_area::symbol_unit_count(symbol) > 1 {
+        for candidate_path in &project.sheet_paths {
+            let Some(schematic) = project.schematic(&candidate_path.schematic_path) else {
                 continue;
             };
 
-            let Some(candidate_reference) = resolved_symbol_text_property_value_with_state(
-                &project.schematics,
-                &project.sheet_paths,
-                candidate_path,
-                project.project.as_ref(),
-                project.current_variant(),
-                &project
-                    .cached_resolved_symbol_text_state(candidate_symbol, &candidate_path.instance_path),
-                "Reference",
-            ) else {
-                continue;
-            };
+            for item in &schematic.screen.items {
+                let SchItem::Symbol(candidate_symbol) = item else {
+                    continue;
+                };
 
-            if !candidate_reference.eq_ignore_ascii_case(reference) {
-                continue;
-            }
+                let Some(candidate_reference) =
+                    resolved_symbol_text_property_value_with_state(
+                        &project.schematics,
+                        &project.sheet_paths,
+                        candidate_path,
+                        project.project.as_ref(),
+                        project.current_variant(),
+                        &project.cached_resolved_symbol_text_state(
+                            candidate_symbol,
+                            &candidate_path.instance_path,
+                        ),
+                        "Reference",
+                    )
+                else {
+                    continue;
+                };
 
-            if candidate_path.instance_path == symbol_sheet.instance_path
-                && candidate_symbol.uuid == symbol.uuid
-            {
-                // Keep the same control-flow split as upstream: collect the primary symbol once,
-                // then merge any additional same-reference units/screens onto the same class set.
-            }
-
-            if let Some(value) = resolved_symbol_text_property_value_with_state(
-                &project.schematics,
-                &project.sheet_paths,
-                candidate_path,
-                project.project.as_ref(),
-                project.current_variant(),
-                &project
-                    .cached_resolved_symbol_text_state(candidate_symbol, &candidate_path.instance_path),
-                "Component Class",
-            ) {
-                if !value.is_empty() {
-                    class_names.push(value);
+                if !candidate_reference.eq_ignore_ascii_case(reference) {
+                    continue;
                 }
-            }
 
-            class_names.extend(collect_rule_area_component_classes(
-                project,
-                candidate_path,
-                candidate_symbol,
-            ));
-
-            for (sheet_path, classes) in sheet_component_classes {
-                if sheet_path_is_contained_within(&candidate_path.instance_path, sheet_path) {
-                    class_names.extend(classes.iter().cloned());
+                let other_unit = crate::rule_area::symbol_unit_selection(
+                    candidate_symbol,
+                    Some(&candidate_path.instance_path),
+                );
+                if other_unit == primary_unit {
+                    continue;
                 }
+
+                symbol_sheets.push(candidate_path.instance_path.clone());
+                comp_class_names.extend(symbol_component_class_names(
+                    project,
+                    candidate_path,
+                    candidate_symbol,
+                ));
             }
         }
     }
 
-    class_names.sort();
-    class_names.dedup();
-    class_names
+    // Add sheet-level component classes (after candidate collection).
+    for (sheet_path, classes) in sheet_component_classes {
+        for symbol_sheet_path in &symbol_sheets {
+            if sheet_path_is_contained_within(symbol_sheet_path, sheet_path) {
+                comp_class_names.extend(classes.iter().cloned());
+            }
+        }
+    }
+
+    // std::sort with wxString::Cmp (bytewise); BTreeSet iteration is the
+    // same lexicographic order for UTF-8 strings.
+    comp_class_names.into_iter().collect()
 }
 
 fn resolved_sheet_property_name(property: &Property) -> String {

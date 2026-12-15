@@ -7,13 +7,14 @@ use crate::core::SchematicProject;
 use crate::loader::{
     LoadedProjectSettings, LoadedSheetPath, SymbolPinTextVarKind, collect_wire_segments,
     points_equal, reduced_net_name_sheet_path_prefix, reduced_shown_sheet_pin_text,
-    resolve_point_connectivity_text_var, resolve_schematic_text_var, resolve_sheet_text_var,
-    resolve_text_variables, resolved_label_text_property_value_without_connectivity,
-    resolved_symbol_text_property_value,
+    resolve_point_connectivity_text_var, resolve_schematic_text_var, resolve_sheet_field_text,
+    resolve_sheet_text_var, resolve_text_variables,
+    resolved_label_text_property_values_without_connectivity, resolved_symbol_text_state,
+    resolved_symbol_text_property_value, resolved_symbol_text_property_values_with_state,
     shown_label_text_without_connectivity, shown_sheet_pin_text,
 };
 use crate::model::{
-    Label, LabelKind, MirrorAxis, SchItem, Schematic, Shape, ShapeKind, SheetPinShape, Symbol,
+    Label, LabelKind, MirrorAxis, SchItem, Schematic, ShapeKind, SheetPinShape, Symbol,
 };
 
 const IU_PER_MM: f64 = 10_000.0;
@@ -2849,6 +2850,7 @@ struct ReducedSchematicPointInputs {
     directive_label_indices: Vec<usize>,
     rule_area_indices: Vec<usize>,
     has_netclass_fields: bool,
+    rule_area_cache: std::rc::Rc<crate::rule_area::ScreenRuleAreaCache>,
 }
 
 fn schematic_content_fingerprint(schematic: &Schematic) -> u64 {
@@ -3040,6 +3042,12 @@ fn cached_point_inputs(
                 component_by_point.entry(point_key(member.at)).or_insert(index);
             }
         }
+        let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
+        let rule_area_cache = std::rc::Rc::new(crate::rule_area::build_rule_area_cache(
+            schematic,
+            &screen_index,
+            sheet_path.map(|path| path.instance_path.as_str()),
+        ));
         let inputs = std::rc::Rc::new(ReducedSchematicPointInputs {
             components,
             component_by_point,
@@ -3048,6 +3056,7 @@ fn cached_point_inputs(
             directive_label_indices: collect_reduced_directive_label_indices(schematic),
             rule_area_indices: collect_reduced_rule_area_indices(schematic),
             has_netclass_fields: schematic_has_netclass_fields(schematic),
+            rule_area_cache,
         });
         let mut cache = cache.borrow_mut();
         if cache.len() >= 32 {
@@ -8975,47 +8984,91 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
         let schematic = &inputs.schematics[schematic_index];
 
         let cached_inputs = cached_point_inputs(schematic, Some(sheet_path));
-        let wire_segments = &cached_inputs.wire_segments;
-        let junctions = &cached_inputs.junctions;
         let directive_label_indices = &cached_inputs.directive_label_indices;
         let rule_area_indices = &cached_inputs.rule_area_indices;
-        let has_netclass_fields = &cached_inputs.has_netclass_fields;
+        let has_netclass_fields = cached_inputs.has_netclass_fields;
+        let rule_area_cache = &cached_inputs.rule_area_cache;
 
+        // upstream: CONNECTION_GRAPH::Recalculate netclass sweep
+        //   (checkNetclassDrivers): for every item of every subgraph,
+        //   GetNetclassesForDriver(item) — the item's rule-area cache
+        //   directives plus its direct canonical "Netclass" child fields.
         let mut netclasses = BTreeSet::new();
-        let mut unique_points: Vec<PointKey> = subgraph.points.iter().copied().collect();
-        unique_points.sort_unstable();
-        unique_points.dedup();
-        for point in unique_points {
-            let at = [f64::from_bits(point.0), f64::from_bits(point.1)];
-            netclasses.extend(collect_reduced_netclasses_on_component(
-                schematic,
-                at,
-                connection_component_in_inputs(&cached_inputs, at),
-                wire_segments,
-                junctions,
-                directive_label_indices,
-                rule_area_indices,
-                *has_netclass_fields,
-                |directive: &crate::model::Label| {
-                    reduced_directive_netclass_value(inputs, sheet_path, directive)
-                },
-                |label: &crate::model::Label| {
-                    if label.kind == crate::model::LabelKind::Directive {
-                        return None;
+        if has_netclass_fields {
+            for item_index in subgraph.source_items.keys().copied().collect::<Vec<_>>() {
+                match schematic.screen.items.get(item_index) {
+                    Some(SchItem::Label(label)) => {
+                        if label.kind == crate::model::LabelKind::Directive {
+                            netclasses.extend(reduced_directive_netclass_values(
+                                inputs, sheet_path, label,
+                            ));
+                        } else {
+                            netclasses.extend(
+                                resolved_label_text_property_values_without_connectivity(
+                                    inputs.schematics,
+                                    inputs.sheet_paths,
+                                    sheet_path,
+                                    inputs.project,
+                                    inputs.current_variant,
+                                    label,
+                                    "Netclass",
+                                ),
+                            );
+                        }
                     }
+                    Some(SchItem::Symbol(symbol)) => {
+                        let state = resolved_symbol_text_state(
+                            symbol,
+                            &sheet_path.instance_path,
+                            inputs.current_variant,
+                        );
+                        netclasses.extend(resolved_symbol_text_property_values_with_state(
+                            inputs.schematics,
+                            inputs.sheet_paths,
+                            sheet_path,
+                            inputs.project,
+                            inputs.current_variant,
+                            &state,
+                            "Netclass",
+                        ));
+                    }
+                    Some(SchItem::Sheet(sheet)) => {
+                        for property in &sheet.properties {
+                            if property.canonical_name(false) != "Netclass" {
+                                continue;
+                            }
+                            let value = resolve_sheet_field_text(
+                                inputs.schematics,
+                                inputs.sheet_paths,
+                                sheet_path,
+                                Some(sheet_path),
+                                inputs.project,
+                                inputs.current_variant,
+                                &property.value,
+                                0,
+                            );
+                            if !value.is_empty() {
+                                netclasses.insert(value);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
 
-                    resolved_label_text_property_value_without_connectivity(
-                        inputs.schematics,
-                        inputs.sheet_paths,
-                        sheet_path,
-                        inputs.project,
-                        inputs.current_variant,
-                        label,
-                        "Netclass",
-                    )
-                    .filter(|value| !value.is_empty())
-                },
-            ));
+                for rule_area_index in rule_area_cache.rule_areas_for_item(item_index) {
+                    for directive_index in
+                        rule_area_cache.directives_for_rule_area(rule_area_index)
+                    {
+                        if let Some(SchItem::Label(label)) =
+                            schematic.screen.items.get(*directive_index)
+                        {
+                            netclasses.extend(reduced_directive_netclass_values(
+                                inputs, sheet_path, label,
+                            ));
+                        }
+                    }
+                }
+            }
         }
         subgraph.netclasses = netclasses;
 
@@ -9029,42 +9082,14 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
                 let at = [f64::from_bits(point.0), f64::from_bits(point.1)];
                 resolve_reduced_netclass_on_component(
                     schematic,
-                    at,
                     Some(sheet_path),
                     connection_component_in_inputs(&cached_inputs, at),
-                    wire_segments,
-                    junctions,
+                    rule_area_cache,
                     directive_label_indices,
                     rule_area_indices,
-                    *has_netclass_fields,
+                    has_netclass_fields,
                     |directive: &crate::model::Label| {
-                        if directive.kind != crate::model::LabelKind::Directive {
-                            return None;
-                        }
-
-                        directive.properties.iter().find_map(|property| {
-                            (property.key.eq_ignore_ascii_case("NETCLASS")
-                                || property.key.eq_ignore_ascii_case("NET CLASS")
-                                || property.key.eq_ignore_ascii_case("NET_CLASS"))
-                                .then(|| {
-                                    crate::loader::resolve_text_variables(
-                                        &property.value,
-                                        &|nested| {
-                                            crate::loader::resolve_label_text_token_without_connectivity(
-                                                inputs.schematics,
-                                                inputs.sheet_paths,
-                                                sheet_path,
-                                                inputs.project,
-                                                inputs.current_variant,
-                                                directive,
-                                                nested,
-                                            )
-                                        },
-                                        0,
-                                    )
-                                })
-                                .filter(|value| !value.is_empty())
-                        })
+                        reduced_directive_netclass_values(inputs, sheet_path, directive)
                     },
                     |label: &crate::model::Label| {
                         shown_label_text_without_connectivity(
@@ -9078,10 +9103,10 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
                     },
                     |label: &crate::model::Label| {
                         if label.kind == crate::model::LabelKind::Directive {
-                            return None;
+                            return Vec::new();
                         }
 
-                        resolved_label_text_property_value_without_connectivity(
+                        resolved_label_text_property_values_without_connectivity(
                             inputs.schematics,
                             inputs.sheet_paths,
                             sheet_path,
@@ -9090,7 +9115,6 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
                             label,
                             "Netclass",
                         )
-                        .filter(|value| !value.is_empty())
                     },
                 )
             })
@@ -13356,7 +13380,6 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         (
             Vec<[[f64; 2]; 2]>,
             Vec<[[f64; 2]; 2]>,
-            Vec<Vec<[f64; 2]>>,
             Vec<(usize, [f64; 2], [f64; 2])>,
             Vec<(usize, [f64; 2], [f64; 2])>,
             Vec<[[f64; 2]; 2]>,
@@ -13433,17 +13456,6 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             (
                 collect_wire_segments(schematic),
                 collect_line_overlap_segments(schematic),
-                schematic
-                    .screen
-                    .items
-                    .iter()
-                    .filter_map(|item| match item {
-                        SchItem::Shape(shape) if shape.kind == ShapeKind::RuleArea => {
-                            Some(shape.points.clone())
-                        }
-                        _ => None,
-                    })
-                    .collect(),
                 schematic
                     .screen
                     .items
@@ -13544,7 +13556,6 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         let (
             wire_segments,
             line_overlap_segments,
-            rule_area_polygons,
             wire_candidates_cached,
             bus_candidates_cached,
             wire_overlap_segments,
@@ -13635,6 +13646,8 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         // occurrence (NC pins are drained into their own components, so
         // co-location must be evaluated across components, not within).
         let mut nc_by_point: BTreeMap<PointKey, (bool, bool)> = BTreeMap::new();
+        let directive_rule_area_cache =
+            cached_point_inputs(schematic, Some(sheet_path)).rule_area_cache.clone();
         for component in &components {
             dangling_directive_label_links
                 .extend(collect_reduced_subgraph_directive_label_links(
@@ -13642,7 +13655,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     component,
                     &wire_segments,
                     &line_overlap_segments,
-                    &rule_area_polygons,
+                    &directive_rule_area_cache,
                 ));
             four_way_junction_points
                 .extend(collect_reduced_subgraph_four_way_junction_points(
@@ -23221,10 +23234,12 @@ fn collect_reduced_subgraph_directive_label_links(
     connected_component: &ConnectionComponent,
     wire_segments: &[[[f64; 2]; 2]],
     line_overlap_segments: &[[[f64; 2]; 2]],
-    rule_area_polygons: &[Vec<[f64; 2]>],
+    rule_area_cache: &crate::rule_area::ScreenRuleAreaCache,
 ) -> Vec<ReducedDirectiveLabelLink> {
-    // Member-driven (component label members by source identity) with
-    // rule-area polygons precomputed once per occurrence by the caller.
+    // Member-driven (component label members by source identity); the
+    // connected-rule-area half of IsDangling() reads the upstream cache
+    // (border CollideEdge attachment only — interior directives are NOT
+    // attached and stay dangling).
     let mut label_members: Vec<(&ConnectionMember, usize)> = connected_component
         .members
         .iter()
@@ -23255,9 +23270,7 @@ fn collect_reduced_subgraph_directive_label_links(
                     wire_segments,
                     line_overlap_segments,
                 )
-                && !rule_area_polygons
-                    .iter()
-                    .any(|polygon| point_in_polygon(label.at, polygon)))
+                && !rule_area_cache.is_directive_attached(label_index))
             .then_some(ReducedDirectiveLabelLink {
                 schematic_path: schematic.path.clone(),
                 at: point_key(label.at),
@@ -23405,103 +23418,9 @@ pub(crate) fn reduced_connected_wire_label_full_names_at(
     names
 }
 
-fn points_share_segment(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
-    points_equal(a, c) || points_equal(a, d) || points_equal(b, c) || points_equal(b, d)
-}
 
-fn segment_orientation(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
-    ((b[0] - a[0]) * (c[1] - a[1])) - ((b[1] - a[1]) * (c[0] - a[0]))
-}
 
-fn segment_intersects_segment(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
-    let o1 = segment_orientation(a, b, c);
-    let o2 = segment_orientation(a, b, d);
-    let o3 = segment_orientation(c, d, a);
-    let o4 = segment_orientation(c, d, b);
 
-    if o1.abs() < 1e-9 && point_on_kicad_segment(c, a, b) {
-        return true;
-    }
-    if o2.abs() < 1e-9 && point_on_kicad_segment(d, a, b) {
-        return true;
-    }
-    if o3.abs() < 1e-9 && point_on_kicad_segment(a, c, d) {
-        return true;
-    }
-    if o4.abs() < 1e-9 && point_on_kicad_segment(b, c, d) {
-        return true;
-    }
-
-    ((o1 > 0.0 && o2 < 0.0) || (o1 < 0.0 && o2 > 0.0))
-        && ((o3 > 0.0 && o4 < 0.0) || (o3 < 0.0 && o4 > 0.0))
-}
-
-fn point_in_polygon(point: [f64; 2], polygon: &[[f64; 2]]) -> bool {
-    if polygon.len() < 3 {
-        return false;
-    }
-
-    let mut inside = false;
-
-    for index in 0..polygon.len() {
-        let start = polygon[index];
-        let end = polygon[(index + 1) % polygon.len()];
-
-        if point_on_kicad_segment(point, start, end) {
-            return true;
-        }
-
-        let intersects = ((start[1] > point[1]) != (end[1] > point[1]))
-            && (point[0]
-                < ((end[0] - start[0]) * (point[1] - start[1]) / (end[1] - start[1])) + start[0]);
-
-        if intersects {
-            inside = !inside;
-        }
-    }
-
-    inside
-}
-
-// Upstream parity: reduced local analogue for the rule-area/netclass geometry half of
-// `SCH_CONNECTION_GRAPH::GetNetclassesForDriver()`. This is not a 1:1 KiCad rule-area owner
-// because the Rust tree still lacks cached rule-area membership and full subgraph objects. It is
-// needed so the shared reduced connectivity owner can decide which directive/rule-area netclass
-// providers apply to a point instead of leaving that ownership split across loader callers.
-fn rule_area_contains_connected_component(
-    rule_area: &Shape,
-    at: [f64; 2],
-    wire_segments: &[[[f64; 2]; 2]],
-    connected_segments: &[usize],
-) -> bool {
-    if rule_area.kind != ShapeKind::RuleArea || rule_area.points.len() < 3 {
-        return false;
-    }
-
-    if point_in_polygon(at, &rule_area.points) {
-        return true;
-    }
-
-    connected_segments.iter().copied().any(|segment_index| {
-        let segment = wire_segments[segment_index];
-
-        if point_in_polygon(segment[0], &rule_area.points)
-            || point_in_polygon(segment[1], &rule_area.points)
-        {
-            return true;
-        }
-
-        rule_area.points.iter().enumerate().any(|(index, start)| {
-            let end = rule_area.points[(index + 1) % rule_area.points.len()];
-
-            if points_share_segment(segment[0], segment[1], *start, end) {
-                return false;
-            }
-
-            segment_intersects_segment(segment[0], segment[1], *start, end)
-        })
-    })
-}
 
 // upstream: CONNECTION_SUBGRAPH::GetDriverPriority label branches
 // parity_status: same
@@ -24737,76 +24656,43 @@ where
         shown_sheet_pin_text,
     )
 }
-// Shown "Netclass" field of a directive label, as GetNetclassesForDriver reads it.
-fn reduced_directive_netclass_value(
+// Shown "Netclass" fields of a directive label, as GetNetclassesForDriver reads it.
+// upstream: SCH_RULE_AREA::GetResolvedNetclasses / GetNetclassesForDriver
+//   child-field branch (canonical "Netclass", label-parent "Net Class" mapped,
+//   every match, shown non-empty)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: shown text resolves through the without-connectivity label
+//   token path (loader owner)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn reduced_directive_netclass_values(
     inputs: &ReducedProjectGraphInputs<'_>,
     sheet_path: &LoadedSheetPath,
     directive: &crate::model::Label,
-) -> Option<String> {
+) -> Vec<String> {
     if directive.kind != crate::model::LabelKind::Directive {
-        return None;
+        return Vec::new();
     }
 
-    directive.properties.iter().find_map(|property| {
-        (property.key.eq_ignore_ascii_case("NETCLASS")
-            || property.key.eq_ignore_ascii_case("NET CLASS")
-            || property.key.eq_ignore_ascii_case("NET_CLASS"))
-            .then(|| {
-                crate::loader::resolve_text_variables(
-                    &property.value,
-                    &|nested| {
-                        crate::loader::resolve_label_text_token_without_connectivity(
-                            inputs.schematics,
-                            inputs.sheet_paths,
-                            sheet_path,
-                            inputs.project,
-                            inputs.current_variant,
-                            directive,
-                            nested,
-                        )
-                    },
-                    0,
-                )
-            })
-            .filter(|value| !value.is_empty())
-    })
+    crate::loader::resolved_label_text_property_values_without_connectivity(
+        inputs.schematics,
+        inputs.sheet_paths,
+        sheet_path,
+        inputs.project,
+        inputs.current_variant,
+        directive,
+        "Netclass",
+    )
 }
 
 // upstream: CONNECTION_SUBGRAPH::GetNetclassesForDriver unioned over the items at one point
 // parity_status: partial
 // local_kind: local-only-transitional
-// divergence: finds items by point geometry (directive labels on connected wire segments, rule
-//   areas containing the connected wires, labels in the connected component) instead of
-//   iterating live subgraph items and their rule-area caches
-// local_only_reason: reduced subgraphs do not own live item pointers or rule-area caches
-// replaced_by: per-item netclass collection on the fuller live subgraph owner
-// remove_when: subgraphs iterate their live items directly
-pub(crate) fn collect_reduced_netclasses_at<F, H>(
-    schematic: &Schematic,
-    at: [f64; 2],
-    sheet_path: Option<&LoadedSheetPath>,
-    directive_netclass: F,
-    label_netclass: H,
-) -> BTreeSet<String>
-where
-    F: FnMut(&Label) -> Option<String>,
-    H: FnMut(&Label) -> Option<String>,
-{
-    let inputs = cached_point_inputs(schematic, sheet_path);
-    let connected_component = connection_component_in_inputs(&inputs, at);
-    collect_reduced_netclasses_on_component(
-        schematic,
-        at,
-        connected_component,
-        &inputs.wire_segments,
-        &inputs.junctions,
-        &inputs.directive_label_indices,
-        &inputs.rule_area_indices,
-        inputs.has_netclass_fields,
-        directive_netclass,
-        label_netclass,
-    )
-}
+// divergence: component membership comes from the reduced DSU/cache
+//   components instead of live CONNECTION_SUBGRAPH::m_items; rule-area and
+//   child-field ownership follow the upstream cache
 
 fn collect_reduced_junction_points(schematic: &Schematic) -> Vec<[f64; 2]> {
     schematic
@@ -24868,93 +24754,18 @@ fn connection_component_in_inputs<'a>(
         .or_else(|| connection_component_in(&inputs.components, at))
 }
 
-fn collect_reduced_netclasses_on_component<F, H>(
-    schematic: &Schematic,
-    at: [f64; 2],
-    connected_component: Option<&ConnectionComponent>,
-    wire_segments: &[[[f64; 2]; 2]],
-    junctions: &[[f64; 2]],
-    directive_label_indices: &[usize],
-    rule_area_indices: &[usize],
-    has_netclass_fields: bool,
-    mut directive_netclass: F,
-    mut label_netclass: H,
-) -> BTreeSet<String>
-where
-    F: FnMut(&Label) -> Option<String>,
-    H: FnMut(&Label) -> Option<String>,
-{
-    let mut netclasses = BTreeSet::new();
-
-    if !has_netclass_fields {
-        return netclasses;
-    }
-
-    let connected_segments = connected_wire_segment_indices(wire_segments, junctions, at);
-
-    for index in directive_label_indices {
-        let Some(SchItem::Label(label)) = schematic.screen.items.get(*index) else {
-            continue;
-        };
-
-        let attached = if connected_segments.is_empty() {
-            points_equal(label.at, at)
-        } else {
-            connected_segments.iter().copied().any(|segment_index| {
-                let segment = wire_segments[segment_index];
-                point_on_kicad_segment(label.at, segment[0], segment[1])
-            })
-        };
-
-        if attached {
-            netclasses.extend(directive_netclass(label));
-        }
-    }
-
-    for index in rule_area_indices {
-        let Some(SchItem::Shape(rule_area)) = schematic.screen.items.get(*index) else {
-            continue;
-        };
-
-        if !rule_area_contains_connected_component(
-            rule_area,
-            at,
-            wire_segments,
-            &connected_segments,
-        ) {
-            continue;
-        }
-
-        for index in directive_label_indices {
-            if let Some(SchItem::Label(label)) = schematic.screen.items.get(*index) {
-                if point_in_polygon(label.at, &rule_area.points) {
-                    netclasses.extend(directive_netclass(label));
-                }
-            }
-        }
-    }
-
-    if let Some(connected_component) = connected_component {
-        for member in &connected_component.members {
-            let ConnectionItemIdentity::ScreenItem {
-                screen_item_index,
-            } = member.source_item
-            else {
-                continue;
-            };
-            if member.kind != ConnectionMemberKind::Label {
-                continue;
-            }
-            if let Some(SchItem::Label(label)) = schematic.screen.items.get(screen_item_index) {
-                if label.kind != LabelKind::Directive && points_equal(member.at, label.at) {
-                    netclasses.extend(label_netclass(label));
-                }
-            }
-        }
-    }
-
-    netclasses
-}
+// upstream: CONNECTION_SUBGRAPH::GetNetclassesForDriver( item ) unioned over
+//   every item of the subgraph: rule-area cache directives
+//   (SCH_RULE_AREA::GetResolvedNetclasses) plus direct canonical-field
+//   children, all matches with non-empty shown text
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: iterates the reduced component's member items instead of live
+//   CONNECTION_SUBGRAPH::m_items; symbol/sheet child fields are collected
+//   by the refresh sweep, which owns the occurrence text states
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 
 // Upstream parity: reduced local analogue for the driver-netclass lookup side of
 // `CONNECTION_SUBGRAPH::GetNetclassesForDriver()`. This is not a 1:1 KiCad graph query because the
@@ -24973,19 +24784,17 @@ pub(crate) fn resolve_reduced_netclass_at<F, G, H>(
     label_netclass: H,
 ) -> Option<String>
 where
-    F: FnMut(&Label) -> Option<String>,
+    F: FnMut(&Label) -> Vec<String>,
     G: FnMut(&Label) -> String,
-    H: FnMut(&Label) -> Option<String>,
+    H: FnMut(&Label) -> Vec<String>,
 {
     let inputs = cached_point_inputs(schematic, sheet_path);
     let connected_component = connection_component_in_inputs(&inputs, at);
     resolve_reduced_netclass_on_component(
         schematic,
-        at,
         sheet_path,
         connected_component,
-        &inputs.wire_segments,
-        &inputs.junctions,
+        &inputs.rule_area_cache,
         &inputs.directive_label_indices,
         &inputs.rule_area_indices,
         inputs.has_netclass_fields,
@@ -24997,11 +24806,9 @@ where
 
 fn resolve_reduced_netclass_on_component<F, G, H>(
     schematic: &Schematic,
-    at: [f64; 2],
     sheet_path: Option<&LoadedSheetPath>,
     connected_component: Option<&ConnectionComponent>,
-    wire_segments: &[[[f64; 2]; 2]],
-    junctions: &[[f64; 2]],
+    rule_area_cache: &crate::rule_area::ScreenRuleAreaCache,
     directive_label_indices: &[usize],
     rule_area_indices: &[usize],
     has_netclass_fields: bool,
@@ -25010,9 +24817,9 @@ fn resolve_reduced_netclass_on_component<F, G, H>(
     mut label_netclass: H,
 ) -> Option<String>
 where
-    F: FnMut(&Label) -> Option<String>,
+    F: FnMut(&Label) -> Vec<String>,
     G: FnMut(&Label) -> String,
-    H: FnMut(&Label) -> Option<String>,
+    H: FnMut(&Label) -> Vec<String>,
 {
     if !has_netclass_fields {
         return None;
@@ -25029,55 +24836,61 @@ where
             |_sheet, pin| pin.name.clone(),
         )
     });
-    let connected_segments = connected_wire_segment_indices(wire_segments, junctions, at);
+    let member_item_indexes: BTreeSet<usize> = connected_component
+        .map(|component| {
+            component
+                .members
+                .iter()
+                .map(|member| member.source_item.screen_item_index())
+                .collect()
+        })
+        .unwrap_or_default();
+    let member_label_indexes: BTreeSet<usize> = connected_component
+        .map(|component| {
+            component
+                .members
+                .iter()
+                .filter(|member| member.kind == ConnectionMemberKind::Label)
+                .filter_map(|member| match member.source_item {
+                    ConnectionItemIdentity::ScreenItem {
+                        screen_item_index,
+                    } => Some(screen_item_index),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
 
+    // Branch order preserved from the prior owner: member directive fields,
+    // then rule-area cache directives, then member label fields, then
+    // bus-member label fields. Attachment/membership now come from the
+    // upstream rule-area cache and component membership, not point scans.
     directive_label_indices
         .iter()
+        .filter(|index| member_label_indexes.contains(index))
         .filter_map(|index| match schematic.screen.items.get(*index) {
-            Some(SchItem::Label(label)) => {
-                if connected_segments.is_empty() {
-                    points_equal(label.at, at).then_some(label)
-                } else {
-                    connected_segments
-                        .iter()
-                        .copied()
-                        .any(|segment_index| {
-                            let segment = wire_segments[segment_index];
-                            point_on_kicad_segment(label.at, segment[0], segment[1])
-                        })
-                        .then_some(label)
-                }
-            }
+            Some(SchItem::Label(label)) => Some(label),
             _ => None,
         })
-        .find_map(&mut directive_netclass)
+        .find_map(|label| directive_netclass(label).into_iter().next())
         .or_else(|| {
             rule_area_indices
                 .iter()
-                .filter_map(|index| match schematic.screen.items.get(*index) {
-                    Some(SchItem::Shape(shape)) => Some(shape),
-                    _ => None,
-                })
-                .filter(|rule_area| {
-                    rule_area_contains_connected_component(
-                        rule_area,
-                        at,
-                        wire_segments,
-                        &connected_segments,
-                    )
-                })
-                .find_map(|rule_area| {
-                    directive_label_indices
+                .copied()
+                .filter(|rule_area_index| {
+                    member_item_indexes
                         .iter()
-                        .filter_map(|index| match schematic.screen.items.get(*index) {
-                            Some(SchItem::Label(label))
-                                if point_in_polygon(label.at, &rule_area.points) =>
-                            {
-                                Some(label)
-                            }
+                        .any(|item_index| rule_area_cache.has_rule_area(*item_index, *rule_area_index))
+                })
+                .find_map(|rule_area_index| {
+                    rule_area_cache
+                        .directives_for_rule_area(rule_area_index)
+                        .iter()
+                        .filter_map(|directive_index| match schematic.screen.items.get(*directive_index) {
+                            Some(SchItem::Label(label)) => Some(label),
                             _ => None,
                         })
-                        .find_map(&mut directive_netclass)
+                        .find_map(|label| directive_netclass(label).into_iter().next())
                 })
         })
         .or_else(|| {
@@ -25115,7 +24928,9 @@ where
                     .then_with(|| lhs.text.cmp(&rhs.text))
             });
 
-            labels.into_iter().find_map(&mut label_netclass)
+            labels
+                .into_iter()
+                .find_map(|label| label_netclass(label).into_iter().next())
         })
         .or_else(|| {
             let net_name = component_net_name.as_ref()?;
@@ -25143,7 +24958,9 @@ where
                     .then_with(|| lhs_shown.cmp(rhs_shown))
             });
 
-            labels.into_iter().find_map(|(label, _)| label_netclass(label))
+            labels
+                .into_iter()
+                .find_map(|(label, _)| label_netclass(label).into_iter().next())
         })
 }
 
@@ -42206,34 +42023,45 @@ mod tests {
     }
 
     #[test]
-    fn reduced_dangling_directive_label_links_skip_labels_inside_rule_area() {
-        let path = env::temp_dir().join(format!(
-            "ki2_connectivity_directive_rule_area_{}.kicad_sch",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        ));
+    fn reduced_dangling_directive_label_links_attach_only_on_rule_area_border() {
+        // upstream: SCH_RULE_AREA::RefreshContainedItemsAndDirectives attaches
+        //   directives only via CollideEdge(point, 5) on the border, and
+        //   SCH_DIRECTIVE_LABEL::IsDangling() = m_isDangling &&
+        //   m_connected_rule_areas.empty(). An interior directive is NOT
+        //   attached and stays dangling; a border directive is attached.
+        for (directive_at, expect_link) in [("[5.0, 5.0]", true), ("[5.0, 0.0]", false)] {
+            let path = env::temp_dir().join(format!(
+                "ki2_connectivity_directive_rule_area_{}_{}.kicad_sch",
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .expect("clock")
+                    .as_nanos(),
+                directive_at.len()
+            ));
 
-        fs::write(
-            &path,
-            r#"(kicad_sch
+            let (x, y) = if expect_link { (5, 5) } else { (5, 0) };
+            fs::write(
+                &path,
+                format!(
+                    r#"(kicad_sch
   (version 20260306)
   (generator "ki2")
   (paper "A4")
   (rule_area (polyline (pts (xy 0 0) (xy 10 0) (xy 10 10) (xy 0 10))))
-  (directive_label "D" (at 5 5 0) (effects (font (size 1 1)))))"#,
-        )
-        .expect("write schematic");
+  (directive_label "D" (at {x} {y} 0) (effects (font (size 1 1)))))"#
+                ),
+            )
+            .expect("write schematic");
 
-        let loaded = load_schematic_tree(&path).expect("load tree");
-        let project = SchematicProject::from_load_result(loaded);
-        let graph = project.reduced_project_net_graph(false);
-        let links = super::reduced_project_dangling_directive_label_links(&graph);
+            let loaded = load_schematic_tree(&path).expect("load tree");
+            let project = SchematicProject::from_load_result(loaded);
+            let graph = project.reduced_project_net_graph(false);
+            let links = super::reduced_project_dangling_directive_label_links(&graph);
 
-        assert!(links.is_empty(), "{links:#?}");
+            assert_eq!(!links.is_empty(), expect_link, "at {x},{y}: {links:#?}");
 
-        let _ = fs::remove_file(&path);
+            let _ = fs::remove_file(&path);
+        }
     }
 
     #[test]

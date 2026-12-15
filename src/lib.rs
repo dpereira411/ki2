@@ -10,6 +10,7 @@ pub mod model;
 pub mod net_settings;
 pub mod netlist;
 pub mod parser;
+pub(crate) mod rule_area;
 mod screen_rtree;
 pub mod sexpr;
 pub mod sim;

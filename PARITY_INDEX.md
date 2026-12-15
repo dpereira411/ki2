@@ -563,3 +563,55 @@ Allowed `local_kind` values:
     rather than real draw-item objects
   notes: this is honest transitional scaffolding and should remain loader-owned instead of growing
     into a parallel worksheet architecture
+
+- upstream: `SCH_RULE_AREA::UpdateRuleAreasInScreens` + `RefreshContainedItemsAndDirectives`,
+  `SCH_ITEM::GetRuleAreaCache()`, `SCH_DIRECTIVE_LABEL::IsDangling()` rule-area half
+  local: `src/rule_area.rs::build_rule_area_cache` (+ integer-IU `SHAPE_POLY_SET` collide subset)
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - `src/rule_area.rs` unit tests (CollideEdge 5 IU, point/segment/rect collision)
+    - `connectivity::tests::reduced_dangling_directive_label_links_attach_only_on_rule_area_border`
+    - `tests/validate.rs::erc_reports_directive_label_inside_rule_area_as_dangling`,
+      `erc_allows_directive_label_on_rule_area_border`
+    - native kicad-cli probes: border directive attaches (no violations), interior dangles
+  blocker: caches are built fresh per (screen, sheet occurrence) instead of reset/refresh
+    in place on screen-owned sets; symbol/sheet collision boxes reuse the reduced mm
+    Bounds projection rounded to IU; rect collision uses closed intersection instead of
+    TRIANGULATED_POLYGON triangulation (equivalent at clearance 0 for solid outlines)
+  notes: directive attachment is border-only via CollideEdge(point, 5); interior
+    directives remain dangling, matching upstream `m_connected_rule_areas` semantics
+
+- upstream: `CONNECTION_SUBGRAPH::GetNetclassesForDriver()` +
+  `CONNECTION_GRAPH::Recalculate()` netclass sweep (checkNetclassDrivers),
+  `SCH_RULE_AREA::GetResolvedNetclasses()`, `SCH_FIELD::GetCanonicalName()`
+  local: refresh sweep in `src/connectivity.rs` over `source_items` + rule-area cache;
+    `Property::canonical_name` in `src/model.rs`; all-matching shown-text helpers in
+    `src/loader.rs`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - `tests/netlist_upstream_qa.rs::multi_netclasses_match_upstream_effective_classes`
+      (upstream `test_sch_netclass.cpp::TestMultiNetclasses` expectations)
+    - `tests/validate.rs::erc_multinetclasses_matches_native_counts`
+    - `tests/validate.rs::intersheet_refs_group_global_labels_by_rule_area_net_class`
+  blocker: subgraph items are reduced `source_items` indexes, not live
+    `CONNECTION_SUBGRAPH::m_items`; symbol pin rule-area caches merge onto the symbol
+    owner entry; shown text resolves through without-connectivity label tokens
+  notes: every canonical "Netclass" field (label-parent "Net Class" mapped) with
+    non-empty shown text is collected — not first-match
+
+- upstream: `SCH_SYMBOL::GetComponentClassNames()`,
+  `NETLIST_EXPORTER_XML::getSheetComponentClasses()`,
+  `NETLIST_EXPORTER_XML::getComponentClassNamesForAllSymbolUnits()`
+  local: `src/netlist.rs::symbol_component_class_names`,
+    `collect_sheet_component_classes`,
+    `collect_component_class_names_for_all_symbol_units`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - `tests/netlist_upstream_qa.rs::component_classes_match_kicad_export`
+    - `tests/netlist_upstream_qa.rs::hierarchical_component_classes_match_kicad_export`
+    - both byte-identical class sets vs kicad-cli 10.0.0 kicadxml on bundled fixtures
+  blocker: sheet-class map keys are reduced instance-path strings, not live
+    `std::map<SCH_SHEET_PATH, ...>`; `IsContainedWithin` compares path segments

@@ -5342,35 +5342,105 @@ pub(crate) fn resolved_symbol_text_property_value_with_state(
 // can resolve directive-owned fields through the same sheet/project text-variable path instead of
 // raw field text. Remaining divergence is the still-missing fuller label self/net connectivity
 // stack outside this direct field read.
-pub(crate) fn resolved_label_text_property_value_without_connectivity(
+
+// upstream: SCH_FIELD::GetShownText( aPath, false ) collected over ALL
+//   RunOnChildren fields whose GetCanonicalName() equals `canonical_name`
+//   (SCH_RULE_AREA::GetResolvedNetclasses / SCH_SYMBOL::GetComponentClassNames
+//   / CONNECTION_SUBGRAPH::GetNetclassesForDriver child-field branch)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: shown text resolves through the without-connectivity label
+//   token path; NET_NAME/SHORT_NET_NAME/NET_CLASS tokens stay unresolved
+//   here exactly as in the first-match helper below
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn resolved_label_text_property_values_without_connectivity(
     schematics: &[Schematic],
     sheet_paths: &[LoadedSheetPath],
     loaded_path: &LoadedSheetPath,
     project: Option<&LoadedProjectSettings>,
     current_variant: Option<&str>,
     label: &crate::model::Label,
-    field_name: &str,
-) -> Option<String> {
-    let property = label
+    canonical_name: &str,
+) -> Vec<String> {
+    label
         .properties
         .iter()
-        .find(|property| property_matches_upper_name(property, field_name))?;
-
-    Some(resolve_text_variables(
-        &property.value,
-        &|nested| {
-            resolve_label_text_token_without_connectivity(
-                schematics,
-                sheet_paths,
-                loaded_path,
-                project,
-                current_variant,
-                label,
-                nested,
+        .filter(|property| property.canonical_name(true) == canonical_name)
+        .map(|property| {
+            resolve_text_variables(
+                &property.value,
+                &|nested| {
+                    resolve_label_text_token_without_connectivity(
+                        schematics,
+                        sheet_paths,
+                        loaded_path,
+                        project,
+                        current_variant,
+                        label,
+                        nested,
+                    )
+                },
+                0,
             )
-        },
-        0,
-    ))
+        })
+        .filter(|value| !value.is_empty())
+        .collect()
+}
+
+// upstream: SCH_FIELD::GetShownText( aPath, false ) over ALL symbol child
+//   fields with matching GetCanonicalName() (SCH_SYMBOL::GetComponentClassNames
+//   first branch; GetNetclassesForDriver child-field branch for symbols)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: resolves through the occurrence text state built by
+//   resolved_symbol_text_state rather than live SCH_FIELD objects
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn resolved_symbol_text_property_values_with_state(
+    schematics: &[Schematic],
+    sheet_paths: &[LoadedSheetPath],
+    loaded_path: &LoadedSheetPath,
+    project: Option<&LoadedProjectSettings>,
+    current_variant: Option<&str>,
+    state: &ResolvedSymbolTextState,
+    canonical_name: &str,
+) -> Vec<String> {
+    state
+        .properties
+        .iter()
+        .filter(|property| property.canonical_name(false) == canonical_name)
+        .map(|property| {
+            resolve_text_variables(
+                &property.value,
+                &|nested| {
+                    resolve_sheet_text_var(
+                        schematics,
+                        sheet_paths,
+                        loaded_path,
+                        project,
+                        current_variant,
+                        nested,
+                        0,
+                    )
+                    .or_else(|| {
+                        resolve_schematic_text_var(
+                            schematics,
+                            loaded_path,
+                            project,
+                            current_variant,
+                            nested,
+                        )
+                    })
+                },
+                0,
+            )
+        })
+        .filter(|value| !value.is_empty())
+        .collect()
 }
 
 fn resolved_text_property_value(properties: &[Property], field_name: &str) -> Option<String> {
@@ -6257,37 +6327,25 @@ pub(crate) fn resolve_label_text_token_without_connectivity(
 // lacks KiCad's real directive child graph and rule-area caches, but it is needed so the loader's
 // reduced `${NET_CLASS}` path resolves directive `Netclass` fields through shown-text semantics
 // instead of raw field text. Remaining divergence is the still-missing cached rule-area ownership.
-fn resolve_directive_netclass_value(
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn resolve_directive_netclass_values(
     schematics: &[Schematic],
     sheet_paths: &[LoadedSheetPath],
     loaded_path: &LoadedSheetPath,
     project: Option<&LoadedProjectSettings>,
     current_variant: Option<&str>,
     directive: &crate::model::Label,
-) -> Option<String> {
-    directive.properties.iter().find_map(|property| {
-        (property.key.eq_ignore_ascii_case("NETCLASS")
-            || property.key.eq_ignore_ascii_case("NET CLASS")
-            || property.key.eq_ignore_ascii_case("NET_CLASS"))
-            .then(|| {
-                resolve_text_variables(
-                    &property.value,
-                    &|nested| {
-                        resolve_label_text_token_without_connectivity(
-                            schematics,
-                            sheet_paths,
-                            loaded_path,
-                            project,
-                            current_variant,
-                            directive,
-                            nested,
-                        )
-                    },
-                    0,
-                )
-            })
-            .filter(|value| !value.is_empty())
-    })
+) -> Vec<String> {
+    resolved_label_text_property_values_without_connectivity(
+        schematics,
+        sheet_paths,
+        loaded_path,
+        project,
+        current_variant,
+        directive,
+        "Netclass",
+    )
 }
 
 // Upstream parity: reduced local wrapper over the shared connectivity-side netclass owner used by
@@ -6311,10 +6369,10 @@ fn resolve_point_netclass_value(
         Some(loaded_path),
         |directive: &crate::model::Label| {
             if directive.kind != crate::model::LabelKind::Directive {
-                return None;
+                return Vec::new();
             }
 
-            resolve_directive_netclass_value(
+            resolve_directive_netclass_values(
                 schematics,
                 sheet_paths,
                 loaded_path,
@@ -6335,10 +6393,10 @@ fn resolve_point_netclass_value(
         },
         |label: &crate::model::Label| {
             if label.kind == crate::model::LabelKind::Directive {
-                return None;
+                return Vec::new();
             }
 
-            resolved_label_text_property_value_without_connectivity(
+            resolved_label_text_property_values_without_connectivity(
                 schematics,
                 sheet_paths,
                 loaded_path,
@@ -6347,7 +6405,6 @@ fn resolve_point_netclass_value(
                 label,
                 "Netclass",
             )
-            .filter(|value| !value.is_empty())
         },
     )
 }

@@ -321,6 +321,74 @@ fn unnamed_pin_nets_match_kicad_unit_and_pad_suffixes() {
     assert_eq!(actual, expected);
 }
 
+// upstream: qa/tests/eeschema/test_netlist_exporter_kicad.cpp cases
+//   ComponentClasses / HierarchicalComponentClasses (fixtures
+//   component_classes / hierarchical_component_classes under
+//   qa/data/eeschema/netlists/, golden .net comparison upstream);
+//   expected classes verified against kicad-cli 10.0.0 kicadxml export.
+// parity_status: partial
+// local_kind: upstream-native
+#[test]
+fn component_classes_match_kicad_export() {
+    let project = qa_project("netlists/component_classes/component_classes.kicad_sch");
+    let components = collect_xml_components(&project, false);
+    let u1 = components
+        .iter()
+        .find(|component| component.reference == "U1")
+        .expect("U1 component");
+    assert_eq!(u1.component_classes, ["Class1", "Class2"]);
+}
+
+#[test]
+fn hierarchical_component_classes_match_kicad_export() {
+    let project =
+        qa_project("netlists/hierarchical_component_classes/hierarchical_component_classes.kicad_sch");
+    let components = collect_xml_components(&project, false);
+    let classes_of = |reference: &str| {
+        components
+            .iter()
+            .find(|component| component.reference == reference)
+            .unwrap_or_else(|| panic!("{reference} component"))
+            .component_classes
+            .clone()
+    };
+    assert_eq!(classes_of("R7"), ["CLASS_1"]);
+    assert_eq!(classes_of("R8"), ["CLASS_2"]);
+    assert_eq!(classes_of("R1"), ["CLASS_1"]);
+    assert_eq!(classes_of("R2"), ["CLASS_2"]);
+    assert_eq!(classes_of("R3"), ["CLASS_1", "CLASS_3"]);
+    assert_eq!(classes_of("R5"), ["CLASS_2", "CLASS_3"]);
+    assert_eq!(classes_of("R6"), ["CLASS_1", "CLASS_3"]);
+    assert_eq!(classes_of("R4"), ["CLASS_2", "CLASS_3"]);
+}
+
+// upstream: qa/tests/eeschema/test_sch_netclass.cpp TestMultiNetclasses
+//   (fixture netlists/multinetclasses); assertions ported from the upstream
+//   GetEffectiveNetClass expectations to ki2's exported net classes.
+// parity_status: partial
+// local_kind: upstream-native
+#[test]
+fn multi_netclasses_match_upstream_effective_classes() {
+    let project = qa_project("netlists/multinetclasses/multinetclasses.kicad_sch");
+    let classes: std::collections::BTreeMap<String, String> = collect_xml_nets(&project, false)
+        .into_iter()
+        .map(|net| (net.name, net.class))
+        .collect();
+    let expected = [
+        ("/BUS.SIGNAL", "CLASS2,CLASS1,Default"),
+        ("/BUS.A0", "CLASS1,CLASS3,Default"),
+        ("/BUS.A1", "CLASS1,Default"),
+        ("/BUS.A2", "CLASS1,CLASS4,Default"),
+        ("/NET_1", "CLASS2,CLASS3,Default"),
+        ("/NET_2", "CLASS_COMPLETE"),
+        ("/NET_3", "CLASS_COMPLETE,CLASS3,CLASS4"),
+        ("/NET_4", "CLASS_COMPLETE,CLASS3,CLASS4"),
+    ];
+    for (name, class) in expected {
+        assert_eq!(classes.get(name).map(String::as_str), Some(class), "{name}");
+    }
+}
+
 #[test]
 fn multiunit_tstamps_match_kicad_order() {
     let project =

@@ -4637,6 +4637,26 @@ impl Property {
         }
     }
 
+    // upstream: SCH_FIELD::GetCanonicalName()
+    // parity_status: same
+    // local_kind: upstream-native
+    // divergence: the translated "Net Class" spelling upstream also matches
+    //   is not modeled (English canonical spelling only)
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub fn canonical_name(&self, parent_is_label: bool) -> String {
+        if parent_is_label && self.key == "Net Class" {
+            return "Netclass".to_string();
+        }
+
+        if self.kind.is_mandatory() {
+            self.kind.canonical_key().to_string()
+        } else {
+            self.key.clone()
+        }
+    }
+
     pub fn sort_ordinal(&self) -> i32 {
         if self.kind.is_mandatory() {
             self.id.unwrap_or(self.ordinal)

@@ -531,6 +531,30 @@ impl ScreenItemIndex {
         }
     }
 
+    /// upstream: EE_RTREE::Overlapping( BOX2I ) / Overlapping( KICAD_T, BOX2I )
+    /// parity_status: partial
+    /// local_kind: upstream-native
+    /// divergence: query/native max edges follow the local index-rect
+    ///   convention (inclusive integer edges) rather than BOX2I GetRight
+    /// local_only_reason: none
+    /// replaced_by: none
+    /// remove_when: none
+    pub(crate) fn overlapping_bbox(
+        &self,
+        item_type: Option<i32>,
+        min_x: i32,
+        min_y: i32,
+        max_x: i32,
+        max_y: i32,
+    ) -> Vec<usize> {
+        let type_min = item_type.unwrap_or(i32::MIN);
+        let type_max = item_type.unwrap_or(i32::MAX);
+        self.tree.overlapping_upstream(Rect {
+            min: [type_min, min_x, min_y],
+            max: [type_max, max_x, max_y],
+        })
+    }
+
     /// Return items whose typed index rectangles overlap a point, in R-tree traversal order.
     pub(crate) fn overlapping_at(&self, item_type: i32, at: [f64; 2]) -> Vec<usize> {
         let x = ki_round(at[0] * IU_PER_MM);
@@ -1840,6 +1864,48 @@ fn symbol_bounds(symbol: &Symbol) -> Option<Bounds> {
 // replaced_by: none
 // remove_when: none
 fn symbol_bounds_with(symbol: &Symbol, restore_file_values: bool) -> Option<Bounds> {
+    symbol_bounds_with_unit(symbol, restore_file_values, None)
+}
+
+// upstream: SCH_SYMBOL::doGetBoundingBox(true, true) for a chosen unit
+//   selection (LIB_SYMBOL::GetBodyBoundingBox(unit, bodyStyle, true, false)
+//   then TRANSFORM, then visible fields)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: bounds are the reduced mm Bounds projection rounded to IU
+//   edges; field boxes use raw field values, not occurrence shown text
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn symbol_bounding_box_iu(
+    symbol: &Symbol,
+    unit: i32,
+) -> Option<([i32; 2], [i32; 2])> {
+    let bounds = symbol_bounds_with_unit(symbol, true, Some(unit))?;
+    let (min_x, min_y, max_x, max_y) = bounds.integer_edges();
+    Some(([min_x, min_y], [max_x, max_y]))
+}
+
+// upstream: SCH_SHEET::GetBoundingBox() (body box merged with every field box)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: reduced mm Bounds projection rounded to IU edges
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn sheet_bounding_box_iu(
+    sheet: &crate::model::Sheet,
+) -> Option<([i32; 2], [i32; 2])> {
+    let bounds = sheet_bounds(sheet)?;
+    let (min_x, min_y, max_x, max_y) = bounds.integer_edges();
+    Some(([min_x, min_y], [max_x, max_y]))
+}
+
+fn symbol_bounds_with_unit(
+    symbol: &Symbol,
+    restore_file_values: bool,
+    unit_override: Option<i32>,
+) -> Option<Bounds> {
     let restored;
     let symbol = if restore_file_values {
         restored = symbol_with_file_field_values(symbol);
@@ -1848,7 +1914,7 @@ fn symbol_bounds_with(symbol: &Symbol, restore_file_values: bool) -> Option<Boun
         symbol
     };
     let mut bounds: Option<Bounds> = None;
-    let unit = symbol.unit.unwrap_or(1);
+    let unit = unit_override.unwrap_or_else(|| symbol.unit.unwrap_or(1));
     let body_style = symbol.body_style.unwrap_or(1);
     if let Some(lib_symbol) = &symbol.lib_symbol {
         for item in lib_symbol.units.iter().flat_map(|unit| &unit.draw_items) {

@@ -2566,8 +2566,8 @@ fn cli_netlist_exports_component_classes() {
       (stroke (width 0.2))
       (fill (type background))
       (uuid "74000000-0000-0000-0000-000000000020")))
-  (directive_label "D" (shape dot) (at 1 1 0)
-    (property "Component Class" "RuleAreaClass" (at 1 1 0) (effects (font (size 1 1))))
+  (directive_label "D" (shape dot) (at 1 0 0)
+    (property "Component Class" "RuleAreaClass" (at 1 0 0) (effects (font (size 1 1))))
     (effects (font (size 1 1)))))"#,
     );
 
@@ -3798,7 +3798,11 @@ fn erc_allows_overlapping_directive_labels() {
 }
 
 #[test]
-fn erc_allows_directive_label_inside_rule_area() {
+fn erc_reports_directive_label_inside_rule_area_as_dangling() {
+    // upstream: SCH_RULE_AREA::RefreshContainedItemsAndDirectives attaches a
+    //   directive only when GetPolyShape().CollideEdge(point, nullptr, 5)
+    //   hits the border; an interior directive is not attached
+    //   (m_connected_rule_areas stays empty) and IsDangling() stays true.
     let path = temp_schematic(
         "erc_directive_label_rule_area",
         r#"(kicad_sch
@@ -3807,6 +3811,34 @@ fn erc_allows_directive_label_inside_rule_area() {
   (paper "A4")
   (rule_area (polyline (pts (xy 0 0) (xy 10 0) (xy 10 10) (xy 0 10))))
   (directive_label "D" (shape dot) (at 5 5 0) (effects (font (size 1 1)))))"#,
+    );
+
+    let loaded = load_schematic_tree(&path).expect("load tree");
+    let project = SchematicProject::from_load_result(loaded);
+    let diagnostics = erc::run(&project);
+
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "erc-label-dangling"),
+        "{diagnostics:#?}"
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn erc_allows_directive_label_on_rule_area_border() {
+    // upstream: border CollideEdge attachment clears IsDangling() even with
+    //   no wire connection.
+    let path = temp_schematic(
+        "erc_directive_label_rule_area_border",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "ki2")
+  (paper "A4")
+  (rule_area (polyline (pts (xy 0 0) (xy 10 0) (xy 10 10) (xy 0 10))))
+  (directive_label "D" (shape dot) (at 5 0 0) (effects (font (size 1 1)))))"#,
     );
 
     let loaded = load_schematic_tree(&path).expect("load tree");
@@ -12656,7 +12688,7 @@ fn intersheet_refs_group_global_labels_by_rule_area_net_class() {
   (wire (pts (xy 0 0) (xy 10 0)))
   (rule_area
     (polyline (pts (xy -1 -1) (xy 11 -1) (xy 11 2) (xy -1 2))))
-  (directive_label "D" (shape dot) (at 5 1 0)
+  (directive_label "D" (shape dot) (at 5 -1 0)
     (property "Netclass" "${SHEETNAME}"))
   (global_label "${NET_CLASS}" (shape input) (at 10 0 0))
 )"#;

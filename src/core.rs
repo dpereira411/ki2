@@ -64,6 +64,12 @@ pub struct SchematicProject {
         RefCell<HashMap<usize, std::rc::Rc<HashMap<String, usize>>>>,
     screen_item_index_cache:
         RefCell<HashMap<usize, std::rc::Rc<crate::screen_rtree::ScreenItemIndex>>>,
+    rule_area_cache_cache: RefCell<
+        HashMap<
+            usize,
+            HashMap<String, std::rc::Rc<crate::rule_area::ScreenRuleAreaCache>>,
+        >,
+    >,
 }
 
 impl SchematicProject {
@@ -163,6 +169,7 @@ impl SchematicProject {
             symbol_occurrences_cache: RefCell::new(None),
             symbol_item_index_cache: RefCell::new(HashMap::new()),
             screen_item_index_cache: RefCell::new(HashMap::new()),
+            rule_area_cache_cache: RefCell::new(HashMap::new()),
         }
     }
 
@@ -744,6 +751,45 @@ impl SchematicProject {
             .borrow_mut()
             .insert(key, index.clone());
         index
+    }
+
+    // upstream: SCH_RULE_AREA::UpdateRuleAreasInScreens per screen, read
+    //   through SCH_ITEM::GetRuleAreaCache() by subgraph/exporter owners
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: cached per (schematic, sheet occurrence) instead of
+    //   refreshed in place on the screen; symbol pin unit selection uses
+    //   the occurrence sheet path the caller supplies
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub(crate) fn cached_rule_area_cache(
+        &self,
+        schematic: &Schematic,
+        sheet_instance_path: Option<&str>,
+    ) -> std::rc::Rc<crate::rule_area::ScreenRuleAreaCache> {
+        let schematic_key = schematic as *const Schematic as usize;
+        let instance_key = sheet_instance_path.unwrap_or_default();
+        if let Some(cache) = self
+            .rule_area_cache_cache
+            .borrow()
+            .get(&schematic_key)
+            .and_then(|by_instance| by_instance.get(instance_key))
+        {
+            return cache.clone();
+        }
+        let index = self.cached_screen_item_index(schematic);
+        let cache = std::rc::Rc::new(crate::rule_area::build_rule_area_cache(
+            schematic,
+            &index,
+            sheet_instance_path,
+        ));
+        self.rule_area_cache_cache
+            .borrow_mut()
+            .entry(schematic_key)
+            .or_default()
+            .insert(instance_key.to_string(), cache.clone());
+        cache
     }
 
     pub(crate) fn symbol_item_index_for_uuid(
