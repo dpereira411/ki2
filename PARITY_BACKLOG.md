@@ -678,7 +678,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     candidate ranking likewise decorate-sorts; identical measured. Netlist/BOM
     natural-num sorts likewise decorate-sort; identical measured. ERC marker
     orderings likewise cache sort keys; identical measured. Loaded sheet paths
-    likewise decorate-sort; identical measured. Sheet
+    likewise decorate-sort; identical measured. Connection snapshot eq/cmp
+    likewise compare live members; identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

@@ -5281,7 +5281,23 @@ fn live_connection_snapshot_eq(
             && lhs.full_local_name == rhs.full_local_name
             && lhs.sheet_instance_path == rhs.sheet_instance_path
     };
-    scalars_match && lhs.borrow().snapshot() == rhs.borrow().snapshot()
+    if !scalars_match {
+        return false;
+    }
+    // Snapshot members are the live member snapshots in order;
+    // compare pairwise live (scalar-first per member) instead of
+    // cloning both member trees into snapshots.
+    let (lhs_members, rhs_members) = {
+        (
+            lhs.borrow().members.clone(),
+            rhs.borrow().members.clone(),
+        )
+    };
+    lhs_members.len() == rhs_members.len()
+        && lhs_members
+            .iter()
+            .zip(rhs_members.iter())
+            .all(|(l, r)| live_bus_member_handles_eq(l, r))
 }
 
 fn live_connection_snapshot_cmp(
@@ -5308,7 +5324,21 @@ fn live_connection_snapshot_cmp(
     if scalar_cmp != Ordering::Equal {
         return scalar_cmp;
     }
-    lhs.borrow().snapshot().cmp(&rhs.borrow().snapshot())
+    // Snapshot members are the live member snapshots in order;
+    // compare pairwise live instead of cloning both trees.
+    let (lhs_members, rhs_members) = {
+        (
+            lhs.borrow().members.clone(),
+            rhs.borrow().members.clone(),
+        )
+    };
+    for (l, r) in lhs_members.iter().zip(rhs_members.iter()) {
+        let member_cmp = live_bus_member_handles_cmp(l, r);
+        if member_cmp != Ordering::Equal {
+            return member_cmp;
+        }
+    }
+    lhs_members.len().cmp(&rhs_members.len())
 }
 
 fn live_strong_driver_snapshot_eq(
