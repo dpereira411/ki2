@@ -647,7 +647,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     Symbol iteration order likewise cached per schematic per exporter run;
     identical measured. ERC marker ordering likewise reuses one screen index
     build; identical measured. Wire-owner index likewise carries item
-    positions; identical measured. Sheet
+    positions; identical measured. ERC marker dedup likewise pre-serializes
+    per group; identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

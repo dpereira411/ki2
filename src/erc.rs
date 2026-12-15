@@ -714,8 +714,10 @@ fn apply_marker_equivalence_filter(
                         .filter_map(|data| data.checked_sub(item_count))
                         .map(|ordinal| insert_order[ordinal])
                         .collect();
+                    let mut seen_ordered: std::collections::BTreeSet<usize> =
+                        ordered.iter().copied().collect();
                     for diag_index in &insert_order {
-                        if !ordered.contains(diag_index) {
+                        if seen_ordered.insert(*diag_index) {
                             ordered.push(*diag_index);
                         }
                     }
@@ -728,25 +730,37 @@ fn apply_marker_equivalence_filter(
             order = indexes.clone();
         }
         let mut kept: Vec<usize> = Vec::new();
+        // Serialize each group member once instead of per comparison.
+        let serials: BTreeMap<usize, String> = indexes
+            .iter()
+            .map(|&diag_index| {
+                (
+                    diag_index,
+                    serialized(
+                        &diagnostics[diag_index],
+                        diagnostics[diag_index].marker_position_iu.unwrap(),
+                    ),
+                )
+            })
+            .collect();
         for diag_index in order {
             let diag = &diagnostics[diag_index];
             let pos = diag.marker_position_iu.unwrap();
-            let ser = serialized(diag, pos);
+            let ser = &serials[&diag_index];
             let equivalent = kept.iter().any(|kept_index| {
                 let existing = &diagnostics[*kept_index];
                 let existing_pos = existing.marker_position_iu.unwrap();
+                let existing_ser = &serials[kept_index];
                 // Same-position equivalence needs the exact serialized
                 // string: sheet-specific markers (e.g. pin-to-pin) differ
                 // per occurrence upstream and survive, but non-sheet-specific
                 // footprint-link duplicates serialize identically and the
                 // ordered set keeps only the first.
                 if existing_pos == pos {
-                    return diag.code == "erc-footprint-link-issues"
-                        && serialized(existing, existing_pos) == ser;
+                    return diag.code == "erc-footprint-link-issues" && existing_ser == ser;
                 }
-                let existing_ser = serialized(existing, existing_pos);
-                !less(pos, &ser, existing_pos, &existing_ser)
-                    && !less(existing_pos, &existing_ser, pos, &ser)
+                !less(pos, ser, existing_pos, existing_ser)
+                    && !less(existing_pos, existing_ser, pos, ser)
             });
             if equivalent {
                 dropped.insert(diag_index);
