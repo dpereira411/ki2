@@ -1379,7 +1379,12 @@ pub fn check_lib_symbol_mismatches(project: &SchematicProject) -> Vec<Diagnostic
                 continue;
             };
 
-            let cache_entry = library_cache.entry(library_path.clone()).or_default();
+            if !library_cache.contains_key(&library_path) {
+                library_cache.insert(library_path.clone(), BTreeMap::new());
+            }
+            let cache_entry = library_cache
+                .get_mut(&library_path)
+                .expect("library cache entry just ensured");
 
             if !cache_entry.contains_key(item_name) {
                 let loaded =
@@ -1466,12 +1471,24 @@ pub fn check_lib_symbol_issues(project: &SchematicProject) -> Vec<Diagnostic> {
                     uri.display()
                 ),
                 SymbolLibraryLocation::Available(library_path) => {
-                    let cache_entry = library_cache.entry(library_path.clone()).or_default();
-                    let loaded = cache_entry.entry(item_name.to_owned()).or_insert_with(|| {
-                        load_flattened_symbol_library_symbol(&library_path, lib_nickname, item_name)
+                    if !library_cache.contains_key(&library_path) {
+                        library_cache.insert(library_path.clone(), BTreeMap::new());
+                    }
+                    let cache_entry = library_cache
+                        .get_mut(&library_path)
+                        .expect("library cache entry just ensured");
+                    let loaded = match cache_entry.get_mut(item_name) {
+                        Some(loaded) => loaded,
+                        None => cache_entry.entry(item_name.to_owned()).or_insert_with(|| {
+                            load_flattened_symbol_library_symbol(
+                                &library_path,
+                                lib_nickname,
+                                item_name,
+                            )
                             .ok()
                             .flatten()
-                    });
+                        }),
+                    };
                     if loaded.is_some() {
                         continue;
                     }
