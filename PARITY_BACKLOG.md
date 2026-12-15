@@ -702,7 +702,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     flag checks likewise skip property clones; identical measured. Sheet/name
     index likewise nested for borrowed lookups; identical measured. Child-sheet,
     label, and traversal-rank indexes likewise nested; identical measured. Remaining
-    tuple-keyed lookup maps likewise nested; identical measured.
+    tuple-keyed lookup maps likewise nested; identical measured. Live subgraphs
+    likewise own net code/class for net-map identity; identical measured.
     Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live

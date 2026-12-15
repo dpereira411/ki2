@@ -5789,6 +5789,8 @@ impl LiveReducedSubgraphLink {
 #[derive(Clone, Debug)]
 struct LiveReducedSubgraph {
     source_index: usize,
+    code: usize,
+    class: String,
     driver_connection: LiveProjectConnectionHandle,
     drivers: Vec<LiveProjectStrongDriverHandle>,
     chosen_driver: Option<LiveProjectStrongDriverHandle>,
@@ -5834,6 +5836,8 @@ impl LiveReducedSubgraph {
         reduced_subgraph: &ReducedProjectSubgraphEntry,
         live_subgraphs: &[LiveReducedSubgraphHandle],
     ) {
+        self.code = reduced_subgraph.code;
+        self.class = reduced_subgraph.class.clone();
         self.attach_topology_from_reduced(reduced_subgraph, live_subgraphs);
 
         let live_drivers = self.drivers.clone();
@@ -7893,6 +7897,8 @@ impl PartialEq for LiveReducedSubgraph {
         // Cheap discriminators first; snapshot comparisons last (they
         // clone projected connections). Pure predicate: order-free.
         self.sheet_instance_path == other.sheet_instance_path
+            && self.code == other.code
+            && self.class == other.class
             && self.has_no_connect == other.has_no_connect
             && self.points == other.points
             && self.source_items == other.source_items
@@ -8229,6 +8235,8 @@ fn build_live_reduced_subgraph_handles(
             ));
             Rc::new(RefCell::new(LiveReducedSubgraph {
                 source_index: _index,
+                code: subgraph.code,
+                class: subgraph.class.clone(),
                 driver_connection: live_driver_connection.clone(),
                 drivers: reduced_strong_drivers_into_live_handles(subgraph.drivers.clone()),
                 chosen_driver: None,
@@ -14633,6 +14641,18 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     ) = rebuild_reduced_project_identity_caches(&reduced_subgraphs);
     let (subgraphs_by_name, subgraphs_by_sheet_and_name) =
         rebuild_reduced_project_graph_name_caches(&mut reduced_subgraphs);
+    // Net codes and classes are assigned on the reduced slice after
+    // live propagation; sync them back so the live owners carry the
+    // final values (live handle order matches the reduced slice here).
+    for (index, reduced) in reduced_subgraphs.iter().enumerate() {
+        if let Some(handle) = live_subgraphs.get(index) {
+            let mut live = handle.borrow_mut();
+            if live.source_index == index {
+                live.code = reduced.code;
+                live.class = reduced.class.clone();
+            }
+        }
+    }
     let symbol_pins_by_symbol =
         build_reduced_project_symbol_pin_inventory(&inputs, &pin_subgraph_identities_by_location);
     // upstream: ercCheckDirectiveLabels / TestFourWayJunction iterate
@@ -15376,9 +15396,9 @@ fn live_reduced_project_net_map_entries(
                 let driver_connection = live_reduced_subgraph_effective_driver_connection(live);
                 let driver_connection = driver_connection.borrow();
                 ReducedProjectNetIdentity {
-                    code: subgraph.code,
+                    code: live.code,
                     name: driver_connection.name.clone(),
-                    class: subgraph.class.clone(),
+                    class: live.class.clone(),
                     has_no_connect: live.has_no_connect,
                 }
             })
@@ -42342,6 +42362,8 @@ mod tests {
         let live_subgraphs = vec![
             LiveReducedSubgraph {
                 source_index: 0,
+                code: 0,
+                class: String::new(),
                 driver_connection: Rc::new(RefCell::new(
                     ReducedProjectConnection {
                         net_code: 0,
@@ -42380,6 +42402,8 @@ mod tests {
             },
             LiveReducedSubgraph {
                 source_index: 1,
+                code: 0,
+                class: String::new(),
                 driver_connection: Rc::new(RefCell::new(
                     ReducedProjectConnection {
                         net_code: 0,
@@ -42453,6 +42477,8 @@ mod tests {
     fn recache_live_reduced_subgraph_name_handle_cache_keeps_shared_identity() {
         let live_subgraphs = vec![LiveReducedSubgraph {
             source_index: 0,
+            code: 0,
+            class: String::new(),
             driver_connection: Rc::new(RefCell::new(
                 ReducedProjectConnection {
                     net_code: 0,
@@ -42536,6 +42562,8 @@ mod tests {
     fn recache_live_reduced_subgraph_name_keeps_prefix_aliases_stale() {
         let live_subgraphs = vec![LiveReducedSubgraph {
             source_index: 0,
+            code: 0,
+            class: String::new(),
             driver_connection: Rc::new(RefCell::new(
                 ReducedProjectConnection {
                     net_code: 0,
@@ -42606,6 +42634,8 @@ mod tests {
     fn recache_live_reduced_subgraph_name_handle_cache_keeps_prefix_aliases_stale() {
         let live_subgraph = Rc::new(RefCell::new(LiveReducedSubgraph {
             source_index: 0,
+            code: 0,
+            class: String::new(),
             driver_connection: Rc::new(RefCell::new(
                 ReducedProjectConnection {
                     net_code: 0,
@@ -46421,6 +46451,8 @@ mod tests {
         let live_subgraphs = vec![
             LiveReducedSubgraph {
                 source_index: 0,
+                code: 0,
+                class: String::new(),
                 driver_connection: Rc::new(RefCell::new(
                     ReducedProjectConnection {
                         net_code: 0,
@@ -46467,6 +46499,8 @@ mod tests {
             },
             LiveReducedSubgraph {
                 source_index: 1,
+                code: 0,
+                class: String::new(),
                 driver_connection: Rc::new(RefCell::new(
                     ReducedProjectConnection {
                         net_code: 0,
