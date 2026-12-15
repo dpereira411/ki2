@@ -3256,15 +3256,16 @@ pub(crate) fn reset_reused_screen_symbol_state(
         return;
     };
 
-    let previous_occurrence_count = sheet_paths
+    let previous_occurrence_count_exceeds_one = sheet_paths
         .iter()
         .filter(|sheet_path| sheet_path.schematic_path == previous.schematic_path)
-        .count();
+        .nth(1)
+        .is_some();
     let switching_schematic = next
         .map(|next| next.schematic_path != previous.schematic_path)
         .unwrap_or(true);
 
-    if previous_occurrence_count <= 1 || !switching_schematic {
+    if !previous_occurrence_count_exceeds_one || !switching_schematic {
         return;
     }
 
@@ -4668,15 +4669,16 @@ pub(crate) fn refresh_current_screen_page_state(
         .find(|sheet_path| sheet_path.instance_path == next_instance_path);
 
     if let Some(previous) = previous {
-        let previous_occurrence_count = sheet_paths
+        let previous_occurrence_count_exceeds_one = sheet_paths
             .iter()
             .filter(|sheet_path| sheet_path.schematic_path == previous.schematic_path)
-            .count();
+            .nth(1)
+            .is_some();
         let switching_schematic = next
             .map(|next| next.schematic_path != previous.schematic_path)
             .unwrap_or(true);
 
-        if previous_occurrence_count > 1 && switching_schematic {
+        if previous_occurrence_count_exceeds_one && switching_schematic {
             if let Some(schematic) = schematics
                 .iter_mut()
                 .find(|schematic| schematic.path == previous.schematic_path)
@@ -4689,12 +4691,13 @@ pub(crate) fn refresh_current_screen_page_state(
     }
 
     if let Some(next) = next {
-        let next_occurrence_count = sheet_paths
+        let next_occurrence_count_exceeds_one = sheet_paths
             .iter()
             .filter(|sheet_path| sheet_path.schematic_path == next.schematic_path)
-            .count();
+            .nth(1)
+            .is_some();
 
-        if next_occurrence_count > 1 {
+        if next_occurrence_count_exceeds_one {
             if let Some(schematic) = schematics
                 .iter_mut()
                 .find(|schematic| schematic.path == next.schematic_path)
