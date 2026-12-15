@@ -1935,14 +1935,34 @@ pub fn check_unresolved_text_variables(project: &SchematicProject) -> Vec<Diagno
         }
     }
 
-    if let Some(current) = project.current_schematic() {
-        if let Ok(items) = project.current_drawing_sheet_shown_text_items() {
-            for item in items {
-                if item.text.contains("${") {
-                    diagnostics.push(unresolved_variable_diagnostic(
-                        &current.path,
-                        "Unresolved text variable in drawing sheet".to_string(),
-                    ));
+    // upstream: ERC_TESTER::TestTextVars() drawing-sheet branch — the
+    //   worksheet items are tested once per sheet in m_sheetList (markers
+    //   appended to every sheet's screen), testAssertion (raw text) runs
+    //   first and suppresses the unresolved check for that item.
+    if let Ok(raw_items) = project.current_drawing_sheet_text_items() {
+        if let Ok(shown_items) = project.current_drawing_sheet_shown_text_items() {
+            // Both lists come from the same parse in the same order.
+            let paired_items: Vec<(&crate::worksheet::WorksheetTextItem, &str)> = raw_items
+                .iter()
+                .zip(shown_items.iter())
+                .map(|(raw, shown)| (raw, shown.text.as_str()))
+                .collect();
+            for sheet_path in &project.sheet_paths {
+                let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
+                    continue;
+                };
+                for (item, shown) in &paired_items {
+                    if parse_text_assertion(&item.text).is_some() {
+                        continue;
+                    }
+                    if shown.contains("${") {
+                        let mut diagnostic = unresolved_variable_diagnostic(
+                            &schematic.path,
+                            "Unresolved text variable in drawing sheet".to_string(),
+                        );
+                        diagnostic.marker_position_iu = Some(marker_iu(item.at));
+                        diagnostics.push(diagnostic);
+                    }
                 }
             }
         }
@@ -2109,11 +2129,23 @@ pub fn check_text_assertions(project: &SchematicProject) -> Vec<Diagnostic> {
         }
     }
 
-    if let Some(current) = project.current_schematic() {
-        if let Ok(items) = project.current_drawing_sheet_text_items() {
-            for item in items {
+    // upstream: testAssertion( nullptr, sheet, screen, ... ) per sheet —
+    //   message gains the " (in drawing sheet)" suffix and the marker sits
+    //   at the worksheet text position on every sheet's screen.
+    if let Ok(items) = project.current_drawing_sheet_text_items() {
+        for sheet_path in &project.sheet_paths {
+            let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
+                continue;
+            };
+            for item in &items {
                 if let Some((severity, message)) = parse_text_assertion(&item.text) {
-                    diagnostics.push(text_assertion_diagnostic(&current.path, severity, message));
+                    let mut diagnostic = text_assertion_diagnostic(
+                        &schematic.path,
+                        severity,
+                        format!("{message} (in drawing sheet)"),
+                    );
+                    diagnostic.marker_position_iu = Some(marker_iu(item.at));
+                    diagnostics.push(diagnostic);
                 }
             }
         }

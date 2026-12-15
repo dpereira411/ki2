@@ -2572,11 +2572,21 @@ Netclass ownership in the live connection graph:
 
 Drawing-sheet text-vars:
 - blocker:
-  - no local equivalent of KiCad's full drawing-sheet item/view path
+  - no local equivalent of KiCad's full drawing-sheet item/view path (DS_DATA_MODEL
+    singleton, DS_DRAW_ITEM_LIST painter, dummy per-ERC values); the ERC-facing slice is
+    ported (2026-12-15): worksheet parser now rejects unknown top-level items and unknown
+    tbtext children like upstream `Unexpected()`, and `TestTextVars`' drawing-sheet branch
+    iterates items per sheet with assertion suppression, " (in drawing sheet)" suffix,
+    and marker positions. Native kicad-cli probe did not load the custom worksheet in
+    the probe fixture shape, so per-sheet counts are source-derived, not native-verified.
+  - graphic worksheet items (line/rect/polygon/bitmap) are skipped without upstream
+    body validation; shown-text resolution uses current-sheet context instead of the
+    dummy page/sheet/file values upstream ERC passes
 - unblock path:
-  1. expand beyond reduced `tbtext`-only carrier
-  2. model non-`tbtext` worksheet items
-  3. port fuller drawing-sheet shown-text / painter semantics only as needed by the owning ERC path
+  1. expand beyond reduced `tbtext`-only carrier (text items done; graphics carry no text)
+  2. model non-`tbtext` worksheet items (strictness done; graphic body validation remains)
+  3. [x] port fuller drawing-sheet shown-text / painter semantics only as needed by the owning ERC path
+     (per-sheet TestTextVars branch; full painter/title-block resolver still open)
 
 Library-symbol ERC issues:
 - blocker:

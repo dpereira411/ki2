@@ -198,9 +198,26 @@ impl ReducedWorksheetParser {
             let head = self.need_atom("worksheet item")?;
 
             match head.as_str() {
+                // upstream: parseHeader() consumes (version ...); the
+                //   Parse() loop consumes (generator ...) and
+                //   (generator_version ...) header tokens inline.
+                "version" | "generator" | "generator_version" => {
+                    self.skip_current_list_body()?
+                }
                 "setup" => self.parse_setup()?,
                 "tbtext" => items.extend(self.parse_tbtext()?),
-                _ => self.skip_current_list_body()?,
+                // upstream: DRAWING_SHEET_PARSER::Parse() graphic branches
+                //   (line/rect/polygon/bitmap) — bodies are validated by
+                //   parseGraphic/parsePolygon/parseBitmap upstream; the
+                //   reduced model skips them (no text payload for ERC).
+                "line" | "rect" | "polygon" | "bitmap" => self.skip_current_list_body()?,
+                // upstream: default: Unexpected( CurText() )
+                _ => {
+                    return Err(self.validation(
+                        self.current_span(),
+                        format!("unexpected worksheet item '{head}'"),
+                    ));
+                }
             }
         }
 
@@ -254,7 +271,19 @@ impl ReducedWorksheetParser {
                 "option" => {
                     item.page_option = self.parse_page_option()?;
                 }
-                _ => self.skip_current_list_body()?,
+                // upstream: DRAWING_SHEET_PARSER::parseText() remaining
+                //   branches (comment/name/maxlen/maxheight/font/justify/
+                //   rotate) — styling/metadata only, no ERC text payload;
+                //   the reduced model consumes and discards their bodies.
+                "comment" | "name" | "maxlen" | "maxheight" | "font" | "justify"
+                | "rotate" => self.skip_current_list_body()?,
+                // upstream: default: Unexpected( CurText() )
+                _ => {
+                    return Err(self.validation(
+                        self.current_span(),
+                        format!("unexpected tbtext child '{head}'"),
+                    ));
+                }
             }
         }
 

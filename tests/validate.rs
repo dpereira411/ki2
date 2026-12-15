@@ -5673,6 +5673,143 @@ fn erc_undefined_netclass_uses_canonical_field_name() {
 }
 
 #[test]
+fn erc_drawing_sheet_text_vars_are_tested_per_sheet_with_assertion_suppression() {
+    // upstream: ERC_TESTER::TestTextVars() drawing-sheet branch iterates
+    //   DS_DRAW_ITEM_TEXT items for every sheet in m_sheetList;
+    //   testAssertion() (raw ${ERC_WARNING}/${ERC_ERROR} text) runs first
+    //   and suppresses the unresolved check for that item, gaining the
+    //   " (in drawing sheet)" suffix. (Native kicad-cli probe did not load
+    //   the custom worksheet in this fixture shape, so expectations are
+    //   source-derived from erc.cpp TestTextVars.)
+    let dir = env::temp_dir().join(format!(
+        "ki2_erc_drawing_sheet_text_vars_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("root.kicad_sch");
+    let child_path = dir.join("child.kicad_sch");
+    let project_path = dir.join("root.kicad_pro");
+    let worksheet_path = dir.join("custom.kicad_wks");
+
+    fs::write(
+        &worksheet_path,
+        r#"(kicad_wks
+  (version 20210606)
+  (generator pl_editor)
+  (tbtext "${UNKNOWN_VAR_XYZ}" (pos 87 6.9))
+  (tbtext "${ERC_WARNING custom warn}" (pos 87 10.9))
+  (tbtext "${ERC_ERROR custom err}" (pos 87 14.9))
+)"#,
+    )
+    .expect("write worksheet");
+    fs::write(
+        &child_path,
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "75000000-0000-0000-0000-000000000302")
+  (paper "A4")
+  (wire (pts (xy 0 0) (xy 10 0)))
+  (global_label "SIG" (shape input) (at 10 0 0))
+)"#,
+    )
+    .expect("write child");
+    fs::write(
+        &root_path,
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "75000000-0000-0000-0000-000000000301")
+  (paper "A4")
+  (sheet
+    (at 0 0)
+    (size 10 10)
+    (uuid "75000000-0000-0000-0000-000000000303")
+    (property "Sheetname" "child")
+    (property "Sheetfile" "child.kicad_sch"))
+  (sheet_instances
+    (path "" (page "1"))
+    (path "/75000000-0000-0000-0000-000000000303" (page "2")))
+)"#,
+    )
+    .expect("write root");
+    fs::write(
+        &project_path,
+        r#"{
+  "meta": { "version": 2 },
+  "schematic": {
+    "page_layout_descr_file": "${KIPRJMOD}/custom.kicad_wks"
+  }
+}"#,
+    )
+    .expect("write project");
+
+    let loaded = load_schematic_tree(&root_path).expect("load tree");
+    let project = SchematicProject::from_load_result(loaded);
+    let diagnostics = erc::run(&project);
+
+    let count = |code: &str| {
+        diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == code)
+            .count()
+    };
+    // One unresolved item x two sheets; assertion items are suppressed.
+    assert_eq!(count("erc-unresolved-variable"), 2, "{diagnostics:#?}");
+    assert_eq!(count("erc-generic-warning"), 2, "{diagnostics:#?}");
+    assert_eq!(count("erc-generic-error"), 2, "{diagnostics:#?}");
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "erc-generic-warning"
+                && diagnostic.message == "custom warn (in drawing sheet)"
+        }),
+        "{diagnostics:#?}"
+    );
+
+    let _ = fs::remove_file(root_path);
+    let _ = fs::remove_file(child_path);
+    let _ = fs::remove_file(project_path);
+    let _ = fs::remove_file(worksheet_path);
+    let _ = fs::remove_dir(dir);
+}
+
+#[test]
+fn worksheet_parser_rejects_unknown_items_and_tbtext_children() {
+    // upstream: DRAWING_SHEET_PARSER::Parse() default: Unexpected();
+    //   parseText() default: Unexpected().
+    let dir = env::temp_dir().join(format!(
+        "ki2_worksheet_strict_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let path = dir.join("bad.kicad_wks");
+
+    let unknown_item = ki2::worksheet::parse_reduced_worksheet_text_items(
+        &path,
+        "(kicad_wks (version 20210606) (generator pl_editor) (bogus (pos 1 1)))",
+        Some(1),
+        None,
+    );
+    assert!(unknown_item.is_err(), "{unknown_item:?}");
+
+    let unknown_child = ki2::worksheet::parse_reduced_worksheet_text_items(
+        &path,
+        "(kicad_wks (version 20210606) (generator pl_editor) (tbtext \"X\" (pos 1 1) (boguschild 3)))",
+        Some(1),
+        None,
+    );
+    assert!(unknown_child.is_err(), "{unknown_child:?}");
+
+    let _ = fs::remove_dir(dir);
+}
+
+#[test]
 fn current_drawing_sheet_text_items_parse_filesystem_tbtext() {
     let dir = std::env::temp_dir().join(format!(
         "ki2_filesystem_drawing_sheet_text_items_{}",
@@ -6336,11 +6473,15 @@ fn erc_reports_text_assertions_in_drawing_sheet() {
         })
         .collect::<Vec<_>>();
 
+    // upstream: testAssertion() with a null item appends
+    //   " (in drawing sheet)" to the ERC_WARNING/ERC_ERROR message.
     assert!(diagnostics.iter().any(|diagnostic| {
-        diagnostic.code == "erc-generic-warning" && diagnostic.message == "worksheet warning"
+        diagnostic.code == "erc-generic-warning"
+            && diagnostic.message == "worksheet warning (in drawing sheet)"
     }));
     assert!(diagnostics.iter().any(|diagnostic| {
-        diagnostic.code == "erc-generic-error" && diagnostic.message == "worksheet error"
+        diagnostic.code == "erc-generic-error"
+            && diagnostic.message == "worksheet error (in drawing sheet)"
     }));
 
     let _ = fs::remove_file(root_path);
