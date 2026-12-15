@@ -6471,6 +6471,7 @@ impl LiveReducedSubgraph {
         }
 
         let mut best_handle = start.clone();
+        let mut best_depth = reduced_sheet_path_depth(&start.borrow().sheet_instance_path);
         let mut highest = live_reduced_subgraph_driver_priority(&start.borrow());
         let mut best_is_strong = highest >= reduced_hierarchical_label_driver_priority();
         let mut best_name = {
@@ -6494,8 +6495,6 @@ impl LiveReducedSubgraph {
                 };
                 let candidate_depth =
                     reduced_sheet_path_depth(&handle.borrow().sheet_instance_path);
-                let best_depth =
-                    reduced_sheet_path_depth(&best_handle.borrow().sheet_instance_path);
                 let shorter_path = candidate_depth < best_depth;
                 let as_good_path = candidate_depth <= best_depth;
 
@@ -6509,6 +6508,7 @@ impl LiveReducedSubgraph {
                         && (candidate_name < best_name))
                 {
                     best_handle = handle.clone();
+                    best_depth = candidate_depth;
                     highest = priority;
                     best_is_strong = candidate_strong;
                     best_name = candidate_name;

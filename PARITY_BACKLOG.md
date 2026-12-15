@@ -633,7 +633,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     identical measured. Propagation component collection likewise moves
     popped handles instead of cloning (hierarchy-chain walk included);
     identical measured. Secondary-driver promotions likewise return
-    borrowed handles; identical measured. Sheet
+    borrowed handles; identical measured. Hierarchy-chain best depth likewise
+    cached across candidates; identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
