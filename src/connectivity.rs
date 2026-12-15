@@ -7975,7 +7975,14 @@ fn reduced_project_subgraph_has_multiple_drivers(subgraph: &ReducedProjectSubgra
 // replaced_by: fuller live `CONNECTION_SUBGRAPH` owner with stored `m_multiple_drivers`
 // remove_when: conflict and propagation branches read the final live subgraph flag directly
 fn live_reduced_subgraph_has_multiple_drivers(subgraph: &LiveReducedSubgraph) -> bool {
-    live_subgraph_strong_driver_count(subgraph) > 1
+    // Early-exit form of count > 1 (as in the reduced twin above):
+    // only the existence of a second qualifying driver matters.
+    subgraph
+        .drivers
+        .iter()
+        .filter(|driver| driver.borrow().priority() >= reduced_hierarchical_label_driver_priority())
+        .nth(1)
+        .is_some()
 }
 
 // upstream: CONNECTION_SUBGRAPH::m_local_driver after ResolveDrivers()
