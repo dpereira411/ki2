@@ -627,7 +627,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     Export-node pin snapshots likewise skipped for pins without nodes;
     identical measured. Local-driver predicate likewise early-exits
     as existence; identical measured. No-connect unique counts likewise
-    capped at two / existence; identical measured. Sheet
+    capped at two / existence; identical measured. Point collections likewise
+    sort+dedup vecs instead of BTreeSet collects; identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

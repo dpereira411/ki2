@@ -8831,7 +8831,10 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
             });
 
         let mut netclasses = BTreeSet::new();
-        for point in subgraph.points.iter().copied().collect::<BTreeSet<_>>() {
+        let mut unique_points: Vec<PointKey> = subgraph.points.iter().copied().collect();
+        unique_points.sort_unstable();
+        unique_points.dedup();
+        for point in unique_points {
             let at = [f64::from_bits(point.0), f64::from_bits(point.1)];
             netclasses.extend(collect_reduced_netclasses_on_component(
                 schematic,
@@ -11401,7 +11404,7 @@ fn update_item_connectivity(
             continue;
         };
         let line_candidates = screen_index.overlapping_at(60, label.at);
-        let overlapping_lines = line_candidates
+        let overlapping_line_exceeds_one = line_candidates
             .iter()
             .filter_map(|line_index| {
                 let item = schematic.screen.items.get(*line_index)?;
@@ -11411,8 +11414,9 @@ fn update_item_connectivity(
                     },
                 )
             })
-            .collect::<BTreeSet<_>>();
-        if overlapping_lines.len() < 2 {
+            .nth(1)
+            .is_some();
+        if !overlapping_line_exceeds_one {
             continue;
         }
 
@@ -12686,13 +12690,16 @@ where
                     .members
                     .iter()
                     .any(|member| member.kind == ConnectionMemberKind::NoConnectMarker),
-                points: component
-                    .members
-                    .iter()
-                    .map(|member| point_key(member.at))
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .collect(),
+                points: {
+                    let mut points: Vec<PointKey> = component
+                        .members
+                        .iter()
+                        .map(|member| point_key(member.at))
+                        .collect();
+                    points.sort_unstable();
+                    points.dedup();
+                    points
+                },
                 nodes: nodes.into_values().collect(),
                 base_pins,
             });
@@ -13845,13 +13852,16 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             if mapped_components.contains(&component_index) {
                 continue;
             }
-            let component_points = connected_component
-                .members
-                .iter()
-                .map(|member| point_key(member.at))
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>();
+            let component_points = {
+                let mut points: Vec<PointKey> = connected_component
+                    .members
+                    .iter()
+                    .map(|member| point_key(member.at))
+                    .collect();
+                points.sort_unstable();
+                points.dedup();
+                points
+            };
             let net_name = resolve_reduced_net_name_on_component(
                 schematic,
                 &connected_component,
