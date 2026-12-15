@@ -1214,11 +1214,9 @@ fn symbol_to_xml_component(
         None,
     ));
     let state = match project.current_variant() {
-        Some(_) => std::rc::Rc::new(resolved_symbol_text_state(
-            symbol,
-            &sheet_path.instance_path,
-            project.current_variant(),
-        )),
+        Some(_) => {
+            project.cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path)
+        }
         None => base_state.clone(),
     };
     let base_dnp = symbol
@@ -1385,10 +1383,9 @@ fn symbol_to_xml_component(
                 }
 
                 let candidate_unit = candidate_symbol.unit.unwrap_or(1);
-                let candidate_state = resolved_symbol_text_state(
+                let candidate_state = project.cached_resolved_symbol_text_state(
                     candidate_symbol,
                     &candidate_path.instance_path,
-                    project.current_variant(),
                 );
 
                 let candidate_value = resolved_property_value(&candidate_state.properties, "Value")
