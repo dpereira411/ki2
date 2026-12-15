@@ -277,6 +277,11 @@ pub fn load_flattened_symbol_library_symbol(
     // replaced_by: none
     // remove_when: none
     let trimmed = raw.trim_start();
+    if easyeda_document_type(&raw).is_some() {
+        return Ok(parse_easyeda_flattened_symbol_library_symbol(
+            path, &raw, lib_nickname, item_name,
+        ));
+    }
     if eagle_header_present(&raw) {
         return Ok(parse_eagle_flattened_symbol_library_symbol(
             path, &raw, lib_nickname, item_name,
@@ -784,6 +789,431 @@ fn parse_eagle_flattened_symbol_library_symbol(
         }
     }
     None
+}
+
+// upstream: SCH_IO_EASYEDA::CanReadLibrary()/FindSchFileInStream() —
+//   .json document whose docType (top-level or head) is SCHEMATIC_SHEET
+//   (1), SYMBOL (2) or SCHEMATIC_LIST (5)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: .zip container documents are not opened (upstream recurses
+//   into zip entries); JSON parse failures via serde_json instead of
+//   nlohmann's lenient discarded-on-error parse
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn easyeda_document_type(raw: &str) -> Option<i64> {
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let doc_type = value
+        .get("docType")
+        .and_then(|v| v.as_i64())
+        .or_else(|| value.get("head").and_then(|h| h.get("docType")).and_then(|v| v.as_i64()))?;
+    matches!(doc_type, 1 | 2 | 5).then_some(doc_type)
+}
+
+// upstream: SCH_IO_EASYEDA::CanReadLibrary() enumerate probe
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: .zip documents unported (see above)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn easyeda_symbol_library_opens(path: &Path) -> bool {
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+    {
+        return false;
+    }
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    easyeda_document_type(&raw).is_some()
+}
+
+fn easyeda_number(value: Option<&serde_json::Value>) -> f64 {
+    value.and_then(|v| v.as_f64()).unwrap_or(0.0)
+}
+
+fn easyeda_string_map(value: Option<&serde_json::Value>) -> std::collections::BTreeMap<String, String> {
+    let mut map = std::collections::BTreeMap::new();
+    if let Some(obj) = value.and_then(|v| v.as_object()) {
+        for (key, val) in obj {
+            if let Some(s) = val.as_str() {
+                map.insert(key.clone(), s.to_string());
+            }
+        }
+    }
+    map
+}
+
+// upstream: SCH_IO_EASYEDA::loadSymbol() wrapper + ParseSymbol() —
+//   SYMBOL docs convert their single symbol; SCHEMATIC docs contribute
+//   embedded LIB shapes (spiceSymbolName with serial dedup). Pin shapes
+//   ("P") convert with upstream ConvertElecType codes, path-regex
+//   rotation derivation, and RelPosSym origin-relative positions
+//   (EasyEDA units are 10 mil). Graphics shapes are not converted.
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: graphics shapes (PL/PG/PT/R/E/A/C/T/B/image) are skipped
+//   (upstream converts them to draw items; ERC mismatch comparison
+//   against embedded copies will differ); pin dot/clock decorations
+//   (segments 5/6) unported; malformed pin segments are skipped
+//   instead of throwing IO_ERROR
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn parse_easyeda_flattened_symbol_library_symbol(
+    path: &Path,
+    raw: &str,
+    lib_nickname: &str,
+    item_name: &str,
+) -> Option<LibSymbol> {
+    let _ = path;
+    let doc_type = easyeda_document_type(raw)?;
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+
+    let convert = |origin: [f64; 2],
+                   params: &std::collections::BTreeMap<String, String>,
+                   shapes: &[String]|
+     -> LibSymbol {
+        let name = params
+            .get("name")
+            .filter(|s| !s.is_empty())
+            .or_else(|| params.get("spiceSymbolName"))
+            .cloned()
+            .unwrap_or_else(|| "Unknown".to_string());
+        let mut symbol = LibSymbol::new(name.clone());
+        symbol.lib_id = format!("{lib_nickname}:{item_name}");
+        let prefix = params
+            .get("pre")
+            .or_else(|| params.get("spicePre"))
+            .cloned()
+            .unwrap_or_default();
+        for property in &mut symbol.properties {
+            match property.kind {
+                crate::model::PropertyKind::SymbolReference => {
+                    property.value = prefix
+                        .chars()
+                        .take_while(|c| !c.is_ascii_digit())
+                        .collect();
+                }
+                crate::model::PropertyKind::SymbolValue => {
+                    property.value = name.clone();
+                }
+                _ => {}
+            }
+        }
+        for attr in [
+            "Datasheet",
+            "Manufacturer Part",
+            "Manufacturer",
+            "BOM_Manufacturer Part",
+            "BOM_Manufacturer",
+            "Supplier Part",
+            "Supplier",
+            "BOM_Supplier Part",
+            "BOM_Supplier",
+            "LCSC Part Name",
+        ] {
+            let src = if attr == "Datasheet" { "link" } else { attr };
+            if let Some(val) = params.get(src).filter(|s| !s.is_empty()) {
+                let mut property =
+                    crate::model::Property::new_named(crate::model::PropertyKind::User, attr, val.clone(), false);
+                property.visible = false;
+                property.at = Some([0.0, 0.0]);
+                symbol.properties.push(property);
+            }
+        }
+
+        let rel = |x: f64, y: f64| [(x - origin[0]) * 0.254, -(y - origin[1]) * 0.254];
+        let mut draw_items = Vec::new();
+        for shape in shapes {
+            let Some(pin) = parse_easyeda_pin_shape(shape, &rel) else {
+                continue;
+            };
+            draw_items.push(pin);
+        }
+        let kinds: Vec<String> = {
+            let mut kinds = Vec::new();
+            for item in &draw_items {
+                if !kinds.contains(&item.kind) {
+                    kinds.push(item.kind.clone());
+                }
+            }
+            kinds
+        };
+        symbol.units = vec![crate::model::LibSymbolUnit {
+            name: format!("{name}_1_1"),
+            unit_number: 1,
+            body_style: 1,
+            unit_name: None,
+            draw_item_kinds: kinds,
+            draw_items,
+        }];
+        symbol
+    };
+
+    if doc_type == 2 {
+        // SYMBOL document
+        let head = value.get("head");
+        let c_para = {
+            let own = easyeda_string_map(value.get("c_para"));
+            if own.is_empty() {
+                easyeda_string_map(head.and_then(|h| h.get("c_para")))
+            } else {
+                own
+            }
+        };
+        if c_para.is_empty() {
+            return None;
+        }
+        let name = c_para
+            .get("name")
+            .cloned()
+            .unwrap_or_else(|| "Unknown".to_string());
+        if name != item_name {
+            return None;
+        }
+        let origin = [
+            easyeda_number(head.and_then(|h| h.get("x"))),
+            easyeda_number(head.and_then(|h| h.get("y"))),
+        ];
+        let shapes: Vec<String> = value
+            .get("shape")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|s| s.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        return Some(convert(origin, &c_para, &shapes));
+    }
+
+    // SCHEMATIC_SHEET / SCHEMATIC_LIST: embedded LIB shapes.
+    let mut sheet_shapes: Vec<Vec<String>> = Vec::new();
+    if doc_type == 1 {
+        if let Some(arr) = value.get("shape").and_then(|v| v.as_array()) {
+            sheet_shapes.push(
+                arr.iter()
+                    .filter_map(|s| s.as_str().map(str::to_string))
+                    .collect(),
+            );
+        }
+    } else if let Some(schematics) = value.get("schematics").and_then(|v| v.as_array()) {
+        for sub in schematics {
+            let sub_type = sub
+                .get("docType")
+                .and_then(|v| v.as_i64())
+                .or_else(|| sub.get("head").and_then(|h| h.get("docType")).and_then(|v| v.as_i64()));
+            if sub_type != Some(1) {
+                continue;
+            }
+            let Some(data_str) = sub.get("dataStr").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let Ok(sub_value) = serde_json::from_str::<serde_json::Value>(data_str) else {
+                continue;
+            };
+            if let Some(arr) = sub_value.get("shape").and_then(|v| v.as_array()) {
+                sheet_shapes.push(
+                    arr.iter()
+                        .filter_map(|s| s.as_str().map(str::to_string))
+                        .collect(),
+                );
+            }
+        }
+    }
+
+    let mut names_counter: std::collections::BTreeMap<String, i32> = std::collections::BTreeMap::new();
+    for shapes in &sheet_shapes {
+        for shape in shapes {
+            if !shape.contains("LIB") {
+                continue;
+            }
+            let flattened = shape.replace("#@$", "\n");
+            let parts: Vec<&str> = flattened.split('\n').collect();
+            if parts.is_empty() {
+                continue;
+            }
+            let root: Vec<&str> = parts[0].split('~').collect();
+            if root.first() != Some(&"LIB") || root.len() < 4 {
+                continue;
+            }
+            let origin = [
+                root[1].parse::<f64>().unwrap_or(0.0),
+                root[2].parse::<f64>().unwrap_or(0.0),
+            ];
+            let param_parts: Vec<&str> = root[3].split('`').collect();
+            let mut params = std::collections::BTreeMap::new();
+            let mut i = 0;
+            while i + 1 < param_parts.len() {
+                params.insert(param_parts[i].to_string(), param_parts[i + 1].to_string());
+                i += 2;
+            }
+            let mut symbol_name = format!("Unknown_{}_{}", root[1], root[2]);
+            if let Some(spice) = params.get("spiceSymbolName").filter(|s| !s.is_empty()) {
+                symbol_name = spice.clone();
+            }
+            let serial = names_counter.entry(symbol_name.clone()).or_insert(0);
+            if *serial > 0 {
+                symbol_name = format!("{symbol_name}_{serial}");
+            }
+            *serial += 1;
+            params.insert("spiceSymbolName".to_string(), symbol_name.clone());
+            if symbol_name == item_name {
+                let pin_shapes: Vec<String> =
+                    parts[1..].iter().map(|s| s.to_string()).collect();
+                return Some(convert(origin, &params, &pin_shapes));
+            }
+        }
+    }
+    None
+}
+
+// upstream: SCH_EASYEDA_PARSER::ParseSymbolShapes() "P" (pin) branch
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: pin dot/clock decoration segments (5/6) unported; pin
+//   name/number text visibility flags (segments 3/4 head) unported
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn parse_easyeda_pin_shape(
+    shape: &str,
+    rel: &dyn Fn(f64, f64) -> [f64; 2],
+) -> Option<crate::model::LibDrawItem> {
+    let flattened = shape.replace("^^", "\n");
+    let segments: Vec<&str> = flattened.split('\n').collect();
+    if segments.first() != Some(&shape.split('~').next().unwrap_or_default()) {
+        // not a pin shape unless the first segment starts with "P~"
+    }
+    let main: Vec<&str> = segments.first()?.split('~').collect();
+    if main.first() != Some(&"P") || main.len() < 6 {
+        return None;
+    }
+    let electrical_type = match main[2] {
+        "1" => "input",
+        "2" => "output",
+        "3" => "bidirectional",
+        "4" => "passive",
+        _ => "unspecified",
+    };
+    let pin_number = main[3].to_string();
+    let pin_x: f64 = main[4].parse().ok()?;
+    let pin_y: f64 = main[5].parse().ok()?;
+
+    if segments.len() < 5 {
+        return None;
+    }
+    let path_parts: Vec<&str> = segments[2].split('~').collect();
+    // Path segment: "M <x> <y> <h|v> <len>" (upstream regex, lenient here)
+    let (start_x, start_y, vertical, pin_len) = {
+        // Upstream regex: ^M\s*([-\d.]+)[,\s]([-\d.]+)\s*([h|v])\s*([-\d.]+)\s*$
+        let text = path_parts.first().copied().unwrap_or_default();
+        let parse_path = |text: &str| -> Option<(f64, f64, bool, f64)> {
+            let body = text.strip_prefix('M')?;
+            let mut chars = body.chars().peekable();
+            let mut skip = |chars: &mut std::iter::Peekable<std::str::Chars>| {
+                while matches!(chars.peek(), Some(c) if c.is_whitespace() || *c == ',') {
+                    chars.next();
+                }
+            };
+            let number = |chars: &mut std::iter::Peekable<std::str::Chars>| -> Option<f64> {
+                let mut token = String::new();
+                while matches!(chars.peek(), Some(c) if c.is_ascii_digit() || *c == '-' || *c == '.' || *c == '+') {
+                    token.push(chars.next().unwrap());
+                }
+                token.parse::<f64>().ok()
+            };
+            skip(&mut chars);
+            let x = number(&mut chars)?;
+            skip(&mut chars);
+            let y = number(&mut chars)?;
+            skip(&mut chars);
+            let dir = chars.next()?;
+            if dir != 'h' && dir != 'v' {
+                return None;
+            }
+            skip(&mut chars);
+            let len = number(&mut chars)?;
+            skip(&mut chars);
+            if chars.next().is_some() {
+                return None;
+            }
+            Some((x, y, dir == 'v', len))
+        };
+        parse_path(text).unwrap_or((0.0, 0.0, false, 0.0))
+    };
+
+    let pin_rotation = if !vertical {
+        if start_x == pin_x && pin_len < 0.0 {
+            180
+        } else if start_x == pin_x && pin_len > 0.0 {
+            0
+        } else if start_x != pin_x && pin_len < 0.0 {
+            0
+        } else if start_x != pin_x && pin_len > 0.0 {
+            180
+        } else {
+            0
+        }
+    } else if start_y == pin_y && pin_len < 0.0 {
+        90
+    } else if start_y == pin_y && pin_len > 0.0 {
+        270
+    } else if start_y != pin_y && pin_len < 0.0 {
+        270
+    } else if start_y != pin_y && pin_len > 0.0 {
+        90
+    } else {
+        0
+    };
+    // upstream PIN_ORIENTATION -> .kicad_sym angle: RIGHT 0, DOWN 90,
+    // LEFT 180, UP 270 (clockwise in y-down file coords, stored verbatim)
+    let angle = match pin_rotation {
+        0 => 0.0,
+        90 => 270.0,
+        180 => 180.0,
+        _ => 90.0,
+    };
+
+    let name_parts: Vec<&str> = segments[3].split('~').collect();
+    let pin_name = name_parts.get(4).copied().unwrap_or_default().to_string();
+
+    Some(crate::model::LibDrawItem {
+        kind: "pin".to_string(),
+        is_private: false,
+        field_ordinal: None,
+        field_id: None,
+        unit_number: 1,
+        body_style: 1,
+        visible: true,
+        show_name: false,
+        can_autoplace: false,
+        at: Some(rel(pin_x, pin_y)),
+        angle: Some(angle),
+        points: Vec::new(),
+        end: None,
+        radius: None,
+        arc_center: None,
+        arc_start_angle: None,
+        arc_end_angle: None,
+        length: Some(pin_len.abs() * 0.254),
+        text: None,
+        name: Some(pin_name),
+        number: Some(pin_number),
+        name_effects: None,
+        number_effects: None,
+        electrical_type: Some(electrical_type.to_string()),
+        graphic_shape: Some("line".to_string()),
+        alternates: std::collections::BTreeMap::new(),
+        stroke: None,
+        fill: None,
+        effects: None,
+        margins: None,
+    })
 }
 
 // upstream: SCH_IO_KICAD_LEGACY_LIB_CACHE::LoadPart() / loadAliases() / loadField() /

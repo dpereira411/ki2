@@ -2620,7 +2620,10 @@ Library-symbol ERC issues:
      deviceset/gate pin conversion; graphics and <connects> pad mapping
      unconverted).
      Remaining: other SCH_IO/PCB_IO plugins (Altium/CADSTAR/Database/
-     EasyEDA/gEDA/LTspice/HTTP/PADS),
+     EasyEDAPro/HTTP/PADS; gEDA/LTspice library loading is NOT_IMPLEMENTED
+     upstream so dispatch-failure parity already holds; EasyEDA Std
+     dispatched 2026-12-15 with SYMBOL/LIB pin conversion, graphics
+     unconverted),
      change-notification reload; async LIB_DATA lifecycle ported 2026-12-15
      (AsyncLoad worker pool with LOADING-at-queue-time, BlockUntilLoaded,
      abortLoad, AsyncLoadProgress, LOADING-retry on synchronous LoadOne);

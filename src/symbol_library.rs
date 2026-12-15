@@ -871,7 +871,10 @@ impl SymbolLibraryManager {
             } else {
                 &self.global_rows[nickname]
             };
-            if !matches!(row.row_type.as_str(), "KiCad" | "Legacy" | "EAGLE") {
+            if !matches!(
+                row.row_type.as_str(),
+                "KiCad" | "Legacy" | "EAGLE" | "EasyEDA (JLCEDA) Std"
+            ) {
                 continue;
             }
             // upstream check(): skip when LOADED/LOADING in either map.
@@ -1078,7 +1081,10 @@ impl SymbolLibraryManager {
                 let Some(row) = scope_rows.get(nickname) else {
                     return Ok(None);
                 };
-                if !matches!(row.row_type.as_str(), "KiCad" | "Legacy" | "EAGLE") {
+                if !matches!(
+                    row.row_type.as_str(),
+                    "KiCad" | "Legacy" | "EAGLE" | "EasyEDA (JLCEDA) Std"
+                ) {
                     return Err(());
                 }
                 cache
@@ -1216,6 +1222,10 @@ fn symbol_library_file_opens(path: &Path, row_type: &str) -> bool {
         // upstream: SCH_IO_EAGLE plugin dispatch (exact "EAGLE" spelling);
         //   enumerate = ensureLoadedLibrary XML conversion
         "EAGLE" => crate::parser::eagle_symbol_library_opens(path),
+        // upstream: SCH_IO_EASYEDA plugin dispatch (exact
+        //   "EasyEDA (JLCEDA) Std" spelling); enumerate =
+        //   FindSchFileInStream JSON docType recognition
+        "EasyEDA (JLCEDA) Std" => crate::parser::easyeda_symbol_library_opens(path),
         "Legacy" => {
             let Ok(raw) = std::fs::read_to_string(path) else {
                 return false;
@@ -3397,6 +3407,89 @@ mod tests {
             "NOPE",
         )
         .expect("load absent");
+        assert!(missing.is_none());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: SCH_IO_EASYEDA dispatch ("EasyEDA (JLCEDA) Std" exact
+    //   spelling) — FindSchFileInStream docType recognition, SYMBOL-doc
+    //   LoadSymbol via ParseSymbol (pins from "P" shapes, 10-mil coords
+    //   origin-relative, elec codes 0-4, path-regex rotation).
+    #[test]
+    fn resolve_dispatches_easyeda_symbol_libraries() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("easyedadispatch");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        let pin_shape = "P~none~4~1~90~110~0^^90~110^^M90 110 h30^^1~90~100~7~A^^1~95~115~7~1";
+        write(
+            &project.join("r.json"),
+            &format!(
+                r#"{{"docType":2,"head":{{"docType":2,"x":100,"y":200,"c_para":{{"name":"R","pre":"R1","link":"http://example.com"}}}},"shape":["{pin_shape}"]}}"#
+            ),
+        );
+        write(
+            &project.join("bad.json"),
+            r#"{"docType":2,"head":{"docType":2,"shape": []}"#,
+        );
+        write(
+            &project.join("sym-lib-table"),
+            "(sym_lib_table (lib (name \"Easy\")(type \"EasyEDA (JLCEDA) Std\")(uri \"r.json\")) \
+             (lib (name \"Bad\")(type \"EasyEDA (JLCEDA) Std\")(uri \"bad.json\")) \
+             (lib (name \"WrongCase\")(type \"EasyEDA\")(uri \"r.json\")))",
+        );
+        let manager = SymbolLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+        assert!(matches!(
+            manager.resolve("Easy"),
+            SymbolLibraryLocation::Available(_)
+        ));
+        assert!(matches!(
+            manager.resolve("Bad"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+        assert!(matches!(
+            manager.resolve("WrongCase"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+
+        let loaded = crate::parser::load_flattened_symbol_library_symbol(
+            &project.join("r.json"),
+            "Easy",
+            "R",
+        )
+        .expect("load easyeda symbol")
+        .expect("symbol R present");
+        assert_eq!(loaded.lib_id, "Easy:R");
+        let pins: Vec<_> = loaded
+            .units
+            .iter()
+            .flat_map(|unit| unit.draw_items.iter())
+            .filter(|item| item.kind == "pin")
+            .collect();
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0].number.as_deref(), Some("1"));
+        assert_eq!(pins[0].name.as_deref(), Some("A"));
+        assert_eq!(pins[0].electrical_type.as_deref(), Some("passive"));
+        assert_eq!(pins[0].at, Some([-2.54, 22.86]));
+        assert_eq!(pins[0].angle, Some(0.0));
+        assert_eq!(pins[0].length, Some(7.62));
+        let reference = loaded
+            .properties
+            .iter()
+            .find(|p| p.kind == crate::model::PropertyKind::SymbolReference)
+            .expect("reference field");
+        assert_eq!(reference.value, "R");
+
+        let missing = crate::parser::load_flattened_symbol_library_symbol(
+            &project.join("r.json"),
+            "Easy",
+            "NOPE",
+        )
+        .expect("load absent easyeda symbol");
         assert!(missing.is_none());
 
         let _ = std::fs::remove_dir_all(dir);
