@@ -389,6 +389,12 @@ impl SchematicProject {
     }
 
     pub fn schematic(&self, path: &Path) -> Option<&Schematic> {
+        // Exact stored-path hit first (the common case: sheet paths
+        // carry the schematic path as loaded); canonicalized lookup
+        // remains the fallback for non-canonical query paths.
+        if let Some(index) = self.by_path.get(path) {
+            return self.schematics.get(*index);
+        }
         let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         self.by_path
             .get(&canonical)
