@@ -132,7 +132,9 @@ Allowed `local_kind` values:
     assignments and final map storage still use reduced projections. Live subgraphs now also own
     net code/class (synced back after the reduced assignment passes), net-map identity reads
     them from the live owner, and the finished net map is cached on `SchematicProject` per
-    for_board variant alongside the graph cache.
+    for_board variant alongside the graph cache. Sheet lookups on the project resolve through
+    by-instance/by-symbol-path/parent/children indexes built at load (longest ancestor
+    symbol-path match probed by segment, last-in-load-order winning ties).
 
 - upstream: CONNECTION_SUBGRAPH::GetNetName / CONNECTION_GRAPH::generateBusAliasMembers
   local: `src/connectivity.rs::reduced_subgraph_net_map_name`

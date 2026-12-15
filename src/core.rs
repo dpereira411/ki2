@@ -48,6 +48,7 @@ pub struct SchematicProject {
         RefCell<HashMap<usize, std::rc::Rc<crate::loader::ResolvedSheetTextState>>>,
     sheet_parent_by_instance: HashMap<String, String>,
     sheet_children_by_parent: HashMap<String, Vec<usize>>,
+    sheet_paths_by_symbol_path: HashMap<String, Vec<usize>>,
     symbol_traversal_rank_cache:
         RefCell<HashMap<usize, std::rc::Rc<std::collections::BTreeMap<usize, usize>>>>,
     symbol_iteration_order_cache: RefCell<HashMap<usize, std::rc::Rc<Vec<usize>>>>,
@@ -78,6 +79,13 @@ impl SchematicProject {
         // per-call scans used (sheet_paths are immutable here).
         let mut sheet_parent_by_instance: HashMap<String, String> = HashMap::new();
         let mut sheet_children_by_parent: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut sheet_paths_by_symbol_path: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, sheet_path) in load.sheet_paths.iter().enumerate() {
+            sheet_paths_by_symbol_path
+                .entry(sheet_path.symbol_path.clone())
+                .or_default()
+                .push(index);
+        }
         for (index, sheet_path) in load.sheet_paths.iter().enumerate() {
             if sheet_path.instance_path.is_empty() {
                 continue;
@@ -131,6 +139,7 @@ impl SchematicProject {
             resolved_sheet_text_state_cache: RefCell::new(HashMap::new()),
             sheet_parent_by_instance,
             sheet_children_by_parent,
+            sheet_paths_by_symbol_path,
             symbol_traversal_rank_cache: RefCell::new(HashMap::new()),
             symbol_iteration_order_cache: RefCell::new(HashMap::new()),
             symbol_occurrences_cache: RefCell::new(None),
@@ -444,15 +453,19 @@ impl SchematicProject {
     }
 
     pub fn sheet_path_for_symbol_path(&self, symbol_path: &str) -> Option<&LoadedSheetPath> {
-        self.sheet_paths
-            .iter()
-            .filter(|sheet_path| {
-                crate::loader::path_is_self_or_descendant(
-                    symbol_path,
-                    &sheet_path.symbol_path,
-                )
-            })
-            .max_by_key(|sheet_path| sheet_path.symbol_path.len())
+        // Longest equal-or-ancestor symbol_path wins (segment-boundary
+        // prefixes of the query, longest first); within one symbol_path
+        // the last sheet in load order wins, as max_by_key did.
+        let mut probe = symbol_path;
+        loop {
+            if let Some(indexes) = self.sheet_paths_by_symbol_path.get(probe) {
+                return indexes.last().and_then(|index| self.sheet_paths.get(*index));
+            }
+            match probe.rsplit_once('/') {
+                Some((parent, _)) => probe = parent,
+                None => return None,
+            }
+        }
     }
 
     pub fn parent_sheet_path(&self, instance_path: &str) -> Option<&LoadedSheetPath> {
