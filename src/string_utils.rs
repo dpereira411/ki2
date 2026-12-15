@@ -265,6 +265,123 @@ pub(crate) fn stacked_pin_notation_contains(pin_name: &str, needle: &str) -> boo
     matched
 }
 
+/// Allocation-free equivalent of
+/// `expand_stacked_pin_notation(pin_name).1`, mirroring every
+/// branch (malformed brackets invalid, bracket-free valid,
+/// invalid range parts invalid, empty expansion invalid).
+pub(crate) fn stacked_pin_notation_valid(pin_name: &str) -> bool {
+    let has_open_bracket = pin_name.contains('[');
+    let has_close_bracket = pin_name.contains(']');
+
+    if (has_open_bracket || has_close_bracket)
+        && (!pin_name.starts_with('[') || !pin_name.ends_with(']'))
+    {
+        return false;
+    }
+
+    if !pin_name.starts_with('[') || !pin_name.ends_with(']') {
+        return true;
+    }
+
+    let inner = &pin_name[1..pin_name.len() - 1];
+    let mut expanded_any = false;
+
+    for part in inner.split(',') {
+        let part = part.trim();
+
+        if part.is_empty() {
+            continue;
+        }
+
+        if let Some(dash_pos) = part.find('-') {
+            let start_txt = part[..dash_pos].trim();
+            let end_txt = part[dash_pos + 1..].trim();
+
+            let (start_prefix, start_val) = parse_alpha_numeric_pin(start_txt);
+            let (end_prefix, end_val) = parse_alpha_numeric_pin(end_txt);
+
+            let (Some(start_val), Some(end_val)) = (start_val, end_val) else {
+                return false;
+            };
+
+            if start_prefix != end_prefix || start_val > end_val {
+                return false;
+            }
+        }
+
+        expanded_any = true;
+    }
+
+    expanded_any
+}
+
+/// First element of `expand_stacked_pin_notation(pin_name).0` when
+/// valid, otherwise `pin_name` itself — the exact value
+/// `reduced_effective_pad_number` derives from the expansion.
+/// The scan validates every part before committing to the first
+/// candidate, because an invalid later range makes the whole
+/// notation invalid and the expansion falls back to `[pin_name]`.
+/// Literal first values borrow from `pin_name`; a range first
+/// value is the one formatted allocation.
+pub(crate) fn stacked_pin_notation_first(pin_name: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+
+    if !pin_name.starts_with('[') || !pin_name.ends_with(']') {
+        return Cow::Borrowed(pin_name);
+    }
+
+    enum First<'a> {
+        Literal(&'a str),
+        Range(&'a str, i64),
+    }
+
+    let inner = &pin_name[1..pin_name.len() - 1];
+    let mut first: Option<First<'_>> = None;
+    let mut expanded_any = false;
+
+    for part in inner.split(',') {
+        let part = part.trim();
+
+        if part.is_empty() {
+            continue;
+        }
+
+        if let Some(dash_pos) = part.find('-') {
+            let start_txt = part[..dash_pos].trim();
+            let end_txt = part[dash_pos + 1..].trim();
+
+            let (start_prefix, start_val) = parse_alpha_numeric_pin(start_txt);
+            let (end_prefix, end_val) = parse_alpha_numeric_pin(end_txt);
+
+            let (Some(start_val), Some(end_val)) = (start_val, end_val) else {
+                return Cow::Borrowed(pin_name);
+            };
+
+            if start_prefix != end_prefix || start_val > end_val {
+                return Cow::Borrowed(pin_name);
+            }
+
+            if first.is_none() {
+                first = Some(First::Range(start_prefix, start_val));
+            }
+        } else if first.is_none() {
+            first = Some(First::Literal(part));
+        }
+
+        expanded_any = true;
+    }
+
+    if !expanded_any {
+        return Cow::Borrowed(pin_name);
+    }
+
+    match first {
+        Some(First::Literal(literal)) => Cow::Borrowed(literal),
+        Some(First::Range(prefix, value)) => Cow::Owned(format!("{prefix}{value}")),
+        None => Cow::Borrowed(pin_name),
+    }
+}
+
 // upstream: NUMERIC_EVALUATOR::IsOldSchoolDecimalSeparator( wxUniChar, double* )
 // parity_status: same
 // local_kind: upstream-native
@@ -582,6 +699,30 @@ mod tests {
                     "pin={pin:?} needle={needle:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn stacked_valid_and_first_match_expansion() {
+        let pins = [
+            "1", " A1 ", "", "[1-3,7]", "[A1-A3]", "[ 1 , ,2 ]", "[A1B2-A1B4]",
+            "[A1B2-A2B4]", "[]", "[,]", "[1-", "[-3]", "[A-3]", "[1-2-3]",
+            "[3-1,2]", "[2,3-1]", "[A01-A03]", "[µ1-µ3]", "[10-12]", "[[1]",
+            "[1]]", "[0-2]", "[7,1-3]", "[,5]", "[ 9 ]",
+        ];
+        for pin in pins {
+            let (expanded, valid) = expand(pin);
+            assert_eq!(stacked_pin_notation_valid(pin), valid, "pin={pin:?}");
+            let expected_first: &str = if valid {
+                expanded.first().map(String::as_str).unwrap_or(pin)
+            } else {
+                pin
+            };
+            assert_eq!(
+                stacked_pin_notation_first(pin),
+                expected_first,
+                "pin={pin:?}"
+            );
         }
     }
 

@@ -4305,7 +4305,7 @@ pub fn check_stacked_pin_notation(project: &SchematicProject) -> Vec<Diagnostic>
                 continue;
             };
 
-            if crate::string_utils::expand_stacked_pin_notation(number).1 {
+            if crate::string_utils::stacked_pin_notation_valid(number) {
                 continue;
             }
 

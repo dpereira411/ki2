@@ -754,6 +754,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     in the screen index; identical measured. Connected-bus candidates likewise
     grouped by sheet path; identical measured. Stacked-pin membership likewise
     allocation-free (differential-tested against expansion); identical measured.
+    Stacked-pin validity and first-expanded likewise allocation-free
+    (differential-tested); identical measured.
     Ordered sheet paths likewise iterate without
     collecting; identical measured. Connected-bus owners likewise indexed by
     connection pointer; identical measured. Live wire/bus items likewise indexed by

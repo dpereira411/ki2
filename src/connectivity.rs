@@ -3230,16 +3230,7 @@ fn reduced_connection_kind_mismatch(
 // raw shown pin number. Remaining divergence is fuller stacked-pin parsing beyond the reduced
 // bracketed notation helper.
 fn reduced_effective_pad_number(pin_number: &str) -> String {
-    let (expanded_numbers, valid) = crate::string_utils::expand_stacked_pin_notation(pin_number);
-
-    if valid {
-        expanded_numbers
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| pin_number.to_string())
-    } else {
-        pin_number.to_string()
-    }
+    crate::string_utils::stacked_pin_notation_first(pin_number).into_owned()
 }
 
 // upstream: SCH_CONNECTION::IsBusLabel and ConfigureFromLabel bus syntax branches
