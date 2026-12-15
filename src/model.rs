@@ -585,6 +585,41 @@ impl LibDrawItem {
         // A stable sort preserves insertion order when upstream compare() considers items equal.
         self.cmp(other)
     }
+
+    pub(crate) fn kicad_pin_draw_order_key(&self) -> LibPinDrawOrderKey {
+        LibPinDrawOrderKey {
+            unit_number: self.unit_number,
+            body_style: self.body_style,
+            is_private: self.is_private,
+            number: lib_pin_number_key(self.number.as_deref()),
+            at_iu: self.at.map_or([0, 0], |point| {
+                [
+                    (point[0] * 10_000.0).round() as i64,
+                    (point[1] * 10_000.0).round() as i64,
+                ]
+            }),
+            length_iu: (self.length.unwrap_or(0.0) * 10_000.0).round() as i64,
+            orientation_rank: pin_orientation_rank(self.angle),
+            shape_rank: pin_shape_rank(self.graphic_shape.as_deref()),
+            electrical_rank: pin_electrical_type_rank(self.electrical_type.as_deref()),
+            not_visible: !self.visible,
+            number_effects_iu: text_effects_size_iu(self.number_effects.as_ref()),
+            name_effects_iu: text_effects_size_iu(self.name_effects.as_ref()),
+            alternates: (
+                self.alternates.len(),
+                self.alternates
+                    .values()
+                    .map(|alternate| {
+                        (
+                            alternate.name.clone(),
+                            pin_electrical_type_rank(Some(&alternate.electrical_type)),
+                            pin_shape_rank(Some(&alternate.graphic_shape)),
+                        )
+                    })
+                    .collect(),
+            ),
+        }
+    }
 }
 
 impl Eq for LibDrawItem {}
@@ -623,6 +658,86 @@ impl Ord for LibDrawItem {
 // local_only_reason: orders parsed library pins by KiCad's natural pin-number comparison
 // replaced_by: native StrNumCmp over live pin-number strings
 // remove_when: library pin ordering uses the live-equivalent library owner
+#[derive(Clone)]
+pub(crate) enum LibPinNumberChunk {
+    Char(char),
+    Num(char, i32),
+}
+
+impl PartialEq for LibPinNumberChunk {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (LibPinNumberChunk::Char(a), LibPinNumberChunk::Char(b)) => a == b,
+            (LibPinNumberChunk::Num(_, a), LibPinNumberChunk::Num(_, b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for LibPinNumberChunk {}
+
+impl PartialOrd for LibPinNumberChunk {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for LibPinNumberChunk {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match (self, other) {
+            (LibPinNumberChunk::Char(a), LibPinNumberChunk::Char(b)) => a.cmp(b),
+            (LibPinNumberChunk::Num(_, a), LibPinNumberChunk::Num(_, b)) => a.cmp(b),
+            (LibPinNumberChunk::Num(first, _), LibPinNumberChunk::Char(b)) => first.cmp(b),
+            (LibPinNumberChunk::Char(a), LibPinNumberChunk::Num(first, _)) => a.cmp(first),
+        }
+    }
+}
+
+fn lib_pin_number_key(number: Option<&str>) -> Option<Vec<LibPinNumberChunk>> {
+    let number = number?;
+    let mut chunks = Vec::new();
+    let mut chars = number.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch.is_ascii_digit() {
+            let first = ch;
+            let mut value = ch as i32 - '0' as i32;
+            while let Some(digit) = chars.peek().copied().filter(char::is_ascii_digit) {
+                value = value.wrapping_mul(10).wrapping_add(digit as i32 - '0' as i32);
+                chars.next();
+            }
+            chunks.push(LibPinNumberChunk::Num(first, value));
+        } else {
+            chunks.push(LibPinNumberChunk::Char(ch));
+        }
+    }
+    Some(chunks)
+}
+
+/// Decorate-sort key for the pin-pin branch of
+/// `LibDrawItem::cmp_kicad_draw_order` (SCH_PIN::compare()):
+/// field order and per-field projections identical to the
+/// comparator chain. Field order: unit, body style, private,
+/// pin number, position IU, length IU, orientation rank,
+/// shape rank, electrical rank, not-visible, number effects
+/// size IU, name effects size IU, alternates (count first,
+/// then per-alternate name/electrical/shape in map order).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct LibPinDrawOrderKey {
+    pub(crate) unit_number: i32,
+    pub(crate) body_style: i32,
+    pub(crate) is_private: bool,
+    pub(crate) number: Option<Vec<LibPinNumberChunk>>,
+    pub(crate) at_iu: [i64; 2],
+    pub(crate) length_iu: i64,
+    pub(crate) orientation_rank: u8,
+    pub(crate) shape_rank: u8,
+    pub(crate) electrical_rank: u8,
+    pub(crate) not_visible: bool,
+    pub(crate) number_effects_iu: i64,
+    pub(crate) name_effects_iu: i64,
+    pub(crate) alternates: (usize, Vec<(String, u8, u8)>),
+}
+
 fn compare_kicad_pin_numbers(left: Option<&str>, right: Option<&str>) -> std::cmp::Ordering {
     use std::cmp::Ordering;
 
@@ -724,16 +839,17 @@ fn compare_optional_number(left: Option<f64>, right: Option<f64>) -> std::cmp::O
 // local_only_reason: orders parsed library pins
 // replaced_by: native pin orientation enum
 // remove_when: library pin ordering uses live pin fields
-fn compare_pin_orientation(left: Option<f64>, right: Option<f64>) -> std::cmp::Ordering {
-    fn rank(angle: Option<f64>) -> u8 {
-        match angle.unwrap_or(0.0).rem_euclid(360.0) as i32 {
-            180 => 1, // PIN_LEFT
-            90 => 2,  // PIN_UP
-            270 => 3, // PIN_DOWN
-            _ => 0,   // PIN_RIGHT
-        }
+fn pin_orientation_rank(angle: Option<f64>) -> u8 {
+    match angle.unwrap_or(0.0).rem_euclid(360.0) as i32 {
+        180 => 1, // PIN_LEFT
+        90 => 2,  // PIN_UP
+        270 => 3, // PIN_DOWN
+        _ => 0,   // PIN_RIGHT
     }
-    rank(left).cmp(&rank(right))
+}
+
+fn compare_pin_orientation(left: Option<f64>, right: Option<f64>) -> std::cmp::Ordering {
+    pin_orientation_rank(left).cmp(&pin_orientation_rank(right))
 }
 
 // upstream: LIB_PIN::compare() graphic pin-shape enum comparison
@@ -743,22 +859,23 @@ fn compare_pin_orientation(left: Option<f64>, right: Option<f64>) -> std::cmp::O
 // local_only_reason: orders parsed library pins and alternates
 // replaced_by: native graphic pin-shape enum
 // remove_when: library pin ordering uses live pin fields
-fn compare_pin_shape(left: Option<&str>, right: Option<&str>) -> std::cmp::Ordering {
-    fn rank(shape: Option<&str>) -> u8 {
-        match shape.unwrap_or("line") {
-            "line" => 0,
-            "inverted" => 1,
-            "clock" => 2,
-            "inverted_clock" => 3,
-            "input_low" => 4,
-            "clock_low" => 5,
-            "output_low" => 6,
-            "edge_clock_high" => 7,
-            "non_logic" => 8,
-            _ => 0,
-        }
+fn pin_shape_rank(shape: Option<&str>) -> u8 {
+    match shape.unwrap_or("line") {
+        "line" => 0,
+        "inverted" => 1,
+        "clock" => 2,
+        "inverted_clock" => 3,
+        "input_low" => 4,
+        "clock_low" => 5,
+        "output_low" => 6,
+        "edge_clock_high" => 7,
+        "non_logic" => 8,
+        _ => 0,
     }
-    rank(left).cmp(&rank(right))
+}
+
+fn compare_pin_shape(left: Option<&str>, right: Option<&str>) -> std::cmp::Ordering {
+    pin_shape_rank(left).cmp(&pin_shape_rank(right))
 }
 
 // upstream: LIB_PIN::compare() electrical type enum comparison
@@ -768,25 +885,26 @@ fn compare_pin_shape(left: Option<&str>, right: Option<&str>) -> std::cmp::Order
 // local_only_reason: orders parsed library pins and alternates
 // replaced_by: native electrical type enum
 // remove_when: library pin ordering uses live pin fields
-fn compare_electrical_type(left: Option<&str>, right: Option<&str>) -> std::cmp::Ordering {
-    fn rank(kind: Option<&str>) -> u8 {
-        match kind.unwrap_or("input") {
-            "input" => 0,
-            "output" => 1,
-            "bidirectional" => 2,
-            "tri_state" => 3,
-            "passive" => 4,
-            "free" => 5,
-            "unspecified" => 6,
-            "power_in" => 7,
-            "power_out" => 8,
-            "open_collector" => 9,
-            "open_emitter" => 10,
-            "no_connect" => 11,
-            _ => 0,
-        }
+fn pin_electrical_type_rank(kind: Option<&str>) -> u8 {
+    match kind.unwrap_or("input") {
+        "input" => 0,
+        "output" => 1,
+        "bidirectional" => 2,
+        "tri_state" => 3,
+        "passive" => 4,
+        "free" => 5,
+        "unspecified" => 6,
+        "power_in" => 7,
+        "power_out" => 8,
+        "open_collector" => 9,
+        "open_emitter" => 10,
+        "no_connect" => 11,
+        _ => 0,
     }
-    rank(left).cmp(&rank(right))
+}
+
+fn compare_electrical_type(left: Option<&str>, right: Option<&str>) -> std::cmp::Ordering {
+    pin_electrical_type_rank(left).cmp(&pin_electrical_type_rank(right))
 }
 
 // upstream: LIB_PIN::compare() pin number/name text-size comparison
@@ -796,17 +914,18 @@ fn compare_electrical_type(left: Option<&str>, right: Option<&str>) -> std::cmp:
 // local_only_reason: orders parsed library pins
 // replaced_by: native pin text-size fields
 // remove_when: library pin ordering uses live pin fields
+fn text_effects_size_iu(effects: Option<&TextEffects>) -> i64 {
+    let value = effects
+        .and_then(|effects| effects.font_size)
+        .unwrap_or([0.0, 0.0])[0];
+    (value * 10_000.0).round() as i64
+}
+
 fn compare_text_size(
     left: Option<&TextEffects>,
     right: Option<&TextEffects>,
 ) -> std::cmp::Ordering {
-    let left = left
-        .and_then(|effects| effects.font_size)
-        .unwrap_or([0.0, 0.0])[0];
-    let right = right
-        .and_then(|effects| effects.font_size)
-        .unwrap_or([0.0, 0.0])[0];
-    compare_optional_number(Some(left), Some(right))
+    text_effects_size_iu(left).cmp(&text_effects_size_iu(right))
 }
 
 // upstream: LIB_PIN::compare() alternate count and ordered name/type/shape comparison

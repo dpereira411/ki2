@@ -9689,7 +9689,7 @@ fn projected_symbol_pin_info_with_unit(
         .collect::<Vec<_>>();
     // LIB_SYMBOL::GetGraphicalPins() walks the library symbol's SCH_PIN_T list after
     // LIB_SYMBOL::AddDrawItem() sorts it using SCH_PIN::compare().
-    library_pins.sort_by(|left, right| left.cmp_kicad_draw_order(right));
+    library_pins.sort_by_cached_key(|pin| pin.kicad_pin_draw_order_key());
 
     // SCH_SYMBOL::UpdatePins() keeps the placed symbol's existing m_pins order. It binds the
     // library pins to serialized child records by number, then reuses leftover records for
