@@ -6486,32 +6486,49 @@ impl LiveReducedSubgraph {
             for handle in visited.iter().filter(|handle| !Rc::ptr_eq(handle, start)) {
                 let priority = live_reduced_subgraph_driver_priority(&handle.borrow());
                 let candidate_strong = priority >= reduced_hierarchical_label_driver_priority();
-                let candidate_name = {
-                    let handle_ref = handle.borrow();
-                    live_reduced_subgraph_effective_driver_connection(&handle_ref)
-                        .borrow()
-                        .name
-                        .clone()
-                };
-                let candidate_depth =
-                    reduced_sheet_path_depth(&handle.borrow().sheet_instance_path);
-                let shorter_path = candidate_depth < best_depth;
-                let as_good_path = candidate_depth <= best_depth;
-
-                if (priority >= reduced_global_power_pin_driver_priority())
+                // Depth/name only matter for the tie-break clauses
+                // below; compute them lazily (and cache for the
+                // replacement assignment) instead of per candidate.
+                let mut candidate_depth: Option<usize> = None;
+                let mut candidate_name: Option<String> = None;
+                let wins = (priority >= reduced_global_power_pin_driver_priority())
                     || (!best_is_strong && candidate_strong)
                     || (priority > highest && candidate_strong)
-                    || (priority == highest && candidate_strong && shorter_path)
+                    || (priority == highest
+                        && candidate_strong
+                        && *candidate_depth.get_or_insert_with(|| {
+                            reduced_sheet_path_depth(&handle.borrow().sheet_instance_path)
+                        }) < best_depth)
                     || ((best_is_strong == candidate_strong)
-                        && as_good_path
+                        && *candidate_depth.get_or_insert_with(|| {
+                            reduced_sheet_path_depth(&handle.borrow().sheet_instance_path)
+                        }) <= best_depth
                         && (priority == highest)
-                        && (candidate_name < best_name))
-                {
+                        && {
+                            let name = candidate_name.get_or_insert_with(|| {
+                                let handle_ref = handle.borrow();
+                                live_reduced_subgraph_effective_driver_connection(&handle_ref)
+                                    .borrow()
+                                    .name
+                                    .clone()
+                            });
+                            *name < best_name
+                        });
+
+                if wins {
                     best_handle = handle.clone();
-                    best_depth = candidate_depth;
+                    best_depth = *candidate_depth.get_or_insert_with(|| {
+                        reduced_sheet_path_depth(&handle.borrow().sheet_instance_path)
+                    });
                     highest = priority;
                     best_is_strong = candidate_strong;
-                    best_name = candidate_name;
+                    best_name = candidate_name.take().unwrap_or_else(|| {
+                        let handle_ref = handle.borrow();
+                        live_reduced_subgraph_effective_driver_connection(&handle_ref)
+                            .borrow()
+                            .name
+                            .clone()
+                    });
                 }
             }
         }
