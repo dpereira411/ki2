@@ -2610,11 +2610,19 @@ Netclass ownership in the live connection graph:
      net "Default" class "FAST,Default", wildcard-pattern variant net
      "FAST,Default"; ki2 now matches all four probe variants (field/prefixed/local/
      pattern-*) via no_net_effective_netclass in project settings plus root-sheet,
-     non-bus driver candidacy. Remaining scope: child-sheet current-sheet lookup
-     quirks (token resolves empty upstream; ki2 keeps the candidate skip there),
-     sweep-time field reads resolve patterns against "<NO NET>" instead of the final
-     net name, project-file label assignments for "<NO NET>" unloaded (existing
-     NetSettings divergence))
+     non-bus driver candidacy. Child-sheet scope ported 2026-12-15: the token
+     resolves empty upstream (Connection() current-sheet lookup misses), so ki2
+     resolves "" on non-root sheets and admits the label as a driver candidate
+     when no local/hierarchical label drives the component (bus components still
+     excluded); empty driver names map to "<NO NET>" at connection build
+     (recacheName), verified against kicad-cli (single-child net "<NO NET>"/
+     Default). Remaining divergences: when a local/hierarchical label also
+     drives, upstream's empty-name global wins and merges nets (ki2 keeps the
+     local driver — intersheet fixtures); sweep-time field reads resolve patterns
+     against "<NO NET>" instead of the final net name; project-file label
+     assignments for "<NO NET>" unloaded (existing NetSettings divergence);
+     merged-net sweep class differs from native "Default" on the reused-sheet
+     probe (ki2 unions both occurrences' field classes))
 
 Drawing-sheet text-vars:
 - blocker:

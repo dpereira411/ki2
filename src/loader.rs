@@ -6992,6 +6992,17 @@ pub(crate) fn resolve_label_text_token_without_connectivity(
 ) -> Option<String> {
     let token_upper = token.to_ascii_uppercase();
 
+    if token_upper == "NET_CLASS" && !loaded_path.instance_path.is_empty() {
+        // upstream: SCH_LABEL_BASE::ResolveTextVar NET_CLASS looks the
+        //   label's connection up via Connection() with no sheet argument
+        //   (SCH_ITEM::Connection falls back to SCHEMATIC::CurrentSheet,
+        //   the root sheet during CLI load), so on child sheets the lookup
+        //   misses and the token resolves empty; driver naming then sees
+        //   an empty driver name (cached Name() "<NO NET>") instead of an
+        //   unresolved token
+        return Some(String::new());
+    }
+
     if token_upper == "NET_CLASS" && loaded_path.instance_path.is_empty() {
         // upstream: SCH_LABEL_BASE::ResolveTextVar resolves NET_CLASS via
         //   GetEffectiveNetClass() on Connection() — SCH_ITEM::Connection

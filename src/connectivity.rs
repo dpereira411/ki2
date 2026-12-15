@@ -3406,7 +3406,14 @@ fn build_reduced_project_driver_connection(
     member_sheet_prefix: &str,
 ) -> ReducedProjectConnection {
     let local_name = local_name.into();
-    let full_name = full_name.into();
+    let mut full_name = full_name.into();
+    // upstream: SCH_CONNECTION::recacheName caches "<NO NET>" for an
+    //   empty connection name (e.g. a child-sheet ${NET_CLASS} global
+    //   driver resolving empty); the path prefix already carried by
+    //   full_name stays in front of it
+    if local_name.is_empty() {
+        full_name.push_str("<NO NET>");
+    }
     let bus_text = crate::string_utils::unescape_string_netname(&local_name);
     let text_is_bus = reduced_text_is_bus(schematic, &bus_text);
     let members = if text_is_bus {
@@ -3441,7 +3448,10 @@ fn build_reduced_project_driver_connection_in_connected_component(
     member_sheet_prefix: &str,
 ) -> ReducedProjectConnection {
     let local_name = local_name.into();
-    let full_name = full_name.into();
+    let mut full_name = full_name.into();
+    if local_name.is_empty() {
+        full_name.push_str("<NO NET>");
+    }
     let bus_text = crate::string_utils::unescape_string_netname(&local_name);
     let text_is_bus =
         reduced_text_is_bus_in_connected_component(schematic, connected_component, &bus_text);
@@ -17814,6 +17824,8 @@ pub(crate) fn resolve_reduced_project_net_connection_name_for_symbol_pin(
         return Some((
             if prepend {
                 conn.name.clone()
+            } else if conn.local_name.is_empty() {
+                "<NO NET>".to_string()
             } else {
                 conn.local_name.clone()
             },
@@ -17846,6 +17858,8 @@ pub(crate) fn resolve_reduced_project_net_connection_name_for_symbol_pin(
     Some((
         if prepend {
             conn.name.clone()
+        } else if conn.local_name.is_empty() {
+            "<NO NET>".to_string()
         } else {
             conn.local_name.clone()
         },
@@ -23842,18 +23856,34 @@ fn reduced_symbol_pin_default_net_name_for_unit(
     )))
 }
 
+fn component_has_local_or_hier_label(
+    schematic: &Schematic,
+    component: &ConnectionComponent,
+) -> bool {
+    component.members.iter().any(|member| {
+        member.kind == ConnectionMemberKind::Label
+            && matches!(
+                schematic.screen.items.get(member.source_item.screen_item_index()),
+                Some(SchItem::Label(label))
+                    if matches!(label.kind, LabelKind::Local | LabelKind::Hierarchical)
+            )
+    })
+}
+
 fn label_uses_connectivity_dependent_text(label: &Label, allow_net_class: bool) -> bool {
-    // NET_CLASS disqualifies only when allow_net_class is false (non-root
-    // sheet occurrence, or a bus/bus-entry component where upstream bus
-    // propagation renames the wire-side subgraph from the bus member
-    // connection instead of the label driver): upstream driver naming
+    // NET_CLASS disqualifies only when allow_net_class is false (bus/
+    // bus-entry component, where upstream bus propagation renames the
+    // wire-side subgraph from the bus member connection instead of the
+    // label driver; or a child-sheet component that already has a
+    // local/hierarchical label driver, where ki2 keeps that driver —
+    // upstream's empty-name global would win and merge nets under
+    // "<NO NET>", a recorded divergence): upstream driver naming
     // (CONNECTION_SUBGRAPH::driverName in ResolveDrivers) resolves it
     // against the just-reset label connection (cached Name() "<NO NET>"
-    // -> pattern/default effective class) before the
-    // checkNetclassDrivers sweep exists, but only when the label's
-    // connection is found via the current (root) sheet lookup; on child
-    // sheets it resolves empty upstream and the label does not drive
-    // naming, which the skip reproduces here.
+    // -> pattern/default effective class) on the root sheet before the
+    // checkNetclassDrivers sweep exists, and to "" on child sheets
+    // (current-sheet Connection() lookup misses), carried by
+    // shown_label_text_without_connectivity.
     // NET_NAME/SHORT_NET_NAME/CONNECTION_TYPE still cannot be resolved
     // without the graph here, so those labels stay out of driver
     // candidacy as before.
@@ -24101,13 +24131,16 @@ where
                 if label.kind == LabelKind::Directive
                     || label_uses_connectivity_dependent_text(
                         label,
-                        sheet_instance_path.is_empty()
-                            && !connected_component.members.iter().any(|member| {
-                                matches!(
-                                    member.kind,
-                                    ConnectionMemberKind::Bus | ConnectionMemberKind::BusEntry
-                                )
-                            }),
+                        !connected_component.members.iter().any(|member| {
+                            matches!(
+                                member.kind,
+                                ConnectionMemberKind::Bus | ConnectionMemberKind::BusEntry
+                            )
+                        }) && (sheet_instance_path.is_empty()
+                            || !component_has_local_or_hier_label(
+                                schematic,
+                                connected_component,
+                            )),
                     )
                     || !points_equal(member.at, label.at)
                 {
@@ -24313,9 +24346,14 @@ where
         }
     }
 
+    // upstream: ResolveDrivers keeps empty-name drivers (their connection
+    //   Name() caches "<NO NET>", mapped into the full name at driver
+    //   connection build); other '<'-prefixed placeholder names stay
+    //   filtered
     drivers.retain(|(driver, _sheet_pin_rank)| {
-        !reduced_project_strong_driver_name(driver).is_empty()
-            && !reduced_project_strong_driver_name(driver).starts_with('<')
+        let local_name = reduced_project_strong_driver_name(driver);
+        (!local_name.is_empty() && !local_name.starts_with('<'))
+            || driver.connection.name.ends_with("<NO NET>")
     });
 
     if drivers.iter().any(|(driver, _sheet_pin_rank)| {
@@ -24420,13 +24458,17 @@ where
                 if label.kind == LabelKind::Directive
                     || label_uses_connectivity_dependent_text(
                         label,
-                        sheet_path.is_some_and(|path| path.instance_path.is_empty())
-                            && !connected_component.members.iter().any(|member| {
-                                matches!(
-                                    member.kind,
-                                    ConnectionMemberKind::Bus | ConnectionMemberKind::BusEntry
-                                )
-                            }),
+                        !connected_component.members.iter().any(|member| {
+                            matches!(
+                                member.kind,
+                                ConnectionMemberKind::Bus | ConnectionMemberKind::BusEntry
+                            )
+                        }) && (sheet_path
+                            .is_some_and(|path| path.instance_path.is_empty())
+                            || !component_has_local_or_hier_label(
+                                schematic,
+                                connected_component,
+                            )),
                     )
                     || !points_equal(member.at, label.at)
                 {
