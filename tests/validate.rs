@@ -5579,6 +5579,146 @@ fn erc_symbol_pin_function_text_vars_resolve_like_upstream() {
     let _ = fs::remove_file(xml_path);
 }
 
+// upstream: SCH_SYMBOL::GetPins(aPath) filters by GetUnitSelection(aPath)
+//   (instance unit for the sheet path), and SCHEMATIC::ResolveCrossReference
+//   miss forms — a reference found in a reused child sheet resolves its pin
+//   functions against that occurrence's unit (U1 on sheet A is unit 2 ->
+//   pin name A2), while a reference the hierarchy search does not surface
+//   shows "<Unresolved: REF>". Verified against kicad-cli 10.0.0 netlist
+//   export on the same fixture shape.
+#[test]
+fn netlist_cross_reference_uses_instance_unit_selection_on_reused_sheets() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_xref_unit_selection_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("root.kicad_sch");
+    let child_path = dir.join("child.kicad_sch");
+    let project_path = dir.join("root.kicad_pro");
+    let report_path = dir.join("root.xml");
+
+    let lib_symbols = r#"  (lib_symbols
+    (symbol "Device:DUAL"
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "DUAL" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "DUAL_1_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "A1" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1))))))
+      (symbol "DUAL_2_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "A2" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1))))))))"#;
+    fs::write(
+        &child_path,
+        format!(
+            r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "73820000-0000-0000-0000-000000000009")
+  (paper "A4")
+{lib_symbols}
+  (symbol
+    (lib_id "Device:DUAL")
+    (at 5 0 0)
+    (unit 1)
+    (uuid "73820000-0000-0000-0000-000000000004")
+    (property "Reference" "U?" (at 5 -2 0) (effects (font (size 1 1))))
+    (property "Value" "DUAL" (at 5 2 0) (effects (font (size 1 1))))
+    (instances
+      (project "probe"
+        (path "/73820000-0000-0000-0000-000000000002/73820000-0000-0000-0000-000000000004" (reference "U1") (unit 2))
+        (path "/73820000-0000-0000-0000-000000000003/73820000-0000-0000-0000-000000000004" (reference "U2") (unit 1))))))
+"#
+        ),
+    )
+    .expect("write child");
+    fs::write(
+        &root_path,
+        format!(
+            r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "73820000-0000-0000-0000-000000000001")
+  (paper "A4")
+{lib_symbols}
+  (wire (pts (xy 25 0) (xy 30 0)))
+  (global_label "ROOTSIG" (shape bidirectional) (at 25 0 0))
+  (symbol
+    (lib_id "Device:DUAL")
+    (at 30 0 0)
+    (unit 1)
+    (uuid "73820000-0000-0000-0000-000000000005")
+    (property "Reference" "R9" (at 30 -2 0) (effects (font (size 1 1))))
+    (property "Value" "${{U1:PIN_NAME(1)}}" (at 30 2 0) (effects (font (size 1 1))))
+    (property "Datasheet" "${{U2:PIN_NAME(1)}}" (at 30 4 0) (effects (font (size 1 1))))
+    (instances
+      (project "probe"
+        (path "/73820000-0000-0000-0000-000000000005" (reference "R9") (unit 1)))))
+  (sheet
+    (at 0 10)
+    (size 10 10)
+    (uuid "73820000-0000-0000-0000-000000000002")
+    (property "Sheetname" "A")
+    (property "Sheetfile" "child.kicad_sch"))
+  (sheet
+    (at 20 10)
+    (size 10 10)
+    (uuid "73820000-0000-0000-0000-000000000003")
+    (property "Sheetname" "B")
+    (property "Sheetfile" "child.kicad_sch"))
+  (sheet_instances
+    (path "" (page "1"))
+    (path "/73820000-0000-0000-0000-000000000002" (page "2"))
+    (path "/73820000-0000-0000-0000-000000000003" (page "3"))))
+"#
+        ),
+    )
+    .expect("write root");
+    fs::write(
+        &project_path,
+        r#"{
+  "meta": { "filename": "root.kicad_pro", "version": 1 },
+  "net_settings": {
+    "classes": [{ "name": "Default", "priority": 2147483647 }],
+    "meta": { "version": 3 },
+    "netclass_assignments": {},
+    "netclass_patterns": []
+  },
+  "sheets": [["73820000-0000-0000-0000-000000000001", "root"]]
+}"#,
+    )
+    .expect("write project");
+
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "xml",
+            "--output",
+            report_path.to_str().expect("path string"),
+            root_path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "netlist must succeed");
+    let xml = fs::read_to_string(&report_path).expect("read netlist");
+    // U1 sits on reused sheet A as unit 2: PIN_NAME(1) resolves against
+    // the unit-2 lib pin. U2 (sheet B) is not surfaced by the hierarchy
+    // reference search upstream and shows the unresolved form.
+    assert!(xml.contains("<value>A2</value>"), "{xml}");
+    assert!(
+        xml.contains("<datasheet>&lt;Unresolved: U2&gt;</datasheet>"),
+        "{xml}"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
 #[test]
 fn erc_reports_unresolved_text_variables_in_linked_library_items() {
     let path = temp_schematic(
@@ -12742,10 +12882,14 @@ fn intersheet_refs_mark_unknown_cross_references() {
     fs::write(&project_path, project_src).expect("write project");
 
     let loaded = load_schematic_tree(&root_path).expect("load tree");
+    // upstream: SCHEMATIC::ResolveCrossReference — a reference-designator
+    //   search that finds no symbol shows "<Unresolved: REF>" ("<Unknown
+    //   reference: REF>" is reserved for KIID-path references resolving to
+    //   a non-symbol/non-sheet item)
     assert_eq!(
         loaded
             .intersheet_ref_pages_by_label
-            .get("<Unknown reference: R9>"),
+            .get("<Unresolved: R9>"),
         Some(&BTreeSet::from([2]))
     );
     assert!(

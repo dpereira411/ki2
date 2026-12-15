@@ -5598,13 +5598,10 @@ pub(crate) fn resolve_symbol_special_text_var(
 //   Prefix matching is case-sensitive (StartsWith).
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: current-unit search uses the placed symbol's file unit for
-//   the delegated NET_*/PIN_NAME kinds (existing cross-reference helper
-//   behavior) while BASE/ALT_LIST use the instance unit selection; lib-pin
-//   iteration is file order instead of SCH_PIN::compare order; the
-//   delegated "<Unit N not placed>" form uses the raw unit number (see
-//   resolve_symbol_pin_text_var); local-power pin drivers return the
-//   local name from NET_NAME(pin) (see the connectivity helper)
+// divergence: lib-pin iteration is file order instead of SCH_PIN::compare
+//   order; the delegated "<Unit N not placed>" form uses the raw unit
+//   number (see resolve_symbol_pin_text_var); local-power pin drivers
+//   return the local name from NET_NAME(pin) (see the connectivity helper)
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -5684,13 +5681,8 @@ pub(crate) fn resolve_symbol_pin_function_text_var(
         None
     };
 
-    let unit_selection = symbol
-        .instances
-        .iter()
-        .find(|instance| instance.path == loaded_path.instance_path)
-        .and_then(|instance| instance.unit)
-        .or(symbol.unit)
-        .unwrap_or(1);
+    let unit_selection =
+        crate::rule_area::symbol_unit_selection(symbol, Some(&loaded_path.instance_path));
     let current_unit_filter = (unit_selection != 0).then_some(unit_selection);
 
     match kind {
@@ -5877,11 +5869,25 @@ pub(crate) fn resolved_symbol_text_property_value_with_state(
     let value = resolved_text_property_value(&state.properties, field_name)?;
 
     // upstream: SCH_SYMBOL::ResolveTextVar order for nested tokens —
-    //   field loop, then the special-token branches, then the
-    //   SCHEMATIC::ResolveTextVar sheet/schematic fallback
+    //   cross-reference (colon tokens), field loop, special-token and
+    //   pin-function branches, then the SCHEMATIC::ResolveTextVar
+    //   sheet/schematic fallback
     Some(resolve_text_variables(
         &value,
         &|nested| {
+            if nested.contains(':') {
+                if let Some(value) = resolve_cross_reference_text_var_with_graph(
+                    schematics,
+                    sheet_paths,
+                    loaded_path,
+                    project,
+                    current_variant,
+                    reduced_graph,
+                    nested,
+                ) {
+                    return Some(value);
+                }
+            }
             resolved_text_property_value(&state.properties, nested).or_else(|| {
                 resolve_symbol_special_text_var(
                     schematics,
@@ -6317,7 +6323,10 @@ fn resolve_symbol_pin_text_var(
     candidate_path: &LoadedSheetPath,
 ) -> Option<String> {
     let (token_kind, pin_number) = parse_symbol_pin_text_var(field_name)?;
-    let current_unit = symbol.unit.unwrap_or(1);
+    // upstream: SCH_SYMBOL::GetPins( aPath ) filters by GetUnitSelection(
+    //   aPath ) — the instance unit for this sheet path, not the file unit
+    let current_unit =
+        crate::rule_area::symbol_unit_selection(symbol, Some(&candidate_path.instance_path));
 
     if let Some(lib_pin) = resolved_symbol_pin_in_unit(symbol, current_unit, pin_number) {
         if token_kind == SymbolPinTextVarKind::PinName {
@@ -6509,7 +6518,11 @@ fn resolve_symbol_pin_text_var(
                 continue;
             }
 
-            if candidate_symbol.unit.unwrap_or(1) != pin_unit {
+            if crate::rule_area::symbol_unit_selection(
+                candidate_symbol,
+                Some(&alternate_path.instance_path),
+            ) != pin_unit
+            {
                 continue;
             }
 
@@ -6695,6 +6708,7 @@ fn resolve_cross_reference_text_var_with_graph(
     let effective_variant = explicit_variant.or(current_variant);
     let mut parent_symbol_fallback: Option<(String, Vec<Property>)> = None;
     let mut matched_sheet_reference = false;
+    let mut matched_other_uuid_item = false;
 
     let mut schematic_index_by_path: HashMap<&Path, usize> = HashMap::new();
     for (index, schematic) in schematics.iter().enumerate() {
@@ -6774,7 +6788,31 @@ fn resolve_cross_reference_text_var_with_graph(
 
                     return Some(format!("<Unresolved: {resolved_reference}:{field_name}>"));
                 }
-                _ => {}
+                other => {
+                    // upstream: SCHEMATIC::ResolveCrossReference resolves the
+                    //   reference as a KIID path first; an item that is neither
+                    //   symbol nor sheet yields "<Unknown reference: REF>"
+                    let other_uuid = match other {
+                        SchItem::Junction(item) => item.uuid.as_deref(),
+                        SchItem::NoConnect(item) => item.uuid.as_deref(),
+                        SchItem::BusEntry(item) => item.uuid.as_deref(),
+                        SchItem::Wire(item) | SchItem::Bus(item) | SchItem::Polyline(item) => {
+                            item.uuid.as_deref()
+                        }
+                        SchItem::Label(item) => item.uuid.as_deref(),
+                        SchItem::Text(item) => item.uuid.as_deref(),
+                        SchItem::Image(item) => item.uuid.as_deref(),
+                        SchItem::Group(item) => item.uuid.as_deref(),
+                        _ => None,
+                    };
+                    if let Some(uuid) = other_uuid {
+                        let full_path =
+                            format!("{}/{}", candidate_path.symbol_path, uuid);
+                        if reference == uuid || reference == full_path {
+                            matched_other_uuid_item = true;
+                        }
+                    }
+                }
             }
         }
 
@@ -6813,7 +6851,15 @@ fn resolve_cross_reference_text_var_with_graph(
         return None;
     }
 
-    Some(format!("<Unknown reference: {reference}>"))
+    // upstream: SCHEMATIC::ResolveCrossReference miss forms — a KIID-path
+    //   reference resolving to a non-symbol/non-sheet item shows
+    //   "<Unknown reference: REF>"; a reference-designator search that
+    //   finds no symbol shows "<Unresolved: REF>"
+    if matched_other_uuid_item {
+        return Some(format!("<Unknown reference: {reference}>"));
+    }
+
+    Some(format!("<Unresolved: {reference}>"))
 }
 
 pub(crate) fn points_equal(a: [f64; 2], b: [f64; 2]) -> bool {

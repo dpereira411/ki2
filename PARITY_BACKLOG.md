@@ -2110,7 +2110,13 @@ Loader / hierarchy:
   "/<NO NET>" driverless form and "<Unresolved: pin N>" miss form; verified against
   kicad-cli ERC + netlist values). Remaining in this family: OP(...) operating-point
   tokens (SPICE subsystem, out of scope), rule-area directive flag contribution to
-  ResolveExcluded*, instance unit-selection in delegated NET_*/PIN_NAME search,
+  ResolveExcluded*; instance unit-selection in delegated NET_*/PIN_NAME search and
+  the loader-chain cross-reference branch ported 2026-12-15 (GetUnitSelection per
+  candidate sheet path in resolve_symbol_pin_text_var + cross-ref-first ordering in
+  resolved_symbol_text_property_value_with_state; SCHEMATIC::ResolveCrossReference
+  miss forms aligned: not-found "<Unresolved: REF>", wrong-type KIID
+  "<Unknown reference: REF>", field miss "<Unresolved: REF:FIELD>" — verified
+  against kicad-cli on reused-sheet probes),
   SCH_PIN::compare lib-pin ordering, netlist component field texts now resolve through
   shown text with the project graph threaded into the loader chain
   (2026-12-15, incl. NET_*(pin) values matching native export)
