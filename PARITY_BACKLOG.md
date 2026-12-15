@@ -665,7 +665,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     likewise reuses shared cached point inputs; identical measured. Split-screen
     DSU oracle likewise reuses shared cached components; identical measured.
     Bus-parent refresh likewise hoists child sheet clone; identical measured.
-    Sheet
+    Bus-parent refresh likewise compares parent sheet in place; identical
+    measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
