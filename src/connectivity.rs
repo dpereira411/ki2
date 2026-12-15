@@ -8832,7 +8832,6 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
         };
 
         let cached_inputs = cached_point_inputs(schematic, Some(sheet_path));
-        let components = &cached_inputs.components;
         let wire_segments = &cached_inputs.wire_segments;
         let junctions = &cached_inputs.junctions;
         let directive_label_indices = &cached_inputs.directive_label_indices;
@@ -13214,20 +13213,13 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             .get(&sheet_path.instance_path)
         {
             Some(occurrence) => {
-                let unsplit;
+                // Occurrence-scoped unsplit oracle (projected pins),
+                // matching the gate's occurrence universe; the shared
+                // cached inputs compute the identical DSU components.
+                let cached_oracle_inputs;
                 let oracle: &[ConnectionComponent] = if split_bus_wires {
-                    // Occurrence-scoped unsplit oracle (projected pins),
-                    // matching the gate's occurrence universe.
-                    unsplit =
-                        collect_connection_components_with_options(
-                            schematic,
-                            true,
-                            Some(sheet_path),
-                            Some(&point_snapshot),
-                            Some(&segments_view),
-                        )
-                        .0;
-                    &unsplit
+                    cached_oracle_inputs = cached_point_inputs(schematic, Some(sheet_path));
+                    &cached_oracle_inputs.components
                 } else {
                     &dsu_components
                 };

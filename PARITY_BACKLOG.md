@@ -662,7 +662,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     identical measured. Connection-point key resolution likewise cached per
     exact coordinate; identical measured. Cached point inputs likewise index
     components by snapped point; identical measured. Subgraph class refresh
-    likewise reuses shared cached point inputs; identical measured. Sheet
+    likewise reuses shared cached point inputs; identical measured. Split-screen
+    DSU oracle likewise reuses shared cached components; identical measured.
+    Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
