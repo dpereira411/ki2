@@ -1560,7 +1560,7 @@ pub(crate) struct ReducedProjectNetGraph {
     subgraphs_by_sheet_and_name: BTreeMap<String, BTreeMap<String, Vec<usize>>>,
     symbol_pins_by_symbol:
         BTreeMap<String, BTreeMap<Option<String>, ReducedProjectSymbolPinInventory>>,
-    pin_subgraph_identities: BTreeMap<ReducedNetBasePinKey, usize>,
+    pin_subgraph_identities: BTreeMap<String, BTreeMap<Option<String>, BTreeMap<PointKey, BTreeMap<Option<String>, BTreeMap<Option<String>, usize>>>>>,
     pin_subgraph_identities_by_location:
         BTreeMap<String, BTreeMap<Option<String>, BTreeMap<PointKey, BTreeMap<Option<String>, usize>>>>,
     point_subgraph_identities: BTreeMap<String, BTreeMap<PointKey, usize>>,
@@ -9038,14 +9038,20 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
 fn rebuild_reduced_project_identity_caches(
     reduced_subgraphs: &[ReducedProjectSubgraphEntry],
 ) -> (
-    BTreeMap<ReducedNetBasePinKey, usize>,
+    BTreeMap<String, BTreeMap<Option<String>, BTreeMap<PointKey, BTreeMap<Option<String>, BTreeMap<Option<String>, usize>>>>>,
     BTreeMap<String, BTreeMap<Option<String>, BTreeMap<PointKey, BTreeMap<Option<String>, usize>>>>,
     BTreeMap<String, BTreeMap<PointKey, usize>>,
     BTreeMap<String, BTreeMap<PointKey, BTreeMap<u8, usize>>>,
     BTreeMap<String, BTreeMap<PointKey, usize>>,
     BTreeMap<String, BTreeMap<PointKey, BTreeMap<Option<String>, usize>>>,
 ) {
-    let mut pin_subgraph_identities = BTreeMap::new();
+    let mut pin_subgraph_identities: BTreeMap<
+        String,
+        BTreeMap<
+            Option<String>,
+            BTreeMap<PointKey, BTreeMap<Option<String>, BTreeMap<Option<String>, usize>>>,
+        >,
+    > = BTreeMap::new();
     let mut pin_subgraph_identities_by_location: BTreeMap<
         String,
         BTreeMap<Option<String>, BTreeMap<PointKey, BTreeMap<Option<String>, usize>>>,
@@ -9063,7 +9069,16 @@ fn rebuild_reduced_project_identity_caches(
 
     for (index, subgraph) in reduced_subgraphs.iter().enumerate() {
         for base_pin in &subgraph.base_pins {
-            pin_subgraph_identities.insert(base_pin.key.clone(), index);
+            pin_subgraph_identities
+                .entry(base_pin.key.sheet_instance_path.clone())
+                .or_default()
+                .entry(base_pin.key.symbol_uuid.clone())
+                .or_default()
+                .entry(base_pin.key.at)
+                .or_default()
+                .entry(base_pin.key.name.clone())
+                .or_default()
+                .insert(base_pin.key.number.clone(), index);
             pin_subgraph_identities_by_location
                 .entry(base_pin.key.sheet_instance_path.clone())
                 .or_default()
@@ -14253,7 +14268,13 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     let mut reduced_subgraphs = Vec::new();
     let mut subgraphs_by_name = BTreeMap::<String, Vec<usize>>::new();
     let mut subgraphs_by_sheet_and_name = BTreeMap::<String, BTreeMap<String, Vec<usize>>>::new();
-    let mut pin_subgraph_identities = BTreeMap::new();
+    let mut pin_subgraph_identities: BTreeMap<
+        String,
+        BTreeMap<
+            Option<String>,
+            BTreeMap<PointKey, BTreeMap<Option<String>, BTreeMap<Option<String>, usize>>>,
+        >,
+    > = BTreeMap::new();
     let mut pin_subgraph_identities_by_location: BTreeMap<
         String,
         BTreeMap<Option<String>, BTreeMap<PointKey, BTreeMap<Option<String>, usize>>>,
@@ -14358,7 +14379,16 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             .or_default()
             .push(index);
         for base_pin in &subgraph.base_pins {
-            pin_subgraph_identities.insert(base_pin.key.clone(), index);
+            pin_subgraph_identities
+                .entry(base_pin.key.sheet_instance_path.clone())
+                .or_default()
+                .entry(base_pin.key.symbol_uuid.clone())
+                .or_default()
+                .entry(base_pin.key.at)
+                .or_default()
+                .entry(base_pin.key.name.clone())
+                .or_default()
+                .insert(base_pin.key.number.clone(), index);
             pin_subgraph_identities_by_location
                 .entry(base_pin.key.sheet_instance_path.clone())
                 .or_default()
@@ -17582,9 +17612,21 @@ fn resolve_reduced_project_subgraph_index_for_symbol_pin(
         pin_name.and_then(|pin_name| {
             graph
                 .pin_subgraph_identities
-                .get(&reduced_project_base_pin_key(
-                    sheet_path, symbol, at, pin_name, pin_number,
-                ))
+                .get(sheet_path.instance_path.as_str())
+                .and_then(|by_uuid| by_uuid.get(&symbol.uuid))
+                .and_then(|by_point| by_point.get(&point_key(at)))
+                .and_then(|by_name| {
+                    by_name
+                        .iter()
+                        .find(|(name, _)| name.as_deref() == Some(pin_name))
+                        .map(|(_name, by_number)| by_number)
+                })
+                .and_then(|by_number| {
+                    by_number
+                        .iter()
+                        .find(|(number, _)| number.as_deref() == pin_number)
+                        .map(|(_number, index)| index)
+                })
                 .copied()
         })
     })
@@ -17608,25 +17650,18 @@ fn resolve_reduced_project_subgraph_index_for_symbol_pin(
                 // Per-(instance, symbol) range of the reduced base-pin
                 // index: the same BTreeMap-order subset the former
                 // full scan filtered.
-                let start = ReducedNetBasePinKey {
-                    sheet_instance_path: sheet_path.instance_path.clone(),
-                    symbol_uuid: symbol.uuid.clone(),
-                    at: PointKey(0, 0),
-                    name: None,
-                    number: None,
-                };
                 graph
                     .pin_subgraph_identities
-                    .range(start..)
-                    .take_while(|(key, _index)| {
-                        key.sheet_instance_path == sheet_path.instance_path
-                            && key.symbol_uuid == symbol.uuid
-                    })
-                    .find_map(|(key, index)| {
-                        (key.name.as_deref() == Some(pin_name)
-                            && key.number.as_deref() == pin_number
-                            && point_key_matches(key.at, at))
-                        .then_some(*index)
+                    .get(sheet_path.instance_path.as_str())
+                    .and_then(|by_uuid| by_uuid.get(&symbol.uuid))
+                    .into_iter()
+                    .flat_map(|by_point| by_point.range(PointKey(0, 0)..))
+                    .filter(|(point, _by_name)| point_key_matches(**point, at))
+                    .flat_map(|(_point, by_name)| by_name.iter())
+                    .filter(|(name, _by_number)| name.as_deref() == Some(pin_name))
+                    .flat_map(|(_name, by_number)| by_number.iter())
+                    .find_map(|(number, index)| {
+                        (number.as_deref() == pin_number).then_some(*index)
                     })
             })
         })
