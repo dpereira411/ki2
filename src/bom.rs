@@ -683,6 +683,9 @@ fn group_match(
     fields: &[BomField],
     lhs: &BomRef<'_>,
     rhs: &BomRef<'_>,
+    group_value_cache: &std::cell::RefCell<
+        std::collections::HashMap<(usize, String, String), String>,
+    >,
 ) -> bool {
     let ref_col = fields.iter().position(|f| f.name == "Reference");
     let Some(ref_col) = ref_col else {
@@ -704,7 +707,15 @@ fn group_match(
         }
 
         let group_value = |bom_ref: &BomRef<'_>| -> String {
-            if is_generated_field(&field.name) {
+            let cache_key = (
+                bom_ref.symbol as *const crate::model::Symbol as usize,
+                bom_ref.sheet_path.instance_path.clone(),
+                field.name.clone(),
+            );
+            if let Some(value) = group_value_cache.borrow().get(&cache_key) {
+                return value.clone();
+            }
+            let value = if is_generated_field(&field.name) {
                 if is_attribute_field(&field.name) {
                     attribute_shown_text(project, bom_ref, &field.name)
                 } else {
@@ -713,7 +724,11 @@ fn group_match(
                 }
             } else {
                 field_present_and_value(project, bom_ref, &field.name).unwrap_or_default()
-            }
+            };
+            group_value_cache
+                .borrow_mut()
+                .insert(cache_key, value.clone());
+            value
         };
 
         if group_value(lhs) != group_value(rhs) {
@@ -740,6 +755,8 @@ fn rebuild_rows<'a>(
     preset: &BomPreset,
 ) -> Vec<BomRow<'a>> {
     let mut rows: Vec<BomRow<'a>> = Vec::new();
+    let group_value_cache =
+        std::cell::RefCell::new(std::collections::HashMap::<(usize, String, String), String>::new());
     let filter_lower = preset.filter.to_lowercase();
 
     for bom_ref in refs {
@@ -780,7 +797,7 @@ fn rebuild_rows<'a>(
                 matched = true;
                 break;
             } else if preset.group_symbols
-                && group_match(project, &preset.fields, bom_ref, row_ref)
+                && group_match(project, &preset.fields, bom_ref, row_ref, &group_value_cache)
             {
                 row.refs.push(bom_ref);
                 matched = true;
