@@ -66,18 +66,22 @@ This file is the authoritative execution backlog for parity work in this reposit
   output; ki2 matches). SYSRST- has no length collision with any
   other visible marker or file item position, and its exact-position
   isolated_pin_label pair serializes differently (settings key), so
-  set equivalence alone cannot drop it: for the same-position pair
-  plus any same-length third marker, every insertion order yields
-  both SYSRST markers present in the set or both absent (the first
-  same-length insertion blocks the rest; the same-position pair
-  then survives or falls together) — yet native output always has
+  set equivalence alone cannot drop it under a consistent
+  ordering: for the same-position pair plus any same-length third
+  marker, every insertion order yields both SYSRST markers present
+  or both absent — yet native output always has
   isolated_pin_label present and pin_not_connected absent
-  (12/12 normal runs). Therefore the pnc SYSRST- marker is absent
-  from the screen at visitMarkers time in normal runs:
-  creation-side layout dependence (consistent with LLDB captures
-  seeing it created), not a visitMarkers drop. The earlier
-  LLDB-era attribution to visitMarkers is superseded by this
-  analysis. Gate 1 pointer-order class; do not fit.
+  (12/12 normal runs). CompareMarkers is however not a strict weak
+  ordering once same-position pairs share a squared-length class
+  with a third marker (equivalence is not transitive), so
+  std::set behavior there is tree-shape/layout dependent in
+  principle; no third same-length marker was found among visible
+  native markers or file item/wire positions, so either an
+  invisible (severity-filtered) same-length marker participates or
+  the pnc marker is absent from the screen in normal runs
+  (creation-side layout dependence, consistent with LLDB captures
+  seeing it created). Mechanism unresolved between those; Gate 1
+  pointer-order class; do not fit.
   Partial progress 2026-12-14: live_subgraph_creation_rank was changed
   to exact member-identity positions (pin members resolve to their own
   SymbolPin cache entry instead of collapsing to their symbol's first
