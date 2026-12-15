@@ -8455,19 +8455,24 @@ fn live_subgraphs_have_matching_hierarchy_driver_names(
     let parent = parent.borrow();
     let child = child.borrow();
 
+    let child_port_names: Vec<String> = child
+        .hier_ports
+        .iter()
+        .map(|port| {
+            let port = port.borrow();
+            live_hierarchy_link_shown_text_local_name(
+                &port.shown_text_local_name,
+                &port.connection,
+            )
+        })
+        .collect();
+
     parent.hier_sheet_pins.iter().any(|pin| {
         let pin = pin.borrow();
         let pin_name =
             live_hierarchy_link_shown_text_local_name(&pin.shown_text_local_name, &pin.connection);
 
-        child.hier_ports.iter().any(|port| {
-            let port = port.borrow();
-            pin_name
-                == live_hierarchy_link_shown_text_local_name(
-                    &port.shown_text_local_name,
-                    &port.connection,
-                )
-        })
+        child_port_names.iter().any(|port_name| pin_name == *port_name)
     })
 }
 
