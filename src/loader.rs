@@ -4831,7 +4831,7 @@ pub(crate) struct ResolvedSheetTextState {
     pub dnp: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct ResolvedSymbolTextState {
     pub properties: Vec<Property>,
 }

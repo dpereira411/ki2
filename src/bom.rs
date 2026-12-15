@@ -464,11 +464,8 @@ fn field_present_and_value(
     bom_ref: &BomRef<'_>,
     field_name: &str,
 ) -> Option<String> {
-    let state = crate::loader::resolved_symbol_text_state(
-        bom_ref.symbol,
-        &bom_ref.sheet_path.instance_path,
-        project.current_variant(),
-    );
+    let state = project
+        .cached_resolved_symbol_text_state(bom_ref.symbol, &bom_ref.sheet_path.instance_path);
     let present = state.properties.iter().any(|property| {
         crate::loader::property_matches_upper_name(property, field_name)
     });

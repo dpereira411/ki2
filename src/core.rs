@@ -41,6 +41,9 @@ pub struct SchematicProject {
         RefCell<Option<std::rc::Rc<Vec<crate::connectivity::ReducedProjectNetEntry>>>>,
     reduced_project_net_map_cache_for_board:
         RefCell<Option<std::rc::Rc<Vec<crate::connectivity::ReducedProjectNetEntry>>>>,
+    resolved_symbol_text_state_cache: RefCell<
+        HashMap<(usize, String), std::rc::Rc<crate::loader::ResolvedSymbolTextState>>,
+    >,
 }
 
 impl SchematicProject {
@@ -76,6 +79,7 @@ impl SchematicProject {
             reduced_project_net_graph_for_board: RefCell::new(None),
             reduced_project_net_map_cache: RefCell::new(None),
             reduced_project_net_map_cache_for_board: RefCell::new(None),
+            resolved_symbol_text_state_cache: RefCell::new(HashMap::new()),
         }
     }
 
@@ -482,10 +486,34 @@ impl SchematicProject {
         *cache.borrow_mut() = Some(entries);
     }
 
+    pub(crate) fn cached_resolved_symbol_text_state(
+        &self,
+        symbol: &Symbol,
+        instance_path: &str,
+    ) -> std::rc::Rc<crate::loader::ResolvedSymbolTextState> {
+        let key = (
+            symbol as *const Symbol as usize,
+            instance_path.to_string(),
+        );
+        if let Some(state) = self.resolved_symbol_text_state_cache.borrow().get(&key) {
+            return state.clone();
+        }
+        let state = std::rc::Rc::new(crate::loader::resolved_symbol_text_state(
+            symbol,
+            instance_path,
+            self.current_variant(),
+        ));
+        self.resolved_symbol_text_state_cache
+            .borrow_mut()
+            .insert(key, state.clone());
+        state
+    }
+
     fn clear_reduced_project_net_graph_cache(&self) {
         *self.reduced_project_net_graph.borrow_mut() = None;
         *self.reduced_project_net_graph_for_board.borrow_mut() = None;
         *self.reduced_project_net_map_cache.borrow_mut() = None;
         *self.reduced_project_net_map_cache_for_board.borrow_mut() = None;
+        self.resolved_symbol_text_state_cache.borrow_mut().clear();
     }
 }
