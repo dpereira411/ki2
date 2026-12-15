@@ -257,6 +257,29 @@ pub fn parse_schematic_file(path: &Path) -> Result<Schematic, Error> {
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
+// upstream: SCH_IO_KICAD_SEXPR::EnumerateSymbolLib() whole-file parse
+//   (throws IO_ERROR on any malformed symbol body)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: result symbols are discarded; only parse success matters
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub fn probe_symbol_library_file(path: &Path) -> Result<(), Error> {
+    let raw = std::fs::read_to_string(path).map_err(|source| Error::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let tokens = lex(&raw).map_err(|source| Error::SExpr {
+        path: path.to_path_buf(),
+        location: sexpr_error_location(&raw, &source),
+        source,
+    })?;
+    KiCadSchematicParser::new(path.to_path_buf(), raw, tokens)
+        .parse_symbol_library()
+        .map(|_| ())
+}
+
 pub fn load_flattened_symbol_library_symbol(
     path: &Path,
     lib_nickname: &str,

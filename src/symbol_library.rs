@@ -609,38 +609,86 @@ impl SymbolLibraryManager {
     }
 }
 
-// upstream: SCH_IO plugin EnumerateSymbolLib() open probe (LoadOne
-//   bestEfforts=false equivalent): the file must read as the row plugin's
-//   format. KiCad sexpr libraries must lex with a kicad_symbol_lib root;
-//   Legacy libraries must carry the EESchema-LIBRARY header / DEF records
-//   (same header detection as load_flattened_symbol_library_symbol).
+// upstream: SCH_IO plugin EnumerateSymbolLib() (LoadOne,
+//   bestEfforts=false): the whole file is parsed and any malformed symbol
+//   body throws IO_ERROR -> LOAD_ERROR. KiCad libraries must fully parse
+//   as kicad_symbol_lib; Legacy libraries must carry balanced DEF/ENDDEF
+//   records under the EESchema-LIBRARY header (same header detection as
+//   load_flattened_symbol_library_symbol).
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: header-level probe only — full enumeration would parse every
-//   symbol and throw on corrupt bodies
+// divergence: Legacy probing is header + DEF/ENDDEF balance only (upstream
+//   legacy enumeration parses each DEF part and throws on malformed ones)
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
 fn symbol_library_file_opens(path: &Path, row_type: &str) -> bool {
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return false;
-    };
     match row_type {
         "Legacy" => {
-            let trimmed = raw.trim_start();
-            trimmed.starts_with("EESchema-LIBRARY") || raw.contains("\nDEF ")
-        }
-        _ => {
-            let Ok(tokens) = lex(&raw) else {
+            let Ok(raw) = std::fs::read_to_string(path) else {
                 return false;
             };
-            let mut remaining = tokens.as_slice();
-            take_list(&mut remaining)
-                .and_then(|body| body.first())
-                .and_then(|head| atom(Some(head)))
-                .is_some_and(|head| head == "kicad_symbol_lib")
+            let trimmed = raw.trim_start();
+            if !(trimmed.starts_with("EESchema-LIBRARY") || raw.contains("\nDEF ")) {
+                return false;
+            }
+            let defs = raw
+                .lines()
+                .filter(|line| line.starts_with("DEF "))
+                .count();
+            let ends = raw
+                .lines()
+                .filter(|line| line.trim() == "ENDDEF")
+                .count();
+            defs == ends
+        }
+        _ => crate::parser::probe_symbol_library_file(path).is_ok(),
+    }
+}
+
+// upstream: PCB_IO_KICAD_SEXPR::FootprintEnumerate() validateCache —
+//   every *.kicad_mod file in the library directory is parsed; any
+//   malformed file records an error and (bestEfforts=false) throws ->
+//   LOAD_ERROR.
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: no .kicad_mod parser exists yet, so the per-file probe is
+//   structural (lexes, root is `footprint`, second token is the quoted
+//   name) instead of upstream's full token-level parse; deeper semantic
+//   corruption inside a footprint body still counts as opened
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn footprint_library_opens(library_path: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(library_path) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path
+            .extension()
+            .is_some_and(|ext| ext == "kicad_mod")
+        {
+            continue;
+        }
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            return false;
+        };
+        let Ok(tokens) = lex(&raw) else {
+            return false;
+        };
+        let mut remaining = tokens.as_slice();
+        let Some(body) = take_list(&mut remaining) else {
+            return false;
+        };
+        // (footprint "<name>" ...) — head plus a name token must exist.
+        if body.len() < 2
+            || atom(body.first()) != Some("footprint")
+        {
+            return false;
         }
     }
+    true
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -839,7 +887,7 @@ impl FootprintLibraryManager {
             if library_path.is_relative() {
                 library_path = self.project_dir.join(library_path);
             }
-            let status = if library_path.is_dir() {
+            let status = if footprint_library_opens(&library_path) {
                 LibLoadStatus::Loaded
             } else {
                 LibLoadStatus::LoadError
@@ -1509,6 +1557,76 @@ mod tests {
         ));
         footprints.reload();
         assert_eq!(footprints.check("Dev:R_0805"), Ok(()));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: EnumerateSymbolLib/FootprintEnumerate with
+    //   bestEfforts=false throw on corrupt bodies -> LOAD_ERROR ->
+    //   MissingLibrary/"was not found at" branch (not the downstream
+    //   symbol/footprint-not-found branch).
+    #[test]
+    fn corrupt_library_bodies_fail_the_enumerate_probe() {
+        let dir = temp_dir("corruptprobe");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        // Symbol library: valid root, corrupt symbol body (unbalanced).
+        write(
+            &project.join("corrupt.kicad_sym"),
+            "(kicad_symbol_lib (version 20220920) (symbol \"R\" (pin passive line (at 0 0",
+        );
+        write(
+            &project.join("good.kicad_sym"),
+            "(kicad_symbol_lib (version 20220920) (symbol \"R\"))",
+        );
+        write(
+            &project.join("legacy.lib"),
+            "EESchema-LIBRARY Version 2.3\nDEF R U 0 40 Y Y 1 F N\nENDDEF\nDEF BROKEN U 0 40 Y Y 1 F N\n",
+        );
+        write(
+            &project.join("sym-lib-table"),
+            "(sym_lib_table (lib (name \"Corrupt\")(type \"KiCad\")(uri \"corrupt.kicad_sym\")) \
+             (lib (name \"Good\")(type \"KiCad\")(uri \"good.kicad_sym\")) \
+             (lib (name \"LegacyBad\")(type \"Legacy\")(uri \"legacy.lib\")))",
+        );
+        // Footprint library: good target plus one corrupt sibling.
+        let fp_dir = project.join("Lib.pretty");
+        std::fs::create_dir_all(&fp_dir).expect("mkdir lib");
+        write(&fp_dir.join("R_0805.kicad_mod"), "(footprint \"R_0805\")");
+        write(&fp_dir.join("Broken.kicad_mod"), "(footprint \"Broken\"");
+        write(
+            &project.join("fp-lib-table"),
+            &format!(
+                "(fp_lib_table (lib (name \"Lib\")(type \"KiCad\")(uri \"{}\")))",
+                fp_dir.display()
+            ),
+        );
+
+        let symbols = SymbolLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+        assert!(matches!(
+            symbols.resolve("Corrupt"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+        assert!(matches!(
+            symbols.resolve("LegacyBad"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+        assert!(matches!(
+            symbols.resolve("Good"),
+            SymbolLibraryLocation::Available(_)
+        ));
+
+        let footprints = FootprintLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+        assert!(matches!(
+            footprints.check("Lib:R_0805"),
+            Err(FootprintLinkError::MissingLibrary(_))
+        ));
 
         let _ = std::fs::remove_dir_all(dir);
     }

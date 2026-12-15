@@ -2614,7 +2614,9 @@ Library-symbol ERC issues:
      at load); per-scope project/global LIB_DATA maps with loadFromScope PROJECT-first
      shadowing and reload() invalidation (loadTables clearing LIB_DATA + row cache).
      Remaining: non-KiCad SCH_IO/PCB_IO plugins, async load/futures,
-     enumerate-time corrupt-body errors, PCM auto-add, change-notification reload)
+     PCM auto-add, change-notification reload; enumerate probing is
+     whole-file parse for KiCad symbols, header+DEF-balance for Legacy,
+     structural (lex/root/name) per .kicad_mod file for footprints)
 
 Footprint-link ERC issues:
 - blocker:
@@ -2625,8 +2627,9 @@ Footprint-link ERC issues:
     instead of dispatching), opened-library probe before the enabled check,
     then FootprintExists; LIB_DATA load-status cache ported (settled
     LOADED/LOAD_ERROR never re-probed, FootprintExists still hits the FS).
-    Remaining: non-KiCad plugin implementations, corrupt-sibling enumeration
-    errors (LOAD_ERROR), async load/timestamps/preload
+    Remaining: non-KiCad plugin implementations, full .kicad_mod body
+    parsing in the enumerate probe (structural lex/root/name check only),
+    async load/timestamps/preload
 - unblock path:
   1. [x] add reduced footprint-library table / project source layer
   2. [x] add reduced footprint-link resolution for symbols with assigned footprints
