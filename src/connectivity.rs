@@ -571,11 +571,11 @@ fn reduced_project_rename_weak_conflict_subgraphs(
             continue;
         }
 
-        subgraphs[index].driver_connection =
+        let driver_connection =
             reduced_project_effective_driver_connection(&subgraphs[index]).clone();
+        subgraphs[index].driver_connection = driver_connection.clone();
         subgraphs[index].sync_boundary_state_from_driver_owner();
 
-        let driver_connection = reduced_project_effective_driver_connection(&subgraphs[index]);
         let name = driver_connection.name.clone();
         if name.is_empty() {
             continue;
@@ -604,7 +604,7 @@ fn reduced_project_rename_weak_conflict_subgraphs(
 
         let mut suffix = 1;
         let new_name = loop {
-            let candidate = reduced_project_weak_conflict_new_name(driver_connection, suffix);
+            let candidate = reduced_project_weak_conflict_new_name(&driver_connection, suffix);
             suffix += 1;
 
             if !subgraphs_by_name.contains_key(&candidate) {

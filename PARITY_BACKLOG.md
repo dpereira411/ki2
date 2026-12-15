@@ -618,7 +618,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     likewise early-exit via nth(1); identical measured. Loader
     occurrence-count thresholds likewise early-exit; identical.
     Netclass label assignments likewise reuse the grouping-pass
-    effective driver connection; identical measured. Sheet
+    effective driver connection; identical measured. Weak-conflict rename
+    likewise reuses its cloned effective connection; identical measured.
+    Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
