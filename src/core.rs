@@ -50,6 +50,7 @@ pub struct SchematicProject {
     sheet_children_by_parent: HashMap<String, Vec<usize>>,
     symbol_traversal_rank_cache:
         RefCell<HashMap<usize, std::rc::Rc<std::collections::BTreeMap<usize, usize>>>>,
+    symbol_iteration_order_cache: RefCell<HashMap<usize, std::rc::Rc<Vec<usize>>>>,
     screen_item_index_cache:
         RefCell<HashMap<usize, std::rc::Rc<crate::screen_rtree::ScreenItemIndex>>>,
 }
@@ -127,6 +128,7 @@ impl SchematicProject {
             sheet_parent_by_instance,
             sheet_children_by_parent,
             symbol_traversal_rank_cache: RefCell::new(HashMap::new()),
+            symbol_iteration_order_cache: RefCell::new(HashMap::new()),
             screen_item_index_cache: RefCell::new(HashMap::new()),
         }
     }
@@ -564,7 +566,9 @@ impl SchematicProject {
             return ranks.clone();
         }
         let ranks: std::rc::Rc<std::collections::BTreeMap<usize, usize>> = std::rc::Rc::new(
-            crate::screen_rtree::symbol_iteration_order(&schematic.screen)
+            self.cached_symbol_iteration_order(schematic)
+                .iter()
+                .copied()
                 .into_iter()
                 .enumerate()
                 .map(|(rank, item_index)| (item_index, rank))
@@ -574,6 +578,23 @@ impl SchematicProject {
             .borrow_mut()
             .insert(key, ranks.clone());
         ranks
+    }
+
+    pub(crate) fn cached_symbol_iteration_order(
+        &self,
+        schematic: &Schematic,
+    ) -> std::rc::Rc<Vec<usize>> {
+        let key = schematic as *const Schematic as usize;
+        if let Some(order) = self.symbol_iteration_order_cache.borrow().get(&key) {
+            return order.clone();
+        }
+        let order = std::rc::Rc::new(crate::screen_rtree::symbol_iteration_order(
+            &schematic.screen,
+        ));
+        self.symbol_iteration_order_cache
+            .borrow_mut()
+            .insert(key, order.clone());
+        order
     }
 
     pub(crate) fn cached_screen_item_index(
