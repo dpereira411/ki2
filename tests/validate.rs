@@ -6344,14 +6344,17 @@ fn erc_undefined_netclass_uses_canonical_field_name() {
 }
 
 #[test]
-fn erc_drawing_sheet_text_vars_are_tested_per_sheet_with_assertion_suppression() {
+fn erc_custom_drawing_sheet_items_not_tested_on_cli_path() {
     // upstream: ERC_TESTER::TestTextVars() drawing-sheet branch iterates
     //   DS_DRAW_ITEM_TEXT items for every sheet in m_sheetList;
     //   testAssertion() (raw ${ERC_WARNING}/${ERC_ERROR} text) runs first
     //   and suppresses the unresolved check for that item, gaining the
-    //   " (in drawing sheet)" suffix. (Native kicad-cli probe did not load
-    //   the custom worksheet in this fixture shape, so expectations are
-    //   source-derived from erc.cpp TestTextVars.)
+    //   " (in drawing sheet)" suffix — but only for items in the
+    //   DS_DATA_MODEL singleton. The CLI jobs handler never loads the
+    //   custom worksheet into that singleton for ERC (verified against
+    //   kicad-cli 10.0.0: equivalent fixtures produce no DS markers), so
+    //   the branch walks the built-in default worksheet, whose items
+    //   carry no ${} tokens or assertions.
     let dir = env::temp_dir().join(format!(
         "ki2_erc_drawing_sheet_text_vars_{}",
         SystemTime::now()
@@ -6428,17 +6431,10 @@ fn erc_drawing_sheet_text_vars_are_tested_per_sheet_with_assertion_suppression()
             .filter(|diagnostic| diagnostic.code == code)
             .count()
     };
-    // One unresolved item x two sheets; assertion items are suppressed.
-    assert_eq!(count("erc-unresolved-variable"), 2, "{diagnostics:#?}");
-    assert_eq!(count("erc-generic-warning"), 2, "{diagnostics:#?}");
-    assert_eq!(count("erc-generic-error"), 2, "{diagnostics:#?}");
-    assert!(
-        diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "erc-generic-warning"
-                && diagnostic.message == "custom warn (in drawing sheet)"
-        }),
-        "{diagnostics:#?}"
-    );
+    // CLI ERC never loads the custom worksheet: no DS markers at all.
+    assert_eq!(count("erc-unresolved-variable"), 0, "{diagnostics:#?}");
+    assert_eq!(count("erc-generic-warning"), 0, "{diagnostics:#?}");
+    assert_eq!(count("erc-generic-error"), 0, "{diagnostics:#?}");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_path);
@@ -6448,7 +6444,7 @@ fn erc_drawing_sheet_text_vars_are_tested_per_sheet_with_assertion_suppression()
 }
 
 #[test]
-fn erc_drawing_sheet_dummy_context_resolves_ws_tokens() {
+fn erc_custom_drawing_sheet_skips_dummy_context_on_cli_path() {
     // upstream: ERC_TESTER::TestTextVars() builds DS_DRAW_ITEM_LIST with
     //   dummy context (page "1", count 1, dummyFilename/dummySheet/
     //   dummyLayer, sheet path unset) and BuildFullText resolves the WS
@@ -6515,8 +6511,10 @@ fn erc_drawing_sheet_dummy_context_resolves_ws_tokens() {
         .filter(|diagnostic| diagnostic.code == "erc-unresolved-variable")
         .collect::<Vec<_>>();
 
-    // Only the genuinely unknown token reports, once for the single sheet.
-    assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+    // The custom worksheet is never loaded on the CLI ERC path, so even
+    // the genuinely unknown token produces no marker (the dummy-context
+    // resolver itself remains exercised via the default worksheet items).
+    assert_eq!(diagnostics.len(), 0, "{diagnostics:#?}");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(project_path);
@@ -7147,7 +7145,7 @@ fn current_drawing_sheet_shown_text_items_use_reduced_default_worksheet() {
 }
 
 #[test]
-fn erc_reports_unresolved_text_variable_in_drawing_sheet() {
+fn erc_ignores_custom_drawing_sheet_unresolved_on_cli_path() {
     let dir = std::env::temp_dir().join(format!(
         "ki2_erc_drawing_sheet_unresolved_{}",
         std::process::id()
@@ -7184,10 +7182,13 @@ fn erc_reports_unresolved_text_variable_in_drawing_sheet() {
         .filter(|diagnostic| diagnostic.code == "erc-unresolved-variable")
         .collect::<Vec<_>>();
 
+    // Native kicad-cli ERC never loads the custom worksheet (jobs handler
+    // does not populate the DS singleton), so no DS marker is emitted.
     assert!(
-        diagnostics.iter().any(|diagnostic| {
+        !diagnostics.iter().any(|diagnostic| {
             diagnostic.message == "Unresolved text variable in drawing sheet"
-        })
+        }),
+        "{diagnostics:#?}"
     );
 
     let _ = fs::remove_file(root_path);
@@ -7222,7 +7223,7 @@ fn erc_default_drawing_sheet_does_not_report_unresolved_text_variables() {
 }
 
 #[test]
-fn erc_reports_text_assertions_in_drawing_sheet() {
+fn erc_ignores_custom_drawing_sheet_assertions_on_cli_path() {
     let dir = std::env::temp_dir().join(format!(
         "ki2_erc_drawing_sheet_assertions_{}",
         std::process::id()
@@ -7263,15 +7264,10 @@ fn erc_reports_text_assertions_in_drawing_sheet() {
         .collect::<Vec<_>>();
 
     // upstream: testAssertion() with a null item appends
-    //   " (in drawing sheet)" to the ERC_WARNING/ERC_ERROR message.
-    assert!(diagnostics.iter().any(|diagnostic| {
-        diagnostic.code == "erc-generic-warning"
-            && diagnostic.message == "worksheet warning (in drawing sheet)"
-    }));
-    assert!(diagnostics.iter().any(|diagnostic| {
-        diagnostic.code == "erc-generic-error"
-            && diagnostic.message == "worksheet error (in drawing sheet)"
-    }));
+    //   " (in drawing sheet)" to the ERC_WARNING/ERC_ERROR message — but
+    //   only for items in the loaded worksheet, which the CLI jobs path
+    //   never loads (verified against kicad-cli 10.0.0).
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(project_path);

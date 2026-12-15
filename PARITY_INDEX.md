@@ -591,7 +591,11 @@ Allowed `local_kind` values:
   blocker: no full worksheet draw-item owner exists locally; ERC still consumes reduced text items
     rather than real draw-item objects
   notes: this is honest transitional scaffolding and should remain loader-owned instead of growing
-    into a parallel worksheet architecture
+    into a parallel worksheet architecture. CLI ERC walks the built-in default worksheet only
+    (the jobs handler never loads the custom worksheet into the DS singleton — verified
+    against kicad-cli with page_layout_descr_file fixtures); ki2's ERC branch uses
+    `default_drawing_sheet_*_for_erc` accordingly, while loader GUI-lane accessors keep
+    custom/embedded source selection
 
 - upstream: `SCH_RULE_AREA::UpdateRuleAreasInScreens` + `RefreshContainedItemsAndDirectives`,
   `SCH_ITEM::GetRuleAreaCache()`, `SCH_DIRECTIVE_LABEL::IsDangling()` rule-area half

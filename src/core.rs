@@ -314,8 +314,50 @@ impl SchematicProject {
         };
 
         let raw_items = self.current_drawing_sheet_text_items()?;
+        Ok(self.shown_drawing_sheet_items_for_erc(raw_items, loaded_path))
+    }
 
-        Ok(raw_items
+    // upstream: DS_DRAW_ITEM_LIST::BuildDrawItemsList() on the CLI ERC
+    //   jobs path — EESCHEMA_JOBS_HANDLER::JobErc never loads the custom
+    //   worksheet into the DS_DATA_MODEL singleton (only the GUI frame
+    //   and plot InitRenderSettings do), so the singleton falls back to
+    //   the built-in default worksheet (LoadDrawingSheet(""))
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: item positions/page gating use the current sheet instead
+    //   of the dummy page-1 environment BuildDrawItemsList is built with
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub fn default_drawing_sheet_text_items_for_erc(
+        &self,
+    ) -> Result<Vec<WorksheetTextItem>, Error> {
+        let Some(current) = self.current_schematic() else {
+            return Ok(Vec::new());
+        };
+        default_reduced_worksheet_text_items(
+            self.current_virtual_page_number(),
+            current.screen.paper.as_ref(),
+        )
+    }
+
+    pub fn default_drawing_sheet_shown_text_items_for_erc(
+        &self,
+    ) -> Result<Vec<WorksheetTextItem>, Error> {
+        let Some(loaded_path) = self.current_sheet_path() else {
+            return Ok(Vec::new());
+        };
+
+        let raw_items = self.default_drawing_sheet_text_items_for_erc()?;
+        Ok(self.shown_drawing_sheet_items_for_erc(raw_items, loaded_path))
+    }
+
+    fn shown_drawing_sheet_items_for_erc(
+        &self,
+        raw_items: Vec<WorksheetTextItem>,
+        loaded_path: &crate::loader::LoadedSheetPath,
+    ) -> Vec<WorksheetTextItem> {
+        raw_items
             .into_iter()
             .map(|mut item| {
                 item.text = resolve_text_variables(
@@ -335,7 +377,7 @@ impl SchematicProject {
                 item.text = replace_worksheet_backslash_sequences(&item.text);
                 item
             })
-            .collect())
+            .collect()
     }
 
     // Upstream parity: reduced local analogue for `DS_DRAW_ITEM_TEXT::GetShownText()` on the

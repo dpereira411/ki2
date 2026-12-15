@@ -2646,16 +2646,24 @@ Drawing-sheet text-vars:
     ported (2026-12-15): worksheet parser now rejects unknown top-level items and unknown
     tbtext children like upstream `Unexpected()`, and `TestTextVars`' drawing-sheet branch
     iterates items per sheet with assertion suppression, " (in drawing sheet)" suffix,
-    and marker positions. Native kicad-cli probe did not load the custom worksheet in
-    the probe fixture shape, so per-sheet counts are source-derived, not native-verified.
+    and marker positions. RESOLVED 2026-12-15: native kicad-cli ERC never loads the
+    custom worksheet at all — EESCHEMA_JOBS_HANDLER::JobErc only constructs the
+    DS proxy view, and BuildDrawItemsList falls back to the built-in default
+    worksheet from the unloaded DS_DATA_MODEL singleton (only the GUI frame and
+    plot InitRenderSettings load the project worksheet); verified with three
+    fixture variants (minimal/full project, ${KIPRJMOD} and absolute paths,
+    assertion-form tbtext) all producing zero DS violations natively. ki2's ERC
+    branch now walks the default worksheet only
+    (default_drawing_sheet_*_for_erc), matching CLI behavior; the GUI
+    custom-load path remains unmodeled (not a CLI-lane behavior).
   - graphic worksheet item bodies are validated token-wise (2026-12-15:
     parseGraphic/parsePolygon/parseBitmap token sets + repeat range) but values are
     discarded, image payloads are not decoded, and upstream's legacy bare-`end`
     tolerance is not reproduced; ERC shown-text resolution now uses upstream's
     dummy TestTextVars context (page "1", dummyFilename/dummySheet/dummyLayer,
     empty sheet path/variant) with the actual title-block/project fallthrough.
-    Native kicad-cli probes did not load the custom worksheet in the probe fixture
-    shape, so drawing-sheet ERC counts remain source-derived, not native-verified
+    Native verification resolved 2026-12-15 as above: CLI drawing-sheet ERC
+    counts are default-worksheet-only in both binaries
 - unblock path:
   1. expand beyond reduced `tbtext`-only carrier (text items done; graphics carry no text)
   2. [x] model non-`tbtext` worksheet items (strictness + graphic body validation done)

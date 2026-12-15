@@ -2029,8 +2029,13 @@ pub fn check_unresolved_text_variables(project: &SchematicProject) -> Vec<Diagno
     //   worksheet items are tested once per sheet in m_sheetList (markers
     //   appended to every sheet's screen), testAssertion (raw text) runs
     //   first and suppresses the unresolved check for that item.
-    if let Ok(raw_items) = project.current_drawing_sheet_text_items() {
-        if let Ok(shown_items) = project.current_drawing_sheet_shown_text_items_for_erc() {
+    // upstream: the CLI jobs handler never loads the custom worksheet into
+    //   the DS_DATA_MODEL singleton for ERC (only the GUI frame and plot
+    //   InitRenderSettings do), so BuildDrawItemsList walks the built-in
+    //   default worksheet — verified against kicad-cli with custom
+    //   page_layout_descr_file fixtures (no DS markers emitted)
+    if let Ok(raw_items) = project.default_drawing_sheet_text_items_for_erc() {
+        if let Ok(shown_items) = project.default_drawing_sheet_shown_text_items_for_erc() {
             // Both lists come from the same parse in the same order.
             let paired_items: Vec<(&crate::worksheet::WorksheetTextItem, &str)> = raw_items
                 .iter()
@@ -2222,7 +2227,7 @@ pub fn check_text_assertions(project: &SchematicProject) -> Vec<Diagnostic> {
     // upstream: testAssertion( nullptr, sheet, screen, ... ) per sheet —
     //   message gains the " (in drawing sheet)" suffix and the marker sits
     //   at the worksheet text position on every sheet's screen.
-    if let Ok(items) = project.current_drawing_sheet_text_items() {
+    if let Ok(items) = project.default_drawing_sheet_text_items_for_erc() {
         for sheet_path in &project.sheet_paths {
             let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
                 continue;
