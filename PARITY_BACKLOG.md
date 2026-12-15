@@ -740,6 +740,7 @@ This file is the authoritative execution backlog for parity work in this reposit
     identical measured. Label name caches likewise nested by sheet; identical
     measured. ERC dedup sets likewise nested for borrowed checks; identical
     measured. Remaining ERC dedup sets likewise borrowed; identical measured.
+    Intersheet-refs key check likewise allocation-free; identical measured.
     Named label entries likewise cached on the graph; identical measured. Label
     name caches likewise cached on the graph; identical measured.
     Hierarchical-sheet name sets likewise memoized per sheet item; identical

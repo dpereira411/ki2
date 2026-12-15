@@ -1537,17 +1537,17 @@ fn label_property_is_intersheet_refs(property: &Property) -> bool {
         return true;
     }
 
-    let normalized = property
-        .key
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric())
-        .flat_map(|ch| ch.to_lowercase())
-        .collect::<String>();
-
-    matches!(
-        normalized.as_str(),
-        "intersheetreferences" | "intersheetrefs"
-    )
+    // ASCII-alphanumeric-filtered, lowercased key compared without
+    // allocating the normalized string.
+    let normalized_eq = |expected: &[u8]| {
+        property
+            .key
+            .bytes()
+            .filter(|byte| byte.is_ascii_alphanumeric())
+            .map(|byte| byte.to_ascii_lowercase())
+            .eq(expected.iter().copied())
+    };
+    normalized_eq(b"intersheetreferences") || normalized_eq(b"intersheetrefs")
 }
 
 fn child_sheet_path_for_sheet<'a>(
