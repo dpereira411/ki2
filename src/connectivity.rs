@@ -1528,23 +1528,32 @@ pub(crate) struct ReducedSubgraphWireItem {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct LiveSymbolPinIdentities {
     strict: BTreeMap<
-        (
-            String,
+        String,
+        BTreeMap<
             Option<String>,
-            PointKey,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-        ),
-        (usize, usize),
+            BTreeMap<
+                PointKey,
+                BTreeMap<
+                    Option<String>,
+                    BTreeMap<
+                        Option<String>,
+                        BTreeMap<Option<String>, BTreeMap<Option<String>, (usize, usize)>>,
+                    >,
+                >,
+            >,
+        >,
     >,
-    loose: BTreeMap<(String, Option<String>, PointKey, Option<String>), (usize, usize)>,
+    loose:
+        BTreeMap<String, BTreeMap<Option<String>, BTreeMap<PointKey, BTreeMap<Option<String>, (usize, usize)>>>>,
     by_name: BTreeMap<
-        (String, Option<String>, PointKey, Option<String>, Option<String>),
-        usize,
+        String,
+        BTreeMap<
+            Option<String>,
+            BTreeMap<PointKey, BTreeMap<Option<String>, BTreeMap<Option<String>, usize>>>,
+        >,
     >,
-    by_number: BTreeMap<(String, Option<String>, PointKey, Option<String>), usize>,
+    by_number:
+        BTreeMap<String, BTreeMap<Option<String>, BTreeMap<PointKey, BTreeMap<Option<String>, usize>>>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -14727,43 +14736,51 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             let key = &candidate.pin.key;
             live_symbol_pin_identities
                 .strict
-                .entry((
-                    key.sheet_instance_path.clone(),
-                    key.symbol_uuid.clone(),
-                    key.at,
-                    key.number.clone(),
-                    key.name.clone(),
-                    candidate.pin.reference.clone(),
-                    candidate.pin.electrical_type.clone(),
-                ))
+                .entry(key.sheet_instance_path.clone())
+                .or_default()
+                .entry(key.symbol_uuid.clone())
+                .or_default()
+                .entry(key.at)
+                .or_default()
+                .entry(key.number.clone())
+                .or_default()
+                .entry(key.name.clone())
+                .or_default()
+                .entry(candidate.pin.reference.clone())
+                .or_default()
+                .entry(candidate.pin.electrical_type.clone())
                 .or_insert((position, subgraph.source_index));
             live_symbol_pin_identities
                 .loose
-                .entry((
-                    key.sheet_instance_path.clone(),
-                    key.symbol_uuid.clone(),
-                    key.at,
-                    key.number.clone(),
-                ))
+                .entry(key.sheet_instance_path.clone())
+                .or_default()
+                .entry(key.symbol_uuid.clone())
+                .or_default()
+                .entry(key.at)
+                .or_default()
+                .entry(key.number.clone())
                 .or_insert((position, subgraph.source_index));
             live_symbol_pin_identities
                 .by_name
-                .entry((
-                    key.sheet_instance_path.clone(),
-                    key.symbol_uuid.clone(),
-                    key.at,
-                    key.number.clone(),
-                    key.name.clone(),
-                ))
+                .entry(key.sheet_instance_path.clone())
+                .or_default()
+                .entry(key.symbol_uuid.clone())
+                .or_default()
+                .entry(key.at)
+                .or_default()
+                .entry(key.number.clone())
+                .or_default()
+                .entry(key.name.clone())
                 .or_insert(subgraph.source_index);
             live_symbol_pin_identities
                 .by_number
-                .entry((
-                    key.sheet_instance_path.clone(),
-                    key.symbol_uuid.clone(),
-                    key.at,
-                    key.number.clone(),
-                ))
+                .entry(key.sheet_instance_path.clone())
+                .or_default()
+                .entry(key.symbol_uuid.clone())
+                .or_default()
+                .entry(key.at)
+                .or_default()
+                .entry(key.number.clone())
                 .or_insert(subgraph.source_index);
         }
         for point in &subgraph.no_connect_points {
@@ -17468,21 +17485,23 @@ fn live_reduced_project_subgraph_index_for_symbol_pin_snapshot(
 ) -> Option<usize> {
     // Index resolution replicates the scan's per-subgraph
     // strict-then-loose precedence by handle position.
-    let strict_hit = graph.live_symbol_pin_identities.strict.get(&(
-        pin.sheet_instance_path.clone(),
-        pin.symbol_uuid.clone(),
-        pin.at,
-        pin.number.clone(),
-        pin.name.clone(),
-        pin.reference.clone(),
-        pin.electrical_type.clone(),
-    ));
-    let loose_hit = graph.live_symbol_pin_identities.loose.get(&(
-        pin.sheet_instance_path.clone(),
-        pin.symbol_uuid.clone(),
-        pin.at,
-        pin.number.clone(),
-    ));
+    let strict_hit = graph
+        .live_symbol_pin_identities
+        .strict
+        .get(pin.sheet_instance_path.as_str())
+        .and_then(|by_uuid| by_uuid.get(&pin.symbol_uuid))
+        .and_then(|by_point| by_point.get(&pin.at))
+        .and_then(|by_number| by_number.get(&pin.number))
+        .and_then(|by_name| by_name.get(&pin.name))
+        .and_then(|by_reference| by_reference.get(&pin.reference))
+        .and_then(|by_electrical| by_electrical.get(&pin.electrical_type));
+    let loose_hit = graph
+        .live_symbol_pin_identities
+        .loose
+        .get(pin.sheet_instance_path.as_str())
+        .and_then(|by_uuid| by_uuid.get(&pin.symbol_uuid))
+        .and_then(|by_point| by_point.get(&pin.at))
+        .and_then(|by_number| by_number.get(&pin.number));
     match (strict_hit, loose_hit) {
         (Some((strict_pos, strict_index)), Some((loose_pos, loose_index))) => {
             return Some(if strict_pos <= loose_pos {
@@ -17546,19 +17565,35 @@ fn live_reduced_project_subgraph_index_for_symbol_pin(
 ) -> Option<usize> {
     let at_key = point_key(at);
     let indexed_hit = match pin_name {
-        Some(pin_name) => graph.live_symbol_pin_identities.by_name.get(&(
-            sheet_path.instance_path.clone(),
-            symbol.uuid.clone(),
-            at_key,
-            pin_number.map(str::to_string),
-            Some(pin_name.to_string()),
-        )),
-        None => graph.live_symbol_pin_identities.by_number.get(&(
-            sheet_path.instance_path.clone(),
-            symbol.uuid.clone(),
-            at_key,
-            pin_number.map(str::to_string),
-        )),
+        Some(pin_name) => graph
+            .live_symbol_pin_identities
+            .by_name
+            .get(sheet_path.instance_path.as_str())
+            .and_then(|by_uuid| by_uuid.get(&symbol.uuid))
+            .and_then(|by_point| by_point.get(&at_key))
+            .and_then(|by_number| {
+                by_number
+                    .iter()
+                    .find(|(number, _)| number.as_deref() == pin_number)
+            })
+            .and_then(|(_number, by_name_inner)| {
+                by_name_inner
+                    .iter()
+                    .find(|(name, _)| name.as_deref() == Some(pin_name))
+                    .map(|(_name, index)| index)
+            }),
+        None => graph
+            .live_symbol_pin_identities
+            .by_number
+            .get(sheet_path.instance_path.as_str())
+            .and_then(|by_uuid| by_uuid.get(&symbol.uuid))
+            .and_then(|by_point| by_point.get(&at_key))
+            .and_then(|by_number| {
+                by_number
+                    .iter()
+                    .find(|(number, _)| number.as_deref() == pin_number)
+                    .map(|(_number, index)| index)
+            }),
     };
     if let Some(index) = indexed_hit {
         return Some(*index);
@@ -17595,51 +17630,34 @@ fn live_reduced_project_subgraph_index_for_symbol_pin(
             .map(|position| (position, position_index))
     };
     match pin_name {
-        Some(pin_name) => {
-            let start = (
-                sheet_path.instance_path.clone(),
-                symbol.uuid.clone(),
-                PointKey(0, 0),
-                None,
-                None,
-            );
-            graph
-                .live_symbol_pin_identities
-                .by_name
-                .range(start..)
-                .take_while(|(key, _index)| {
-                    key.0 == sheet_path.instance_path && key.1 == symbol.uuid
-                })
-                .filter(|(key, _index)| {
-                    point_key_matches(key.2, at)
-                        && key.3.as_deref() == pin_number
-                        && key.4.as_deref() == Some(pin_name)
-                })
-                .filter_map(|(_key, index)| earliest_in_range(*index))
-                .min_by_key(|(position, _index)| *position)
-                .map(|(_position, index)| index)
-        }
-        None => {
-            let start = (
-                sheet_path.instance_path.clone(),
-                symbol.uuid.clone(),
-                PointKey(0, 0),
-                None,
-            );
-            graph
-                .live_symbol_pin_identities
-                .by_number
-                .range(start..)
-                .take_while(|(key, _index)| {
-                    key.0 == sheet_path.instance_path && key.1 == symbol.uuid
-                })
-                .filter(|(key, _index)| {
-                    point_key_matches(key.2, at) && key.3.as_deref() == pin_number
-                })
-                .filter_map(|(_key, index)| earliest_in_range(*index))
-                .min_by_key(|(position, _index)| *position)
-                .map(|(_position, index)| index)
-        }
+        Some(pin_name) => graph
+            .live_symbol_pin_identities
+            .by_name
+            .get(sheet_path.instance_path.as_str())
+            .and_then(|by_uuid| by_uuid.get(&symbol.uuid))
+            .into_iter()
+            .flat_map(|by_point| by_point.range(PointKey(0, 0)..))
+            .filter(|(point, _by_number)| point_key_matches(**point, at))
+            .flat_map(|(_point, by_number)| by_number.iter())
+            .filter(|(number, _by_name)| number.as_deref() == pin_number)
+            .flat_map(|(_number, by_name_inner)| by_name_inner.iter())
+            .filter(|(name, _index)| name.as_deref() == Some(pin_name))
+            .filter_map(|(_key, index)| earliest_in_range(*index))
+            .min_by_key(|(position, _index)| *position)
+            .map(|(_position, index)| index),
+        None => graph
+            .live_symbol_pin_identities
+            .by_number
+            .get(sheet_path.instance_path.as_str())
+            .and_then(|by_uuid| by_uuid.get(&symbol.uuid))
+            .into_iter()
+            .flat_map(|by_point| by_point.range(PointKey(0, 0)..))
+            .filter(|(point, _by_number)| point_key_matches(**point, at))
+            .flat_map(|(_point, by_number)| by_number.iter())
+            .filter(|(number, _index)| number.as_deref() == pin_number)
+            .filter_map(|(_key, index)| earliest_in_range(*index))
+            .min_by_key(|(position, _index)| *position)
+            .map(|(_position, index)| index),
     }
 }
 
