@@ -1452,12 +1452,6 @@ fn live_strong_driver_handles_to_snapshots(
         .collect()
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct ReducedProjectSymbolIdentityKey {
-    sheet_instance_path: String,
-    symbol_uuid: Option<String>,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReducedProjectSymbolPin {
     pub(crate) schematic_path: std::path::PathBuf,
@@ -1565,7 +1559,7 @@ pub(crate) struct ReducedProjectNetGraph {
     subgraphs_by_name: BTreeMap<String, Vec<usize>>,
     subgraphs_by_sheet_and_name: BTreeMap<String, BTreeMap<String, Vec<usize>>>,
     symbol_pins_by_symbol:
-        BTreeMap<ReducedProjectSymbolIdentityKey, ReducedProjectSymbolPinInventory>,
+        BTreeMap<String, BTreeMap<Option<String>, ReducedProjectSymbolPinInventory>>,
     pin_subgraph_identities: BTreeMap<ReducedNetBasePinKey, usize>,
     pin_subgraph_identities_by_location:
         BTreeMap<String, BTreeMap<Option<String>, BTreeMap<PointKey, BTreeMap<Option<String>, usize>>>>,
@@ -16665,16 +16659,6 @@ pub(crate) fn resolve_reduced_project_driver_name_at(
     reduced_project_driver_local_name_by_index(graph, index)
 }
 
-fn reduced_project_symbol_identity_key(
-    sheet_path: &LoadedSheetPath,
-    symbol: &Symbol,
-) -> ReducedProjectSymbolIdentityKey {
-    ReducedProjectSymbolIdentityKey {
-        sheet_instance_path: sheet_path.instance_path.clone(),
-        symbol_uuid: symbol.uuid.clone(),
-    }
-}
-
 // upstream: CONNECTION_GRAPH::buildConnectionGraph / ERC_TESTER symbol-pin enumeration helpers or
 // none
 // parity_status: partial
@@ -16692,9 +16676,9 @@ fn build_reduced_project_symbol_pin_inventory(
         String,
         BTreeMap<Option<String>, BTreeMap<PointKey, BTreeMap<Option<String>, usize>>>,
     >,
-) -> BTreeMap<ReducedProjectSymbolIdentityKey, ReducedProjectSymbolPinInventory> {
+) -> BTreeMap<String, BTreeMap<Option<String>, ReducedProjectSymbolPinInventory>> {
     let mut symbol_pins_by_symbol =
-        BTreeMap::<ReducedProjectSymbolIdentityKey, ReducedProjectSymbolPinInventory>::new();
+        BTreeMap::<String, BTreeMap<Option<String>, ReducedProjectSymbolPinInventory>>::new();
     // First-match schematic index for the per-occurrence lookup
     // below (or_insert keeps the find() first match on duplicates).
     let mut schematic_index_by_path: BTreeMap<std::path::PathBuf, usize> = BTreeMap::new();
@@ -16775,7 +16759,9 @@ fn build_reduced_project_symbol_pin_inventory(
                 .collect::<Vec<_>>();
 
             symbol_pins_by_symbol
-                .entry(reduced_project_symbol_identity_key(sheet_path, symbol))
+                .entry(sheet_path.instance_path.clone())
+                .or_default()
+                .entry(symbol.uuid.clone())
                 .and_modify(|inventory| {
                     inventory.unit = inventory.unit.or(symbol.unit);
                     inventory.unit_count = inventory.unit_count.max(unit_count);
@@ -17712,7 +17698,7 @@ fn reduced_project_base_pin_for_symbol_pin<'a>(
 // remove_when: symbol pin inventory queries stop depending on reduced projected pin snapshots
 fn live_reduced_project_symbol_pin_snapshot(
     graph: &ReducedProjectNetGraph,
-    symbol_key: &ReducedProjectSymbolIdentityKey,
+    symbol_uuid: &Option<String>,
     pin: &ReducedProjectSymbolPin,
 ) -> Option<ReducedProjectSymbolPin> {
     let subgraph_index = graph
@@ -17727,7 +17713,7 @@ fn live_reduced_project_symbol_pin_snapshot(
                 .any(|candidate| {
                     let candidate = candidate.borrow();
                     candidate.pin.key.sheet_instance_path == pin.sheet_instance_path
-                        && candidate.pin.key.symbol_uuid == symbol_key.symbol_uuid
+                        && candidate.pin.key.symbol_uuid == *symbol_uuid
                         && candidate.pin.key.at == pin.at
                         && candidate.pin.key.number == pin.number
                 })
@@ -17739,7 +17725,7 @@ fn live_reduced_project_symbol_pin_snapshot(
             subgraph.borrow().base_pins.iter().find_map(|candidate| {
                 let candidate = candidate.borrow();
                 (candidate.pin.key.sheet_instance_path == pin.sheet_instance_path
-                    && candidate.pin.key.symbol_uuid == symbol_key.symbol_uuid
+                    && candidate.pin.key.symbol_uuid == *symbol_uuid
                     && candidate.pin.key.at == pin.at
                     && candidate.pin.key.number == pin.number)
                     .then(|| candidate.pin.clone())
@@ -17773,7 +17759,7 @@ fn live_reduced_project_symbol_pin_snapshot(
 // remove_when: reduced symbol pin inventory caches are no longer needed for connectivity queries
 fn project_reduced_project_symbol_pin_inventory(
     graph: &ReducedProjectNetGraph,
-    symbol_key: &ReducedProjectSymbolIdentityKey,
+    symbol_uuid: &Option<String>,
     inventory: &ReducedProjectSymbolPinInventory,
 ) -> ReducedProjectSymbolPinInventory {
     let mut projected = inventory.clone();
@@ -17786,7 +17772,7 @@ fn project_reduced_project_symbol_pin_inventory(
         .pins
         .iter()
         .map(|pin| {
-            live_reduced_project_symbol_pin_snapshot(graph, symbol_key, pin)
+            live_reduced_project_symbol_pin_snapshot(graph, symbol_uuid, pin)
                 .unwrap_or_else(|| pin.clone())
         })
         .collect();
@@ -17809,12 +17795,12 @@ pub(crate) fn reduced_project_symbol_pin_inventory(
     sheet_path: &LoadedSheetPath,
     symbol: &Symbol,
 ) -> Option<ReducedProjectSymbolPinInventory> {
-    let symbol_key = reduced_project_symbol_identity_key(sheet_path, symbol);
     graph
         .symbol_pins_by_symbol
-        .get(&symbol_key)
+        .get(sheet_path.instance_path.as_str())
+        .and_then(|by_uuid| by_uuid.get(&symbol.uuid))
         .map(|inventory| {
-            project_reduced_project_symbol_pin_inventory(graph, &symbol_key, inventory)
+            project_reduced_project_symbol_pin_inventory(graph, &symbol.uuid, inventory)
         })
 }
 
@@ -17835,10 +17821,11 @@ pub(crate) fn collect_reduced_project_symbol_pin_inventories_in_sheet(
 ) -> Vec<ReducedProjectSymbolPinInventory> {
     graph
         .symbol_pins_by_symbol
-        .iter()
-        .filter_map(|(key, inventory)| {
-            (key.sheet_instance_path == sheet_path.instance_path)
-                .then(|| project_reduced_project_symbol_pin_inventory(graph, key, inventory))
+        .get(sheet_path.instance_path.as_str())
+        .into_iter()
+        .flat_map(|by_uuid| by_uuid.iter())
+        .map(|(uuid, inventory)| {
+            project_reduced_project_symbol_pin_inventory(graph, uuid, inventory)
         })
         .collect()
 }
@@ -17859,7 +17846,10 @@ pub(crate) fn reduced_project_symbol_pin_inventories(
     graph
         .symbol_pins_by_symbol
         .iter()
-        .map(|(key, inventory)| project_reduced_project_symbol_pin_inventory(graph, key, inventory))
+        .flat_map(|(_path, by_uuid)| by_uuid.iter())
+        .map(|(uuid, inventory)| {
+            project_reduced_project_symbol_pin_inventory(graph, uuid, inventory)
+        })
         .collect()
 }
 
@@ -38808,13 +38798,11 @@ mod tests {
             "",
         );
         let mut graph = test_graph_with_live_subgraphs(vec![subgraph, stale_subgraph]);
-        graph.symbol_pins_by_symbol.insert(
-            super::ReducedProjectSymbolIdentityKey {
-                sheet_instance_path: String::new(),
-                symbol_uuid: Some("sym".to_string()),
-            },
-            inventory,
-        );
+        graph
+            .symbol_pins_by_symbol
+            .entry(String::new())
+            .or_default()
+            .insert(Some("sym".to_string()), inventory);
 
         let projected = super::reduced_project_symbol_pin_inventories(&graph);
         let pin = projected[0].pins.first().expect("projected pin");
@@ -38910,20 +38898,16 @@ mod tests {
             preserve_local_name_on_refresh: false,
         });
         let mut graph = test_graph_with_live_subgraphs(vec![first_subgraph, second_subgraph]);
-        graph.symbol_pins_by_symbol.insert(
-            super::ReducedProjectSymbolIdentityKey {
-                sheet_instance_path: String::new(),
-                symbol_uuid: Some("sym-a".to_string()),
-            },
-            first_inventory,
-        );
-        graph.symbol_pins_by_symbol.insert(
-            super::ReducedProjectSymbolIdentityKey {
-                sheet_instance_path: String::new(),
-                symbol_uuid: Some("sym-b".to_string()),
-            },
-            second_inventory,
-        );
+        graph
+            .symbol_pins_by_symbol
+            .entry(String::new())
+            .or_default()
+            .insert(Some("sym-a".to_string()), first_inventory);
+        graph
+            .symbol_pins_by_symbol
+            .entry(String::new())
+            .or_default()
+            .insert(Some("sym-b".to_string()), second_inventory);
 
         let projected = super::reduced_project_symbol_pin_inventories(&graph);
         let mut projected = projected

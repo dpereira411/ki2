@@ -713,7 +713,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     likewise nested; identical measured. Reduced point identities likewise nested;
     identical measured. Reduced sheet-pin/no-connect identities likewise nested;
     identical measured. Reduced label identities likewise nested; identical measured.
-    Reduced pin-by-location identities likewise nested; identical measured.
+    Reduced pin-by-location identities likewise nested; identical measured. Symbol-pin
+    inventories likewise nested by symbol; identical measured.
     Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
