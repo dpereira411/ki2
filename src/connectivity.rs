@@ -1679,7 +1679,7 @@ pub(crate) fn build_item_subgraphs(
         };
 
         if let Some(neighbors) = occurrence.by_item.get(item) {
-            for candidate in neighbors.clone() {
+            for candidate in neighbors.iter().copied() {
                 if get_items(candidate, &code_of, &mut flagged) {
                     memberlist.push(candidate);
                 }
@@ -1698,7 +1698,7 @@ pub(crate) fn build_item_subgraphs(
             }
             add_item(&mut subgraph, &mut code_of, connected_item);
             if let Some(neighbors) = occurrence.by_item.get(&connected_item) {
-                for citem in neighbors.clone() {
+                for citem in neighbors.iter().copied() {
                     if flagged.contains(&citem) {
                         continue;
                     }
