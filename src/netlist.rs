@@ -5,7 +5,7 @@ use crate::connectivity::collect_reduced_project_net_map;
 use crate::core::SchematicProject;
 use crate::loader::{
     resolve_schematic_text_var, resolve_sheet_text_var, resolve_text_variables,
-    resolved_label_text_property_value_without_connectivity, resolved_sheet_in_bom,
+    resolved_label_text_property_value_without_connectivity,
     resolved_sheet_on_board, resolved_sheet_text_state,
     resolved_symbol_text_property_value_with_state,
     resolved_symbol_text_state,
@@ -793,12 +793,9 @@ fn collect_ordered_netlist_symbols<'a>(
         // replaced_by: none
         // remove_when: none
         if for_bom
-            && !resolved_sheet_in_bom(
-                &project.schematics,
-                &project.sheet_paths,
-                sheet_path,
-                project.current_variant(),
-            )
+            && !project
+                .cached_resolved_sheet_text_state(sheet_path)
+                .map(|state| state.in_bom)
             .unwrap_or(true)
         {
             continue;
@@ -996,21 +993,14 @@ fn base_pin_excluded_from_bom(
     project: &SchematicProject,
     base_pin: &crate::connectivity::ReducedProjectBasePin,
 ) -> bool {
-    let Some(sheet_path) = project
-        .sheet_paths
-        .iter()
-        .find(|sheet_path| sheet_path.instance_path == base_pin.key.sheet_instance_path)
-    else {
+    let Some(sheet_path) = project.sheet_path(&base_pin.key.sheet_instance_path) else {
         return false;
     };
 
-    if !resolved_sheet_in_bom(
-        &project.schematics,
-        &project.sheet_paths,
-        sheet_path,
-        project.current_variant(),
-    )
-    .unwrap_or(true)
+    if !project
+        .cached_resolved_sheet_text_state(sheet_path)
+        .map(|state| state.in_bom)
+        .unwrap_or(true)
     {
         return true;
     }

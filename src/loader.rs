@@ -5124,15 +5124,6 @@ pub(crate) fn resolved_sheet_on_board(
     resolved_sheet_flags(schematics, sheet_paths, loaded_path, current_variant).map(|flags| flags.2)
 }
 
-pub(crate) fn resolved_sheet_in_bom(
-    schematics: &[Schematic],
-    sheet_paths: &[LoadedSheetPath],
-    loaded_path: &LoadedSheetPath,
-    current_variant: Option<&str>,
-) -> Option<bool> {
-    resolved_sheet_flags(schematics, sheet_paths, loaded_path, current_variant).map(|flags| flags.1)
-}
-
 fn ordered_sheet_paths<'a>(
     sheet_paths: &'a [LoadedSheetPath],
     current_path: &'a LoadedSheetPath,
