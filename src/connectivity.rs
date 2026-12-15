@@ -15161,14 +15161,19 @@ fn reduced_project_netclass_label_assignments(
 fn collect_reduced_project_net_map_from_subgraphs(
     graph: &ReducedProjectNetGraph,
 ) -> Vec<ReducedProjectNetEntry> {
+    // Nested by code, then name (same lexicographic order as the
+    // former tuple key).
     let mut grouped = BTreeMap::<
-        (usize, String),
-        (
+        usize,
+        BTreeMap<
             String,
-            bool,
-            BTreeMap<String, BTreeMap<String, ReducedNetNode>>,
-            Vec<ReducedProjectBasePin>,
-        ),
+            (
+                String,
+                bool,
+                BTreeMap<String, BTreeMap<String, ReducedNetNode>>,
+                Vec<ReducedProjectBasePin>,
+            ),
+        >,
     >::new();
     // Nested by reference, pin number, then occurrence key: same
     // lexicographic order as the former tuple key, with borrowed
@@ -15192,7 +15197,7 @@ fn collect_reduced_project_net_map_from_subgraphs(
     >::new();
 
     let mut grouped_base_pin_keys =
-        BTreeMap::<(usize, String), BTreeSet<ReducedNetBasePinKey>>::new();
+        BTreeMap::<usize, BTreeMap<String, BTreeSet<ReducedNetBasePinKey>>>::new();
 
     // GetNetMap() is rebuilt from every driver subgraph, so a net with a strong driver but no
     // pins (a bus or a label-only net) still owns an entry.
@@ -15210,7 +15215,9 @@ fn collect_reduced_project_net_map_from_subgraphs(
             driven.entry(subgraph.code).or_default().insert(net_map_name.clone());
         }
         let entry = grouped
-            .entry((subgraph.code, net_map_name.clone()))
+            .entry(subgraph.code)
+            .or_default()
+            .entry(net_map_name.clone())
             .or_insert_with(|| {
                 (
                     subgraph.class.clone(),
@@ -15259,7 +15266,9 @@ fn collect_reduced_project_net_map_from_subgraphs(
 
         {
             let seen_keys = grouped_base_pin_keys
-                .entry((subgraph.code, net_map_name.clone()))
+                .entry(subgraph.code)
+                .or_default()
+                .entry(net_map_name.clone())
                 .or_default();
             for base_pin in &subgraph.base_pins {
                 if seen_keys.insert(base_pin.key.clone()) {
@@ -15277,9 +15286,10 @@ fn collect_reduced_project_net_map_from_subgraphs(
                 .flat_map(|by_occurrence| by_occurrence.into_values())
         })
     {
-        let group_key = (code, name.clone());
         let entry = grouped
-            .entry(group_key.clone())
+            .entry(code)
+            .or_default()
+            .entry(name.clone())
             .or_insert_with(|| (class.clone(), has_no_connect, BTreeMap::new(), Vec::new()));
 
         if entry.0.is_empty() && !class.is_empty() {
@@ -15294,7 +15304,9 @@ fn collect_reduced_project_net_map_from_subgraphs(
             .insert(node.pin.clone(), node);
         if let Some(base_pin) = base_pin_key {
             let seen_keys = grouped_base_pin_keys
-                .entry(group_key)
+                .entry(code)
+                .or_default()
+                .entry(name)
                 .or_default();
             if seen_keys.insert(base_pin.key.clone()) {
                 entry.3.push(base_pin);
@@ -15304,6 +15316,11 @@ fn collect_reduced_project_net_map_from_subgraphs(
 
     grouped
         .into_iter()
+        .flat_map(|(code, by_name)| {
+            by_name
+                .into_iter()
+                .map(move |(name, entry)| ((code, name), entry))
+        })
         .filter_map(
             |((code, name), (class, has_no_connect, nodes, base_pins))| {
                 let nodes = nodes
@@ -15488,19 +15505,24 @@ fn reduced_export_node_occurrence_key(
 fn live_reduced_project_net_map_entries(
     graph: &ReducedProjectNetGraph,
 ) -> Vec<ReducedProjectNetEntry> {
+    // Nested by code, then name (same lexicographic order as the
+    // former tuple key).
     let mut grouped = BTreeMap::<
-        (usize, String),
-        (
+        usize,
+        BTreeMap<
             String,
-            bool,
-            BTreeMap<String, BTreeMap<String, ReducedNetNode>>,
-            Vec<ReducedProjectBasePin>,
-        ),
+            (
+                String,
+                bool,
+                BTreeMap<String, BTreeMap<String, ReducedNetNode>>,
+                Vec<ReducedProjectBasePin>,
+            ),
+        >,
     >::new();
     // Keys already present in each grouped entry's base_pins, so
     // snapshots are only projected for pins actually inserted.
     let mut grouped_base_pin_keys =
-        BTreeMap::<(usize, String), BTreeSet<ReducedNetBasePinKey>>::new();
+        BTreeMap::<usize, BTreeMap<String, BTreeSet<ReducedNetBasePinKey>>>::new();
     // Nested by reference, pin number, then occurrence key: same
     // lexicographic order as the former tuple key, with borrowed
     // probe lookups instead of per-node key clones.
@@ -15588,7 +15610,9 @@ fn live_reduced_project_net_map_entries(
             driven.entry(net_identity.code).or_default().insert(net_identity.name.clone());
         }
         let entry = grouped
-            .entry((net_identity.code, net_identity.name.clone()))
+            .entry(net_identity.code)
+            .or_default()
+            .entry(net_identity.name.clone())
             .or_insert_with(|| {
                 (
                     net_identity.class.clone(),
@@ -15661,7 +15685,9 @@ fn live_reduced_project_net_map_entries(
 
         {
             let seen_keys = grouped_base_pin_keys
-                .entry((net_identity.code, net_identity.name.clone()))
+                .entry(net_identity.code)
+                .or_default()
+                .entry(net_identity.name.clone())
                 .or_default();
             if let Some(live) = live_subgraph.as_ref() {
                 for handle in &live.base_pins {
@@ -15688,9 +15714,10 @@ fn live_reduced_project_net_map_entries(
                 .flat_map(|by_occurrence| by_occurrence.into_values())
         })
     {
-        let group_key = (code, name.clone());
         let entry = grouped
-            .entry(group_key.clone())
+            .entry(code)
+            .or_default()
+            .entry(name.clone())
             .or_insert_with(|| (class.clone(), has_no_connect, BTreeMap::new(), Vec::new()));
 
         if entry.0.is_empty() && !class.is_empty() {
@@ -15705,7 +15732,9 @@ fn live_reduced_project_net_map_entries(
             .insert(node.pin.clone(), node);
         if let Some(base_pin) = base_pin_key {
             let seen_keys = grouped_base_pin_keys
-                .entry(group_key)
+                .entry(code)
+                .or_default()
+                .entry(name)
                 .or_default();
             if seen_keys.insert(base_pin.key.clone()) {
                 entry.3.push(base_pin);
@@ -15715,6 +15744,11 @@ fn live_reduced_project_net_map_entries(
 
     grouped
         .into_iter()
+        .flat_map(|(code, by_name)| {
+            by_name
+                .into_iter()
+                .map(move |(name, entry)| ((code, name), entry))
+        })
         .filter_map(
             |((code, name), (class, has_no_connect, nodes, base_pins))| {
                 let nodes = nodes
