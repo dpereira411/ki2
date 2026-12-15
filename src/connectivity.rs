@@ -8922,8 +8922,9 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
                         }
 
                         directive.properties.iter().find_map(|property| {
-                            let key = property.key.to_ascii_uppercase();
-                            matches!(key.as_str(), "NETCLASS" | "NET CLASS" | "NET_CLASS")
+                            (property.key.eq_ignore_ascii_case("NETCLASS")
+                                || property.key.eq_ignore_ascii_case("NET CLASS")
+                                || property.key.eq_ignore_ascii_case("NET_CLASS"))
                                 .then(|| {
                                     crate::loader::resolve_text_variables(
                                         &property.value,
@@ -23958,8 +23959,9 @@ fn reduced_directive_netclass_value(
     }
 
     directive.properties.iter().find_map(|property| {
-        let key = property.key.to_ascii_uppercase();
-        matches!(key.as_str(), "NETCLASS" | "NET CLASS" | "NET_CLASS")
+        (property.key.eq_ignore_ascii_case("NETCLASS")
+            || property.key.eq_ignore_ascii_case("NET CLASS")
+            || property.key.eq_ignore_ascii_case("NET_CLASS"))
             .then(|| {
                 crate::loader::resolve_text_variables(
                     &property.value,

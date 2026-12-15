@@ -4820,6 +4820,7 @@ pub(crate) fn property_matches_upper_name(property: &Property, upper: &str) -> b
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn canonical_text_var_name(property: &Property) -> String {
     if property.kind.is_mandatory() {
         property.kind.canonical_key().to_ascii_uppercase()
@@ -6114,8 +6115,9 @@ fn resolve_directive_netclass_value(
     directive: &crate::model::Label,
 ) -> Option<String> {
     directive.properties.iter().find_map(|property| {
-        let key = property.key.to_ascii_uppercase();
-        matches!(key.as_str(), "NETCLASS" | "NET CLASS" | "NET_CLASS")
+        (property.key.eq_ignore_ascii_case("NETCLASS")
+            || property.key.eq_ignore_ascii_case("NET CLASS")
+            || property.key.eq_ignore_ascii_case("NET_CLASS"))
             .then(|| {
                 resolve_text_variables(
                     &property.value,
