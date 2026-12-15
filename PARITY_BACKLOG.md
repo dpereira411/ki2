@@ -38,17 +38,25 @@ This file is the authoritative execution backlog for parity work in this reposit
   pairs now match (wire_dangling 32=32, different_unit_net 3=3, fixture
   total 144=144); full video (1656), standalone bus_pci lib/endpoints/
   footprint, and reannotate_5 unchanged. Remaining ERC residual is
-  standalone bus_pci pin_not_connected 22 vs native 18 (stable across
-  repeated normal native runs; traced further 2026-12-14 by LLDB
-  InsertRect capture on standalone bus_pci: ki2's load insert sequence
-  is geometry-identical to upstream's (1395/1395) and DFS equals the
-  upstream iterator on this tree, but upstream marker creation order
-  diverges from ki2's phase/creation-rank order from the first markers
-  (upstream inserts upstream-only stub markers at (3060700,1562100)
-  etc. and creates no PTBE/PTWR/PTBURST- pin-not-connected markers in
-  normal runs — under LLDB the same binary DOES create them, so
-  creation itself is layout-dependent), and SYSRST- is created but
-  dropped in visitMarkers. Gate 1 pointer-order class; do not fit.
+  standalone bus_pci pin_not_connected 22 vs native 18-21 (normal-run
+  variance established 2026-12-15: 12 direct runs of the installed
+  kicad-cli gave 10x total 382/pnc 18 and 2x total 385/pnc 21 with all
+  other categories constant; exactly two label compositions — 18
+  labels in every run, plus PTBE-[0..3]/PTWR/PTBURST- together in the
+  21-runs; ki2's deterministic 22 is that 21-set plus SYSRST-,
+  appearing in 0/12 normal runs. This supersedes the earlier 'stable across
+  repeated normal native runs' note and the per-capture 'creates no
+  PTBE/PTWR/PTBURST- in normal runs' observation: trio creation in
+  normal runs is layout-dependent (~2/12 sampled). Native marker
+  uuids regenerate per run at identical positions; compare by label
+  description. Traced further 2026-12-14 by LLDB InsertRect capture:
+  ki2's load insert sequence is geometry-identical to upstream's
+  (1395/1395) and DFS equals the upstream iterator on this tree, but
+  upstream marker creation order diverges from ki2's
+  phase/creation-rank order from the first markers (upstream inserts
+  upstream-only stub markers at (3060700,1562100) etc.), and SYSRST-
+  is created but dropped in visitMarkers. Gate 1 pointer-order
+  class; do not fit.
   Partial progress 2026-12-14: live_subgraph_creation_rank was changed
   to exact member-identity positions (pin members resolve to their own
   SymbolPin cache entry instead of collapsing to their symbol's first
