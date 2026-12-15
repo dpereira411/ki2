@@ -21594,6 +21594,15 @@ pub(crate) fn reduced_project_hierarchical_sheet_events(
     graph: &ReducedProjectNetGraph,
 ) -> Vec<ReducedProjectHierarchicalSheetEvent> {
     let mut events = Vec::new();
+    // Sheet-pin and child-label name sets are pure functions of
+    // (parent instance, child UUID) / child instance; memoize per
+    // sheet item instead of rescanning handles per Sheet item.
+    let mut sheet_pin_names_cache: BTreeMap<
+        String,
+        BTreeMap<Option<String>, std::collections::BTreeSet<String>>,
+    > = BTreeMap::new();
+    let mut child_label_names_cache: BTreeMap<String, std::collections::BTreeSet<String>> =
+        BTreeMap::new();
 
     for sheet_path in &project.sheet_paths {
         let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
@@ -21642,13 +21651,25 @@ pub(crate) fn reduced_project_hierarchical_sheet_events(
             else {
                 continue;
             };
-            let pins = reduced_project_sheet_pin_names(
-                graph,
-                &sheet_path.instance_path,
-                sheet.uuid.as_deref(),
-            );
-            let child_labels =
-                reduced_project_hier_port_names_in_sheet(graph, &child_sheet_path.instance_path);
+            let pins = sheet_pin_names_cache
+                .entry(sheet_path.instance_path.clone())
+                .or_default()
+                .entry(sheet.uuid.clone())
+                .or_insert_with(|| {
+                    reduced_project_sheet_pin_names(
+                        graph,
+                        &sheet_path.instance_path,
+                        sheet.uuid.as_deref(),
+                    )
+                });
+            let child_labels = child_label_names_cache
+                .entry(child_sheet_path.instance_path.clone())
+                .or_insert_with(|| {
+                    reduced_project_hier_port_names_in_sheet(
+                        graph,
+                        &child_sheet_path.instance_path,
+                    )
+                });
 
             for name in pins.difference(&child_labels) {
                 events.push(ReducedProjectHierarchicalSheetEvent::MissingChildLabel {
