@@ -12617,15 +12617,24 @@ fn collect_connection_components_with_options(
 // scans
 // replaced_by: full CONNECTION_GRAPH::buildItemSubGraphs(), ResolveDrivers(), GetNetMap()
 // remove_when: graph consumers read the authoritative live subgraph/net-map owner
+// Nested by instance path, then schematic path, then screen
+// item index, so lookups borrow both path keys instead of
+// cloning them into a tuple key per pin.
 type ReducedNetMapSymbolCache = std::cell::RefCell<
     BTreeMap<
-        (String, std::path::PathBuf, usize),
-        (
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Vec<ProjectedSymbolPin>,
-        ),
+        String,
+        BTreeMap<
+            std::path::PathBuf,
+            BTreeMap<
+                usize,
+                (
+                    Option<String>,
+                    Option<String>,
+                    Option<String>,
+                    Vec<ProjectedSymbolPin>,
+                ),
+            >,
+        >,
     >,
 >;
 
@@ -12693,14 +12702,13 @@ where
                 continue;
             }
 
-            let cache_key = (
-                sheet_instance_path.to_string(),
-                schematic.path.clone(),
-                symbol_index,
-            );
             let entry_owned = {
                 let cache = symbol_pin_cache.borrow();
-                cache.get(&cache_key).cloned()
+                cache
+                    .get(sheet_instance_path)
+                    .and_then(|by_path| by_path.get(schematic.path.as_path()))
+                    .and_then(|by_index| by_index.get(&symbol_index))
+                    .cloned()
             };
             let entry_owned = match entry_owned {
                 Some(entry) => entry,
@@ -12717,7 +12725,11 @@ where
                     let entry = (shown_reference, shown_value, reference, unit_pins);
                     symbol_pin_cache
                         .borrow_mut()
-                        .insert(cache_key, entry.clone());
+                        .entry(sheet_instance_path.to_string())
+                        .or_default()
+                        .entry(schematic.path.clone())
+                        .or_default()
+                        .insert(symbol_index, entry.clone());
                     entry
                 }
             };
@@ -12889,7 +12901,13 @@ where
 // remove_when: none
 #[allow(clippy::too_many_arguments)]
 type ReducedSymbolPinProjectionCache = std::cell::RefCell<
-    BTreeMap<(String, std::path::PathBuf, usize), std::rc::Rc<Vec<ProjectedSymbolPin>>>,
+    BTreeMap<
+        String,
+        BTreeMap<
+            std::path::PathBuf,
+            BTreeMap<usize, std::rc::Rc<Vec<ProjectedSymbolPin>>>,
+        >,
+    >,
 >;
 
 enum StrongDriverTarget {
@@ -12921,14 +12939,13 @@ fn strong_driver_target_for_identity(
             else {
                 return None;
             };
-            let cache_key = (
-                sheet_path.instance_path.clone(),
-                schematic.path.clone(),
-                screen_item_index,
-            );
             let pins = {
                 let cache = pin_projection_cache.borrow();
-                cache.get(&cache_key).cloned()
+                cache
+                    .get(sheet_path.instance_path.as_str())
+                    .and_then(|by_path| by_path.get(schematic.path.as_path()))
+                    .and_then(|by_index| by_index.get(&screen_item_index))
+                    .cloned()
             };
             let pins = match pins {
                 Some(pins) => pins,
@@ -12939,7 +12956,11 @@ fn strong_driver_target_for_identity(
                     ));
                     pin_projection_cache
                         .borrow_mut()
-                        .insert(cache_key, pins.clone());
+                        .entry(sheet_path.instance_path.clone())
+                        .or_default()
+                        .entry(schematic.path.clone())
+                        .or_default()
+                        .insert(screen_item_index, pins.clone());
                     pins
                 }
             };
