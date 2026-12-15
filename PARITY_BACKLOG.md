@@ -738,7 +738,7 @@ This file is the authoritative execution backlog for parity work in this reposit
     symbol/field; identical measured. BOM row sort values likewise decorated once.
     identical measured. Label name caches likewise nested by sheet; identical
     measured. ERC dedup sets likewise nested for borrowed checks; identical
-    measured.
+    measured. Remaining ERC dedup sets likewise borrowed; identical measured.
     Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live

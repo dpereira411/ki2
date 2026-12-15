@@ -928,7 +928,13 @@ fn reduced_pin_conflict_replaces(
 // merged project net. Remaining divergence is fuller live marker attachment and the still-missing
 // `SCH_PIN` owner.
 fn dedup_reused_screen_erc_pins(pins: &mut Vec<ReducedErcPinContext>) {
-    let mut seen_reused_identities = BTreeSet::new();
+    let mut seen_reused_identities: std::collections::BTreeMap<
+        std::path::PathBuf,
+        std::collections::BTreeMap<
+            String,
+            std::collections::BTreeMap<String, std::collections::BTreeSet<(u64, u64)>>,
+        >,
+    > = std::collections::BTreeMap::new();
     let mut deduped = Vec::with_capacity(pins.len());
 
     for pin in pins.drain(..).rev() {
@@ -937,22 +943,29 @@ fn dedup_reused_screen_erc_pins(pins: &mut Vec<ReducedErcPinContext>) {
             continue;
         }
 
-        let Some(symbol_uuid) = pin.symbol_uuid.clone() else {
+        let Some(symbol_uuid) = pin.symbol_uuid.as_deref() else {
             deduped.push(pin);
             continue;
         };
 
-        let reused_identity = (
-            pin.path.clone(),
-            symbol_uuid,
-            pin.pin_number.clone(),
-            pin.at[0].to_bits(),
-            pin.at[1].to_bits(),
-        );
-
-        if seen_reused_identities.insert(reused_identity) {
-            deduped.push(pin);
+        let at_key = (pin.at[0].to_bits(), pin.at[1].to_bits());
+        let already_seen = seen_reused_identities
+            .get(pin.path.as_path())
+            .and_then(|by_uuid| by_uuid.get(symbol_uuid))
+            .and_then(|by_number| by_number.get(pin.pin_number.as_str()))
+            .is_some_and(|points| points.contains(&at_key));
+        if already_seen {
+            continue;
         }
+        seen_reused_identities
+            .entry(pin.path.clone())
+            .or_default()
+            .entry(symbol_uuid.to_string())
+            .or_default()
+            .entry(pin.pin_number.clone())
+            .or_default()
+            .insert(at_key);
+        deduped.push(pin);
     }
 
     deduped.reverse();
@@ -1116,7 +1129,7 @@ fn lib_symbol_has_nonjumper_duplicate_pins(lib_symbol: &LibSymbol) -> bool {
                 continue;
             };
 
-            if !seen.insert(number.to_string()) {
+            if !seen.insert(number) {
                 return true;
             }
         }
