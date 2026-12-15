@@ -21424,6 +21424,10 @@ fn live_unique_stacked_pin_count(pins: &[LiveReducedBasePinHandle]) -> usize {
         }
 
         unique_pins.push(pin);
+        // Callers only distinguish 0 / 1 / more-than-one.
+        if unique_pins.len() >= 2 {
+            return 2;
+        }
     }
 
     unique_pins.len()
@@ -21443,6 +21447,10 @@ fn reduced_unique_stacked_pin_count<'a>(
         }
 
         unique_pins.push(pin);
+        // Callers only distinguish 0 / 1 / more-than-one.
+        if unique_pins.len() >= 2 {
+            return 2;
+        }
     }
 
     unique_pins.len()
@@ -21481,22 +21489,13 @@ pub(crate) fn reduced_project_no_connect_marker_outcomes(
             continue;
         }
 
-        let local_unique_labels = subgraph
-            .label_links
-            .iter()
-            .map(|label| (subgraph.sheet_instance_path.clone(), label.at))
-            .chain(
-                subgraph
-                    .hier_ports
-                    .iter()
-                    .map(|label| (subgraph.sheet_instance_path.clone(), label.at)),
-            )
-            .collect::<BTreeSet<_>>();
+        let has_unique_label =
+            !subgraph.label_links.is_empty() || !subgraph.hier_ports.is_empty();
         let driver_connection = reduced_project_effective_driver_connection(&subgraph);
-        let (unique_pin_count, unique_label_count) = if driver_connection.name.is_empty() {
+        let (unique_pin_count, has_unique_label) = if driver_connection.name.is_empty() {
             (
                 reduced_unique_stacked_pin_count(subgraph.base_pins.iter()),
-                local_unique_labels.len(),
+                has_unique_label,
             )
         } else {
             let unique_pin_count = reduced_unique_stacked_pin_count(
@@ -21508,27 +21507,16 @@ pub(crate) fn reduced_project_no_connect_marker_outcomes(
                     .filter_map(|index| graph.subgraphs.get(*index))
                     .flat_map(|neighbor| neighbor.base_pins.iter()),
             );
-            let unique_label_count = graph
+            let has_unique_label = graph
                 .subgraphs_by_name
                 .get(&driver_connection.name)
                 .into_iter()
                 .flat_map(|indexes| indexes.iter())
                 .filter_map(|index| graph.subgraphs.get(*index))
-                .flat_map(|neighbor| {
-                    neighbor
-                        .label_links
-                        .iter()
-                        .map(|label| (neighbor.sheet_instance_path.clone(), label.at))
-                        .chain(
-                            neighbor
-                                .hier_ports
-                                .iter()
-                                .map(|label| (neighbor.sheet_instance_path.clone(), label.at)),
-                        )
-                })
-                .collect::<BTreeSet<_>>()
-                .len();
-            (unique_pin_count, unique_label_count)
+                .any(|neighbor| {
+                    !neighbor.label_links.is_empty() || !neighbor.hier_ports.is_empty()
+                });
+            (unique_pin_count, has_unique_label)
         };
 
         for no_connect_point in &subgraph.no_connect_points {
@@ -21550,7 +21538,7 @@ pub(crate) fn reduced_project_no_connect_marker_outcomes(
             }
 
             if unique_pin_count <= 1 {
-                if unique_pin_count == 0 && unique_label_count == 0 {
+                if unique_pin_count == 0 && !has_unique_label {
                     outcomes.push(ReducedProjectNoConnectMarkerOutcome::Dangling {
                         diagnostic_path: no_connect_point.schematic_path.clone(),
                     });
@@ -21600,25 +21588,16 @@ fn live_reduced_project_no_connect_marker_outcomes(
 
         // Unique counts are subgraph-constant (driver name fixed per
         // subgraph); compute once instead of per no-connect point.
-        let local_unique_labels = subgraph
-            .label_links
-            .iter()
-            .map(|label| (subgraph.sheet_instance_path.clone(), label.borrow().at))
-            .chain(
-                subgraph
-                    .hier_ports
-                    .iter()
-                    .map(|label| (subgraph.sheet_instance_path.clone(), label.borrow().at)),
-            )
-            .collect::<BTreeSet<_>>();
+        let has_unique_label =
+            !subgraph.label_links.is_empty() || !subgraph.hier_ports.is_empty();
         let driver_name = live_reduced_subgraph_effective_driver_connection(&subgraph)
             .borrow()
             .name
             .clone();
-        let (unique_pin_count, unique_label_count) = if driver_name.is_empty() {
+        let (unique_pin_count, has_unique_label) = if driver_name.is_empty() {
             (
                 live_unique_stacked_pin_count(&subgraph.base_pins),
-                local_unique_labels.len(),
+                has_unique_label,
             )
         } else {
             let neighbor_base_pins = subgraphs_by_name
@@ -21628,24 +21607,15 @@ fn live_reduced_project_no_connect_marker_outcomes(
                 .flat_map(|neighbor| neighbor.borrow().base_pins.clone())
                 .collect::<Vec<_>>();
             let unique_pin_count = live_unique_stacked_pin_count(&neighbor_base_pins);
-            let unique_label_count = subgraphs_by_name
+            let has_unique_label = subgraphs_by_name
                 .get(&driver_name)
                 .into_iter()
                 .flat_map(|neighbors| neighbors.iter())
-                .flat_map(|neighbor| {
+                .any(|neighbor| {
                     let neighbor = neighbor.borrow();
-                    neighbor
-                        .label_links
-                        .iter()
-                        .map(|label| (neighbor.sheet_instance_path.clone(), label.borrow().at))
-                        .chain(neighbor.hier_ports.iter().map(|label| {
-                            (neighbor.sheet_instance_path.clone(), label.borrow().at)
-                        }))
-                        .collect::<Vec<_>>()
-                })
-                .collect::<BTreeSet<_>>()
-                .len();
-            (unique_pin_count, unique_label_count)
+                    !neighbor.label_links.is_empty() || !neighbor.hier_ports.is_empty()
+                });
+            (unique_pin_count, has_unique_label)
         };
 
         for no_connect_point in &subgraph.no_connect_points {
@@ -21668,7 +21638,7 @@ fn live_reduced_project_no_connect_marker_outcomes(
             }
 
             if unique_pin_count <= 1 {
-                if unique_pin_count == 0 && unique_label_count == 0 {
+                if unique_pin_count == 0 && !has_unique_label {
                     outcomes.push(ReducedProjectNoConnectMarkerOutcome::Dangling {
                         diagnostic_path: no_connect_point.schematic_path.clone(),
                     });
