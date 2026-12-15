@@ -6991,6 +6991,9 @@ impl LiveReducedSubgraph {
                 continue;
             }
 
+            let parent_sheet_instance_path =
+                parent_connection.borrow().sheet_instance_path.clone();
+
             // Decorate-sort-undecorate: name/index keys are computed
             // once per link instead of per comparison (the former
             // comparator borrowed member names and upgraded weak
@@ -7067,8 +7070,6 @@ impl LiveReducedSubgraph {
                     continue;
                 }
 
-                let parent_sheet_instance_path =
-                    parent_connection.borrow().sheet_instance_path.clone();
                 let neighbor_sheet_instance_path =
                     neighbor_handle.borrow().sheet_instance_path.clone();
 
