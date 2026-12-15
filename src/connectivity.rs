@@ -2269,20 +2269,6 @@ pub(crate) fn merge_inputs_from_cache(
             _ => Vec::new(),
         }
     };
-    let is_bus_connection = |item: ConnectionItemIdentity| -> bool {
-        occurrence
-            .connection_types
-            .get(&item)
-            .is_some_and(|ty| {
-                matches!(
-                    ty,
-                    ReducedProjectConnectionType::Bus
-                        | ReducedProjectConnectionType::BusGroup
-                )
-            })
-            || !bus_members_of(item).is_empty()
-    };
-
     let code_of: BTreeMap<ConnectionItemIdentity, i32> = built
         .iter()
         .flat_map(|sg| sg.items.iter().map(|item| (*item, sg.code)))
@@ -2323,15 +2309,71 @@ pub(crate) fn merge_inputs_from_cache(
                 let chosen_driver = if candidates.is_empty() {
                     if strong_driver { None } else { drivers.first().copied() }
                 } else {
-                    let mut ranked = candidates.clone();
+                    // Decorate once per candidate: bus members, power
+                    // flags, sheet-pin shape, and derived name were
+                    // previously recomputed per comparison.
+                    struct RankedCandidate {
+                        item: ConnectionItemIdentity,
+                        is_bus: bool,
+                        bus_members: Vec<String>,
+                        power: (bool, bool),
+                        sheet_shape: Option<crate::model::SheetPinShape>,
+                        name: String,
+                    }
+                    let mut ranked: Vec<RankedCandidate> = candidates
+                        .iter()
+                        .map(|&item| {
+                            let bus_members = bus_members_of(item);
+                            RankedCandidate {
+                                is_bus: occurrence
+                                    .connection_types
+                                    .get(&item)
+                                    .is_some_and(|ty| {
+                                        matches!(
+                                            ty,
+                                            ReducedProjectConnectionType::Bus
+                                                | ReducedProjectConnectionType::BusGroup
+                                        )
+                                    })
+                                    || !bus_members.is_empty(),
+                                power: match item {
+                                    ConnectionItemIdentity::SymbolPin {
+                                        screen_item_index: parent,
+                                        ..
+                                    } => is_power_parent(parent),
+                                    _ => (false, false),
+                                },
+                                sheet_shape: match item {
+                                    ConnectionItemIdentity::SheetPin {
+                                        screen_item_index: parent,
+                                        pin_index: pin,
+                                    } => match schematic.screen.items.get(parent) {
+                                        Some(SchItem::Sheet(sheet)) => {
+                                            sheet.pins.get(pin).map(|p| p.shape)
+                                        }
+                                        _ => None,
+                                    },
+                                    _ => None,
+                                },
+                                name: derived_name(
+                                    occurrence,
+                                    schematic,
+                                    sheet_path,
+                                    &pin_projection_cache,
+                                    item,
+                                ),
+                                bus_members,
+                                item,
+                            }
+                        })
+                        .collect();
                     ranked.sort_by(|a, b| {
-                        let (a, b) = (*a, *b);
                         // 1. Prefer bus supersets over subsets.
-                        if is_bus_connection(a) && is_bus_connection(b) {
-                            let am = bus_members_of(a);
-                            let bm = bus_members_of(b);
-                            let a_sub_b = am.iter().all(|m| bm.contains(m));
-                            let b_sub_a = bm.iter().all(|m| am.contains(m));
+                        if a.is_bus && b.is_bus {
+                            let a_sub_b =
+                                a.bus_members.iter().all(|m| b.bus_members.contains(m));
+                            let b_sub_a =
+                                b.bus_members.iter().all(|m| a.bus_members.contains(m));
                             if b_sub_a && !a_sub_b {
                                 return std::cmp::Ordering::Less;
                             }
@@ -2341,18 +2383,12 @@ pub(crate) fn merge_inputs_from_cache(
                         }
                         // 2. Prefer pins on power symbols (global, then local).
                         if let (
-                            ConnectionItemIdentity::SymbolPin {
-                                screen_item_index: pa,
-                                ..
-                            },
-                            ConnectionItemIdentity::SymbolPin {
-                                screen_item_index: pb,
-                                ..
-                            },
-                        ) = (a, b)
+                            ConnectionItemIdentity::SymbolPin { .. },
+                            ConnectionItemIdentity::SymbolPin { .. },
+                        ) = (a.item, b.item)
                         {
-                            let (ag, al) = is_power_parent(pa);
-                            let (bg, bl) = is_power_parent(pb);
+                            let (ag, al) = a.power;
+                            let (bg, bl) = b.power;
                             if ag != bg {
                                 return if ag {
                                     std::cmp::Ordering::Less
@@ -2370,29 +2406,15 @@ pub(crate) fn merge_inputs_from_cache(
                         }
                         // 3. Prefer output sheet pins over input sheet pins.
                         if let (
-                            ConnectionItemIdentity::SheetPin {
-                                screen_item_index: pa,
-                                pin_index: ia,
-                            },
-                            ConnectionItemIdentity::SheetPin {
-                                screen_item_index: pb,
-                                pin_index: ib,
-                            },
-                        ) = (a, b)
+                            ConnectionItemIdentity::SheetPin { .. },
+                            ConnectionItemIdentity::SheetPin { .. },
+                        ) = (a.item, b.item)
                         {
-                            let shape_of =
-                                |parent: usize, pin: usize| match schematic.screen.items.get(parent) {
-                                    Some(SchItem::Sheet(sheet)) => {
-                                        sheet.pins.get(pin).map(|p| p.shape)
-                                    }
-                                    _ => None,
-                                };
-                            let (sa, sb) = (shape_of(pa, ia), shape_of(pb, ib));
-                            if sa != sb {
+                            if a.sheet_shape != b.sheet_shape {
                                 let a_out =
-                                    sa == Some(crate::model::SheetPinShape::Output);
+                                    a.sheet_shape == Some(crate::model::SheetPinShape::Output);
                                 let b_out =
-                                    sb == Some(crate::model::SheetPinShape::Output);
+                                    b.sheet_shape == Some(crate::model::SheetPinShape::Output);
                                 if a_out != b_out {
                                     return if a_out {
                                         std::cmp::Ordering::Less
@@ -2403,10 +2425,8 @@ pub(crate) fn merge_inputs_from_cache(
                             }
                         }
                         // 4/5. Avoid "-Pad" names, then alphabetical.
-                        let a_name = derived_name(occurrence, schematic, sheet_path, &pin_projection_cache, a);
-                        let b_name = derived_name(occurrence, schematic, sheet_path, &pin_projection_cache, b);
-                        let a_low = a_name.contains("-Pad");
-                        let b_low = b_name.contains("-Pad");
+                        let a_low = a.name.contains("-Pad");
+                        let b_low = b.name.contains("-Pad");
                         if a_low != b_low {
                             return if a_low {
                                 std::cmp::Ordering::Greater
@@ -2414,9 +2434,9 @@ pub(crate) fn merge_inputs_from_cache(
                                 std::cmp::Ordering::Less
                             };
                         }
-                        a_name.cmp(&b_name)
+                        a.name.cmp(&b.name)
                     });
-                    ranked.first().copied()
+                    ranked.first().map(|candidate| candidate.item)
                 };
                 (chosen_driver, drivers, strong_driver, multiple_drivers)
             };
