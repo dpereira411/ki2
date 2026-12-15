@@ -673,8 +673,17 @@ fn group_match(
     fields: &[BomField],
     lhs: &BomRef<'_>,
     rhs: &BomRef<'_>,
+    // Nested by symbol identity, then instance path, then field
+    // name, so cache hits borrow &str keys instead of cloning
+    // the path and field strings on every comparison.
     group_value_cache: &std::cell::RefCell<
-        std::collections::HashMap<(usize, String, String), String>,
+        std::collections::HashMap<
+            usize,
+            std::collections::HashMap<
+                String,
+                std::collections::HashMap<String, String>,
+            >,
+        >,
     >,
 ) -> bool {
     let ref_col = fields.iter().position(|f| f.name == "Reference");
@@ -697,12 +706,15 @@ fn group_match(
         }
 
         let group_value = |bom_ref: &BomRef<'_>| -> String {
-            let cache_key = (
-                bom_ref.symbol as *const crate::model::Symbol as usize,
-                bom_ref.sheet_path.instance_path.clone(),
-                field.name.clone(),
-            );
-            if let Some(value) = group_value_cache.borrow().get(&cache_key) {
+            let symbol_key = bom_ref.symbol as *const crate::model::Symbol as usize;
+            if let Some(value) = group_value_cache
+                .borrow()
+                .get(&symbol_key)
+                .and_then(|by_path| {
+                    by_path.get(bom_ref.sheet_path.instance_path.as_str())
+                })
+                .and_then(|by_field| by_field.get(field.name.as_str()))
+            {
                 return value.clone();
             }
             let value = if is_generated_field(&field.name) {
@@ -717,7 +729,11 @@ fn group_match(
             };
             group_value_cache
                 .borrow_mut()
-                .insert(cache_key, value.clone());
+                .entry(symbol_key)
+                .or_default()
+                .entry(bom_ref.sheet_path.instance_path.clone())
+                .or_default()
+                .insert(field.name.clone(), value.clone());
             value
         };
 
@@ -745,8 +761,12 @@ fn rebuild_rows<'a>(
     preset: &BomPreset,
 ) -> Vec<BomRow<'a>> {
     let mut rows: Vec<BomRow<'a>> = Vec::new();
-    let group_value_cache =
-        std::cell::RefCell::new(std::collections::HashMap::<(usize, String, String), String>::new());
+    let group_value_cache = std::cell::RefCell::new(
+        std::collections::HashMap::<
+            usize,
+            std::collections::HashMap<String, std::collections::HashMap<String, String>>,
+        >::new(),
+    );
     let filter_lower = preset.filter.to_lowercase();
 
     for bom_ref in refs {
