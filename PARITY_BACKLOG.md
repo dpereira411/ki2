@@ -688,7 +688,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     Creation ranks likewise use per-occurrence rank maps; identical measured.
     Adapter seed target likewise resolved once; identical measured. Netclass
     refresh likewise indexes sheet/schematic lookups; identical measured. Graph
-    builder likewise indexes schematic lookup; identical measured.
+    builder likewise indexes schematic lookup; identical measured. Symbol-pin
+    inventory likewise indexes schematic lookup; identical measured.
     Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live

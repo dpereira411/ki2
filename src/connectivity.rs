@@ -16694,15 +16694,21 @@ fn build_reduced_project_symbol_pin_inventory(
 ) -> BTreeMap<ReducedProjectSymbolIdentityKey, ReducedProjectSymbolPinInventory> {
     let mut symbol_pins_by_symbol =
         BTreeMap::<ReducedProjectSymbolIdentityKey, ReducedProjectSymbolPinInventory>::new();
+    // First-match schematic index for the per-occurrence lookup
+    // below (or_insert keeps the find() first match on duplicates).
+    let mut schematic_index_by_path: BTreeMap<std::path::PathBuf, usize> = BTreeMap::new();
+    for (index, schematic) in inputs.schematics.iter().enumerate() {
+        schematic_index_by_path
+            .entry(schematic.path.clone())
+            .or_insert(index);
+    }
 
     for sheet_path in inputs.sheet_paths {
-        let Some(schematic) = inputs
-            .schematics
-            .iter()
-            .find(|schematic| schematic.path == sheet_path.schematic_path)
+        let Some(&schematic_index) = schematic_index_by_path.get(&sheet_path.schematic_path)
         else {
             continue;
         };
+        let schematic = &inputs.schematics[schematic_index];
 
         for item in &schematic.screen.items {
             let SchItem::Symbol(symbol) = item else {
