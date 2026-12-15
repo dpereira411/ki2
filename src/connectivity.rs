@@ -6601,7 +6601,6 @@ impl LiveReducedSubgraph {
         let mut component = Vec::new();
 
         while let Some(handle) = queue.pop_front() {
-            component.push(handle.clone());
             for parent_handle in live_subgraph_parent_handles_from_handle(
                 _live_subgraphs,
                 &handle,
@@ -6649,6 +6648,7 @@ impl LiveReducedSubgraph {
                     queue.push_back(child_handle);
                 }
             }
+            component.push(handle);
         }
 
         component.sort_by_key(live_subgraph_handle_id);
