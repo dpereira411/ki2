@@ -133,17 +133,9 @@ struct OrderedNetlistSymbol<'a> {
 }
 
 fn resolved_property_value(properties: &[Property], token: &str) -> Option<String> {
-    let canonical = token.to_ascii_uppercase();
     properties
         .iter()
-        .find(|property| {
-            let property_key = if property.kind.is_mandatory() {
-                property.kind.canonical_key().to_ascii_uppercase()
-            } else {
-                property.key.to_ascii_uppercase()
-            };
-            property_key == canonical
-        })
+        .find(|property| crate::loader::property_matches_upper_name(property, token))
         .map(|property| property.value.clone())
 }
 

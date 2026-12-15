@@ -469,14 +469,8 @@ fn field_present_and_value(
         &bom_ref.sheet_path.instance_path,
         project.current_variant(),
     );
-    let canonical = field_name.to_ascii_uppercase();
     let present = state.properties.iter().any(|property| {
-        let key = if property.kind.is_mandatory() {
-            property.kind.canonical_key().to_ascii_uppercase()
-        } else {
-            property.key.to_ascii_uppercase()
-        };
-        key == canonical
+        crate::loader::property_matches_upper_name(property, field_name)
     });
 
     if !present {

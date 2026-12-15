@@ -1020,16 +1020,9 @@ fn text_assertion_diagnostic(
 }
 
 fn resolved_property_value(properties: &[Property], token: &str) -> Option<String> {
-    let canonical = token.to_ascii_uppercase();
     properties
         .iter()
-        .find(|property| {
-            if property.kind.is_mandatory() {
-                property.kind.canonical_key().eq_ignore_ascii_case(&canonical)
-            } else {
-                property.key.eq_ignore_ascii_case(&canonical)
-            }
-        })
+        .find(|property| crate::loader::property_matches_upper_name(property, token))
         .map(|property| property.value.clone())
 }
 
