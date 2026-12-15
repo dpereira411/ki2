@@ -2562,8 +2562,11 @@ pub fn check_no_connect_pins(project: &SchematicProject) -> Vec<Diagnostic> {
         {
             continue;
         }
-        seen.entry(pin.sheet_instance_path.clone())
-            .or_default()
+        if !seen.contains_key(pin.sheet_instance_path.as_str()) {
+            seen.insert(pin.sheet_instance_path.clone(), BTreeSet::new());
+        }
+        seen.get_mut(pin.sheet_instance_path.as_str())
+            .expect("nc-seen sheet bucket just ensured")
             .insert(pin.at);
 
         diagnostics.push(Diagnostic {
@@ -3086,7 +3089,13 @@ pub fn check_pin_to_pin(project: &SchematicProject) -> Vec<Diagnostic> {
         if !entries_by_name.contains_key(&entry.name) {
             name_order.push(entry.name.clone());
         }
-        entries_by_name.entry(entry.name.clone()).or_default().push(entry);
+        if !entries_by_name.contains_key(entry.name.as_str()) {
+            entries_by_name.insert(entry.name.clone(), Vec::new());
+        }
+        entries_by_name
+            .get_mut(entry.name.as_str())
+            .expect("net-map name bucket just ensured")
+            .push(entry);
     }
 
     for name in &name_order {
@@ -3768,13 +3777,16 @@ pub fn check_mult_unit_pin_conflicts(project: &SchematicProject) -> Vec<Diagnost
             continue;
         }
         for pin in &pin_inventory.pins {
-            multiunit_by_symbol
-                .entry(pin.sheet_instance_path.clone())
-                .or_default()
-                .insert(
-                    pin.symbol_uuid.clone().unwrap_or_default(),
-                    pin_inventory.unit_count >= 2,
-                );
+            if !multiunit_by_symbol.contains_key(pin.sheet_instance_path.as_str()) {
+                multiunit_by_symbol.insert(pin.sheet_instance_path.clone(), BTreeMap::new());
+            }
+            let by_uuid = multiunit_by_symbol
+                .get_mut(pin.sheet_instance_path.as_str())
+                .expect("multiunit sheet bucket just ensured");
+            let uuid = pin.symbol_uuid.as_deref().unwrap_or_default();
+            if !by_uuid.contains_key(uuid) {
+                by_uuid.insert(uuid.to_string(), pin_inventory.unit_count >= 2);
+            }
         }
     }
 
@@ -3877,9 +3889,12 @@ pub fn check_duplicate_pin_nets(project: &SchematicProject) -> Vec<Diagnostic> {
 
             let net_name = reduced_project_symbol_pin_net_name(&graph, pin);
 
+            if !pins_by_number.contains_key(pin_number.as_str()) {
+                pins_by_number.insert(pin_number.clone(), Vec::new());
+            }
             pins_by_number
-                .entry(pin_number.clone())
-                .or_default()
+                .get_mut(pin_number.as_str())
+                .expect("pins-by-number bucket just ensured")
                 .push((pin.name.clone(), net_name));
         }
 
@@ -4292,10 +4307,18 @@ pub fn check_footprint_link_issues(project: &SchematicProject) -> Vec<Diagnostic
             if already_seen {
                 continue;
             }
-            seen.entry(sheet_path.instance_path.clone())
-                .or_default()
-                .entry(symbol_uuid.to_string())
-                .or_default()
+            if !seen.contains_key(sheet_path.instance_path.as_str()) {
+                seen.insert(sheet_path.instance_path.clone(), BTreeMap::new());
+            }
+            let by_uuid = seen
+                .get_mut(sheet_path.instance_path.as_str())
+                .expect("footprint-seen sheet bucket just ensured");
+            if !by_uuid.contains_key(symbol_uuid) {
+                by_uuid.insert(symbol_uuid.to_string(), BTreeSet::new());
+            }
+            by_uuid
+                .get_mut(symbol_uuid)
+                .expect("footprint-seen uuid bucket just ensured")
                 .insert(message.clone());
             diagnostics.push(Diagnostic {
                 severity: Severity::Warning,
