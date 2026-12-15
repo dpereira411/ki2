@@ -2805,6 +2805,7 @@ thread_local! {
 #[derive(Clone)]
 struct ReducedSchematicPointInputs {
     components: Vec<ConnectionComponent>,
+    component_by_point: BTreeMap<PointKey, usize>,
     wire_segments: Vec<[[f64; 2]; 2]>,
     junctions: Vec<[f64; 2]>,
     directive_label_indices: Vec<usize>,
@@ -2987,15 +2988,23 @@ fn cached_point_inputs(
         if let Some(inputs) = cache.borrow().get(&key) {
             return inputs.clone();
         }
+        let components = collect_connection_components_with_options(
+            schematic,
+            true,
+            sheet_path,
+            None,
+            None,
+        )
+        .0;
+        let mut component_by_point: BTreeMap<PointKey, usize> = BTreeMap::new();
+        for (index, component) in components.iter().enumerate() {
+            for member in &component.members {
+                component_by_point.entry(point_key(member.at)).or_insert(index);
+            }
+        }
         let inputs = std::rc::Rc::new(ReducedSchematicPointInputs {
-            components: collect_connection_components_with_options(
-                schematic,
-                true,
-                sheet_path,
-                None,
-                None,
-            )
-            .0,
+            components,
+            component_by_point,
             wire_segments: collect_wire_segments(schematic),
             junctions: collect_reduced_junction_points(schematic),
             directive_label_indices: collect_reduced_directive_label_indices(schematic),
@@ -24022,7 +24031,7 @@ where
     H: FnMut(&Label) -> Option<String>,
 {
     let inputs = cached_point_inputs(schematic, sheet_path);
-    let connected_component = connection_component_in(&inputs.components, at);
+    let connected_component = connection_component_in_inputs(&inputs, at);
     collect_reduced_netclasses_on_component(
         schematic,
         at,
@@ -24082,6 +24091,19 @@ fn connection_component_in<'a>(
     components
         .iter()
         .find(|component| component.members.iter().any(|member| points_equal(member.at, at)))
+}
+
+// Exact snapped-key hit in the cached index first (first component
+// per point, as built); epsilon-only matches fall back to the scan.
+fn connection_component_in_inputs<'a>(
+    inputs: &'a ReducedSchematicPointInputs,
+    at: [f64; 2],
+) -> Option<&'a ConnectionComponent> {
+    inputs
+        .component_by_point
+        .get(&point_key(at))
+        .map(|index| &inputs.components[*index])
+        .or_else(|| connection_component_in(&inputs.components, at))
 }
 
 fn collect_reduced_netclasses_on_component<F, H>(
@@ -24194,7 +24216,7 @@ where
     H: FnMut(&Label) -> Option<String>,
 {
     let inputs = cached_point_inputs(schematic, sheet_path);
-    let connected_component = connection_component_in(&inputs.components, at);
+    let connected_component = connection_component_in_inputs(&inputs, at);
     resolve_reduced_netclass_on_component(
         schematic,
         at,
