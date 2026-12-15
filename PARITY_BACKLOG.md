@@ -611,7 +611,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     clone included); identical measured. Clone/project helpers likewise
     check existing local name in place instead of cloning it; identical.
     Live multiple-drivers check likewise early-exits on the second
-    qualifying driver; identical measured. Sheet
+    qualifying driver; identical measured. Strong-driver count likewise
+    early-exits as existence (all callers tested zero); identical.
+    Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

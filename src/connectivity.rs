@@ -6458,7 +6458,7 @@ impl LiveReducedSubgraph {
                 if child_handle.borrow().hier_ports.is_empty() {
                     continue;
                 }
-                if live_subgraph_strong_driver_count(&child_handle.borrow()) == 0 {
+                if live_subgraph_has_no_strong_drivers(&child_handle.borrow()) {
                     continue;
                 }
                 if !live_subgraphs_have_matching_hierarchy_driver_names(&handle, &child_handle) {
@@ -6639,7 +6639,7 @@ impl LiveReducedSubgraph {
                 if child_handle.borrow().hier_ports.is_empty() {
                     continue;
                 }
-                if live_subgraph_strong_driver_count(&child_handle.borrow()) == 0 {
+                if live_subgraph_has_no_strong_drivers(&child_handle.borrow()) {
                     continue;
                 }
                 if !live_subgraphs_have_matching_hierarchy_driver_names(&handle, &child_handle) {
@@ -7937,12 +7937,12 @@ fn update_live_subgraph_link_handle(
     }))
 }
 
-fn live_subgraph_strong_driver_count(subgraph: &LiveReducedSubgraph) -> usize {
-    subgraph
-        .drivers
-        .iter()
-        .filter(|driver| driver.borrow().priority() >= reduced_hierarchical_label_driver_priority())
-        .count()
+// All callers only test for zero qualifying strong drivers, so
+// existence (early-exit all) replaces the full count.
+fn live_subgraph_has_no_strong_drivers(subgraph: &LiveReducedSubgraph) -> bool {
+    subgraph.drivers.iter().all(|driver| {
+        driver.borrow().priority() < reduced_hierarchical_label_driver_priority()
+    })
 }
 
 // upstream: CONNECTION_SUBGRAPH::m_multiple_drivers as set by ResolveDrivers()
@@ -8069,13 +8069,13 @@ fn live_subgraph_is_self_driven_symbol_pin(subgraph: &LiveReducedSubgraph) -> bo
                     && *priority == reduced_pin_driver_priority()
         );
 
-    (live_subgraph_strong_driver_count(subgraph) == 0 || has_weak_symbol_pin_driver)
+    (live_subgraph_has_no_strong_drivers(subgraph) || has_weak_symbol_pin_driver)
         && live_subgraph_base_pin_count(subgraph) == 1
         && subgraph.hier_sheet_pins.is_empty()
 }
 
 fn live_subgraph_is_self_driven_sheet_pin(subgraph: &LiveReducedSubgraph) -> bool {
-    live_subgraph_strong_driver_count(subgraph) == 0
+    live_subgraph_has_no_strong_drivers(subgraph)
         && subgraph.base_pins.is_empty()
         && !subgraph.hier_sheet_pins.is_empty()
 }
