@@ -9543,26 +9543,32 @@ pub(crate) fn reduced_bus_members(schematic: &Schematic, text: &str) -> Vec<Stri
 // because the Rust tree still compares reduced member objects built from text instead of live
 // connection objects, but it now compares direct shared member identities instead of reparsing
 // flattened leaf strings at the driver-ranking site.
-fn reduced_bus_subset_cmp(schematic: &Schematic, lhs: &str, rhs: &str) -> std::cmp::Ordering {
+fn reduced_bus_member_names_key(schematic: &Schematic, name: &str) -> Option<Vec<String>> {
+    if !reduced_text_is_bus(schematic, name) {
+        return None;
+    }
+    let members =
+        collect_reduced_bus_member_objects_inner(schematic, name, "", "", &mut BTreeSet::new());
+    if members.is_empty() {
+        return None;
+    }
+    Some(
+        members
+            .iter()
+            .map(|member| member.full_local_name.clone())
+            .collect(),
+    )
+}
+
+fn reduced_bus_subset_cmp_keys(
+    lhs: Option<&[String]>,
+    rhs: Option<&[String]>,
+) -> std::cmp::Ordering {
     use std::cmp::Ordering;
 
-    if !reduced_text_is_bus(schematic, lhs) || !reduced_text_is_bus(schematic, rhs) {
+    let (Some(lhs_member_names), Some(rhs_member_names)) = (lhs, rhs) else {
         return Ordering::Equal;
-    }
-
-    let lhs_members =
-        collect_reduced_bus_member_objects_inner(schematic, lhs, "", "", &mut BTreeSet::new());
-    let rhs_members =
-        collect_reduced_bus_member_objects_inner(schematic, rhs, "", "", &mut BTreeSet::new());
-    let lhs_member_names = lhs_members
-        .iter()
-        .map(|member| member.full_local_name.clone())
-        .collect::<Vec<_>>();
-    let rhs_member_names = rhs_members
-        .iter()
-        .map(|member| member.full_local_name.clone())
-        .collect::<Vec<_>>();
-
+    };
     if lhs_member_names.is_empty() || rhs_member_names.is_empty() {
         return Ordering::Equal;
     }
@@ -9579,6 +9585,13 @@ fn reduced_bus_subset_cmp(schematic: &Schematic, lhs: &str, rhs: &str) -> std::c
         (false, true) => Ordering::Less,
         _ => Ordering::Equal,
     }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn reduced_bus_subset_cmp(schematic: &Schematic, lhs: &str, rhs: &str) -> std::cmp::Ordering {
+    let lhs_key = reduced_bus_member_names_key(schematic, lhs);
+    let rhs_key = reduced_bus_member_names_key(schematic, rhs);
+    reduced_bus_subset_cmp_keys(lhs_key.as_deref(), rhs_key.as_deref())
 }
 
 // upstream: SCH_SYMBOL::GetPins( &sheet ) projection used by connectivity consumers
@@ -23633,22 +23646,34 @@ where
         });
     }
 
-    drivers.sort_by(|(lhs, lhs_sheet_pin_rank), (rhs, rhs_sheet_pin_rank)| {
-        let lhs_name = reduced_project_strong_driver_name(lhs);
-        let rhs_name = reduced_project_strong_driver_name(rhs);
-        let lhs_low_quality_name = lhs_name.contains("-Pad");
-        let rhs_low_quality_name = rhs_name.contains("-Pad");
-
-        rhs.priority
-            .cmp(&lhs.priority)
-            .then_with(|| reduced_bus_subset_cmp(schematic, lhs_name, rhs_name))
-            .then_with(|| rhs_sheet_pin_rank.cmp(lhs_sheet_pin_rank))
-            .then_with(|| lhs_low_quality_name.cmp(&rhs_low_quality_name))
-            .then_with(|| lhs_name.cmp(rhs_name))
-    });
-    drivers
+    let mut decorated_drivers: Vec<_> = drivers
         .into_iter()
-        .map(|(driver, _sheet_pin_rank)| driver)
+        .map(|(driver, sheet_pin_rank)| {
+            let name = reduced_project_strong_driver_name(&driver);
+            let low_quality_name = name.contains("-Pad");
+            let bus_key = reduced_bus_member_names_key(schematic, name);
+            (driver, sheet_pin_rank, low_quality_name, bus_key)
+        })
+        .collect();
+    decorated_drivers.sort_by(
+        |(lhs, lhs_sheet_pin_rank, lhs_low_quality_name, lhs_bus_key),
+         (rhs, rhs_sheet_pin_rank, rhs_low_quality_name, rhs_bus_key)| {
+            rhs.priority
+                .cmp(&lhs.priority)
+                .then_with(|| {
+                    reduced_bus_subset_cmp_keys(lhs_bus_key.as_deref(), rhs_bus_key.as_deref())
+                })
+                .then_with(|| rhs_sheet_pin_rank.cmp(lhs_sheet_pin_rank))
+                .then_with(|| lhs_low_quality_name.cmp(rhs_low_quality_name))
+                .then_with(|| {
+                    reduced_project_strong_driver_name(lhs)
+                        .cmp(reduced_project_strong_driver_name(rhs))
+                })
+        },
+    );
+    decorated_drivers
+        .into_iter()
+        .map(|(driver, _sheet_pin_rank, _low_quality_name, _bus_key)| driver)
         .collect()
 }
 
@@ -23855,19 +23880,27 @@ where
 
     candidates.retain(|candidate| !candidate.text.is_empty() && !candidate.text.starts_with('<'));
 
-    candidates.sort_by(|lhs, rhs| {
-        let lhs_low_quality_name = lhs.text.contains("-Pad");
-        let rhs_low_quality_name = rhs.text.contains("-Pad");
-
+    let mut decorated_candidates: Vec<_> = candidates
+        .into_iter()
+        .map(|candidate| {
+            let low_quality_name = candidate.text.contains("-Pad");
+            let bus_key = reduced_bus_member_names_key(schematic, &candidate.text);
+            (candidate, low_quality_name, bus_key)
+        })
+        .collect();
+    decorated_candidates.sort_by(|(lhs, lhs_low_quality_name, lhs_bus_key), (rhs, rhs_low_quality_name, rhs_bus_key)| {
         rhs.priority
             .cmp(&lhs.priority)
-            .then_with(|| reduced_bus_subset_cmp(schematic, &lhs.text, &rhs.text))
+            .then_with(|| reduced_bus_subset_cmp_keys(lhs_bus_key.as_deref(), rhs_bus_key.as_deref()))
             .then_with(|| rhs.sheet_pin_rank.cmp(&lhs.sheet_pin_rank))
-            .then_with(|| lhs_low_quality_name.cmp(&rhs_low_quality_name))
+            .then_with(|| lhs_low_quality_name.cmp(rhs_low_quality_name))
             .then_with(|| lhs.text.cmp(&rhs.text))
     });
 
-    candidates.into_iter().next()
+    decorated_candidates
+        .into_iter()
+        .map(|(candidate, _low_quality_name, _bus_key)| candidate)
+        .next()
 }
 
 fn reduced_force_no_connect_net_name(
