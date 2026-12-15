@@ -7010,6 +7010,11 @@ impl LiveReducedSubgraph {
                     (name, link_index, link)
                 })
                 .collect();
+            // Parent-order link indexes for the current-link lookup
+            // below (member handles are still read fresh per lookup,
+            // so in-loop member replacements stay visible).
+            let parent_link_indexes: Vec<usize> =
+                decorated_links.iter().map(|(_name, index, _link)| *index).collect();
             decorated_links.sort_by(|left, right| {
                 left.0.cmp(&right.0).then(left.1.cmp(&right.1))
             });
@@ -7027,10 +7032,9 @@ impl LiveReducedSubgraph {
                     parent
                         .bus_neighbor_links
                         .iter()
-                        .find(|candidate| {
-                            live_subgraph_link_index(live_subgraphs, candidate) == target_index
-                        })
-                        .map(|candidate| candidate.borrow().member.clone())
+                        .zip(parent_link_indexes.iter())
+                        .find(|(_candidate, candidate_index)| **candidate_index == target_index)
+                        .map(|(candidate, _index)| candidate.borrow().member.clone())
                         .unwrap_or_else(|| link.borrow().member.clone())
                 };
                 let parent_member = {

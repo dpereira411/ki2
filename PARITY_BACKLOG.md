@@ -637,7 +637,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     cached across candidates; identical measured. Candidate depth/name
     likewise lazy in that selection; identical measured. Bus-neighbor refresh
     likewise hoists the parent sheet path per parent; identical measured.
-    Sheet
+    Bus-neighbor current-link lookup likewise reuses decorated parent-order
+    indexes; identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
