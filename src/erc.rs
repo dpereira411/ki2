@@ -604,7 +604,7 @@ fn apply_marker_equivalence_filter(
         }
     }
     let mut dropped: BTreeSet<usize> = BTreeSet::new();
-    for (path, indexes) in &groups {
+    for (path, indexes) in groups {
         if indexes.len() < 2 {
             continue;
         }
@@ -614,7 +614,7 @@ fn apply_marker_equivalence_filter(
         // with the simulated screen tree: insert this screen's markers in
         // RunErc phase order (stable within a phase), with the exact
         // upstream marker box ([55,pos]..[55,pos+19500]).
-        let mut order: Vec<usize> = {
+        let order: Vec<usize> = {
             let schematic = path
                 .as_ref()
                 .and_then(|path| project.schematic(path));
@@ -623,7 +623,7 @@ fn apply_marker_equivalence_filter(
                     // One screen index build serves both the symbol
                     // rank projection below and the marker traversal.
                     let screen_index = project.cached_screen_item_index(schematic);
-                    let mut insert_order: Vec<usize> = indexes.clone();
+                    let mut insert_order: Vec<usize> = indexes;
                     // upstream: TestLibSymbolIssues/TestFootprintLinkIssues
                     // append markers in screen symbol traversal order
                     // (OfType(SCH_SYMBOL_T)); insertion order into the
@@ -701,15 +701,14 @@ fn apply_marker_equivalence_filter(
                     }
                     ordered
                 }
-                None => indexes.clone(),
+                None => indexes,
             }
         };
-        if order.len() < 2 {
-            order = indexes.clone();
-        }
         let mut kept: Vec<usize> = Vec::new();
         // Serialize each group member once instead of per comparison.
-        let serials: BTreeMap<usize, String> = indexes
+        // `order` is a permutation of the group indexes in both
+        // branches, so serializing from it covers the same set.
+        let serials: BTreeMap<usize, String> = order
             .iter()
             .map(|&diag_index| {
                 (
