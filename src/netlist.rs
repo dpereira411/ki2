@@ -6,7 +6,8 @@ use crate::core::SchematicProject;
 use crate::loader::{
     resolve_schematic_text_var, resolve_sheet_text_var, resolve_text_variables,
     resolved_label_text_property_value_without_connectivity, resolved_sheet_in_bom,
-    resolved_sheet_on_board, resolved_sheet_text_state, resolved_symbol_text_property_value,
+    resolved_sheet_on_board, resolved_sheet_text_state,
+    resolved_symbol_text_property_value_with_state,
     resolved_symbol_text_state,
 };
 use crate::model::{LabelKind, Property, SchItem, ShapeKind, Symbol};
@@ -446,13 +447,14 @@ fn collect_component_class_names_for_all_symbol_units(
                 continue;
             };
 
-            let Some(candidate_reference) = resolved_symbol_text_property_value(
+            let Some(candidate_reference) = resolved_symbol_text_property_value_with_state(
                 &project.schematics,
                 &project.sheet_paths,
                 candidate_path,
                 project.project.as_ref(),
                 project.current_variant(),
-                candidate_symbol,
+                &project
+                    .cached_resolved_symbol_text_state(candidate_symbol, &candidate_path.instance_path),
                 "Reference",
             ) else {
                 continue;
@@ -469,13 +471,14 @@ fn collect_component_class_names_for_all_symbol_units(
                 // then merge any additional same-reference units/screens onto the same class set.
             }
 
-            if let Some(value) = resolved_symbol_text_property_value(
+            if let Some(value) = resolved_symbol_text_property_value_with_state(
                 &project.schematics,
                 &project.sheet_paths,
                 candidate_path,
                 project.project.as_ref(),
                 project.current_variant(),
-                candidate_symbol,
+                &project
+                    .cached_resolved_symbol_text_state(candidate_symbol, &candidate_path.instance_path),
                 "Component Class",
             ) {
                 if !value.is_empty() {
@@ -846,13 +849,13 @@ fn collect_ordered_netlist_symbols<'a>(
                 continue;
             }
 
-            let Some(reference) = resolved_symbol_text_property_value(
+            let Some(reference) = resolved_symbol_text_property_value_with_state(
                 &project.schematics,
                 &project.sheet_paths,
                 sheet_path,
                 project.project.as_ref(),
                 project.current_variant(),
-                symbol,
+                &project.cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path),
                 "Reference",
             ) else {
                 continue;
@@ -1366,15 +1369,19 @@ fn symbol_to_xml_component(
                     continue;
                 };
 
-                let Some(candidate_reference) = resolved_symbol_text_property_value(
-                    &project.schematics,
-                    &project.sheet_paths,
-                    candidate_path,
-                    project.project.as_ref(),
-                    project.current_variant(),
-                    candidate_symbol,
-                    "Reference",
-                ) else {
+                let Some(candidate_reference) =
+                    resolved_symbol_text_property_value_with_state(
+                        &project.schematics,
+                        &project.sheet_paths,
+                        candidate_path,
+                        project.project.as_ref(),
+                        project.current_variant(),
+                        &project.cached_resolved_symbol_text_state(
+                            candidate_symbol,
+                            &candidate_path.instance_path,
+                        ),
+                        "Reference",
+                    ) else {
                     continue;
                 };
 
