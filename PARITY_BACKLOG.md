@@ -2251,7 +2251,13 @@ cache-vs-DSU harness on bundled fixtures shows 0 membership mismatches on
 `complex_hierarchy_shared` (all screens), `test_multiunit_reannotate_5`, and the
 `bus_connection` root sheet; remaining child-sheet differences there are bus-entry
 `m_connected_bus_item` + `processSubGraphs` bus-link membership, which raw ConnectedItems
-components intentionally do not model. The parked `tstamps` screen-rectangle unit is
+components intentionally do not model — characterized 2026-12-15
+(`bus_connection_child_cache_refines_dsu_only_at_bus_entries`): on all three
+child screens every cache/DSU disagreement is a DSU-only merge inside a
+bus-entry-containing component (a.kicad_sch 100 pairs, a2 12, b 140), never a
+cache-only merge and never outside bus-entry components, so the cache is a
+strict refinement of the DSU oracle exactly where upstream bus propagation
+takes over. The parked `tstamps` screen-rectangle unit is
 recorded under Blockers; Gate 1/2 production cutover remains the active queue item.
 
 Current cache boundary: `ReducedProjectNetGraph` stores the first per-occurrence adjacency pass,

@@ -34123,6 +34123,8 @@ mod tests {
     //   edge, so raw cache components legitimately differ from DSU bus
     //   groupings on bus_connection child sheets.
     #[test]
+
+    #[test]
     fn connected_items_cache_matches_dsu_components_on_upstream_fixtures() {
         use std::collections::{BTreeMap, BTreeSet};
 
@@ -34230,6 +34232,151 @@ mod tests {
             }
         }
     }
+
+    // upstream: CONNECTION_GRAPH::updateItemConnectivity() ConnectedItems
+    //   cache on bus_connection child sheets. The raw per-point adjacency
+    //   cache intentionally does NOT model bus-entry member propagation
+    //   (m_connected_bus_item + processSubGraphs bus links), so on these
+    //   bus-heavy screens cache groups refine DSU components: every
+    //   cache/DSU membership disagreement is a DSU-only merge inside a
+    //   component containing a bus entry, never a cache-only merge and
+    //   never outside bus-entry components. Pair counts are pinned per
+    //   file so any drift in the cache builder or DSU oracle surfaces here
+    //   instead of hiding behind the child-sheet exclusion in
+    //   connected_items_cache_matches_dsu_components_on_upstream_fixtures.
+    #[test]
+    fn bus_connection_child_cache_refines_dsu_only_at_bus_entries() {
+        use std::collections::{BTreeMap, BTreeSet};
+
+        fn find_root(
+            uf: &mut BTreeMap<super::ConnectionItemIdentity, super::ConnectionItemIdentity>,
+            x: super::ConnectionItemIdentity,
+        ) -> super::ConnectionItemIdentity {
+            let parent = *uf.get(&x).unwrap_or(&x);
+            if parent == x {
+                x
+            } else {
+                let root = find_root(uf, parent);
+                uf.insert(x, root);
+                root
+            }
+        }
+
+        let fixture =
+            "tests/upstream/kicad/qa/data/eeschema/netlists/bus_connection/bus_connection.kicad_sch";
+        let path = std::path::Path::new(fixture);
+        let loaded = crate::loader::load_schematic_tree(path).expect("load bus_connection");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let inputs = super::ReducedProjectGraphInputs {
+            schematics: &project.schematics,
+            sheet_paths: &project.sheet_paths,
+            project: project.project.as_ref(),
+            current_variant: None,
+        };
+        let mut seen_files = BTreeSet::new();
+        for sch in &project.schematics {
+            let file_name = sch
+                .path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default()
+                .to_string();
+            let expected_mismatches = match file_name.as_str() {
+                "a.kicad_sch" => 100,
+                "a2.kicad_sch" => 12,
+                "b.kicad_sch" => 140,
+                "bus_connection.kicad_sch" => continue,
+                other => panic!("unexpected bus_connection schematic {other}"),
+            };
+            seen_files.insert(file_name.clone());
+            let sheet_path = project
+                .sheet_paths
+                .iter()
+                .find(|p| p.schematic_path == sch.path)
+                .expect("sheet path for schematic");
+            let screen_index = crate::screen_rtree::ScreenItemIndex::new(&sch.screen);
+            let occurrence =
+                super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index, None);
+
+            let mut uf: BTreeMap<super::ConnectionItemIdentity, super::ConnectionItemIdentity> =
+                BTreeMap::new();
+            for id in &occurrence.item_order {
+                uf.entry(*id).or_insert(*id);
+            }
+            for (a, neighbors) in &occurrence.by_item {
+                for b in neighbors {
+                    let ra = find_root(&mut uf, *a);
+                    let rb = find_root(&mut uf, *b);
+                    if ra != rb {
+                        uf.insert(rb, ra);
+                    }
+                }
+            }
+            let mut by_root: BTreeMap<super::ConnectionItemIdentity, BTreeSet<usize>> =
+                BTreeMap::new();
+            for id in &occurrence.item_order {
+                let root = find_root(&mut uf, *id);
+                by_root
+                    .entry(root)
+                    .or_default()
+                    .insert(id.screen_item_index());
+            }
+            let cache_groups: Vec<BTreeSet<usize>> = by_root.into_values().collect();
+            let dsu = super::collect_connection_components(sch);
+            let universe: BTreeSet<usize> = occurrence
+                .item_order
+                .iter()
+                .map(|id| id.screen_item_index())
+                .collect();
+            let uni: Vec<usize> = universe.iter().copied().collect();
+            let mut mismatches = Vec::new();
+            for (i, &a) in uni.iter().enumerate() {
+                for &b in &uni[i + 1..] {
+                    let same_cache =
+                        cache_groups.iter().any(|g| g.contains(&a) && g.contains(&b));
+                    let same_dsu = dsu.iter().any(|c| {
+                        c.source_items.contains_key(&a) && c.source_items.contains_key(&b)
+                    });
+                    if same_cache != same_dsu {
+                        mismatches.push((a, b, same_cache, same_dsu));
+                    }
+                }
+            }
+            assert_eq!(
+                mismatches.len(),
+                expected_mismatches,
+                "cache/DSU mismatch count drift in {file_name}"
+            );
+            for (a, b, same_cache, same_dsu) in &mismatches {
+                assert!(
+                    *same_dsu && !*same_cache,
+                    "cache must only refine DSU in {file_name} for items {a} and {b}"
+                );
+                assert!(
+                    dsu.iter().any(|c| {
+                        c.source_items.contains_key(a)
+                            && c.source_items.contains_key(b)
+                            && c.source_items.keys().any(|idx| {
+                                matches!(
+                                    sch.screen.items.get(*idx),
+                                    Some(SchItem::BusEntry(_))
+                                )
+                            })
+                    }),
+                    "mismatch outside bus-entry components in {file_name} for items {a} and {b}"
+                );
+            }
+        }
+        assert_eq!(
+            seen_files,
+            BTreeSet::from([
+                "a.kicad_sch".to_string(),
+                "a2.kicad_sch".to_string(),
+                "b.kicad_sch".to_string()
+            ])
+        );
+    }
+
 
     // upstream: CONNECTION_GRAPH::buildConnectionGraph() =
     //   buildItemSubGraphs() + resolveAllDrivers() + processSubGraphs()

@@ -104,6 +104,9 @@ Allowed `local_kind` values:
     - `connectivity::tests::merge_subgraphs_absorbs_same_name_and_secondary_drivers`
     - `connectivity::tests::gate2_adapter_segmented_build_and_merge_on_upstream_fixtures`
     - `connectivity::tests::connected_items_cache_matches_dsu_components_on_upstream_fixtures`
+    - `connectivity::tests::bus_connection_child_cache_refines_dsu_only_at_bus_entries`
+      (child-sheet cache/DSU disagreements are exactly DSU-only merges inside
+      bus-entry components: a=100, a2=12, b=140 pairs)
   blocker: pre-merge cache build is wired into production component construction behind exact-partition fallbacks (level A vs reduced DSU; level C layered synthesis from cache snapshot members vs split DSU on bus screens, adopted on bus_entries/bus_connection); ResolveDrivers() ranking is ported but annotation/excluded-from-netlist checks use reduced symbol carriers, bus-neighbor/parent links come from the cache map rather than live state, unioned post-merge regrouping is reverted (downstream name absorption remains authoritative), and native pointer-ordered ConnectedItems vectors remain a placeholder ordering
   notes: segmented differential shows pre-merge build partitions equal DSU components on bundled fixtures and post-merge survivors are unions of build groups with name-consistent absorptions; production keeps same-name subgraphs separate by name, so post-merge partition equality against production entries is not the oracle. Graph identity/point indexes and project-level caches (net map, projected symbol inventories, symbol/sheet text states, symbol occurrences, screen traversal indexes, sheet parent/children/symbol-path indexes) are nested/borrowed-lookup structures built once at assembly or load; they change cost, not behavior, and every conversion was verified count-identical on the ERC/netlist corpora.
 
