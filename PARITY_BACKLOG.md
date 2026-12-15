@@ -2111,8 +2111,9 @@ Loader / hierarchy:
   kicad-cli ERC + netlist values). Remaining in this family: OP(...) operating-point
   tokens (SPICE subsystem, out of scope), rule-area directive flag contribution to
   ResolveExcluded*, instance unit-selection in delegated NET_*/PIN_NAME search,
-  SCH_PIN::compare lib-pin ordering, netlist component field texts still reading raw
-  state values instead of shown text (pre-existing, all token types)
+  SCH_PIN::compare lib-pin ordering, netlist component field texts now resolve through
+  shown text with the project graph threaded into the loader chain
+  (2026-12-15, incl. NET_*(pin) values matching native export)
 
 Connection graph:
 - this is the primary active subsystem

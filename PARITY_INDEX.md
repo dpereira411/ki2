@@ -431,7 +431,7 @@ Allowed `local_kind` values:
   blocker: OP(...) operating-point tokens (SPICE subsystem out of scope),
     rule-area directive flag contribution to ResolveExcluded*, instance
     unit-selection in delegated NET_*/PIN_NAME search, SCH_PIN::compare
-    lib-pin ordering, netlist component field texts still raw (not shown text)
+    lib-pin ordering
   notes: token matching is case-sensitive (IsSameAs) after the
     case-insensitive field loop, matching upstream branch order
 

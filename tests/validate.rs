@@ -5551,7 +5551,32 @@ fn erc_symbol_pin_function_text_vars_resolve_like_upstream() {
         Some("A|A|ALT1|U1A|U1|A|<Unresolved: pin 9>")
     );
 
+    // Netlist <value> resolves through the same chain with the project
+    // graph (NET_CLASS(1) -> Default, NET_NAME(2) -> "/<NO NET>"), matching
+    // the kicad-cli export verified during development.
+    let xml_path = path.with_extension("xml");
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "xml",
+            "--output",
+            xml_path.to_str().expect("path string"),
+            path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "netlist must succeed");
+    let xml = fs::read_to_string(&xml_path).expect("read netlist");
+    assert!(
+        xml.contains(
+            "<value>A|A|ALT1|SIG1|SIG1|Default|/&lt;NO NET&gt;||U1A|A|&lt;Unresolved: pin 9&gt;</value>"
+        ),
+        "{xml}"
+    );
+
     let _ = fs::remove_file(path);
+    let _ = fs::remove_file(xml_path);
 }
 
 #[test]

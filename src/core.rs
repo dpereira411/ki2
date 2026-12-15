@@ -222,6 +222,7 @@ impl SchematicProject {
         symbol: &Symbol,
         field_name: &str,
     ) -> Option<String> {
+        let graph = self.cached_reduced_project_net_graph(false);
         crate::loader::resolved_symbol_text_property_value_with_state(
             &self.schematics,
             &self.sheet_paths,
@@ -231,6 +232,7 @@ impl SchematicProject {
             symbol,
             &self.cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path),
             field_name,
+            graph.as_deref(),
         )
     }
 
@@ -616,6 +618,27 @@ impl SchematicProject {
         ));
         *cache.borrow_mut() = Some(graph.clone());
         graph
+    }
+
+    // upstream: SCHEMATIC::ConnectionGraph() cache read without forcing a
+    //   build — used by shown-text resolution so NET_*(pin) tokens can
+    //   consume an already-built graph without recursing into graph
+    //   construction itself
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: none beyond the reduced graph cache above
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub(crate) fn cached_reduced_project_net_graph(
+        &self,
+        for_board: bool,
+    ) -> Option<std::rc::Rc<ReducedProjectNetGraph>> {
+        if for_board {
+            self.reduced_project_net_graph_for_board.borrow().clone()
+        } else {
+            self.reduced_project_net_graph.borrow().clone()
+        }
     }
 
     pub(crate) fn cached_reduced_project_net_map(

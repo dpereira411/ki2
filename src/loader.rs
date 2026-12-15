@@ -5859,6 +5859,7 @@ pub(crate) fn resolved_symbol_text_property_value(
         symbol,
         &state,
         field_name,
+        None,
     )
 }
 
@@ -5871,6 +5872,7 @@ pub(crate) fn resolved_symbol_text_property_value_with_state(
     symbol: &crate::model::Symbol,
     state: &ResolvedSymbolTextState,
     field_name: &str,
+    reduced_graph: Option<&ReducedProjectNetGraph>,
 ) -> Option<String> {
     let value = resolved_text_property_value(&state.properties, field_name)?;
 
@@ -5899,7 +5901,7 @@ pub(crate) fn resolved_symbol_text_property_value_with_state(
                     loaded_path,
                     project,
                     current_variant,
-                    None,
+                    reduced_graph,
                     symbol,
                     state,
                     nested,

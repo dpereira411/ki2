@@ -443,9 +443,9 @@ fn attribute_shown_text(
 //   branch (field present, non-private) plus GetValue() variable expansion
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: variable expansion goes through the loader sheet/project resolver, not
-//   SCH_SYMBOL::ResolveTextVar(); symbol-self tokens other than the attribute tokens
-//   handled by the caller remain unexpanded
+// divergence: variable expansion goes through the loader symbol-context chain
+//   (field loop, SCH_SYMBOL special tokens, pin functions with the project graph);
+//   OP(...) operating-point tokens remain unexpanded
 // local_only_reason: none
 // replaced_by: none
 // remove_when: symbol text resolution gains the full ResolveTextVar stack
@@ -473,6 +473,7 @@ fn field_present_and_value(
         bom_ref.symbol,
         &state,
         field_name,
+        Some(&project.reduced_project_net_graph(false)),
     )
 }
 

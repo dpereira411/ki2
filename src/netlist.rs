@@ -318,6 +318,7 @@ fn collect_component_class_names_for_all_symbol_units(
                             &candidate_path.instance_path,
                         ),
                         "Reference",
+                        None,
                     )
                 else {
                     continue;
@@ -702,6 +703,7 @@ fn collect_ordered_netlist_symbols<'a>(
                 symbol,
                 &project.cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path),
                 "Reference",
+                None,
             ) else {
                 continue;
             };
@@ -1085,11 +1087,33 @@ fn symbol_to_xml_component(
         .map(|base| base.in_pos_files)
         .unwrap_or(symbol.in_pos_files);
     let reference = resolved_property_value(&state.properties, "Reference")?;
-    let mut value = resolved_property_value(&state.properties, "Value").unwrap_or_default();
-    let mut footprint = resolved_property_value(&state.properties, "Footprint").unwrap_or_default();
-    let mut datasheet = resolved_property_value(&state.properties, "Datasheet").unwrap_or_default();
-    let mut description =
-        resolved_property_value(&state.properties, "Description").unwrap_or_default();
+    // upstream: NETLIST_EXPORTER_XML::makeComponents reads Value/Footprint/
+    //   Datasheet/Description and every user field through GetShownText()
+    //   when m_resolveTextVars (the CLI netlist job default), so tokens
+    //   resolve through the same symbol-context chain as ERC text vars
+    let shown_field = |field_symbol: &Symbol,
+                       field_state: &crate::loader::ResolvedSymbolTextState,
+                       field_path: &crate::loader::LoadedSheetPath,
+                       field_name: &str|
+     -> String {
+        let graph = project.reduced_project_net_graph(false);
+        resolved_symbol_text_property_value_with_state(
+            &project.schematics,
+            &project.sheet_paths,
+            field_path,
+            project.project.as_ref(),
+            project.current_variant(),
+            field_symbol,
+            field_state,
+            field_name,
+            Some(&graph),
+        )
+        .unwrap_or_default()
+    };
+    let mut value = shown_field(symbol, &state, sheet_path, "Value");
+    let mut footprint = shown_field(symbol, &state, sheet_path, "Footprint");
+    let mut datasheet = shown_field(symbol, &state, sheet_path, "Datasheet");
+    let mut description = shown_field(symbol, &state, sheet_path, "Description");
     let (lib, part) = match symbol.lib_name.as_deref() {
         Some(lib_name) if !lib_name.is_empty() => (String::new(), lib_name.to_string()),
         _ => symbol
@@ -1188,7 +1212,10 @@ fn symbol_to_xml_component(
         .map(|property| {
             (
                 property.key.clone(),
-                (symbol.unit.unwrap_or(1), property.value.clone()),
+                (
+                    symbol.unit.unwrap_or(1),
+                    shown_field(symbol, &state, sheet_path, &property.key),
+                ),
             )
         })
         .collect::<Vec<_>>();
@@ -1224,6 +1251,7 @@ fn symbol_to_xml_component(
                             &candidate_path.instance_path,
                         ),
                         "Reference",
+                        None,
                     ) else {
                     continue;
                 };
@@ -1238,15 +1266,14 @@ fn symbol_to_xml_component(
                     &candidate_path.instance_path,
                 );
 
-                let candidate_value = resolved_property_value(&candidate_state.properties, "Value")
-                    .unwrap_or_default();
+                let candidate_value =
+                    shown_field(candidate_symbol, &candidate_state, candidate_path, "Value");
                 if !candidate_value.is_empty() && (candidate_unit < min_unit || value.is_empty()) {
                     value = candidate_value;
                 }
 
                 let candidate_footprint =
-                    resolved_property_value(&candidate_state.properties, "Footprint")
-                        .unwrap_or_default();
+                    shown_field(candidate_symbol, &candidate_state, candidate_path, "Footprint");
                 if !candidate_footprint.is_empty()
                     && (candidate_unit < min_unit || footprint.is_empty())
                 {
@@ -1254,17 +1281,19 @@ fn symbol_to_xml_component(
                 }
 
                 let candidate_datasheet =
-                    resolved_property_value(&candidate_state.properties, "Datasheet")
-                        .unwrap_or_default();
+                    shown_field(candidate_symbol, &candidate_state, candidate_path, "Datasheet");
                 if !candidate_datasheet.is_empty()
                     && (candidate_unit < min_unit || datasheet.is_empty())
                 {
                     datasheet = candidate_datasheet;
                 }
 
-                let candidate_description =
-                    resolved_property_value(&candidate_state.properties, "Description")
-                        .unwrap_or_default();
+                let candidate_description = shown_field(
+                    candidate_symbol,
+                    &candidate_state,
+                    candidate_path,
+                    "Description",
+                );
                 if !candidate_description.is_empty()
                     && (candidate_unit < min_unit || description.is_empty())
                 {
@@ -1280,7 +1309,12 @@ fn symbol_to_xml_component(
                         &mut fields,
                         &property.key,
                         candidate_unit,
-                        property.value.clone(),
+                        shown_field(
+                            candidate_symbol,
+                            &candidate_state,
+                            candidate_path,
+                            &property.key,
+                        ),
                     );
                 }
 
@@ -1297,7 +1331,12 @@ fn symbol_to_xml_component(
         .properties
         .iter()
         .filter(|property| !property.kind.is_mandatory() && !property.is_private)
-        .map(|property| (property.key.clone(), Some(property.value.clone())))
+        .map(|property| {
+            (
+                property.key.clone(),
+                Some(shown_field(symbol, &state, sheet_path, &property.key)),
+            )
+        })
         .collect::<Vec<_>>();
 
     metadata_properties.extend(
