@@ -15214,18 +15214,25 @@ fn collect_reduced_project_net_map_from_subgraphs(
         if reduced_project_chosen_driver_index(&subgraph).is_some() {
             driven.entry(subgraph.code).or_default().insert(net_map_name.clone());
         }
-        let entry = grouped
-            .entry(subgraph.code)
-            .or_default()
-            .entry(net_map_name.clone())
-            .or_insert_with(|| {
+        if grouped
+            .get(&subgraph.code)
+            .and_then(|by_name| by_name.get(net_map_name.as_str()))
+            .is_none()
+        {
+            grouped.entry(subgraph.code).or_default().insert(
+                net_map_name.clone(),
                 (
                     subgraph.class.clone(),
                     false,
                     BTreeMap::new(),
                     Vec::<ReducedProjectBasePin>::new(),
-                )
-            });
+                ),
+            );
+        }
+        let entry = grouped
+            .get_mut(&subgraph.code)
+            .and_then(|by_name| by_name.get_mut(net_map_name.as_str()))
+            .expect("grouped entry just ensured");
 
         if entry.0.is_empty() && !subgraph.class.is_empty() {
             entry.0 = subgraph.class.clone();
@@ -15286,11 +15293,20 @@ fn collect_reduced_project_net_map_from_subgraphs(
                 .flat_map(|by_occurrence| by_occurrence.into_values())
         })
     {
+        if grouped
+            .get(&code)
+            .and_then(|by_name| by_name.get(name.as_str()))
+            .is_none()
+        {
+            grouped.entry(code).or_default().insert(
+                name.clone(),
+                (class.clone(), has_no_connect, BTreeMap::new(), Vec::new()),
+            );
+        }
         let entry = grouped
-            .entry(code)
-            .or_default()
-            .entry(name.clone())
-            .or_insert_with(|| (class.clone(), has_no_connect, BTreeMap::new(), Vec::new()));
+            .get_mut(&code)
+            .and_then(|by_name| by_name.get_mut(name.as_str()))
+            .expect("grouped entry just ensured");
 
         if entry.0.is_empty() && !class.is_empty() {
             entry.0 = class;
@@ -15609,18 +15625,25 @@ fn live_reduced_project_net_map_entries(
         if has_driver {
             driven.entry(net_identity.code).or_default().insert(net_identity.name.clone());
         }
-        let entry = grouped
-            .entry(net_identity.code)
-            .or_default()
-            .entry(net_identity.name.clone())
-            .or_insert_with(|| {
+        if grouped
+            .get(&net_identity.code)
+            .and_then(|by_name| by_name.get(net_identity.name.as_str()))
+            .is_none()
+        {
+            grouped.entry(net_identity.code).or_default().insert(
+                net_identity.name.clone(),
                 (
                     net_identity.class.clone(),
                     false,
                     BTreeMap::new(),
                     Vec::<ReducedProjectBasePin>::new(),
-                )
-            });
+                ),
+            );
+        }
+        let entry = grouped
+            .get_mut(&net_identity.code)
+            .and_then(|by_name| by_name.get_mut(net_identity.name.as_str()))
+            .expect("grouped entry just ensured");
 
         if entry.0.is_empty() && !net_identity.class.is_empty() {
             entry.0 = net_identity.class.clone();
@@ -15714,11 +15737,20 @@ fn live_reduced_project_net_map_entries(
                 .flat_map(|by_occurrence| by_occurrence.into_values())
         })
     {
+        if grouped
+            .get(&code)
+            .and_then(|by_name| by_name.get(name.as_str()))
+            .is_none()
+        {
+            grouped.entry(code).or_default().insert(
+                name.clone(),
+                (class.clone(), has_no_connect, BTreeMap::new(), Vec::new()),
+            );
+        }
         let entry = grouped
-            .entry(code)
-            .or_default()
-            .entry(name.clone())
-            .or_insert_with(|| (class.clone(), has_no_connect, BTreeMap::new(), Vec::new()));
+            .get_mut(&code)
+            .and_then(|by_name| by_name.get_mut(name.as_str()))
+            .expect("grouped entry just ensured");
 
         if entry.0.is_empty() && !class.is_empty() {
             entry.0 = class;
