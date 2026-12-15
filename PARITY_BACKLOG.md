@@ -2575,9 +2575,18 @@ Netclass ownership in the live connection graph:
      reduced snapshot class aggregation (2026-12-15: refresh sweep pass 2 derives
      `subgraph.class` from NET_SETTINGS assignments + GetEffectiveNetClass; the first-found
      point-scan snapshot chain ReducedNetSubgraph.class -> pending -> identity is deleted.
-     ${NET_CLASS} driver-label naming still resolves post-sweep in ki2, whereas upstream
-     names connections pre-sweep on fresh load (native probe: /Default) — recorded
-     divergence, no corpus fixture exercises it)
+     ${NET_CLASS} driver-label naming RESOLVED 2026-12-15: upstream resolves driver
+     names in ResolveDrivers against the just-Reset label connection (cached Name()
+     "<NO NET>"), so ${NET_CLASS} yields the "<NO NET>" effective class (pattern
+     matches plus Default) before the sweep assigns field classes — native probe:
+     net "Default" class "FAST,Default", wildcard-pattern variant net
+     "FAST,Default"; ki2 now matches all four probe variants (field/prefixed/local/
+     pattern-*) via no_net_effective_netclass in project settings plus root-sheet,
+     non-bus driver candidacy. Remaining scope: child-sheet current-sheet lookup
+     quirks (token resolves empty upstream; ki2 keeps the candidate skip there),
+     sweep-time field reads resolve patterns against "<NO NET>" instead of the final
+     net name, project-file label assignments for "<NO NET>" unloaded (existing
+     NetSettings divergence))
 
 Drawing-sheet text-vars:
 - blocker:

@@ -618,6 +618,24 @@ Allowed `local_kind` values:
   notes: every canonical "Netclass" field (label-parent "Net Class" mapped) with
     non-empty shown text is collected — not first-match
 
+- upstream: `CONNECTION_SUBGRAPH::driverName()` `${NET_CLASS}` resolution against the
+  just-Reset label connection (cached Name() `"<NO NET>"`) in `ResolveDrivers()`
+  local: `src/loader.rs::resolve_label_text_token_without_connectivity` (root-sheet
+    branch reading `LoadedSchematicSettings::no_net_effective_netclass`) +
+    `src/connectivity.rs::label_uses_connectivity_dependent_text` candidacy gate
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - `tests/validate.rs::netlist_netclass_token_in_driver_label_names_net_before_sweep`
+    - kicad-cli 10.0.0 netlist differential on field/prefixed/local/pattern-* probe
+      variants (net name + class all match)
+  blocker: child-sheet current-sheet lookup scope (token resolves empty upstream;
+    ki2 keeps the candidate skip), sweep-time field reads resolve patterns against
+    `"<NO NET>"` instead of the final net name, project-file label assignments for
+    `"<NO NET>"` unloaded (existing NetSettings divergence)
+  notes: bus/bus-entry components keep the candidate skip because upstream bus
+    propagation renames wire-side subgraphs from the bus member connection
+
 - upstream: `SCH_SYMBOL::GetComponentClassNames()`,
   `NETLIST_EXPORTER_XML::getSheetComponentClasses()`,
   `NETLIST_EXPORTER_XML::getComponentClassNamesForAllSymbolUnits()`

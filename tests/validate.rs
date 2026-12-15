@@ -7381,6 +7381,120 @@ fn erc_reports_hidden_unconnected_pins_in_issue6588_fixture() {
     );
 }
 
+// upstream: CONNECTION_SUBGRAPH::driverName() during ResolveDrivers —
+//   a driver label whose text contains ${NET_CLASS} resolves the token
+//   against its just-Reset connection (cached Name() "<NO NET>"), so the
+//   net is named after the "<NO NET>" effective class (pattern matches
+//   plus Default) BEFORE the checkNetclassDrivers sweep assigns the
+//   field-derived FAST class. Verified against kicad-cli 10.0.0 netlist
+//   export: field variant -> name "Default", class "FAST,Default";
+//   wildcard-pattern variant -> name "FAST,Default".
+#[test]
+fn netlist_netclass_token_in_driver_label_names_net_before_sweep() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_netclass_driver_name_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("root.kicad_sch");
+    let project_path = dir.join("root.kicad_pro");
+    let report_path = dir.join("root.xml");
+
+    let schematic = r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "73610000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "~" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1)))))
+        (pin passive line (at 10 0 0) (length 2.54)
+          (name "~" (effects (font (size 1 1))))
+          (number "2" (effects (font (size 1 1))))))))
+  (wire (pts (xy 0 0) (xy 5 0)))
+  (global_label "${NET_CLASS}" (shape bidirectional) (at 0 0 0))
+  (label "SIG" (at 2.5 0 0)
+    (property "Netclass" "FAST"))
+  (wire (pts (xy 15 0) (xy 20 0)))
+  (global_label "OTHER" (shape bidirectional) (at 20 0 0))
+  (symbol
+    (lib_id "Device:R")
+    (at 5 0 0)
+    (property "Reference" "R1" (at 5 -2 0) (effects (font (size 1 1))))
+    (property "Value" "10k" (at 5 2 0) (effects (font (size 1 1)))))
+)"#;
+    fs::write(&root_path, schematic).expect("write root");
+
+    let run_netlist = |patterns: &str| -> String {
+        fs::write(
+            &project_path,
+            format!(
+                r#"{{
+  "meta": {{ "filename": "root.kicad_pro", "version": 1 }},
+  "net_settings": {{
+    "classes": [
+      {{ "name": "Default", "priority": 2147483647 }},
+      {{ "name": "FAST", "priority": 1 }}
+    ],
+    "meta": {{ "version": 3 }},
+    "netclass_assignments": {{}},
+    "netclass_patterns": {patterns}
+  }},
+  "sheets": [["73610000-0000-0000-0000-000000000001", "root"]]
+}}"#
+            ),
+        )
+        .expect("write project");
+        let output = Command::new(ki2_binary())
+            .args([
+                "netlist",
+                "--format",
+                "xml",
+                "--output",
+                report_path.to_str().expect("path string"),
+                root_path.to_str().expect("path string"),
+            ])
+            .output()
+            .expect("run ki2 netlist");
+        assert!(output.status.success(), "netlist must succeed");
+        fs::read_to_string(&report_path).expect("read netlist")
+    };
+
+    // Field-assigned FAST: naming sees only the default class; the sweep
+    // still assigns FAST to the resulting "/Default" net.
+    let xml = run_netlist("[]");
+    assert!(
+        xml.contains(r#"<net code="1" name="Default" class="FAST,Default">"#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"<net code="2" name="OTHER" class="Default">"#),
+        "{xml}"
+    );
+
+    // Wildcard pattern assignment: the "<NO NET>" effective class is
+    // FAST+Default, so the net is named after the combined class.
+    let xml = run_netlist(r#"[{"netclass": "FAST", "pattern": "*"}]"#);
+    assert!(
+        xml.contains(r#"<net code="1" name="FAST,Default" class="FAST,Default">"#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"<net code="2" name="OTHER" class="FAST,Default">"#),
+        "{xml}"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
 #[test]
 fn erc_multinetclasses_matches_native_counts() {
     // Native (kicad-cli --severity-all): 22 total — 11 pin_not_connected,

@@ -249,6 +249,11 @@ pub struct LoadedSchematicSettings {
     pub template_field_names: Vec<String>,
     // upstream: SCHEMATIC_SETTINGS::m_TextOffsetRatio (drawing.text_offset_ratio)
     pub text_offset_ratio: f64,
+    // upstream: NET_SETTINGS::GetEffectiveNetClass("<NO NET>") — the cached
+    //   Name() of a just-Reset label connection during driver naming;
+    //   naming-time ${NET_CLASS} resolution reads this instead of
+    //   recomputing the pattern merge per label
+    pub no_net_effective_netclass: String,
 }
 
 impl Default for LoadedSchematicSettings {
@@ -268,6 +273,7 @@ impl Default for LoadedSchematicSettings {
             bom_fmt_presets: Vec::new(),
             template_field_names: Vec::new(),
             text_offset_ratio: 0.15,
+            no_net_effective_netclass: "Default".to_string(),
         }
     }
 }
@@ -861,6 +867,17 @@ impl LoadedProjectSettings {
                     .insert(schematic.default_netclass.clone());
             }
         }
+
+        // upstream: NET_SETTINGS::GetEffectiveNetClass("<NO NET>") — the
+        //   cached Name() of a just-Reset label connection during driver
+        //   naming; pattern assignments matching "<NO NET>" plus the
+        //   default class. Label assignments are not loaded from the
+        //   project file in ki2's NetSettings (existing divergence), so
+        //   the assignments map is empty here.
+        schematic.no_net_effective_netclass =
+            crate::net_settings::NetSettings::from_project_json(&json)
+                .get_effective_net_class("<NO NET>", &std::collections::BTreeMap::new())
+                .name();
 
         Self {
             path,
@@ -5658,8 +5675,11 @@ pub(crate) fn resolved_symbol_text_property_value_with_state(
 // parity_status: partial
 // local_kind: upstream-native
 // divergence: shown text resolves through the without-connectivity label
-//   token path; NET_NAME/SHORT_NET_NAME/NET_CLASS tokens stay unresolved
-//   here exactly as in the first-match helper below
+//   token path; NET_NAME/SHORT_NET_NAME tokens stay unresolved here
+//   exactly as in the first-match helper below (NET_CLASS resolves via
+//   the "<NO NET>" effective class on the root sheet there, mirroring
+//   the reset-connection lookup upstream performs during driver naming
+//   and the sweep; child sheets keep it unresolved)
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -6572,6 +6592,36 @@ pub(crate) fn resolve_label_text_token_without_connectivity(
     token: &str,
 ) -> Option<String> {
     let token_upper = token.to_ascii_uppercase();
+
+    if token_upper == "NET_CLASS" && loaded_path.instance_path.is_empty() {
+        // upstream: SCH_LABEL_BASE::ResolveTextVar resolves NET_CLASS via
+        //   GetEffectiveNetClass() on Connection() — SCH_ITEM::Connection
+        //   with no sheet argument looks up the CURRENT sheet (the root
+        //   sheet path during CLI load), so only root-sheet labels find
+        //   their connection here. That connection was just Reset by
+        //   InitializeConnection during driver naming
+        //   (CONNECTION_SUBGRAPH::driverName in ResolveDrivers), so its
+        //   cached Name() is "<NO NET>" and the NET_SETTINGS lookup runs
+        //   against that literal: pattern assignments matching it, plus
+        //   the default class. Field-assigned classes arrive only with
+        //   the checkNetclassDrivers sweep at the end of
+        //   buildConnectionGraph. On child sheets the lookup misses
+        //   upstream (token resolves empty and the label does not drive
+        //   naming); ki2 keeps the token unresolved there instead,
+        //   which reproduces the same naming outcome through the
+        //   driver-candidate skip. Sweep-time field shown-text reads on
+        //   the root sheet likewise see the "<NO NET>" effective class
+        //   (label assignments are cleared and rebuilding at that point;
+        //   pattern matching against the final net name is not modeled
+        //   here). Post-graph display contexts use the with-graph
+        //   resolver instead, which reads the final connection name's
+        //   effective class.
+        return Some(
+            project
+                .map(|project| project.schematic.no_net_effective_netclass.clone())
+                .unwrap_or_else(|| "Default".to_string()),
+        );
+    }
 
     if matches!(
         token_upper.as_str(),

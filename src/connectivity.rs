@@ -23737,13 +23737,27 @@ fn reduced_symbol_pin_default_net_name_for_unit(
     )))
 }
 
-fn label_uses_connectivity_dependent_text(label: &Label) -> bool {
+fn label_uses_connectivity_dependent_text(label: &Label, allow_net_class: bool) -> bool {
+    // NET_CLASS disqualifies only when allow_net_class is false (non-root
+    // sheet occurrence, or a bus/bus-entry component where upstream bus
+    // propagation renames the wire-side subgraph from the bus member
+    // connection instead of the label driver): upstream driver naming
+    // (CONNECTION_SUBGRAPH::driverName in ResolveDrivers) resolves it
+    // against the just-reset label connection (cached Name() "<NO NET>"
+    // -> pattern/default effective class) before the
+    // checkNetclassDrivers sweep exists, but only when the label's
+    // connection is found via the current (root) sheet lookup; on child
+    // sheets it resolves empty upstream and the label does not drive
+    // naming, which the skip reproduces here.
+    // NET_NAME/SHORT_NET_NAME/CONNECTION_TYPE still cannot be resolved
+    // without the graph here, so those labels stay out of driver
+    // candidacy as before.
     let text = label.text.to_ascii_uppercase();
 
     text.contains("NET_NAME")
         || text.contains("SHORT_NET_NAME")
-        || text.contains("NET_CLASS")
         || text.contains("CONNECTION_TYPE")
+        || (!allow_net_class && text.contains("NET_CLASS"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23980,7 +23994,16 @@ where
                     continue;
                 };
                 if label.kind == LabelKind::Directive
-                    || label_uses_connectivity_dependent_text(label)
+                    || label_uses_connectivity_dependent_text(
+                        label,
+                        sheet_instance_path.is_empty()
+                            && !connected_component.members.iter().any(|member| {
+                                matches!(
+                                    member.kind,
+                                    ConnectionMemberKind::Bus | ConnectionMemberKind::BusEntry
+                                )
+                            }),
+                    )
                     || !points_equal(member.at, label.at)
                 {
                     continue;
@@ -24290,7 +24313,16 @@ where
                     continue;
                 };
                 if label.kind == LabelKind::Directive
-                    || label_uses_connectivity_dependent_text(label)
+                    || label_uses_connectivity_dependent_text(
+                        label,
+                        sheet_path.is_some_and(|path| path.instance_path.is_empty())
+                            && !connected_component.members.iter().any(|member| {
+                                matches!(
+                                    member.kind,
+                                    ConnectionMemberKind::Bus | ConnectionMemberKind::BusEntry
+                                )
+                            }),
+                    )
                     || !points_equal(member.at, label.at)
                 {
                     continue;
