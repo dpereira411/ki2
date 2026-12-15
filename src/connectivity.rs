@@ -1825,7 +1825,13 @@ pub(crate) fn merge_subgraphs(
     let mut strong_codes_by_sheet: BTreeMap<String, Vec<i32>> = BTreeMap::new();
     for sg in by_code.values() {
         if sg.strong_driver {
-            strong_codes_by_sheet.entry(sg.sheet.clone()).or_default().push(sg.code);
+            if !strong_codes_by_sheet.contains_key(sg.sheet.as_str()) {
+                strong_codes_by_sheet.insert(sg.sheet.clone(), Vec::new());
+            }
+            strong_codes_by_sheet
+                .get_mut(sg.sheet.as_str())
+                .expect("strong-codes sheet bucket just ensured")
+                .push(sg.code);
         }
     }
     let mut invalidated: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
@@ -5911,17 +5917,15 @@ impl LiveReducedSubgraph {
         for (index, (bus_sheet_path, _connection, _handle, bus_segments)) in
             bus_subgraphs.iter().enumerate()
         {
+            if !bus_endpoint_owners.contains_key(bus_sheet_path.as_str()) {
+                bus_endpoint_owners.insert(bus_sheet_path.clone(), BTreeMap::new());
+            }
+            let by_point = bus_endpoint_owners
+                .get_mut(bus_sheet_path.as_str())
+                .expect("bus endpoint sheet bucket just ensured");
             for (start, end) in bus_segments {
-                bus_endpoint_owners
-                    .entry(bus_sheet_path.clone())
-                    .or_default()
-                    .entry(*start)
-                    .or_insert(index);
-                bus_endpoint_owners
-                    .entry(bus_sheet_path.clone())
-                    .or_default()
-                    .entry(*end)
-                    .or_insert(index);
+                by_point.entry(*start).or_insert(index);
+                by_point.entry(*end).or_insert(index);
             }
         }
 
@@ -8234,9 +8238,12 @@ fn build_live_reduced_subgraph_handles(
             let mut unowned_export_nodes = Vec::new();
             for node in &subgraph.nodes {
                 if let Some(owner) = reduced_export_node_owner(node, &subgraph.base_pins) {
+                    if !export_nodes_by_pin.contains_key(&owner.key) {
+                        export_nodes_by_pin.insert(owner.key.clone(), Vec::new());
+                    }
                     export_nodes_by_pin
-                        .entry(owner.key.clone())
-                        .or_default()
+                        .get_mut(&owner.key)
+                        .expect("export-node pin bucket just ensured")
                         .push(node.clone());
                 } else {
                     unowned_export_nodes.push(node.clone());
