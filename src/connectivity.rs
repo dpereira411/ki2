@@ -1537,6 +1537,8 @@ pub(crate) struct ReducedProjectNetGraph {
     junction_endpoints: BTreeMap<std::path::PathBuf, std::collections::BTreeSet<PointKey>>,
     nc_pin_connected_points: BTreeMap<String, std::collections::BTreeSet<PointKey>>,
     named_label_entries: Vec<ReducedProjectNamedLabelEntry>,
+    live_wire_items_by_path: BTreeMap<std::path::PathBuf, Vec<(PointKey, PointKey)>>,
+    live_bus_items_by_path: BTreeMap<std::path::PathBuf, Vec<(PointKey, PointKey)>>,
     label_name_caches: ReducedProjectLabelNameCaches,
     live_point_subgraph_identities: BTreeMap<String, BTreeMap<PointKey, usize>>,
     live_sheet_pin_subgraph_identities:
@@ -14895,6 +14897,31 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         build_live_reduced_name_handle_caches_from_handles(&live_subgraphs);
     let named_label_entries =
         live_reduced_project_named_label_entries_from_handles(&live_subgraphs);
+    let mut live_wire_items_by_path: BTreeMap<std::path::PathBuf, Vec<(PointKey, PointKey)>> =
+        BTreeMap::new();
+    let mut live_bus_items_by_path: BTreeMap<std::path::PathBuf, Vec<(PointKey, PointKey)>> =
+        BTreeMap::new();
+    for handle in &live_subgraphs {
+        let subgraph = handle.borrow();
+        for item in &subgraph.wire_items {
+            let item = item.borrow();
+            if !item.is_bus_entry {
+                live_wire_items_by_path
+                    .entry(item.schematic_path.clone())
+                    .or_default()
+                    .push((item.start, item.end));
+            }
+        }
+        for item in &subgraph.bus_items {
+            let item = item.borrow();
+            if !item.is_bus_entry {
+                live_bus_items_by_path
+                    .entry(item.schematic_path.clone())
+                    .or_default()
+                    .push((item.start, item.end));
+            }
+        }
+    }
     let label_name_caches = build_reduced_project_label_name_caches(&named_label_entries);
     let projected_symbol_pin_inventories: Vec<ReducedProjectSymbolPinInventory> =
         symbol_pins_by_symbol
@@ -14919,6 +14946,8 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         junction_endpoints,
         nc_pin_connected_points,
         named_label_entries,
+        live_wire_items_by_path,
+        live_bus_items_by_path,
         label_name_caches,
         live_point_subgraph_identities,
         live_sheet_pin_subgraph_identities,
@@ -19047,7 +19076,29 @@ fn live_bus_wire_entry_dangling_states(
     let mut has_wire = [false; 2];
     let mut has_bus = [false; 2];
 
-    for subgraph_handle in &graph.live_subgraphs {
+    if !graph.live_wire_items_by_path.is_empty() || !graph.live_bus_items_by_path.is_empty() {
+        // Builder-built graphs carry per-path wire/bus item indexes
+        // with exactly the scan's filtered items; hand-built graphs
+        // without them keep the scan below.
+        if let Some(items) = graph.live_wire_items_by_path.get(&entry.schematic_path) {
+            for (start, end) in items {
+                for (endpoint_index, endpoint) in endpoints.iter().enumerate() {
+                    has_wire[endpoint_index] |= *endpoint == *start || *endpoint == *end;
+                }
+            }
+        }
+        if let Some(items) = graph.live_bus_items_by_path.get(&entry.schematic_path) {
+            for (start, end) in items {
+                for (endpoint_index, endpoint) in endpoints.iter().enumerate() {
+                    let at = [f64::from_bits(endpoint.0), f64::from_bits(endpoint.1)];
+                    let start_at = [f64::from_bits(start.0), f64::from_bits(start.1)];
+                    let end_at = [f64::from_bits(end.0), f64::from_bits(end.1)];
+                    has_bus[endpoint_index] |= point_on_kicad_segment(at, start_at, end_at);
+                }
+            }
+        }
+    } else {
+        for subgraph_handle in &graph.live_subgraphs {
         let subgraph = subgraph_handle.borrow();
         for item_handle in &subgraph.wire_items {
             let item = item_handle.borrow();
@@ -19072,6 +19123,7 @@ fn live_bus_wire_entry_dangling_states(
                 let end = [f64::from_bits(item.end.0), f64::from_bits(item.end.1)];
                 has_bus[endpoint_index] |= point_on_kicad_segment(at, start, end);
             }
+        }
         }
     }
 
@@ -25035,6 +25087,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -25397,6 +25451,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -25472,6 +25528,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -25608,6 +25666,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -25908,6 +25968,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -26102,6 +26164,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -26186,6 +26250,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -26269,6 +26335,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -26334,6 +26402,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -26543,6 +26613,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -26837,6 +26909,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -26996,6 +27070,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -27113,6 +27189,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -27282,6 +27360,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -27441,6 +27521,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -27650,6 +27732,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -29281,6 +29365,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -29481,6 +29567,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -30494,6 +30582,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -30669,6 +30759,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -30819,6 +30911,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -30975,6 +31069,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -31224,6 +31320,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -34888,6 +34986,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -35117,6 +35217,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -35265,6 +35367,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -35379,6 +35483,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -35509,6 +35615,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -35624,6 +35732,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -35868,6 +35978,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -36086,6 +36198,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -38580,6 +38694,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -38788,6 +38904,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -44336,6 +44454,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -44510,6 +44630,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -44617,6 +44739,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -44722,6 +44846,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -46449,6 +46575,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -56236,6 +56364,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -56349,6 +56479,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -56448,6 +56580,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -56535,6 +56669,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),
@@ -56648,6 +56784,8 @@ mod tests {
             junction_endpoints: BTreeMap::new(),
             nc_pin_connected_points: BTreeMap::new(),
             named_label_entries: Vec::new(),
+            live_wire_items_by_path: BTreeMap::new(),
+            live_bus_items_by_path: BTreeMap::new(),
             label_name_caches: ReducedProjectLabelNameCaches::default(),
             live_point_subgraph_identities: BTreeMap::new(),
             live_sheet_pin_subgraph_identities: BTreeMap::new(),

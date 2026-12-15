@@ -749,7 +749,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     identical measured. BOM wildcard matching likewise allocation-free per
     offset; identical measured. Footprint wildcard matching likewise case-folds
     in place; identical measured. Ordered sheet paths likewise iterate without
-    collecting; identical measured. Loader text-resolution schematic loops
+    collecting; identical measured. Live wire/bus items likewise indexed by
+    path for dangling checks; identical measured. Loader text-resolution schematic loops
     likewise index by path; identical measured. Parity index likewise records
     the index/cache ownership state; identical measured. Empty-insert traversal
     likewise skips the tree clone; identical measured. Schematic lookup likewise exact-hits before canonicalizing; identical
