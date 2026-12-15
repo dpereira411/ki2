@@ -1574,6 +1574,15 @@ fn shown_symbol_property_text(
 ) -> String {
     let state =
         resolved_symbol_text_state(symbol, &sheet_path.instance_path, project.current_variant());
+    shown_symbol_property_text_with_state(project, sheet_path, &state, property)
+}
+
+fn shown_symbol_property_text_with_state(
+    project: &SchematicProject,
+    sheet_path: &crate::loader::LoadedSheetPath,
+    state: &crate::loader::ResolvedSymbolTextState,
+    property: &Property,
+) -> String {
 
     resolve_text_variables(
         &property.value,
@@ -1607,14 +1616,12 @@ fn shown_symbol_property_text(
     )
 }
 
-fn shown_lib_draw_text(
+fn shown_lib_draw_text_with_state(
     project: &SchematicProject,
     sheet_path: &crate::loader::LoadedSheetPath,
-    symbol: &crate::model::Symbol,
+    state: &crate::loader::ResolvedSymbolTextState,
     text: &str,
 ) -> String {
-    let state =
-        resolved_symbol_text_state(symbol, &sheet_path.instance_path, project.current_variant());
 
     resolve_text_variables(
         text,
@@ -1807,9 +1814,14 @@ pub fn check_unresolved_text_variables(project: &SchematicProject) -> Vec<Diagno
         for item in &schematic.screen.items {
             match item {
                 SchItem::Symbol(symbol) => {
+                    let state = resolved_symbol_text_state(
+                        symbol,
+                        &sheet_path.instance_path,
+                        project.current_variant(),
+                    );
                     for property in &symbol.properties {
                         let shown =
-                            shown_symbol_property_text(project, sheet_path, symbol, property);
+                            shown_symbol_property_text_with_state(project, sheet_path, &state, property);
 
                         if shown.contains("${") {
                             diagnostics.push(unresolved_variable_diagnostic(
@@ -1834,7 +1846,8 @@ pub fn check_unresolved_text_variables(project: &SchematicProject) -> Vec<Diagno
                             let Some(text) = draw_item.text.as_deref() else {
                                 continue;
                             };
-                            let shown = shown_lib_draw_text(project, sheet_path, symbol, text);
+                            let shown =
+                                shown_lib_draw_text_with_state(project, sheet_path, &state, text);
 
                             if shown.contains("${") {
                                 diagnostics.push(unresolved_variable_diagnostic(
