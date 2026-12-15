@@ -2633,9 +2633,11 @@ Footprint-link ERC issues:
     instead of dispatching), opened-library probe before the enabled check,
     then FootprintExists; LIB_DATA load-status cache ported (settled
     LOADED/LOAD_ERROR never re-probed, FootprintExists still hits the FS).
-    Remaining: non-KiCad plugin implementations, full .kicad_mod body
-    parsing in the enumerate probe (structural lex/root/name check only),
-    async load/timestamps/preload
+    Remaining: non-KiCad plugin implementations, full .kicad_mod object
+    parsing (enumerate probe is token-level validation: item heads +
+    numeric/quoted arg shapes per ParseFootprint, verified against all
+    155 stock .pretty dirs; zone/group/table/image/barcode/dimension
+    subtrees structural only), async load/timestamps/preload
 - unblock path:
   1. [x] add reduced footprint-library table / project source layer
   2. [x] add reduced footprint-link resolution for symbols with assigned footprints

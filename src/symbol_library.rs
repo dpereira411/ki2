@@ -1230,15 +1230,16 @@ fn symbol_library_file_opens(path: &Path, row_type: &str) -> bool {
 }
 
 // upstream: PCB_IO_KICAD_SEXPR::FootprintEnumerate() validateCache —
-//   every *.kicad_mod file in the library directory is parsed; any
-//   malformed file records an error and (bestEfforts=false) throws ->
-//   LOAD_ERROR.
+//   every *.kicad_mod file in the library directory is parsed with the
+//   token-level PCB_IO_KICAD_SEXPR_PARSER grammar; any malformed file
+//   records an error and (bestEfforts=false) throws -> LOAD_ERROR.
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: no .kicad_mod parser exists yet, so the per-file probe is
-//   structural (lexes, root is `footprint`, second token is the quoted
-//   name) instead of upstream's full token-level parse; deeper semantic
-//   corruption inside a footprint body still counts as opened
+// divergence: validation is token-level (item heads, argument counts and
+//   numeric shapes per upstream ParseFootprint/parsePCB_SHAPE/parsePAD/
+//   parsePCB_TEXT) without building footprint objects; zone/group/table/
+//   image/barcode/dimension subtrees are validated structurally only
+//   (atom-headed lists) instead of their full dedicated parsers
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -1248,30 +1249,372 @@ fn footprint_library_opens(library_path: &Path) -> bool {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path
-            .extension()
-            .is_some_and(|ext| ext == "kicad_mod")
-        {
+        if !path.extension().is_some_and(|ext| ext == "kicad_mod") {
             continue;
         }
         let Ok(raw) = std::fs::read_to_string(&path) else {
             return false;
         };
-        let Ok(tokens) = lex(&raw) else {
-            return false;
-        };
-        let mut remaining = tokens.as_slice();
-        let Some(body) = take_list(&mut remaining) else {
-            return false;
-        };
-        // (footprint "<name>" ...) — head plus a name token must exist.
-        if body.len() < 2
-            || atom(body.first()) != Some("footprint")
-        {
+        if !footprint_file_valid(&raw) {
             return false;
         }
     }
     true
+}
+
+fn fp_atom(token: Option<&Token>) -> Option<&str> {
+    atom(token)
+}
+
+fn fp_is_number(token: &Token) -> bool {
+    fp_atom(Some(token)).is_some_and(|value| value.parse::<f64>().is_ok())
+}
+
+/// Collect child lists of `tokens`; returns None on bare non-list tokens.
+fn fp_children<'a>(tokens: &'a [Token]) -> Option<Vec<&'a [Token]>> {
+    let mut remaining = tokens;
+    let mut children = Vec::new();
+    while let Some(child) = take_list(&mut remaining) {
+        children.push(child);
+    }
+    if remaining.is_empty() {
+        Some(children)
+    } else {
+        None
+    }
+}
+
+/// `(head <n numeric atoms>)` with exactly `counts` allowed arities.
+fn fp_numeric_args(list: &[Token], counts: &[usize]) -> bool {
+    counts.contains(&(list.len() - 1)) && list[1..].iter().all(fp_is_number)
+}
+
+/// `(head <one atom>)`.
+fn fp_single_atom(list: &[Token]) -> bool {
+    list.len() == 2 && fp_atom(list.get(1)).is_some()
+}
+
+/// `(head <one numeric atom>)`.
+fn fp_single_number(list: &[Token]) -> bool {
+    list.len() == 2 && list.get(1).is_some_and(fp_is_number)
+}
+
+fn fp_validate_effects(list: &[Token]) -> bool {
+    let Some(children) = fp_children(&list[1..]) else {
+        return false;
+    };
+    children.iter().all(|child| match fp_atom(child.first()) {
+        Some("font") => fp_children(&child[1..]).is_some_and(|parts| {
+            parts.iter().all(|part| match fp_atom(part.first()) {
+                Some("size") => fp_numeric_args(part, &[2]),
+                Some("thickness") => fp_single_number(part),
+                Some("bold") | Some("italic") => {
+                    part.len() == 1 || (part.len() == 2 && fp_atom(part.get(1)).is_some())
+                }
+                _ => false,
+            })
+        }),
+        Some("justify") => child[1..].iter().all(|t| fp_atom(Some(t)).is_some()),
+        _ => false,
+    })
+}
+
+fn fp_validate_stroke(list: &[Token]) -> bool {
+    let Some(children) = fp_children(&list[1..]) else {
+        return false;
+    };
+    children.iter().all(|child| match fp_atom(child.first()) {
+        Some("width") => fp_single_number(child),
+        Some("type") => fp_single_atom(child),
+        _ => false,
+    })
+}
+
+fn fp_validate_shape(list: &[Token], kind: &str) -> bool {
+    let Some(children) = fp_children(&list[1..]) else {
+        return false;
+    };
+    let coordinate_heads: &[&str] = match kind {
+        "fp_line" | "fp_rect" => &["start", "end"],
+        "fp_circle" => &["center", "end"],
+        "fp_arc" => &["start", "mid", "end"],
+        "fp_curve" => &["start", "control1", "control2", "end"],
+        _ => &[],
+    };
+    children.iter().all(|child| match fp_atom(child.first()) {
+        Some(head) if coordinate_heads.contains(&head) => fp_numeric_args(child, &[2]),
+        Some("pts") => fp_children(&child[1..]).is_some_and(|points| {
+            !points.is_empty()
+                && points.iter().all(|pt| match fp_atom(pt.first()) {
+                    Some("xy") => fp_numeric_args(pt, &[2]),
+                    // upstream: outline arcs (arc (start..)(mid..)(end..))
+                    Some("arc") => fp_validate_shape(
+                        &{
+                            let mut v = vec![pt[0].clone()];
+                            v.extend(pt[1..].iter().cloned());
+                            v
+                        },
+                        "fp_arc",
+                    ),
+                    _ => false,
+                })
+        }),
+        Some("stroke") => fp_validate_stroke(child),
+        Some("width") => fp_single_number(child),
+        Some("layer") => fp_single_atom(child),
+        Some("fill") => fp_single_atom(child),
+        Some("uuid") => fp_single_atom(child),
+        _ => false,
+    })
+}
+
+fn fp_validate_text(list: &[Token], text_box: bool) -> bool {
+    // (fp_text <type> "<text>" (at x y [angle]) (layer ...) [(effects ...)] ...)
+    if list.len() < 3 || fp_atom(list.get(1)).is_none() || fp_atom(list.get(2)).is_none() {
+        return false;
+    }
+    let Some(children) = fp_children(&list[3..]) else {
+        return false;
+    };
+    children.iter().all(|child| match fp_atom(child.first()) {
+        Some("at") => fp_numeric_args(child, &[2, 3]),
+        Some("size") if text_box => fp_numeric_args(child, &[2]),
+        Some("layer") => fp_single_atom(child),
+        Some("effects") => fp_validate_effects(child),
+        Some("hide") | Some("show_name") | Some("unlocked") => fp_single_atom(child),
+        Some("uuid") => fp_single_atom(child),
+        Some("stroke") => fp_validate_stroke(child),
+        Some("fill") => fp_single_atom(child),
+        Some("justify") => child[1..].iter().all(|t| fp_atom(Some(t)).is_some()),
+        Some("margins") => fp_numeric_args(child, &[4]),
+        _ => false,
+    })
+}
+
+// upstream: PCB_IO_KICAD_SEXPR_PARSER::parsePCB_TEXTBOX() — modern form
+//   (fp_text_box "<text>" (start ..)(end ..)(margins ..)(layer ..)
+//    (effects ..)(border ..)(stroke ..)(fill ..)...)
+fn fp_validate_text_box(list: &[Token]) -> bool {
+    if list.len() < 2 || fp_atom(list.get(1)).is_none() {
+        return false;
+    }
+    let Some(children) = fp_children(&list[2..]) else {
+        return false;
+    };
+    children.iter().all(|child| match fp_atom(child.first()) {
+        Some("start") | Some("end") => fp_numeric_args(child, &[2]),
+        Some("margins") => fp_numeric_args(child, &[1, 2, 4]),
+        Some("layer") | Some("uuid") | Some("border") | Some("fill") => {
+            fp_single_atom(child)
+        }
+        Some("effects") => fp_validate_effects(child),
+        Some("stroke") => fp_validate_stroke(child),
+        Some("hide") | Some("show_name") | Some("unlocked") | Some("knockout") => {
+            fp_single_atom(child)
+        }
+        Some("justify") => child[1..].iter().all(|t| fp_atom(Some(t)).is_some()),
+        _ => false,
+    })
+}
+
+fn fp_validate_pad(list: &[Token]) -> bool {
+    // (pad "<name>" <type> <shape> ...children)
+    if list.len() < 4
+        || fp_atom(list.get(1)).is_none()
+        || fp_atom(list.get(2)).is_none()
+        || fp_atom(list.get(3)).is_none()
+    {
+        return false;
+    }
+    let Some(children) = fp_children(&list[4..]) else {
+        return false;
+    };
+    children.iter().all(|child| match fp_atom(child.first()) {
+        Some("at") => fp_numeric_args(child, &[2, 3]),
+        Some("size") => fp_numeric_args(child, &[2]),
+        Some("drill") => {
+            // (drill <d> [<d>] [(offset <x> <y>)]) or (drill oval <rx> <ry> [...])
+            let mut rest = &child[1..];
+            if fp_atom(rest.first()) == Some("oval") {
+                if rest.len() < 3 {
+                    return false;
+                }
+                rest = &rest[3..];
+            } else {
+                let numeric = rest.iter().take_while(|t| fp_is_number(t)).count();
+                if numeric > 2 {
+                    return false;
+                }
+                rest = &rest[numeric..];
+            }
+            rest.is_empty()
+                || (matches!(take_list(&mut rest), Some(offset) if fp_atom(offset.first()) == Some("offset") && fp_numeric_args(offset, &[2]))
+                    && rest.is_empty())
+        }
+        Some("layers") => {
+            !child[1..].is_empty() && child[1..].iter().all(|t| fp_atom(Some(t)).is_some())
+        }
+        Some("remove_unused_layers") | Some("keep_end_layers") | Some("uuid")
+        | Some("zone_connect") => fp_single_atom(child),
+        Some("rect_delta") => fp_numeric_args(child, &[2]),
+        Some("clearance") | Some("solder_mask_margin") | Some("solder_paste_margin") => {
+            fp_single_atom(child) || fp_single_number(child)
+        }
+        Some("roundrect_rratio")
+        | Some("chamfered_rect_ratio")
+        | Some("chamfer_ratio")
+        | Some("die_length")
+        | Some("solder_paste_margin_ratio")
+        | Some("thermal_gap")
+        | Some("thermal_bridge_gap")
+        | Some("thermal_bridge_width")
+        | Some("thermal_bridge_angle") => fp_single_number(child),
+        Some("chamfer") => child[1..].iter().all(|t| fp_atom(Some(t)).is_some()),
+        Some("property") => fp_single_atom(child),
+        Some("net") | Some("pinfunction") | Some("pinpaste") => {
+            child[1..].iter().all(|t| fp_atom(Some(t)).is_some())
+        }
+        // upstream: custom-pad (options (clearance outline) (anchor rect))
+        //   and (primitives (gr_poly ...)) subtrees.
+        Some("options") => fp_children(&child[1..]).is_some_and(|parts| {
+            parts.iter().all(|part| fp_single_atom(part))
+        }),
+        Some("primitives") => fp_validate_structural(child),
+        _ => false,
+    })
+}
+
+fn fp_validate_property(list: &[Token]) -> bool {
+    if list.len() < 3
+        || fp_atom(list.get(1)).is_none()
+        || fp_atom(list.get(2)).is_none()
+    {
+        return false;
+    }
+    let Some(children) = fp_children(&list[3..]) else {
+        return false;
+    };
+    children.iter().all(|child| match fp_atom(child.first()) {
+        Some("at") => fp_numeric_args(child, &[2, 3]),
+        Some("layer") => fp_single_atom(child),
+        Some("effects") => fp_validate_effects(child),
+        Some("hide") | Some("show_name") | Some("uuid") | Some("unlocked") => {
+            fp_single_atom(child)
+        }
+        _ => false,
+    })
+}
+
+fn fp_validate_model(list: &[Token]) -> bool {
+    if list.len() < 2 || fp_atom(list.get(1)).is_none() {
+        return false;
+    }
+    let Some(children) = fp_children(&list[2..]) else {
+        return false;
+    };
+    children.iter().all(|child| match fp_atom(child.first()) {
+        Some("hide") => fp_single_atom(child),
+        Some("offset" | "scale" | "rotate") => {
+            fp_children(&child[1..]).is_some_and(|xyz| {
+                xyz.len() == 1
+                    && fp_atom(xyz[0].first()) == Some("xyz")
+                    && fp_numeric_args(xyz[0], &[3])
+            })
+        }
+        _ => false,
+    })
+}
+
+/// Structural validation for zone/group/table/image/barcode/dimension:
+/// nested lists must have atom heads; bare atoms are tolerated.
+fn fp_validate_structural(list: &[Token]) -> bool {
+    fn walk(tokens: &[Token]) -> bool {
+        let mut remaining = tokens;
+        loop {
+            if remaining.is_empty() {
+                return true;
+            }
+            if let Some(child) = take_list(&mut remaining) {
+                if child.first().and_then(|t| atom(Some(t))).is_none() {
+                    // Nested bare list without head: still walk contents.
+                    if !walk(child) {
+                        return false;
+                    }
+                } else if !walk(&child[1..]) {
+                    return false;
+                }
+            } else {
+                // Bare atom token.
+                remaining = &remaining[1..];
+            }
+        }
+    }
+    walk(&list[1..])
+}
+
+fn footprint_file_valid(raw: &str) -> bool {
+    let Ok(tokens) = lex(raw) else {
+        return false;
+    };
+    let mut remaining = tokens.as_slice();
+    let Some(body) = take_list(&mut remaining) else {
+        return false;
+    };
+    if !remaining
+        .iter()
+        .all(|token| matches!(token.kind, TokKind::Eof))
+        || body.len() < 2
+        || fp_atom(body.first()) != Some("footprint")
+    {
+        return false;
+    }
+    // Second token is the quoted footprint name.
+    if fp_atom(body.get(1)).is_none() {
+        return false;
+    }
+    let Some(children) = fp_children(&body[2..]) else {
+        return false;
+    };
+    children.iter().all(|child| {
+        let ok = match fp_atom(child.first()) {
+            Some("version") => fp_single_number(child),
+            Some("generator" | "generator_version" | "layer" | "descr" | "tags" | "tstamp" | "uuid" | "tedit") => {
+                fp_single_atom(child)
+            }
+            Some("property") => fp_validate_property(child),
+            Some("attr") => {
+                !child[1..].is_empty() && child[1..].iter().all(|t| fp_atom(Some(t)).is_some())
+            }
+            Some("duplicate_pad_numbers_are_jumpers") => fp_single_atom(child),
+            Some("embedded_fonts") => fp_single_atom(child),
+            Some("embedded_files") => fp_validate_structural(child),
+            Some(
+                "autoplace_cost90" | "autoplace_cost180" | "solder_mask_margin"
+                | "solder_paste_margin" | "solder_paste_margin_ratio" | "solder_paste_ratio"
+                | "clearance" | "zone_connect" | "thermal_width" | "thermal_gap",
+            ) => fp_single_atom(child) || fp_single_number(child),
+            Some("private_layers") => {
+                child[1..].iter().all(|t| fp_atom(Some(t)).is_some())
+            }
+            Some("jumper_pad_groups") => fp_children(&child[1..]).is_some(),
+            Some("net_tie_pad_groups") => {
+                !child[1..].is_empty() && child[1..].iter().all(|t| fp_atom(Some(t)).is_some())
+            }
+            Some(
+                kind @ ("fp_line" | "fp_rect" | "fp_circle" | "fp_arc" | "fp_curve"
+                | "fp_poly"),
+            ) => fp_validate_shape(child, kind),
+            Some("fp_text") => fp_validate_text(child, false),
+            Some("fp_text_box") => fp_validate_text_box(child),
+            Some("pad") => fp_validate_pad(child),
+            Some("model") => fp_validate_model(child),
+            Some("zone" | "group" | "table" | "image" | "barcode" | "dimension" | "point") => {
+                fp_validate_structural(child)
+            }
+            _ => false,
+        };
+        ok
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1798,6 +2141,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    // Manual calibration aid (not a CI gate): set KI2_FP_SAMPLE_DIR to a
+    //   .pretty directory to validate every .kicad_mod in it against the
+    //   token-level probe grammar.
+    #[test]
+    fn footprint_probe_accepts_stock_sample_dir_when_configured() {
+        let Ok(dir) = std::env::var("KI2_FP_SAMPLE_DIR") else {
+            return;
+        };
+        let dir = PathBuf::from(dir);
+        let mut rejected = Vec::new();
+        for entry in std::fs::read_dir(&dir).expect("read sample dir").flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "kicad_mod") {
+                let raw = std::fs::read_to_string(&path).expect("read sample");
+                if !footprint_file_valid(&raw) {
+                    rejected.push(path);
+                }
+            }
+        }
+        assert!(rejected.is_empty(), "stock files rejected: {rejected:?}");
+    }
+
     // upstream: KIwxExpandEnvVars order — project vars, exact process env,
     //   then KICAD*_SYMBOL_DIR/KICAD*_FOOTPRINT_DIR/KISYS3DMOD pattern
     //   fallback through the versioned variable (env or stock default from
@@ -2306,6 +2671,64 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    // upstream: PCB_IO_KICAD_SEXPR::FootprintEnumerate() validateCache
+    //   parses every .kicad_mod with the token-level grammar; malformed
+    //   bodies (bad numbers, unknown items, wrong shapes) throw ->
+    //   LOAD_ERROR even when the requested footprint file itself is fine.
+    #[test]
+    fn footprint_probe_rejects_corrupt_bodies() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("fpbodies");
+        let fp_dir = dir.join("Lib.pretty");
+        std::fs::create_dir_all(&fp_dir).expect("mkdir lib");
+        write(&fp_dir.join("R_0805.kicad_mod"), "(footprint \"R_0805\")");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir project");
+        write(
+            &project.join("fp-lib-table"),
+            &format!(
+                "(fp_lib_table (lib (name \"Lib\")(type \"KiCad\")(uri \"{}\")))",
+                fp_dir.display()
+            ),
+        );
+
+        let check = || {
+            FootprintLibraryManager::load_with_global_table(
+                &project.join("root.kicad_sch"),
+                None,
+            )
+            .check("Lib:R_0805")
+        };
+        assert_eq!(check(), Ok(()));
+
+        for (name, body) in [
+            (
+                "badnum",
+                "(footprint \"X\" (fp_line (start x y) (end 1 1) (layer \"F.SilkS\") (width 0.1)))",
+            ),
+            ("unknown", "(footprint \"X\" (bogus_item (start 0 0)))"),
+            (
+                "badpad",
+                "(footprint \"X\" (pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (bogus_child 1)))",
+            ),
+            (
+                "badtext",
+                "(footprint \"X\" (fp_text user \"T\" (at 0 0) (bogus yes)))",
+            ),
+            ("wrongroot", "(not_a_footprint \"X\")"),
+        ] {
+            write(&fp_dir.join(format!("{name}.kicad_mod")), body);
+            assert!(
+                matches!(check(), Err(FootprintLinkError::MissingLibrary(_))),
+                "{name} body must fail enumeration"
+            );
+            std::fs::remove_file(fp_dir.join(format!("{name}.kicad_mod"))).expect("cleanup");
+        }
+        assert_eq!(check(), Ok(()));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     // upstream: LIBRARY_MANAGER::LoadGlobalTables PCM pass —
     //   PCM_LIB_TRAVERSER adds rows for $3RD_PARTY/symbols/<pkgid>/*.kicad_sym
     //   and footprints/<pkgid>/*.pretty (nicknames PCM_-prefixed and
@@ -2474,3 +2897,5 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+
