@@ -22691,24 +22691,47 @@ pub(crate) fn reduced_project_bus_to_bus_conflicts(
 fn assign_reduced_connected_bus_subgraph_indexes(
     reduced_subgraphs: &mut [ReducedProjectSubgraphEntry],
 ) {
-    let bus_candidates = reduced_subgraphs
-        .iter()
-        .enumerate()
-        .filter_map(|(index, subgraph)| {
-            (!subgraph.bus_items.is_empty()).then_some((
+    // Bus candidates grouped by sheet instance path (candidate order
+    // preserved within each group). The former flat scan only ever
+    // matched candidates on the wire item's own sheet path, so the
+    // first match within the group is the former first match overall.
+    let mut bus_candidates_by_path: BTreeMap<
+        String,
+        Vec<(usize, Vec<(PointKey, PointKey)>)>,
+    > = BTreeMap::new();
+    for (index, subgraph) in reduced_subgraphs.iter().enumerate() {
+        if subgraph.bus_items.is_empty() {
+            continue;
+        }
+        bus_candidates_by_path
+            .entry(subgraph.sheet_instance_path.clone())
+            .or_default()
+            .push((
                 index,
-                subgraph.sheet_instance_path.clone(),
                 subgraph
                     .bus_items
                     .iter()
                     .map(|item| (item.start, item.end))
                     .collect::<Vec<_>>(),
-            ))
-        })
-        .collect::<Vec<_>>();
+            ));
+    }
 
     for subgraph in reduced_subgraphs.iter_mut() {
+        if !subgraph.wire_items.iter().any(|item| item.is_bus_entry) {
+            continue;
+        }
         let sheet_instance_path = subgraph.sheet_instance_path.clone();
+        let Some(sheet_candidates) = bus_candidates_by_path.get(&sheet_instance_path) else {
+            // The former flat scan assigned this None result to every
+            // bus-entry wire item here, overwriting any preset value
+            // from projection; preserve that assignment exactly.
+            for wire_item in &mut subgraph.wire_items {
+                if wire_item.is_bus_entry {
+                    wire_item.connected_bus_subgraph_index = None;
+                }
+            }
+            continue;
+        };
         for wire_item in &mut subgraph.wire_items {
             if !wire_item.is_bus_entry {
                 continue;
@@ -22719,16 +22742,15 @@ fn assign_reduced_connected_bus_subgraph_indexes(
             } else {
                 wire_item.start
             };
-            wire_item.connected_bus_subgraph_index = bus_candidates.iter().find_map(
-                |(candidate_index, candidate_sheet_path, bus_segments)| {
-                    (*candidate_sheet_path == sheet_instance_path
-                        && bus_segments.iter().any(|(start, end)| {
-                            point_on_kicad_segment(
-                                [f64::from_bits(bus_side.0), f64::from_bits(bus_side.1)],
-                                [f64::from_bits(start.0), f64::from_bits(start.1)],
-                                [f64::from_bits(end.0), f64::from_bits(end.1)],
-                            )
-                        }))
+            wire_item.connected_bus_subgraph_index = sheet_candidates.iter().find_map(
+                |(candidate_index, bus_segments)| {
+                    (bus_segments.iter().any(|(start, end)| {
+                        point_on_kicad_segment(
+                            [f64::from_bits(bus_side.0), f64::from_bits(bus_side.1)],
+                            [f64::from_bits(start.0), f64::from_bits(start.1)],
+                            [f64::from_bits(end.0), f64::from_bits(end.1)],
+                        )
+                    }))
                     .then_some(*candidate_index)
                 },
             );
