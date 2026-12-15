@@ -6422,7 +6422,6 @@ impl LiveReducedSubgraph {
         visited_set.insert(live_subgraph_handle_id(start));
 
         while let Some(handle) = stack.pop() {
-            visited.push(handle.clone());
             for parent_handle in
                 live_subgraph_parent_handles_from_handle(live_subgraphs, &handle, Some(parents_by_child))
             {
@@ -6468,6 +6467,7 @@ impl LiveReducedSubgraph {
                     stack.push(child_handle);
                 }
             }
+            visited.push(handle);
         }
 
         let mut best_handle = start.clone();
