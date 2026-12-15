@@ -2596,8 +2596,15 @@ Library-symbol ERC issues:
 - blocker:
   - project table rows and filesystem URIs feed both library checks
   - full global library tables, plugins, and cache ownership remain unported
+  - progress 2026-12-15: global sym-lib-table/fp-lib-table lookup already loads from
+    the user settings path (KICAD_CONFIG_HOME override honored); env expansion unified
+    on upstream KIwxExpandEnvVars order (project vars -> exact env -> KICAD*_SYMBOL_DIR/
+    FOOTPRINT_DIR/3DMODEL_DIR/3RD_PARTY + KISYS3DMOD pattern fallbacks through the
+    versioned variable with COMMON_SETTINGS stock defaults). Remaining: TEMPLATE_DIR/
+    3RD_PARTY/DESIGN_BLOCK_DIR stock defaults, stock-root derivation from an install,
+    plugin/cache ownership
 - unblock path:
-  1. extend the project source layer to global table lookup and KiCad environment defaults
+  1. [x] extend the project source layer to global table lookup and KiCad environment defaults
   2. route library reads through the adapter and cache as their exercised paths are ported
 
 Footprint-link ERC issues:

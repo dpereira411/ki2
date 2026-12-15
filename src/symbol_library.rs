@@ -151,16 +151,71 @@ fn stock_symbols_path() -> PathBuf {
     }
 }
 
-// upstream: ExpandEnvVarSubstitutions with ENV_VAR defaults and KIPRJMOD
+// upstream: PATHS::GetStock3dmodelsPath (stock data root + "3dmodels")
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: same fixed bundle//usr-share approximation as stock_symbols_path
+// local_only_reason: there is no KiCad install root to derive from
+// replaced_by: a configurable stock-data path
+// remove_when: ki2 can be pointed at a KiCad install explicitly
+fn stock_3dmodels_path() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        PathBuf::from("/Applications/KiCad/KiCad.app/Contents/SharedSupport/3dmodels")
+    } else {
+        PathBuf::from("/usr/share/kicad/3dmodels")
+    }
+}
+
+// upstream: COMMON_SETTINGS::InitializeEnvironment defaults
+//   (PATHS::GetStockSymbolsPath/GetStockFootprintsPath/GetStock3dmodelsPath)
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: only `KIPRJMOD` and the versioned / deprecated symbol directory variables have
-//   defaults; other variables come from the process environment
+// divergence: TEMPLATE_DIR/3RD_PARTY/DESIGN_BLOCK_DIR/KICAD_USER_TEMPLATE_DIR
+//   defaults are not modeled (no exercised library-URI consumers); stock
+//   roots are fixed bundle paths (see stock_symbols_path)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn env_var_stock_default(base: &str) -> Option<String> {
+    let path = match base {
+        "SYMBOL_DIR" => stock_symbols_path(),
+        "FOOTPRINT_DIR" => stock_footprints_path(),
+        "3DMODEL_DIR" => stock_3dmodels_path(),
+        _ => return None,
+    };
+    Some(path.to_string_lossy().into_owned())
+}
+
+// upstream: ENV_VAR::GetVersionedEnvVarValue over the settings env map
+//   (process env wins when non-empty; otherwise the registered default)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: defaults exist only for SYMBOL_DIR/FOOTPRINT_DIR/3DMODEL_DIR
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn versioned_env_value(base: &str) -> Option<String> {
+    let name = format!("KICAD{KICAD_MAJOR_VERSION}_{base}");
+    match std::env::var(&name) {
+        Ok(value) if !value.is_empty() => Some(value),
+        _ => env_var_stock_default(base),
+    }
+}
+
+// upstream: KIwxExpandEnvVars resolution order in ExpandEnvVarSubstitutions:
+//   project text vars (KIPRJMOD here), exact process env, then the
+//   KICAD*_SYMBOL_DIR / KICAD*_FOOTPRINT_DIR / KICAD*_3DMODEL_DIR /
+//   KICAD*_3RD_PARTY pattern fallbacks (and legacy KISYS3DMOD) resolved
+//   through the versioned variable; unmatched variables stay unexpanded
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: project text vars beyond KIPRJMOD are not consulted;
+//   TEMPLATE_DIR/3RD_PARTY stock defaults unmodeled (see above)
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
 fn expand_env_var_substitutions(text: &str, project_dir: &Path) -> String {
-    let versioned_symbol_dir = format!("KICAD{KICAD_MAJOR_VERSION}_SYMBOL_DIR");
+    const PATTERN_BASES: [&str; 4] = ["SYMBOL_DIR", "FOOTPRINT_DIR", "3DMODEL_DIR", "3RD_PARTY"];
     resolve_text_variables(
         text,
         &|variable| {
@@ -170,8 +225,19 @@ fn expand_env_var_substitutions(text: &str, project_dir: &Path) -> String {
             if let Ok(value) = std::env::var(variable) {
                 return Some(value);
             }
-            (variable == versioned_symbol_dir || variable == "KICAD_SYMBOL_DIR")
-                .then(|| stock_symbols_path().to_string_lossy().into_owned())
+            if variable == "KISYS3DMOD" {
+                return versioned_env_value("3DMODEL_DIR");
+            }
+            // wxString::Matches( "KICAD*_SYMBOL_DIR" ) etc.: literal prefix
+            // "KICAD", any middle, literal "_<base>" suffix.
+            if let Some(rest) = variable.strip_prefix("KICAD") {
+                for base in PATTERN_BASES {
+                    if rest.ends_with(&format!("_{base}")) {
+                        return versioned_env_value(base);
+                    }
+                }
+            }
+            None
         },
         0,
     )
@@ -405,7 +471,7 @@ impl FootprintLibraryManager {
             if child_tables.contains_key(&uri) {
                 continue;
             }
-            let path = PathBuf::from(expand_footprint_uri(&uri, &project_dir));
+            let path = PathBuf::from(expand_env_var_substitutions(&uri, &project_dir));
             let Some(child) = LibraryTable::load_with_root(&path, "fp_lib_table") else {
                 continue;
             };
@@ -481,7 +547,7 @@ impl FootprintLibraryManager {
             return Err(FootprintLinkError::DisabledLibrary(library.to_string()));
         }
 
-        let uri = expand_footprint_uri(&row.uri, &self.project_dir);
+        let uri = expand_env_var_substitutions(&row.uri, &self.project_dir);
         let mut library_path = PathBuf::from(uri);
         if library_path.is_relative() {
             library_path = self.project_dir.join(library_path);
@@ -510,24 +576,6 @@ fn stock_footprints_path() -> PathBuf {
     } else {
         PathBuf::from("/usr/share/kicad/footprints")
     }
-}
-
-fn expand_footprint_uri(text: &str, project_dir: &Path) -> String {
-    let versioned = format!("KICAD{KICAD_MAJOR_VERSION}_FOOTPRINT_DIR");
-    resolve_text_variables(
-        text,
-        &|variable| {
-            if variable == "KIPRJMOD" {
-                return Some(project_dir.to_string_lossy().into_owned());
-            }
-            if let Ok(value) = std::env::var(variable) {
-                return Some(value);
-            }
-            (variable == versioned || variable == "KICAD_FOOTPRINT_DIR")
-                .then(|| stock_footprints_path().to_string_lossy().into_owned())
-        },
-        0,
-    )
 }
 
 fn atom(token: Option<&Token>) -> Option<&str> {
@@ -669,5 +717,99 @@ mod tests {
         ));
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: KIwxExpandEnvVars order — project vars, exact process env,
+    //   then KICAD*_SYMBOL_DIR/KICAD*_FOOTPRINT_DIR/KISYS3DMOD pattern
+    //   fallback through the versioned variable (env or stock default from
+    //   COMMON_SETTINGS::InitializeEnvironment).
+    #[test]
+    fn expand_env_var_substitutions_pattern_fallbacks_and_defaults() {
+        struct EnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
+        impl EnvGuard {
+            fn set(vars: &[(&'static str, Option<&str>)]) -> Self {
+                let saved = vars
+                    .iter()
+                    .map(|(name, _)| (*name, std::env::var_os(name)))
+                    .collect::<Vec<_>>();
+                for (name, value) in vars {
+                    match value {
+                        Some(value) => unsafe { std::env::set_var(name, value) },
+                        None => unsafe { std::env::remove_var(name) },
+                    }
+                }
+                Self(saved)
+            }
+        }
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                for (name, value) in &self.0 {
+                    match value {
+                        Some(value) => unsafe { std::env::set_var(name, value) },
+                        None => unsafe { std::env::remove_var(name) },
+                    }
+                }
+            }
+        }
+
+        let project_dir = Path::new("/proj");
+        let _guard = EnvGuard::set(&[
+            ("KICAD10_SYMBOL_DIR", None),
+            ("KICAD10_FOOTPRINT_DIR", None),
+            ("KICAD10_3DMODEL_DIR", None),
+        ]);
+        let stock_symbols = stock_symbols_path().to_string_lossy().into_owned();
+        let stock_footprints = stock_footprints_path().to_string_lossy().into_owned();
+        let stock_3dmodels = stock_3dmodels_path().to_string_lossy().into_owned();
+
+        // Pattern fallbacks resolve through the versioned variable default.
+        assert_eq!(
+            expand_env_var_substitutions("${KICAD9_SYMBOL_DIR}/Device.kicad_sym", project_dir),
+            format!("{stock_symbols}/Device.kicad_sym")
+        );
+        assert_eq!(
+            expand_env_var_substitutions("${KICAD_SYMBOL_DIR}/Device.kicad_sym", project_dir),
+            format!("{stock_symbols}/Device.kicad_sym")
+        );
+        assert_eq!(
+            expand_env_var_substitutions("${KICAD_FOOTPRINT_DIR}/Lib.pretty", project_dir),
+            format!("{stock_footprints}/Lib.pretty")
+        );
+        assert_eq!(
+            expand_env_var_substitutions("${KISYS3DMOD}/x.wrl", project_dir),
+            format!("{stock_3dmodels}/x.wrl")
+        );
+        // Exact versioned variable uses its stock default when unset.
+        assert_eq!(
+            expand_env_var_substitutions("${KICAD10_SYMBOL_DIR}/a", project_dir),
+            format!("{stock_symbols}/a")
+        );
+        // Unknown variables stay unexpanded; KIPRJMOD is the project dir.
+        assert_eq!(
+            expand_env_var_substitutions("${NOPE_VAR_XYZ}/a", project_dir),
+            "${NOPE_VAR_XYZ}/a"
+        );
+        assert_eq!(
+            expand_env_var_substitutions("${KIPRJMOD}/a", project_dir),
+            "/proj/a"
+        );
+
+        // Process env for the versioned variable wins over the default and
+        // feeds pattern fallbacks.
+        unsafe { std::env::set_var("KICAD10_SYMBOL_DIR", "/custom/symbols") };
+        assert_eq!(
+            expand_env_var_substitutions("${KICAD10_SYMBOL_DIR}/a", project_dir),
+            "/custom/symbols/a"
+        );
+        assert_eq!(
+            expand_env_var_substitutions("${KICAD9_SYMBOL_DIR}/a", project_dir),
+            "/custom/symbols/a"
+        );
+        // Exact-name env wins over the pattern fallback.
+        unsafe { std::env::set_var("KICAD9_SYMBOL_DIR", "/legacy/symbols") };
+        assert_eq!(
+            expand_env_var_substitutions("${KICAD9_SYMBOL_DIR}/a", project_dir),
+            "/legacy/symbols/a"
+        );
     }
 }
