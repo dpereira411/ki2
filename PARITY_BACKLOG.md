@@ -757,6 +757,7 @@ This file is the authoritative execution backlog for parity work in this reposit
     Stacked-pin validity and first-expanded likewise allocation-free
     (differential-tested); identical measured. Stacked-pin values likewise
     iterate lazily in model/netlist pin lists (differential-tested); identical measured.
+    Net-map stacked expansion likewise lazy (count via nth(1)); identical measured.
     Ordered sheet paths likewise iterate without
     collecting; identical measured. Connected-bus owners likewise indexed by
     connection pointer; identical measured. Live wire/bus items likewise indexed by

@@ -12723,8 +12723,6 @@ where
                     let trimmed = name.trim();
                     (!trimmed.is_empty()).then_some(name)
                 });
-                let (expanded_numbers, _) =
-                    crate::string_utils::expand_stacked_pin_notation(&base_pin_number);
                 let base_pin = ReducedProjectBasePin {
                     schematic_path: schematic.path.clone(),
                     key: ReducedNetBasePinKey {
@@ -12766,10 +12764,17 @@ where
                     continue;
                 };
 
-                let emits_expanded_pinfunction =
-                    pinfunction_base.is_some() || expanded_numbers.len() > 1;
+                // Short-circuited like the former expanded-length
+                // check; nth(1) stops after the second value
+                // instead of materializing every expanded string.
+                let emits_expanded_pinfunction = pinfunction_base.is_some()
+                    || crate::string_utils::stacked_pin_notation_values(&base_pin_number)
+                        .nth(1)
+                        .is_some();
 
-                for pin_number in expanded_numbers {
+                for pin_number in crate::string_utils::stacked_pin_notation_values(&base_pin_number)
+                {
+                    let pin_number = pin_number.into_owned();
                     let pinfunction = if emits_expanded_pinfunction {
                         match pinfunction_base.as_ref() {
                             Some(base_name) => Some(format!("{base_name}_{pin_number}")),
