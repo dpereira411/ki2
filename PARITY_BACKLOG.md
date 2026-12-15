@@ -54,9 +54,23 @@ This file is the authoritative execution backlog for parity work in this reposit
   (1395/1395) and DFS equals the upstream iterator on this tree, but
   upstream marker creation order diverges from ki2's
   phase/creation-rank order from the first markers (upstream inserts
-  upstream-only stub markers at (3060700,1562100) etc.), and SYSRST-
-  is created but dropped in visitMarkers. Gate 1 pointer-order
-  class; do not fit.
+  upstream-only stub markers at (3060700,1562100) etc.). Source
+  inspection 2026-12-15 (connection_graph.cpp ercCheckHierSheets,
+  erc_settings.cpp visitMarkers, vector2d.h operator<): root-hier
+  pnc markers are created unconditionally per top-level hier label
+  in screen order; visitMarkers inserts all screen markers into a
+  std::set ordered by squared position length (exact-position ties
+  by serialized form), so later same-length markers are dropped as
+  equivalents. That fully explains DQ[0..31] (its length collides
+  with a wire-endpoint marker at (19558,22479) present in native
+  output; ki2 matches). SYSRST- has no length collision with any
+  other visible marker or file item position, and its exact-position
+  isolated_pin_label pair serializes differently (settings key), so
+  set equivalence alone cannot drop it; the earlier LLDB-era
+  'dropped in visitMarkers' attribution is not reproduced by source
+  reading — the drop sits in layout-dependent upstream
+  creation/filtering around it. Gate 1 pointer-order class; do not
+  fit.
   Partial progress 2026-12-14: live_subgraph_creation_rank was changed
   to exact member-identity positions (pin members resolve to their own
   SymbolPin cache entry instead of collapsing to their symbol's first
