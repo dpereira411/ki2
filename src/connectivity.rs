@@ -1816,6 +1816,14 @@ pub(crate) fn merge_subgraphs(
     let mut by_code: BTreeMap<i32, MergeSubgraph> =
         subgraphs.drain(..).map(|sg| (sg.code, sg)).collect();
     let order: Vec<i32> = by_code.keys().copied().collect();
+    // Strong candidates per sheet (strong_driver never mutates during
+    // the merge; absorbed/self are rechecked at use below).
+    let mut strong_codes_by_sheet: BTreeMap<String, Vec<i32>> = BTreeMap::new();
+    for sg in by_code.values() {
+        if sg.strong_driver {
+            strong_codes_by_sheet.entry(sg.sheet.clone()).or_default().push(sg.code);
+        }
+    }
     let mut invalidated: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
 
     for code in &order {
@@ -1826,16 +1834,10 @@ pub(crate) fn merge_subgraphs(
         if !strong {
             continue;
         }
-        let candidate_codes: Vec<i32> = by_code
-            .values()
-            .filter(|candidate| {
-                !candidate.absorbed
-                    && candidate.strong_driver
-                    && candidate.code != *code
-                    && candidate.sheet == sheet
-            })
-            .map(|candidate| candidate.code)
-            .collect();
+        let candidate_codes: &[i32] = strong_codes_by_sheet
+            .get(&sheet)
+            .map(|codes| codes.as_slice())
+            .unwrap_or(&[]);
 
         // connections_to_check entries: (tag, connection); tag enforces the
         // pointer-identity de-duplication upstream performs on shared_ptrs
@@ -1890,7 +1892,7 @@ pub(crate) fn merge_subgraphs(
                 }
             }
             let test_name = member.short_name.clone();
-            for candidate_code in &candidate_codes {
+            for candidate_code in candidate_codes {
                 let (candidate_absorbed, matched) = {
                     let Some(candidate) = by_code.get(candidate_code) else {
                         continue;
