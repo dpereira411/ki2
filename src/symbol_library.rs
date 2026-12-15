@@ -272,9 +272,13 @@ fn expand_env_var_substitutions(text: &str, project_dir: &Path) -> String {
 // remove_when: none
 pub(crate) struct SymbolLibraryManager {
     project_dir: PathBuf,
+    global_table_path: Option<PathBuf>,
+    global_rows: BTreeMap<String, LibraryTableRow>,
+    project_rows: BTreeMap<String, LibraryTableRow>,
     rows: BTreeMap<String, LibraryTableRow>,
     row_order: Vec<String>,
-    lib_data: std::cell::RefCell<BTreeMap<String, LibLoadStatus>>,
+    project_lib_data: std::cell::RefCell<BTreeMap<String, LibLoadStatus>>,
+    global_lib_data: std::cell::RefCell<BTreeMap<String, LibLoadStatus>>,
 }
 
 impl SymbolLibraryManager {
@@ -299,6 +303,54 @@ impl SymbolLibraryManager {
             .parent()
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf();
+        let (global_rows, project_rows, rows, row_order) = Self::load_scope_rows(
+            &project_dir,
+            global_table_path,
+        );
+        Self {
+            project_dir,
+            global_table_path: global_table_path.map(Path::to_path_buf),
+            global_rows,
+            project_rows,
+            rows,
+            row_order,
+            project_lib_data: std::cell::RefCell::new(BTreeMap::new()),
+            global_lib_data: std::cell::RefCell::new(BTreeMap::new()),
+        }
+    }
+
+    // upstream: LIBRARY_MANAGER::loadTables() — replaces scope tables,
+    //   clears m_rowCache, and (via GlobalTablesChanged/project reload)
+    //   drops cached LIB_DATA so later loads re-enumerate
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: reload is explicit (&mut self) instead of triggered by
+    //   settings/project change notifications; async load state is not modeled
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub(crate) fn reload(&mut self) {
+        let (global_rows, project_rows, rows, row_order) = Self::load_scope_rows(
+            &self.project_dir,
+            self.global_table_path.as_deref(),
+        );
+        self.global_rows = global_rows;
+        self.project_rows = project_rows;
+        self.rows = rows;
+        self.row_order = row_order;
+        self.project_lib_data.borrow_mut().clear();
+        self.global_lib_data.borrow_mut().clear();
+    }
+
+    fn load_scope_rows(
+        project_dir: &Path,
+        global_table_path: Option<&Path>,
+    ) -> (
+        BTreeMap<String, LibraryTableRow>,
+        BTreeMap<String, LibraryTableRow>,
+        BTreeMap<String, LibraryTableRow>,
+        Vec<String>,
+    ) {
         let global = global_table_path.and_then(LibraryTable::load);
         let project = LibraryTable::load(&project_dir.join("sym-lib-table"));
 
@@ -315,7 +367,7 @@ impl SymbolLibraryManager {
             if child_tables.contains_key(&uri) {
                 continue;
             }
-            let path = PathBuf::from(expand_env_var_substitutions(&uri, &project_dir));
+            let path = PathBuf::from(expand_env_var_substitutions(&uri, project_dir));
             let Some(child) = LibraryTable::load(&path) else {
                 continue;
             };
@@ -329,9 +381,8 @@ impl SymbolLibraryManager {
             child_tables.insert(uri, child);
         }
 
-        // upstream: LIBRARY_MANAGER::Rows() flattening, cached at load the
-        //   way m_rowCache caches GetRow results (global first, project
-        //   replaces same-nickname rows keeping first-seen order, nested
+        // upstream: LIBRARY_MANAGER::Rows() flattening per scope, cached
+        //   at load the way m_rowCache caches GetRow results (nested
         //   disabled/hidden tables skipped).
         fn process_table(
             table: &LibraryTable,
@@ -358,18 +409,32 @@ impl SymbolLibraryManager {
             }
         }
 
-        let mut rows: BTreeMap<String, LibraryTableRow> = BTreeMap::new();
-        let mut row_order: Vec<String> = Vec::new();
-        for table in global.iter().chain(project.iter()) {
-            process_table(table, &child_tables, &mut rows, &mut row_order, 0);
+        let mut global_rows: BTreeMap<String, LibraryTableRow> = BTreeMap::new();
+        let mut global_order: Vec<String> = Vec::new();
+        if let Some(table) = &global {
+            process_table(table, &child_tables, &mut global_rows, &mut global_order, 0);
+        }
+        let mut project_rows: BTreeMap<String, LibraryTableRow> = BTreeMap::new();
+        let mut project_order: Vec<String> = Vec::new();
+        if let Some(table) = &project {
+            process_table(table, &child_tables, &mut project_rows, &mut project_order, 0);
         }
 
-        Self {
-            project_dir,
-            rows,
-            row_order,
-            lib_data: std::cell::RefCell::new(BTreeMap::new()),
+        // Merged Rows(BOTH): global first-seen order, project rows replace
+        //   same-nickname values keeping position, project-only appended.
+        let mut rows = global_rows.clone();
+        let mut row_order = global_order;
+        for nickname in &project_order {
+            if !rows.contains_key(nickname) {
+                row_order.push(nickname.clone());
+            }
+            rows.insert(
+                nickname.clone(),
+                project_rows[nickname].clone(),
+            );
         }
+
+        (global_rows, project_rows, rows, row_order)
     }
 
     // upstream: LIBRARY_MANAGER::Rows( SYMBOL, BOTH, aIncludeInvalid = true )
@@ -401,9 +466,10 @@ impl SymbolLibraryManager {
         self.rows.get(nickname)
     }
 
-    // upstream: LIBRARY_MANAGER_ADAPTER::loadIfNeeded + LoadOne (merged-row
-    //   form: project row wins over global, matching Rows(BOTH) order and
-    //   loadFromScope PROJECT-then-GLOBAL)
+    // upstream: LIBRARY_MANAGER_ADAPTER::loadFromScope() for one scope:
+    //   present LIB_DATA (plugin created) short-circuits; missing scope row
+    //   falls through; createPlugin failure propagates as an error and
+    //   inserts nothing. LoadOne then settles LOADED/LOAD_ERROR.
     // parity_status: partial
     // local_kind: upstream-native
     // divergence: synchronous probe instead of plugin EnumerateSymbolLib;
@@ -411,16 +477,26 @@ impl SymbolLibraryManager {
     // local_only_reason: none
     // replaced_by: none
     // remove_when: none
-    fn load_if_needed(&self, nickname: &str) -> Option<LibLoadStatus> {
-        if let Some(status) = self.lib_data.borrow().get(nickname) {
-            return Some(*status);
+    fn load_from_scope(
+        &self,
+        nickname: &str,
+        project_scope: bool,
+    ) -> Result<Option<LibLoadStatus>, ()> {
+        let (scope_rows, cache) = if project_scope {
+            (&self.project_rows, &self.project_lib_data)
+        } else {
+            (&self.global_rows, &self.global_lib_data)
+        };
+        if let Some(status) = cache.borrow().get(nickname) {
+            return Ok(Some(*status));
         }
-        let row = self.rows.get(nickname)?;
-        // upstream: createPlugin failure (unknown type) inserts nothing.
+        let Some(row) = scope_rows.get(nickname) else {
+            return Ok(None);
+        };
         if !matches!(row.row_type.as_str(), "KiCad" | "Legacy") {
-            return None;
+            return Err(());
         }
-        self.lib_data
+        cache
             .borrow_mut()
             .insert(nickname.to_string(), LibLoadStatus::Loading);
         let candidate = self.candidate_path(row);
@@ -430,23 +506,42 @@ impl SymbolLibraryManager {
         } else {
             LibLoadStatus::LoadError
         };
-        self.lib_data
-            .borrow_mut()
-            .insert(nickname.to_string(), status);
-        Some(status)
+        cache.borrow_mut().insert(nickname.to_string(), status);
+        Ok(Some(status))
     }
 
-    // upstream: LIBRARY_MANAGER_ADAPTER::fetchIfLoaded (LOADED entries only)
+    // upstream: LIBRARY_MANAGER_ADAPTER::loadIfNeeded() — PROJECT scope
+    //   first; a present entry or an error short-circuits, only a missing
+    //   project row falls through to GLOBAL.
     // parity_status: partial
     // local_kind: upstream-native
-    // divergence: single merged cache instead of project/global maps; a
-    //   cached LOAD_ERROR shadows identically because the merged row is
-    //   the project row whenever one exists
+    // divergence: none beyond load_from_scope
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    fn load_if_needed(&self, nickname: &str) -> Option<LibLoadStatus> {
+        match self.load_from_scope(nickname, true) {
+            Ok(Some(status)) => Some(status),
+            Ok(None) => self.load_from_scope(nickname, false).ok().flatten(),
+            Err(()) => None,
+        }
+    }
+
+    // upstream: LIBRARY_MANAGER_ADAPTER::fetchIfLoaded() — project map
+    //   consulted first; a present-but-not-LOADED project entry returns
+    //   empty immediately without consulting the global map (a failed
+    //   project library shadows a good global one).
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: none
     // local_only_reason: none
     // replaced_by: none
     // remove_when: none
     fn fetch_if_loaded(&self, nickname: &str) -> bool {
-        self.lib_data
+        if let Some(status) = self.project_lib_data.borrow().get(nickname) {
+            return *status == LibLoadStatus::Loaded;
+        }
+        self.global_lib_data
             .borrow()
             .get(nickname)
             .is_some_and(|status| *status == LibLoadStatus::Loaded)
@@ -568,8 +663,12 @@ pub(crate) enum FootprintLinkError {
 // remove_when: none
 pub(crate) struct FootprintLibraryManager {
     project_dir: PathBuf,
+    global_table_path: Option<PathBuf>,
+    global_rows: BTreeMap<String, LibraryTableRow>,
+    project_rows: BTreeMap<String, LibraryTableRow>,
     rows: BTreeMap<String, LibraryTableRow>,
-    lib_data: std::cell::RefCell<BTreeMap<String, LibLoadStatus>>,
+    project_lib_data: std::cell::RefCell<BTreeMap<String, LibLoadStatus>>,
+    global_lib_data: std::cell::RefCell<BTreeMap<String, LibLoadStatus>>,
 }
 
 impl FootprintLibraryManager {
@@ -596,6 +695,45 @@ impl FootprintLibraryManager {
             .parent()
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf();
+        let (global_rows, project_rows, rows) =
+            Self::load_scope_rows(&project_dir, global_table_path);
+        Self {
+            project_dir,
+            global_table_path: global_table_path.map(Path::to_path_buf),
+            global_rows,
+            project_rows,
+            rows,
+            project_lib_data: std::cell::RefCell::new(BTreeMap::new()),
+            global_lib_data: std::cell::RefCell::new(BTreeMap::new()),
+        }
+    }
+
+    // upstream: LIBRARY_MANAGER::loadTables() for the FOOTPRINT type —
+    //   replaces scope tables, clears m_rowCache and cached LIB_DATA
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: explicit &mut reload instead of change notifications
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub(crate) fn reload(&mut self) {
+        let (global_rows, project_rows, rows) =
+            Self::load_scope_rows(&self.project_dir, self.global_table_path.as_deref());
+        self.global_rows = global_rows;
+        self.project_rows = project_rows;
+        self.rows = rows;
+        self.project_lib_data.borrow_mut().clear();
+        self.global_lib_data.borrow_mut().clear();
+    }
+
+    fn load_scope_rows(
+        project_dir: &Path,
+        global_table_path: Option<&Path>,
+    ) -> (
+        BTreeMap<String, LibraryTableRow>,
+        BTreeMap<String, LibraryTableRow>,
+        BTreeMap<String, LibraryTableRow>,
+    ) {
         let global = global_table_path
             .as_deref()
             .and_then(|path| LibraryTable::load_with_root(path, "fp_lib_table"));
@@ -614,7 +752,7 @@ impl FootprintLibraryManager {
             if child_tables.contains_key(&uri) {
                 continue;
             }
-            let path = PathBuf::from(expand_env_var_substitutions(&uri, &project_dir));
+            let path = PathBuf::from(expand_env_var_substitutions(&uri, project_dir));
             let Some(child) = LibraryTable::load_with_root(&path, "fp_lib_table") else {
                 continue;
             };
@@ -651,19 +789,18 @@ impl FootprintLibraryManager {
             }
         }
 
-        let mut rows = BTreeMap::new();
+        let mut global_rows = BTreeMap::new();
         if let Some(table) = &global {
-            visit_table(table, &child_tables, &mut rows, 0);
+            visit_table(table, &child_tables, &mut global_rows, 0);
         }
+        let mut project_rows = BTreeMap::new();
         if let Some(table) = &project {
-            visit_table(table, &child_tables, &mut rows, 0);
+            visit_table(table, &child_tables, &mut project_rows, 0);
         }
+        let mut rows = global_rows.clone();
+        rows.extend(project_rows.iter().map(|(k, v)| (k.clone(), v.clone())));
 
-        Self {
-            project_dir,
-            rows,
-            lib_data: std::cell::RefCell::new(BTreeMap::new()),
-        }
+        (global_rows, project_rows, rows)
     }
 
     // upstream: LIBRARY_MANAGER_ADAPTER::loadIfNeeded + LoadOne +
@@ -678,20 +815,39 @@ impl FootprintLibraryManager {
     // local_only_reason: none
     // replaced_by: none
     // remove_when: none
-    fn library_loaded(&self, nickname: &str, library_path: &Path) -> bool {
-        if let Some(status) = self.lib_data.borrow().get(nickname) {
-            return *status == LibLoadStatus::Loaded;
+    fn library_loaded(&self, nickname: &str, _merged_path: &Path) -> bool {
+        // upstream: loadFromScope PROJECT then GLOBAL; a present project
+        //   entry (even LOAD_ERROR) short-circuits fetchIfLoaded without
+        //   consulting the global map.
+        for project_scope in [true, false] {
+            let (scope_rows, cache) = if project_scope {
+                (&self.project_rows, &self.project_lib_data)
+            } else {
+                (&self.global_rows, &self.global_lib_data)
+            };
+            if let Some(status) = cache.borrow().get(nickname) {
+                return *status == LibLoadStatus::Loaded;
+            }
+            let Some(row) = scope_rows.get(nickname) else {
+                continue;
+            };
+            cache
+                .borrow_mut()
+                .insert(nickname.to_string(), LibLoadStatus::Loading);
+            let uri = expand_env_var_substitutions(&row.uri, &self.project_dir);
+            let mut library_path = PathBuf::from(uri);
+            if library_path.is_relative() {
+                library_path = self.project_dir.join(library_path);
+            }
+            let status = if library_path.is_dir() {
+                LibLoadStatus::Loaded
+            } else {
+                LibLoadStatus::LoadError
+            };
+            cache.borrow_mut().insert(nickname.to_string(), status);
+            return status == LibLoadStatus::Loaded;
         }
-        self.lib_data
-            .borrow_mut()
-            .insert(nickname.to_string(), LibLoadStatus::Loading);
-        let status = if library_path.is_dir() {
-            LibLoadStatus::Loaded
-        } else {
-            LibLoadStatus::LoadError
-        };
-        self.lib_data.borrow_mut().insert(nickname.to_string(), status);
-        status == LibLoadStatus::Loaded
+        false
     }
 
     // upstream: CV::testFootprintLink() (cvpcb.cpp) over
@@ -1258,6 +1414,101 @@ mod tests {
             footprints.check("Late:R_0805"),
             Err(FootprintLinkError::MissingLibrary(_))
         ));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: loadFromScope PROJECT-first + fetchIfLoaded project-map
+    //   short-circuit — a project library that fails to load shadows a
+    //   good global library of the same nickname; loadTables/reload
+    //   clears LIB_DATA and the row cache.
+    #[test]
+    fn per_scope_lib_data_shadows_global_and_reload_clears_cache() {
+        let dir = temp_dir("scope_shadow");
+        let project = dir.join("project");
+        let global_dir = dir.join("global");
+        std::fs::create_dir_all(&project).expect("mkdir project");
+        std::fs::create_dir_all(&global_dir).expect("mkdir global");
+
+        // Global: good symbol + footprint libraries.
+        write(
+            &global_dir.join("good.kicad_sym"),
+            "(kicad_symbol_lib (version 20220920) (symbol \"R\"))",
+        );
+        let global_fp = global_dir.join("Good.pretty");
+        std::fs::create_dir_all(&global_fp).expect("mkdir fp");
+        write(&global_fp.join("R_0805.kicad_mod"), "(footprint \"R_0805\")");
+        let global_sym_table = global_dir.join("sym-lib-table");
+        write(
+            &global_sym_table,
+            &format!(
+                "(sym_lib_table (lib (name \"Dev\")(type \"KiCad\")(uri \"{}\")))",
+                global_dir.join("good.kicad_sym").display()
+            ),
+        );
+        let global_fp_table = global_dir.join("fp-lib-table");
+        write(
+            &global_fp_table,
+            &format!(
+                "(fp_lib_table (lib (name \"Dev\")(type \"KiCad\")(uri \"{}\")))",
+                global_fp.display()
+            ),
+        );
+
+        // Project: same nicknames pointing at nonexistent libraries.
+        write(
+            &project.join("sym-lib-table"),
+            "(sym_lib_table (lib (name \"Dev\")(type \"KiCad\")(uri \"missing.kicad_sym\")))",
+        );
+        write(
+            &project.join("fp-lib-table"),
+            "(fp_lib_table (lib (name \"Dev\")(type \"KiCad\")(uri \"Missing.pretty\")))",
+        );
+
+        let mut symbols = SymbolLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            Some(&global_sym_table),
+        );
+        // Project LOAD_ERROR shadows the good global row.
+        assert!(matches!(
+            symbols.resolve("Dev"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+
+        let mut footprints = FootprintLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            Some(&global_fp_table),
+        );
+        assert!(matches!(
+            footprints.check("Dev:R_0805"),
+            Err(FootprintLinkError::MissingLibrary(_))
+        ));
+
+        // Fix the project libraries on disk; cached LOAD_ERROR persists
+        // until reload (loadTables clears LIB_DATA + row cache).
+        write(
+            &project.join("missing.kicad_sym"),
+            "(kicad_symbol_lib (version 20220920) (symbol \"R\"))",
+        );
+        let project_fp = project.join("Missing.pretty");
+        std::fs::create_dir_all(&project_fp).expect("mkdir project fp");
+        write(&project_fp.join("R_0805.kicad_mod"), "(footprint \"R_0805\")");
+        assert!(matches!(
+            symbols.resolve("Dev"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+        assert!(matches!(
+            footprints.check("Dev:R_0805"),
+            Err(FootprintLinkError::MissingLibrary(_))
+        ));
+
+        symbols.reload();
+        assert!(matches!(
+            symbols.resolve("Dev"),
+            SymbolLibraryLocation::Available(_)
+        ));
+        footprints.reload();
+        assert_eq!(footprints.check("Dev:R_0805"), Ok(()));
 
         let _ = std::fs::remove_dir_all(dir);
     }

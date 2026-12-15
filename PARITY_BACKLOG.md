@@ -2611,9 +2611,10 @@ Library-symbol ERC issues:
      probe, disabled-first branch order; LIB_DATA load-status cache ported for both
      managers (LOADING->LOADED/LOAD_ERROR settled once, dispatch failures uncached,
      fetchIfLoaded/IsLibraryLoaded read cache only, rows flattened into the row cache
-     at load). Remaining: non-KiCad SCH_IO/PCB_IO plugins, async load/futures,
-     per-scope LIB_DATA maps (merged-row cache is observably equivalent here),
-     enumerate-time corrupt-body errors, PCM auto-add, table reload invalidation)
+     at load); per-scope project/global LIB_DATA maps with loadFromScope PROJECT-first
+     shadowing and reload() invalidation (loadTables clearing LIB_DATA + row cache).
+     Remaining: non-KiCad SCH_IO/PCB_IO plugins, async load/futures,
+     enumerate-time corrupt-body errors, PCM auto-add, change-notification reload)
 
 Footprint-link ERC issues:
 - blocker:
