@@ -2117,9 +2117,13 @@ Loader / hierarchy:
   miss forms aligned: not-found "<Unresolved: REF>", wrong-type KIID
   "<Unknown reference: REF>", field miss "<Unresolved: REF:FIELD>" — verified
   against kicad-cli on reused-sheet probes),
-  SCH_PIN::compare lib-pin ordering, netlist component field texts now resolve through
-  shown text with the project graph threaded into the loader chain
-  (2026-12-15, incl. NET_*(pin) values matching native export)
+  netlist component field texts now resolve through shown text with the project
+  graph threaded into the loader chain (2026-12-15, incl. NET_*(pin) values
+  matching native export); SCH_PIN::compare ordering for pin-function lib-pin
+  searches ported 2026-12-15 (candidates sorted by cmp_kicad_draw_order at the
+  REFERENCE-family, BASE/ALT_LIST, delegated NET_*/PIN_NAME, and alt-unit
+  pin-unit searches, so storage order no longer matters for converter-built
+  lib symbols; sexpr/legacy parser storage was already compare-sorted)
 
 Connection graph:
 - this is the primary active subsystem

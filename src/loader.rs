@@ -5598,8 +5598,7 @@ pub(crate) fn resolve_symbol_special_text_var(
 //   Prefix matching is case-sensitive (StartsWith).
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: lib-pin iteration is file order instead of SCH_PIN::compare
-//   order; the delegated "<Unit N not placed>" form uses the raw unit
+// divergence: the delegated "<Unit N not placed>" form uses the raw unit
 //   number (see resolve_symbol_pin_text_var); local-power pin drivers
 //   return the local name from NET_NAME(pin) (see the connectivity helper)
 // local_only_reason: none
@@ -5666,19 +5665,24 @@ pub(crate) fn resolve_symbol_pin_function_text_var(
     let unresolved = || format!("<Unresolved: pin {pin_number}>");
     let lib_symbol = symbol.lib_symbol.as_ref();
 
+    // upstream: GetAllLibPins()/GetPins() walk SCH_PIN::compare order;
+    //   sort candidates the same way instead of trusting storage order
+    //   (converter-built lib symbols are not pre-sorted)
     let find_lib_pin = |unit_filter: Option<i32>| -> Option<(i32, &crate::model::LibDrawItem)> {
         let lib_symbol = lib_symbol?;
-        for unit in &lib_symbol.units {
-            if unit_filter.is_some_and(|wanted| unit.unit_number != wanted) {
-                continue;
-            }
-            for item in &unit.draw_items {
-                if item.kind == "pin" && item.number.as_deref() == Some(pin_number) {
-                    return Some((unit.unit_number, item));
-                }
-            }
-        }
-        None
+        let mut candidates: Vec<(i32, &crate::model::LibDrawItem)> = lib_symbol
+            .units
+            .iter()
+            .filter(|unit| unit_filter.is_none_or(|wanted| unit.unit_number == wanted))
+            .flat_map(|unit| {
+                unit.draw_items
+                    .iter()
+                    .map(move |pin| (unit.unit_number, pin))
+            })
+            .filter(|(_, pin)| pin.kind == "pin" && pin.number.as_deref() == Some(pin_number))
+            .collect();
+        candidates.sort_by(|left, right| left.1.cmp_kicad_draw_order(right.1));
+        candidates.into_iter().next()
     };
 
     let unit_selection =
@@ -6112,6 +6116,16 @@ fn resolved_symbol_pin_name(
     lib_pin.name.clone().unwrap_or_default()
 }
 
+// upstream: LIB_SYMBOL::GetPins() enumeration order — pins are stored
+//   compare-sorted (SCH_PIN::compare via AddDrawItem), so first-match
+//   searches must walk that order, not storage/file order (converter-built
+//   lib symbols are not pre-sorted)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: none beyond the parsed-field projection in cmp_kicad_draw_order
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 fn resolved_symbol_pin_in_unit<'a>(
     symbol: &'a Symbol,
     unit_number: i32,
@@ -6120,12 +6134,15 @@ fn resolved_symbol_pin_in_unit<'a>(
     let lib_symbol = symbol.lib_symbol.as_ref()?;
     let body_style = symbol.body_style.unwrap_or(1);
 
-    lib_symbol
+    let mut candidates: Vec<&crate::model::LibDrawItem> = lib_symbol
         .units
         .iter()
         .filter(|unit| unit.unit_number == unit_number && unit.body_style == body_style)
         .flat_map(|unit| unit.draw_items.iter())
-        .find(|item| item.kind == "pin" && item.number.as_deref() == Some(pin_number))
+        .filter(|item| item.kind == "pin" && item.number.as_deref() == Some(pin_number))
+        .collect();
+    candidates.sort_by(|left, right| left.cmp_kicad_draw_order(right));
+    candidates.into_iter().next()
 }
 
 // Upstream parity: reduced local helper for the pin-connection half of
@@ -6462,7 +6479,9 @@ fn resolve_symbol_pin_text_var(
     let Some(lib_symbol) = symbol.lib_symbol.as_ref() else {
         return Some(format!("<Unresolved: pin {pin_number}>"));
     };
-    let Some(pin_unit) = lib_symbol
+    // upstream: altPinsToSearch is GetAllLibPins() in SCH_PIN::compare
+    //   order; the first number match determines the pin's unit
+    let mut all_lib_pins: Vec<(i32, &crate::model::LibDrawItem)> = lib_symbol
         .units
         .iter()
         .flat_map(|unit| {
@@ -6470,8 +6489,12 @@ fn resolve_symbol_pin_text_var(
                 .iter()
                 .map(move |pin| (unit.unit_number, pin))
         })
+        .collect();
+    all_lib_pins.sort_by(|left, right| left.1.cmp_kicad_draw_order(right.1));
+    let Some(pin_unit) = all_lib_pins
+        .iter()
         .find(|(_, pin)| pin.kind == "pin" && pin.number.as_deref() == Some(pin_number))
-        .map(|(unit_number, _)| unit_number)
+        .map(|(unit_number, _)| *unit_number)
     else {
         return Some(format!("<Unresolved: pin {pin_number}>"));
     };
@@ -8338,5 +8361,111 @@ mod sheet_path_human_readable_tests {
             ),
             "/Page-2/"
         );
+    }
+}
+
+#[cfg(test)]
+mod pin_function_compare_order_tests {
+    use super::{LoadedSheetPath, ResolvedSymbolTextState, resolve_symbol_pin_function_text_var};
+    use crate::model::{
+        LibDrawItem, LibSymbol, LibSymbolUnit, PropertyKind, Symbol, SymbolLocalInstance,
+    };
+    use std::path::PathBuf;
+
+    fn pin(unit_number: i32, name: &str, at: [f64; 2]) -> LibDrawItem {
+        let mut item = LibDrawItem::new("pin", unit_number, 1);
+        item.at = Some(at);
+        item.angle = Some(180.0);
+        item.length = Some(2.54);
+        item.name = Some(name.to_string());
+        item.number = Some("1".to_string());
+        item.electrical_type = Some("passive".to_string());
+        item.graphic_shape = Some("line".to_string());
+        item
+    }
+
+    // upstream: LIB_SYMBOL pins are stored SCH_PIN::compare-sorted
+    //   (AddDrawItem), and GetAllLibPins()/GetPins() walk that order.
+    //   Storage here is deliberately scrambled (unit 2 bucket first,
+    //   unit-1 pins in descending position order) to prove the search
+    //   sorts by compare instead of trusting storage order.
+    #[test]
+    fn pin_function_search_uses_kicad_compare_order() {
+        let mut lib_symbol = LibSymbol::new("Device:DUAL".to_string());
+        lib_symbol.units = vec![
+            LibSymbolUnit {
+                name: "DUAL_2_1".to_string(),
+                unit_number: 2,
+                body_style: 1,
+                unit_name: None,
+                draw_item_kinds: vec!["pin".to_string()],
+                draw_items: vec![pin(2, "A2", [0.0, 0.0])],
+            },
+            LibSymbolUnit {
+                name: "DUAL_1_1".to_string(),
+                unit_number: 1,
+                body_style: 1,
+                unit_name: None,
+                draw_item_kinds: vec!["pin".to_string()],
+                draw_items: vec![pin(1, "B1", [10.0, 0.0]), pin(1, "A1", [0.0, 0.0])],
+            },
+        ];
+
+        let mut symbol = Symbol::new();
+        symbol.lib_id = "Device:DUAL".to_string();
+        symbol.unit = Some(1);
+        symbol.lib_symbol = Some(lib_symbol);
+        for property in &mut symbol.properties {
+            if property.kind == PropertyKind::SymbolReference {
+                property.value = "U1".to_string();
+            }
+        }
+        symbol.instances = vec![SymbolLocalInstance {
+            project: String::new(),
+            path: "/sym-uuid".to_string(),
+            reference: Some("U1".to_string()),
+            unit: Some(1),
+            value: None,
+            footprint: None,
+            variants: Default::default(),
+        }];
+        let state = ResolvedSymbolTextState {
+            properties: symbol.properties.clone(),
+        };
+        let loaded_path = LoadedSheetPath {
+            schematic_path: PathBuf::from("root.kicad_sch"),
+            instance_path: "/sym-uuid".to_string(),
+            symbol_path: String::new(),
+            sheet_uuid: None,
+            sheet_name: None,
+            page: Some("1".to_string()),
+            sheet_number: 1,
+            sheet_count: 1,
+        };
+
+        for (token, expected) in [
+            ("REFERENCE(1)", "U1A"),
+            ("UNIT(1)", "A"),
+            ("PIN_BASE_NAME(1)", "A1"),
+            ("PIN_NAME(1)", "A1"),
+            ("PIN_ALT_LIST(1)", ""),
+        ] {
+            assert_eq!(
+                resolve_symbol_pin_function_text_var(
+                    &[],
+                    &[],
+                    &loaded_path,
+                    None,
+                    None,
+                    None,
+                    &symbol,
+                    &state,
+                    token,
+                )
+                .as_deref(),
+                Some(expected),
+                "{token}"
+            );
+        }
     }
 }

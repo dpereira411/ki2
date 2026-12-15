@@ -425,13 +425,12 @@ Allowed `local_kind` values:
   evidence:
     - `tests/validate.rs::erc_symbol_special_text_vars_resolve_like_upstream`
     - `tests/validate.rs::erc_symbol_pin_function_text_vars_resolve_like_upstream`
+    - `loader::pin_function_compare_order_tests::pin_function_search_uses_kicad_compare_order`
     - per-token kicad-cli 10.0.0 ERC differential (special tokens resolve in
       both; unknown and lowercase `${unit}` unresolved in both) and netlist
       value differential for pin functions
   blocker: OP(...) operating-point tokens (SPICE subsystem out of scope),
-    rule-area directive flag contribution to ResolveExcluded*,
-    SCH_PIN::compare
-    lib-pin ordering
+    rule-area directive flag contribution to ResolveExcluded*
   notes: token matching is case-sensitive (IsSameAs) after the
     case-insensitive field loop, matching upstream branch order
 
