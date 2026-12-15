@@ -2562,8 +2562,13 @@ Netclass ownership in the live connection graph:
      for `GetNetclassesForDriver()` (2026-12-15, `src/rule_area.rs`)
   4. [x] run `CONNECTION_GRAPH::Recalculate()` netclass-driver aggregation against those owned items
      (2026-12-15 refresh sweep over `source_items` + cache; bus-member expansion unchanged)
-  5. make net-map/export consumers read the graph-assigned effective netclass directly and remove
-     reduced snapshot class aggregation
+  5. [x] make net-map/export consumers read the graph-assigned effective netclass directly and remove
+     reduced snapshot class aggregation (2026-12-15: refresh sweep pass 2 derives
+     `subgraph.class` from NET_SETTINGS assignments + GetEffectiveNetClass; the first-found
+     point-scan snapshot chain ReducedNetSubgraph.class -> pending -> identity is deleted.
+     ${NET_CLASS} driver-label naming still resolves post-sweep in ki2, whereas upstream
+     names connections pre-sweep on fresh load (native probe: /Default) — recorded
+     divergence, no corpus fixture exercises it)
 
 Drawing-sheet text-vars:
 - blocker:

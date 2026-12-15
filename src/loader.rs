@@ -3126,23 +3126,49 @@ pub(crate) fn refresh_current_sheet_intersheet_refs(
         return;
     };
 
+    // upstream: SCH_GLOBALLABEL::GetShownText resolves ${NET_CLASS} through
+    //   the connection graph (post-Recalculate assignments); the map keys
+    //   from build_intersheet_ref_maps use the same graph resolution, so
+    //   this lookup must too or combined effective names miss their keys.
+    let reduced_graph = std::cell::OnceCell::new();
     let current_label_texts: HashMap<usize, String> = schematic
         .screen
         .items
         .iter()
         .enumerate()
         .filter_map(|(index, item)| match item {
-            SchItem::Label(label) if label.kind == crate::model::LabelKind::Global => Some((
-                index,
-                shown_global_label_text(
-                    schematics,
-                    sheet_paths,
-                    current_sheet_path,
-                    project,
-                    current_variant,
-                    label,
-                ),
-            )),
+            SchItem::Label(label) if label.kind == crate::model::LabelKind::Global => {
+                let shown_text = if label.text.contains("${") {
+                    let graph = reduced_graph.get_or_init(|| {
+                        collect_reduced_project_net_graph(
+                            schematics,
+                            sheet_paths,
+                            project,
+                            current_variant,
+                            false,
+                        )
+                    });
+                    shown_global_label_text_with_graph(
+                        schematics,
+                        sheet_paths,
+                        current_sheet_path,
+                        project,
+                        current_variant,
+                        Some(graph),
+                        label,
+                    )
+                } else {
+                    shown_global_label_text(
+                        schematics,
+                        sheet_paths,
+                        current_sheet_path,
+                        project,
+                        current_variant,
+                        label,
+                    )
+                };
+                Some((index, shown_text))
+            }
             _ => None,
         })
         .collect();

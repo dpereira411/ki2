@@ -12563,12 +12563,14 @@ fn intersheet_refs_group_global_labels_by_net_class() {
     fs::write(&project_path, project_src).expect("write project");
 
     let mut loaded = load_schematic_tree(&root_path).expect("load tree");
+    // upstream: ${NET_CLASS} resolves through GetEffectiveNetClass()
+    //   (post-sweep assignments), completing with the default class.
     assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("A"),
+        loaded.intersheet_ref_pages_by_label.get("A,Default"),
         Some(&BTreeSet::from([2]))
     );
     assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("B"),
+        loaded.intersheet_ref_pages_by_label.get("B,Default"),
         Some(&BTreeSet::from([3]))
     );
     assert!(
@@ -12843,14 +12845,16 @@ fn intersheet_refs_group_global_labels_by_rule_area_net_class() {
     fs::write(&project_path, project_src).expect("write project");
 
     let loaded = load_schematic_tree(&root_path).expect("load tree");
+    // upstream: ${NET_CLASS} resolves through GetEffectiveNetClass()
+    //   (post-sweep assignments), completing with the default class.
     assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("A"),
+        loaded.intersheet_ref_pages_by_label.get("A,Default"),
         Some(&BTreeSet::from([2])),
         "{:?}",
         loaded.intersheet_ref_pages_by_label
     );
     assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("B"),
+        loaded.intersheet_ref_pages_by_label.get("B,Default"),
         Some(&BTreeSet::from([3])),
         "{:?}",
         loaded.intersheet_ref_pages_by_label
@@ -13106,12 +13110,14 @@ fn intersheet_refs_group_global_labels_by_symbol_pin_net_class() {
     fs::write(&project_path, project_src).expect("write project");
 
     let loaded = load_schematic_tree(&root_path).expect("load tree");
+    // upstream: ${R1:NET_CLASS(1)} resolves through the pin connection's
+    //   GetEffectiveNetClass()->GetName() (post-sweep assignments).
     assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("A"),
+        loaded.intersheet_ref_pages_by_label.get("A,Default"),
         Some(&BTreeSet::from([2]))
     );
     assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("B"),
+        loaded.intersheet_ref_pages_by_label.get("B,Default"),
         Some(&BTreeSet::from([3]))
     );
     assert!(

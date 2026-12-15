@@ -148,7 +148,6 @@ pub(crate) struct ReducedProjectBasePin {
 pub(crate) struct ReducedNetSubgraph {
     component_index: usize,
     pub(crate) anchor: [f64; 2],
-    pub(crate) class: String,
     pub(crate) has_no_connect: bool,
     pub(crate) points: Vec<PointKey>,
     pub(crate) nodes: Vec<ReducedNetNode>,
@@ -8941,14 +8940,17 @@ fn refresh_reduced_live_graph_propagation_with_handles(
 }
 
 // upstream: CONNECTION_GRAPH::Recalculate post-propagation netclass driver sweep
+//   (checkNetclassDrivers) + NET_SETTINGS::AppendNetclassLabelAssignment /
+//   GetEffectiveNetClass
 // parity_status: partial
-// local_kind: local-only-transitional
-// divergence: rewrites one reduced `class` field per subgraph from connectivity-owned point
-// membership and shown-text callbacks instead of mutating KiCad NET_SETTINGS assignments
-// local_only_reason: current Rust graph still stores one reduced netclass string per subgraph
-// rather than KiCad's full net-to-netclass assignment map
-// replaced_by: graph-owned post-propagation netclass assignment storage on the fuller live graph
-// remove_when: graph queries read persistent post-propagation netclass assignments directly
+// local_kind: upstream-native
+// divergence: assignments are recomputed into a local map instead of
+//   persistent NET_SETTINGS storage with incremental change tracking; the
+//   per-subgraph `class` string is a reduced projection of the assigned
+//   effective class (upstream connections resolve it on demand)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 fn refresh_reduced_project_subgraph_classes_from_inputs(
     reduced_subgraphs: &mut [ReducedProjectSubgraphEntry],
     inputs: &ReducedProjectGraphInputs<'_>,
@@ -8969,7 +8971,7 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
             .entry(schematic.path.clone())
             .or_insert(index);
     }
-    for subgraph in reduced_subgraphs {
+    for subgraph in reduced_subgraphs.iter_mut() {
         let Some(&sheet_path_index) =
             sheet_path_index_by_instance.get(&subgraph.sheet_instance_path)
         else {
@@ -8983,8 +8985,6 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
         let schematic = &inputs.schematics[schematic_index];
 
         let cached_inputs = cached_point_inputs(schematic, Some(sheet_path));
-        let directive_label_indices = &cached_inputs.directive_label_indices;
-        let rule_area_indices = &cached_inputs.rule_area_indices;
         let has_netclass_fields = cached_inputs.has_netclass_fields;
         let rule_area_cache = &cached_inputs.rule_area_cache;
 
@@ -9048,54 +9048,29 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
             }
         }
         subgraph.netclasses = netclasses;
+    }
 
-        let mut seen_points = BTreeSet::new();
-        subgraph.class = subgraph
-            .points
-            .iter()
-            .copied()
-            .filter(|point| seen_points.insert(*point))
-            .find_map(|point| {
-                let at = [f64::from_bits(point.0), f64::from_bits(point.1)];
-                resolve_reduced_netclass_on_component(
-                    schematic,
-                    Some(sheet_path),
-                    connection_component_in_inputs(&cached_inputs, at),
-                    rule_area_cache,
-                    directive_label_indices,
-                    rule_area_indices,
-                    has_netclass_fields,
-                    |directive: &crate::model::Label| {
-                        reduced_directive_netclass_values(inputs, sheet_path, directive)
-                    },
-                    |label: &crate::model::Label| {
-                        shown_label_text_without_connectivity(
-                            inputs.schematics,
-                            inputs.sheet_paths,
-                            sheet_path,
-                            inputs.project,
-                            inputs.current_variant,
-                            label,
-                        )
-                    },
-                    |label: &crate::model::Label| {
-                        if label.kind == crate::model::LabelKind::Directive {
-                            return Vec::new();
-                        }
-
-                        resolved_label_text_property_values_without_connectivity(
-                            inputs.schematics,
-                            inputs.sheet_paths,
-                            sheet_path,
-                            inputs.project,
-                            inputs.current_variant,
-                            label,
-                            "Netclass",
-                        )
-                    },
-                )
-            })
-            .unwrap_or_default();
+    // upstream: NET_SETTINGS::AppendNetclassLabelAssignment (from the sweep
+    //   above, incl. bus-member expansion) then
+    //   SCH_CONNECTION::GetEffectiveNetClass() per connection. The reduced
+    //   `class` projection is that effective name; driverless (implicit
+    //   bus-member) subgraphs keep it empty, matching the net-map rule
+    //   that such entries carry no class.
+    let net_settings = inputs
+        .project
+        .map(|settings| crate::net_settings::NetSettings::from_project_json(&settings.json))
+        .unwrap_or_default();
+    let label_assignments = reduced_project_netclass_label_assignments(reduced_subgraphs);
+    for subgraph in reduced_subgraphs.iter_mut() {
+        let driver_name =
+            reduced_project_effective_driver_connection(subgraph).name.clone();
+        subgraph.class = if driver_name.is_empty() {
+            String::new()
+        } else {
+            net_settings
+                .get_effective_net_class(&driver_name, &label_assignments)
+                .name()
+        };
     }
 }
 
@@ -12812,7 +12787,7 @@ type ReducedNetMapSymbolCache = std::cell::RefCell<
     >,
 >;
 
-pub(crate) fn collect_reduced_net_map<FName, FClass, FAllow, FReference, FValue>(
+pub(crate) fn collect_reduced_net_map<FName, FAllow, FReference, FValue>(
     schematic: &Schematic,
     components: &[ConnectionComponent],
     sheet_path: Option<&LoadedSheetPath>,
@@ -12820,14 +12795,12 @@ pub(crate) fn collect_reduced_net_map<FName, FClass, FAllow, FReference, FValue>
     project: Option<&crate::loader::LoadedProjectSettings>,
     symbol_pin_cache: &ReducedNetMapSymbolCache,
     mut resolve_net_name: FName,
-    mut resolve_net_class: FClass,
     mut allow_symbol: FAllow,
     mut symbol_reference: FReference,
     mut symbol_value: FValue,
 ) -> Vec<ReducedNetMapEntry>
 where
     FName: FnMut(&ConnectionComponent) -> Option<String>,
-    FClass: FnMut([f64; 2]) -> Option<String>,
     FAllow: FnMut(&Symbol) -> bool,
     FReference: FnMut(&Symbol) -> Option<String>,
     FValue: FnMut(&Symbol) -> Option<String>,
@@ -13015,15 +12988,6 @@ where
             .push(ReducedNetSubgraph {
                 component_index,
                 anchor: component.anchor,
-                class: {
-                    let mut seen_points = BTreeSet::new();
-                    component
-                        .members
-                        .iter()
-                        .filter(|member| seen_points.insert(point_key(member.at)))
-                        .find_map(|member| resolve_net_class(member.at))
-                        .unwrap_or_default()
-                },
                 has_no_connect: component
                     .members
                     .iter()
@@ -13365,7 +13329,6 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             Vec<usize>,
             Vec<[f64; 2]>,
             bool,
-            bool,
         ),
     > = BTreeMap::new();
     // Only class/has_no_connect are ever read from nets (by the
@@ -13526,7 +13489,6 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     .items
                     .iter()
                     .any(|item| matches!(item, SchItem::BusEntry(_))),
-                schematic_has_netclass_fields(schematic),
             )
             );
         }
@@ -13541,7 +13503,6 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             segment_source_items_cached,
             junctions_cached,
             has_bus_entry_cached,
-            has_netclass_fields_cached,
         ) = schematic_line_cache
             .get_mut(schematic.path.as_path())
             .expect("schematic line cache entry just ensured");
@@ -13675,7 +13636,6 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         } else {
             components.iter().collect()
         };
-        let has_netclass_fields = *has_netclass_fields_cached;
         // Bus-entry wire-side snapshot is the shared occurrence snapshot
         // computed above (projected pins).
         let bus_entry_wire_sides = schematic
@@ -13871,21 +13831,6 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     }
                 }
                 resolved            },
-            |at| {
-                if !has_netclass_fields {
-                    return None;
-                }
-                resolve_point_connectivity_text_var(
-                    inputs.schematics,
-                    inputs.sheet_paths,
-                    sheet_path,
-                    inputs.project,
-                    inputs.current_variant,
-                    None,
-                    at,
-                    SymbolPinTextVarKind::NetClass,
-                )
-            },
             |symbol| !for_board || symbol.on_board,
             |symbol| {
                 resolved_symbol_text_property_value(
@@ -13913,13 +13858,16 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             for subgraph in entry.subgraphs {
                 let ReducedNetSubgraph {
                     component_index,
-                    class,
                     has_no_connect,
                     points,
                     nodes,
                     mut base_pins,
                     ..
                 } = subgraph;
+                // upstream: no per-subgraph class snapshot exists; the
+                //   effective class is assigned by the Recalculate sweep
+                //   after pending conversion (refresh pass).
+                let class = String::new();
 
                 mapped_components.insert(component_index);
                 let connected_component = &components[component_index];
@@ -15264,13 +15212,16 @@ pub(crate) fn collect_reduced_project_net_map(
 }
 
 // upstream: CONNECTION_GRAPH::Recalculate checkNetclassDrivers pass
+//   (NET_SETTINGS::AppendNetclassLabelAssignment over all subgraphs of a
+//   net, incl. bus members and nested bus members)
 // parity_status: partial
-// local_kind: local-only-transitional
-// divergence: reads each subgraph's point-collected netclass set instead of calling
-//   GetNetclassesForDriver() on live items; no change tracking for incremental recalculation
-// local_only_reason: reduced subgraphs do not own live items
-// replaced_by: per-item netclass collection on the fuller live subgraph owner
-// remove_when: subgraphs iterate their live items directly
+// local_kind: upstream-native
+// divergence: assignments are rebuilt from the sweep's per-subgraph
+//   netclass sets on each call instead of persistent NET_SETTINGS storage
+//   with dirty-subgraph change tracking
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 fn reduced_project_netclass_label_assignments(
     subgraphs: &[ReducedProjectSubgraphEntry],
 ) -> BTreeMap<String, BTreeSet<String>> {
@@ -57183,11 +57134,18 @@ mod tests {
             "",
         )];
         subgraphs[0].points = vec![PointKey(0.0f64.to_bits(), 0.0f64.to_bits())];
+        subgraphs[0].source_items = BTreeMap::from([(
+            0,
+            std::collections::BTreeSet::from([super::ConnectionMemberKind::Label]),
+        )]);
         subgraphs[0].class = "OLD".to_string();
 
         super::refresh_reduced_project_subgraph_classes_from_inputs(&mut subgraphs, &inputs);
 
-        assert_eq!(subgraphs[0].class, "HV");
+        // upstream: sweep assignments feed
+        //   NET_SETTINGS::GetEffectiveNetClass("/SIG") — the implicit HV
+        //   constituent completes with the default class.
+        assert_eq!(subgraphs[0].class, "HV,Default");
     }
 
     #[test]
