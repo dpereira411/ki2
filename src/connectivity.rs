@@ -7479,17 +7479,19 @@ impl LiveReducedSubgraph {
             }
         }
 
+        let mut applied_link_handles = BTreeSet::new();
         for handle in component {
             let handle_id = live_subgraph_handle_id(handle);
+            if !applied_link_handles.insert(handle_id) {
+                continue;
+            }
             let mut live = handle.borrow_mut();
             let mut next_parent_links = refreshed_parent_links
-                .get(&handle_id)
-                .cloned()
+                .remove(&handle_id)
                 .unwrap_or_default();
             sort_dedup_live_subgraph_link_handles(&mut next_parent_links);
             let mut next_neighbor_links = refreshed_neighbor_links
-                .get(&handle_id)
-                .cloned()
+                .remove(&handle_id)
                 .unwrap_or_default();
             sort_dedup_live_subgraph_link_handles(&mut next_neighbor_links);
             live.bus_parent_links = next_parent_links;
