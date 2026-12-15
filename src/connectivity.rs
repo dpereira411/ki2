@@ -13131,6 +13131,14 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             Vec<ReducedNetBasePinKey>,
         ),
     >::new();
+    // First-match schematic index for the per-occurrence lookup
+    // below (or_insert keeps the find() first match on duplicates).
+    let mut schematic_index_by_path: BTreeMap<std::path::PathBuf, usize> = BTreeMap::new();
+    for (index, schematic) in inputs.schematics.iter().enumerate() {
+        schematic_index_by_path
+            .entry(schematic.path.clone())
+            .or_insert(index);
+    }
 
     for sheet_path in inputs.sheet_paths {
         if for_board
@@ -13146,13 +13154,11 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             continue;
         }
 
-        let Some(schematic) = inputs
-            .schematics
-            .iter()
-            .find(|schematic| schematic.path == sheet_path.schematic_path)
+        let Some(&schematic_index) = schematic_index_by_path.get(&sheet_path.schematic_path)
         else {
             continue;
         };
+        let schematic = &inputs.schematics[schematic_index];
         let screen_index = screen_indexes
             .entry(schematic.path.clone())
             .or_insert_with(|| crate::screen_rtree::ScreenItemIndex::new(&schematic.screen));
