@@ -5554,6 +5554,65 @@ fn erc_reports_undefined_netclasses_from_project_settings() {
 }
 
 #[test]
+fn erc_undefined_netclass_uses_canonical_field_name() {
+    // upstream: ERC_TESTER::TestMissingNetclasses() matches
+    //   GetCanonicalName() == "Netclass" exactly: a label-parent field named
+    //   "Net Class" canonicalizes to "Netclass" and is checked, while a
+    //   lowercase "netclass" user field does not match and is not checked.
+    let dir = env::temp_dir().join(format!(
+        "ki2_erc_missing_netclasses_canonical_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("root.kicad_sch");
+    let project_path = dir.join("root.kicad_pro");
+
+    fs::write(
+        &root_path,
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "73800000-0000-0000-0000-000000000002")
+  (paper "A4")
+  (global_label "GL" (shape input) (at 0 0 0)
+    (property "Net Class" "Fast"))
+  (global_label "GL2" (shape input) (at 5 0 0)
+    (property "netclass" "Slow"))
+)"#,
+    )
+    .expect("write root");
+    fs::write(
+        &project_path,
+        r#"{
+  "meta": { "version": 2 },
+  "net_settings": {
+    "classes": [
+      { "name": "Default" }
+    ]
+  }
+}"#,
+    )
+    .expect("write project");
+
+    let load = load_schematic_tree(&root_path).expect("load tree");
+    let project = SchematicProject::from_load_result(load);
+    let diagnostics = erc::run(&project)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "erc-undefined-netclass")
+        .collect::<Vec<_>>();
+
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+    assert_eq!(diagnostics[0].message, "Netclass Fast is not defined");
+
+    let _ = fs::remove_file(root_path);
+    let _ = fs::remove_file(project_path);
+    let _ = fs::remove_dir(dir);
+}
+
+#[test]
 fn current_drawing_sheet_text_items_parse_filesystem_tbtext() {
     let dir = std::env::temp_dir().join(format!(
         "ki2_filesystem_drawing_sheet_text_items_{}",

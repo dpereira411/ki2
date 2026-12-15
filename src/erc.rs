@@ -2379,11 +2379,17 @@ pub fn check_missing_units(project: &SchematicProject) -> Vec<Diagnostic> {
     diagnostics
 }
 
-// Upstream parity: reduced local analogue for `ERC_TESTER::TestMissingNetclasses()`. This is not
-// a 1:1 KiCad marker/settings pass because the current tree still uses a reduced typed
-// companion-project netclass set instead of full `NET_SETTINGS`, but it preserves the exercised
-// undefined-netclass check on item child fields using the same shown-text resolution paths as the
-// local ERC text pass. Remaining divergence is broader project/netclass-pattern semantics.
+// upstream: ERC_TESTER::TestMissingNetclasses()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: item iteration is project sheet paths x screen file order
+//   instead of m_sheetList x EE_RTREE order; marker rows carry the item
+//   position but no subgraph rank (upstream markers enter visitMarkers
+//   without graph ranks either); defined-netclass lookup uses the reduced
+//   companion-project netclass set instead of full NET_SETTINGS patterns
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 pub fn check_missing_netclasses(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let default_netclass = project
@@ -2398,6 +2404,13 @@ pub fn check_missing_netclasses(project: &SchematicProject) -> Vec<Diagnostic> {
         };
 
         for item in &schematic.screen.items {
+            // upstream: SCH_MARKER( ercItem, item->GetPosition() )
+            let item_position = match item {
+                SchItem::Symbol(symbol) => symbol.at,
+                SchItem::Label(label) => label.at,
+                SchItem::Sheet(sheet) => sheet.at,
+                _ => [0.0, 0.0],
+            };
             let mut check_value = |value: String| {
                 if value.is_empty() || value == default_netclass {
                     return;
@@ -2421,15 +2434,18 @@ pub fn check_missing_netclasses(project: &SchematicProject) -> Vec<Diagnostic> {
                     line: None,
                     column: None,
                     marker_subgraph_rank: None,
-                    marker_position_iu: None,
+                    marker_position_iu: Some(marker_iu(item_position)),
                     marker_identity: None,
                 });
             };
 
+            // upstream: RunOnChildren( NO_RECURSE ) over SCH_FIELD_T children
+            //   with GetCanonicalName() == "Netclass" (label-parent
+            //   "Net Class" maps to "Netclass" upstream).
             match item {
                 SchItem::Symbol(symbol) => {
                     for property in &symbol.properties {
-                        if !property.key.eq_ignore_ascii_case("Netclass") {
+                        if property.canonical_name(false) != "Netclass" {
                             continue;
                         }
                         check_value(shown_symbol_property_text(
@@ -2439,7 +2455,7 @@ pub fn check_missing_netclasses(project: &SchematicProject) -> Vec<Diagnostic> {
                 }
                 SchItem::Label(label) => {
                     for property in &label.properties {
-                        if !property.key.eq_ignore_ascii_case("Netclass") {
+                        if property.canonical_name(true) != "Netclass" {
                             continue;
                         }
                         check_value(shown_label_property_text(
@@ -2449,7 +2465,7 @@ pub fn check_missing_netclasses(project: &SchematicProject) -> Vec<Diagnostic> {
                 }
                 SchItem::Sheet(sheet) => {
                     for property in &sheet.properties {
-                        if !property.key.eq_ignore_ascii_case("Netclass") {
+                        if property.canonical_name(false) != "Netclass" {
                             continue;
                         }
                         check_value(shown_sheet_property_text(project, sheet_path, property));
