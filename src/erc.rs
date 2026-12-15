@@ -3987,7 +3987,7 @@ pub fn check_similar_labels(project: &SchematicProject) -> Vec<Diagnostic> {
     let graph = project.reduced_project_net_graph(false);
 
     for label in reduced_project_named_label_entries(&graph)
-        .into_iter()
+        .iter()
         .filter(|label| {
             matches!(
                 label.kind,
@@ -4051,7 +4051,7 @@ pub fn check_similar_labels(project: &SchematicProject) -> Vec<Diagnostic> {
         seen.entry(normalized).or_default().push(SimilarLabelEntry {
             kind,
             shown_text,
-            path: label.schematic_path,
+            path: label.schematic_path.clone(),
         });
     }
 
