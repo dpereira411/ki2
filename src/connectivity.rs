@@ -3798,8 +3798,21 @@ fn live_bus_member_handles_eq(
             && left.vector_index == right.vector_index
             && left.kind == right.kind
     };
-    scalars_match
-        && live_bus_member_handle_snapshot(left) == live_bus_member_handle_snapshot(right)
+    if !scalars_match {
+        return false;
+    }
+    // Snapshot members are the live member snapshots in order;
+    // recurse pairwise live instead of cloning both subtrees.
+    let (left_members, right_members) = {
+        let left = left.borrow();
+        let right = right.borrow();
+        (left.members.clone(), right.members.clone())
+    };
+    left_members.len() == right_members.len()
+        && left_members
+            .iter()
+            .zip(right_members.iter())
+            .all(|(l, r)| live_bus_member_handles_eq(l, r))
 }
 
 fn live_bus_member_handles_cmp(
