@@ -659,7 +659,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     component; identical measured. Label overlap hits likewise collected once;
     identical measured. Point bus-hit likewise found once per point;
     identical measured. Overlapping-line queries likewise cached per point;
-    identical measured. Sheet
+    identical measured. Connection-point key resolution likewise cached per
+    exact coordinate; identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

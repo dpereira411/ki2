@@ -11357,6 +11357,10 @@ fn update_item_connectivity(
             .clone()
     };
 
+    // connection_point_key_for_at linearly scans point keys;
+    // labels/junctions at the same point repeat that scan, so cache
+    // by exact coordinate bits within this call.
+    let mut resolved_point_keys: BTreeMap<(u64, u64), PointKey> = BTreeMap::new();
     let mut point_members = point_snapshot
         .values()
         .map(|point| (point_key(point.at), point.members.clone()))
@@ -11471,7 +11475,9 @@ fn update_item_connectivity(
             continue;
         }
 
-        let key = connection_point_key_for_at(&point_members, label.at);
+        let key = *resolved_point_keys
+            .entry((label.at[0].to_bits(), label.at[1].to_bits()))
+            .or_insert_with(|| connection_point_key_for_at(&point_members, label.at));
         let members = point_members.entry(key).or_default();
         for line_index in hit_line_indexes {
             if let Some(member) = connection_item_member_at(schematic, line_index, label.at) {
@@ -11486,7 +11492,9 @@ fn update_item_connectivity(
         let SchItem::Junction(junction) = item else {
             continue;
         };
-        let key = connection_point_key_for_at(&point_members, junction.at);
+        let key = *resolved_point_keys
+            .entry((junction.at[0].to_bits(), junction.at[1].to_bits()))
+            .or_insert_with(|| connection_point_key_for_at(&point_members, junction.at));
         let members = point_members.entry(key).or_default();
         for line_index in overlapping_at_60(junction.at).iter().copied() {
             let Some(item) = schematic.screen.items.get(line_index) else {
