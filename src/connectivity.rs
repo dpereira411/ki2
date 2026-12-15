@@ -6670,10 +6670,10 @@ impl LiveReducedSubgraph {
     // Upstream parity: local live-subgraph analogue for the global-secondary-driver promotion
     // branch KiCad runs before neighbor propagation. The active path now keeps the promotion walk
     // on the shared subgraph owner instead of an outer free helper around the handle graph.
-    fn refresh_global_secondary_driver_promotions(
+    fn refresh_global_secondary_driver_promotions<'a>(
         start: &LiveReducedSubgraphHandle,
-        global_subgraphs: &[LiveReducedSubgraphHandle],
-    ) -> Vec<LiveReducedSubgraphHandle> {
+        global_subgraphs: &'a [LiveReducedSubgraphHandle],
+    ) -> Vec<&'a LiveReducedSubgraphHandle> {
         if live_subgraph_has_local_driver(&start.borrow())
             || !live_reduced_subgraph_has_multiple_drivers(&start.borrow())
         {
@@ -6731,11 +6731,11 @@ impl LiveReducedSubgraph {
                 );
                 handle.borrow_mut().dirty = false;
 
-                promoted.push(handle.clone());
+                promoted.push(handle);
             }
         }
 
-        promoted.sort_by_key(live_subgraph_handle_id);
+        promoted.sort_by_key(|handle| live_subgraph_handle_id(handle));
         promoted.dedup_by(|left, right| Rc::ptr_eq(left, right));
         promoted
     }
