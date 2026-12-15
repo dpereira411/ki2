@@ -1948,15 +1948,21 @@ pub(crate) fn merge_subgraphs(
                 };
                 if self_is_bus && !candidate_is_bus {
                     let sg = by_code.get_mut(code).expect("self subgraph");
+                    if !sg.bus_neighbors.contains_key(test_name.as_str()) {
+                        sg.bus_neighbors.insert(test_name.clone(), BTreeSet::new());
+                    }
                     sg.bus_neighbors
-                        .entry(test_name.clone())
-                        .or_default()
+                        .get_mut(test_name.as_str())
+                        .expect("bus neighbor bucket just ensured")
                         .insert(*candidate_code);
                     let candidate = by_code.get_mut(candidate_code).expect("candidate");
+                    if !candidate.bus_parents.contains_key(test_name.as_str()) {
+                        candidate.bus_parents.insert(test_name.clone(), BTreeSet::new());
+                    }
                     candidate
                         .bus_parents
-                        .entry(test_name.clone())
-                        .or_default()
+                        .get_mut(test_name.as_str())
+                        .expect("bus parent bucket just ensured")
                         .insert(*code);
                 } else if (!self_is_bus && !candidate_is_bus) || same_type {
                     add_connections_to_check(*candidate_code, &by_code, &mut to_check);
