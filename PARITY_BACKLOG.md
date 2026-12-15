@@ -722,7 +722,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     via the by-number index; identical measured. Projected symbol inventories
     likewise cached on the graph; identical measured. Project net map likewise
     cached on the project; identical measured. BOM symbol states likewise cached
-    on the project; identical measured.
+    on the project; identical measured. ERC symbol states likewise cached on the
+    project; identical measured.
     Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live

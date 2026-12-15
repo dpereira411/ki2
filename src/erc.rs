@@ -14,7 +14,7 @@ use crate::diagnostic::{Diagnostic, Severity};
 use crate::loader::{
     LoadedErcSeverity, resolve_cross_reference_text_var, resolve_label_connectivity_text_var,
     resolve_label_text_token_without_connectivity, resolve_sheet_text_var, resolve_text_variables,
-    resolved_sheet_text_state, resolved_symbol_text_state,
+    resolved_sheet_text_state,
 };
 use crate::model::{LabelKind, LibSymbol, Property, PropertyKind, SchItem};
 use crate::parser::load_flattened_symbol_library_symbol;
@@ -1063,11 +1063,8 @@ fn collect_symbol_occurrences(project: &SchematicProject) -> Vec<SymbolOccurrenc
                 continue;
             };
 
-            let state = resolved_symbol_text_state(
-                symbol,
-                &sheet_path.instance_path,
-                project.current_variant(),
-            );
+            let state =
+                project.cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path);
             let Some(reference) = resolved_property_value(&state.properties, "Reference") else {
                 continue;
             };
@@ -1572,8 +1569,7 @@ fn shown_symbol_property_text(
     symbol: &crate::model::Symbol,
     property: &Property,
 ) -> String {
-    let state =
-        resolved_symbol_text_state(symbol, &sheet_path.instance_path, project.current_variant());
+    let state = project.cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path);
     shown_symbol_property_text_with_state(project, sheet_path, &state, property)
 }
 
@@ -1814,11 +1810,8 @@ pub fn check_unresolved_text_variables(project: &SchematicProject) -> Vec<Diagno
         for item in &schematic.screen.items {
             match item {
                 SchItem::Symbol(symbol) => {
-                    let state = resolved_symbol_text_state(
-                        symbol,
-                        &sheet_path.instance_path,
-                        project.current_variant(),
-                    );
+                    let state = project
+                        .cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path);
                     for property in &symbol.properties {
                         let shown =
                             shown_symbol_property_text_with_state(project, sheet_path, &state, property);
