@@ -71,17 +71,23 @@ This file is the authoritative execution backlog for parity work in this reposit
   marker, every insertion order yields both SYSRST markers present
   or both absent — yet native output always has
   isolated_pin_label present and pin_not_connected absent
-  (12/12 normal runs). CompareMarkers is however not a strict weak
-  ordering once same-position pairs share a squared-length class
-  with a third marker (equivalence is not transitive), so
-  std::set behavior there is tree-shape/layout dependent in
-  principle; no third same-length marker was found among visible
-  native markers or file item/wire positions, so either an
-  invisible (severity-filtered) same-length marker participates or
-  the pnc marker is absent from the screen in normal runs
-  (creation-side layout dependence, consistent with LLDB captures
-  seeing it created). Mechanism unresolved between those; Gate 1
-  pointer-order class; do not fit.
+  (12/12 normal runs). CompareMarkers is not a strict weak ordering
+  once same-position pairs share a squared-length class with a
+  third marker (equivalence is not transitive), so std::set
+  behavior there is tree-shape/layout dependent. Decisive
+  experiment 2026-12-15: in a /tmp copy of the fixture with only
+  the SYSRST- label moved (y 196.85 -> 200.85), native normal runs
+  show the SYSRST- pnc marker in 8/8 runs (totals 386/pnc 20 x6 and
+  389/pnc 23 x2; the move also changes the label's own wire
+  connectivity), while an unmodified control copy replicates
+  382/18 and 385/21 with SYSRST- absent. So the marker is created
+  at the original position and dropped downstream there — the
+  visitMarkers set with its inconsistent comparator (exact-position
+  pair plus a same-length class whose visible/file-position
+  members were not found; computed pin-endpoint positions were not
+  exhaustively searched) — not creation-side absence as concluded
+  in 9494ca5, which is superseded. Gate 1 pointer-order class; do
+  not fit.
   Partial progress 2026-12-14: live_subgraph_creation_rank was changed
   to exact member-identity positions (pin members resolve to their own
   SymbolPin cache entry instead of collapsing to their symbol's first
