@@ -13148,8 +13148,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     let net_map_symbol_cache = ReducedNetMapSymbolCache::default();
     let strong_driver_symbol_cache = ReducedStrongDriverSymbolCache::default();
     let candidate_symbol_cache = ReducedStrongDriverSymbolCache::default();
+    // Nested by parent instance path, then child sheet uuid, so
+    // lookups borrow both keys instead of cloning them per call.
     let child_sheet_path_cache: std::cell::RefCell<
-        BTreeMap<(String, Option<String>), Option<usize>>,
+        BTreeMap<String, BTreeMap<Option<String>, Option<usize>>>,
     > = std::cell::RefCell::new(BTreeMap::new());
     let pin_projection_cache = ReducedSymbolPinProjectionCache::default();
     // Schematic-level line facts shared across occurrences of the same
@@ -17190,22 +17192,26 @@ fn collect_reduced_subgraph_local_membership(
 }
 
 fn child_sheet_path_cached<'a>(
-    cache: &std::cell::RefCell<BTreeMap<(String, Option<String>), Option<usize>>>,
+    cache: &std::cell::RefCell<BTreeMap<String, BTreeMap<Option<String>, Option<usize>>>>,
     sheet_paths: &'a [LoadedSheetPath],
     parent_path: &LoadedSheetPath,
     sheet: &crate::model::Sheet,
 ) -> Option<&'a LoadedSheetPath> {
-    let key = (
-        parent_path.instance_path.clone(),
-        sheet.uuid.clone(),
-    );
-    let cached = cache.borrow().get(&key).copied();
+    let cached = cache
+        .borrow()
+        .get(parent_path.instance_path.as_str())
+        .and_then(|by_uuid| by_uuid.get(&sheet.uuid))
+        .copied();
     let index = match cached {
         Some(index) => index,
         None => {
             let index = child_sheet_path_for_sheet(sheet_paths, parent_path, sheet)
                 .and_then(|found| sheet_paths.iter().position(|c| std::ptr::eq(c, found)));
-            cache.borrow_mut().insert(key, index);
+            cache
+                .borrow_mut()
+                .entry(parent_path.instance_path.clone())
+                .or_default()
+                .insert(sheet.uuid.clone(), index);
             index
         }
     };
