@@ -19207,7 +19207,7 @@ pub(crate) struct ReducedProjectLabelConnectivityDiagnostic {
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct ReducedProjectLabelNameCaches {
     pub(crate) global_names: BTreeSet<String>,
-    pub(crate) local_names_by_sheet: BTreeSet<(String, String)>,
+    pub(crate) local_names_by_sheet: BTreeMap<String, BTreeSet<String>>,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -21337,7 +21337,7 @@ pub(crate) fn reduced_project_label_name_caches(
     graph: &ReducedProjectNetGraph,
 ) -> ReducedProjectLabelNameCaches {
     let mut global_names = BTreeSet::new();
-    let mut local_names_by_sheet = BTreeSet::new();
+    let mut local_names_by_sheet: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
     if !graph.live_subgraphs.is_empty() {
         for label in live_reduced_project_named_label_entries(graph) {
@@ -21346,7 +21346,10 @@ pub(crate) fn reduced_project_label_name_caches(
                     global_names.insert(label.local_name);
                 }
                 LabelKind::Local | LabelKind::Hierarchical => {
-                    local_names_by_sheet.insert((label.sheet_instance_path, label.local_name));
+                    local_names_by_sheet
+                        .entry(label.sheet_instance_path)
+                        .or_default()
+                        .insert(label.local_name);
                 }
                 LabelKind::Directive => {}
             }
@@ -21358,7 +21361,10 @@ pub(crate) fn reduced_project_label_name_caches(
                     global_names.insert(label.local_name);
                 }
                 LabelKind::Local | LabelKind::Hierarchical => {
-                    local_names_by_sheet.insert((label.sheet_instance_path, label.local_name));
+                    local_names_by_sheet
+                        .entry(label.sheet_instance_path)
+                        .or_default()
+                        .insert(label.local_name);
                 }
                 LabelKind::Directive => {}
             }
@@ -22136,10 +22142,10 @@ pub(crate) fn reduced_project_pin_not_connected_candidates(
             if label_name_caches
                 .global_names
                 .contains(&pin.connection.name)
-                || label_name_caches.local_names_by_sheet.contains(&(
-                    subgraph.sheet_instance_path.clone(),
-                    pin.connection.local_name.clone(),
-                ))
+                || label_name_caches
+                    .local_names_by_sheet
+                    .get(subgraph.sheet_instance_path.as_str())
+                    .is_some_and(|names| names.contains(pin.connection.local_name.as_str()))
             {
                 has_other_connections = true;
             }
@@ -22294,10 +22300,13 @@ fn live_reduced_project_pin_not_connected_candidates(
                 if label_name_caches
                     .global_names
                     .contains(&pin_borrowed.connection.borrow().name)
-                    || label_name_caches.local_names_by_sheet.contains(&(
-                        subgraph.sheet_instance_path.clone(),
-                        pin_borrowed.connection.borrow().local_name.clone(),
-                    ))
+                    || {
+                        let connection = pin_borrowed.connection.borrow();
+                        label_name_caches
+                            .local_names_by_sheet
+                            .get(subgraph.sheet_instance_path.as_str())
+                            .is_some_and(|names| names.contains(connection.local_name.as_str()))
+                    }
                 {
                     has_other_connections = true;
                 }
@@ -25262,7 +25271,7 @@ mod tests {
         let graph = test_graph_with_live_subgraphs(vec![subgraph]);
         let label_name_caches = ReducedProjectLabelNameCaches {
             global_names: BTreeSet::new(),
-            local_names_by_sheet: BTreeSet::new(),
+            local_names_by_sheet: BTreeMap::new(),
         };
 
         let candidates = reduced_project_pin_not_connected_candidates(&graph, &label_name_caches);
@@ -25296,7 +25305,7 @@ mod tests {
         let graph = test_graph_with_live_subgraphs(vec![pin_subgraph, nc_subgraph]);
         let label_name_caches = ReducedProjectLabelNameCaches {
             global_names: BTreeSet::new(),
-            local_names_by_sheet: BTreeSet::new(),
+            local_names_by_sheet: BTreeMap::new(),
         };
 
         let candidates = reduced_project_pin_not_connected_candidates(&graph, &label_name_caches);
@@ -25380,7 +25389,7 @@ mod tests {
         };
         let label_name_caches = ReducedProjectLabelNameCaches {
             global_names: BTreeSet::new(),
-            local_names_by_sheet: BTreeSet::new(),
+            local_names_by_sheet: BTreeMap::new(),
         };
 
         let candidates = reduced_project_pin_not_connected_candidates(&graph, &label_name_caches);
@@ -25459,7 +25468,7 @@ mod tests {
         };
         let label_name_caches = ReducedProjectLabelNameCaches {
             global_names: BTreeSet::new(),
-            local_names_by_sheet: BTreeSet::new(),
+            local_names_by_sheet: BTreeMap::new(),
         };
 
         let candidates = reduced_project_pin_not_connected_candidates(&graph, &label_name_caches);
@@ -25490,7 +25499,7 @@ mod tests {
         let graph = test_graph_with_live_subgraphs(vec![pin_subgraph, nc_subgraph]);
         let label_name_caches = ReducedProjectLabelNameCaches {
             global_names: BTreeSet::new(),
-            local_names_by_sheet: BTreeSet::new(),
+            local_names_by_sheet: BTreeMap::new(),
         };
 
         let candidates = reduced_project_pin_not_connected_candidates(&graph, &label_name_caches);
@@ -25580,7 +25589,7 @@ mod tests {
         };
         let label_name_caches = ReducedProjectLabelNameCaches {
             global_names: BTreeSet::new(),
-            local_names_by_sheet: BTreeSet::new(),
+            local_names_by_sheet: BTreeMap::new(),
         };
 
         let candidates = reduced_project_pin_not_connected_candidates(&graph, &label_name_caches);
@@ -25635,7 +25644,7 @@ mod tests {
         let graph = test_graph_with_live_subgraphs(vec![subgraph]);
         let label_name_caches = ReducedProjectLabelNameCaches {
             global_names: BTreeSet::new(),
-            local_names_by_sheet: BTreeSet::new(),
+            local_names_by_sheet: BTreeMap::new(),
         };
 
         let candidates = reduced_project_pin_not_connected_candidates(&graph, &label_name_caches);

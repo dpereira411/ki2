@@ -736,7 +736,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     from the instance index; identical measured. ERC sheet states likewise cached
     on the project; identical measured. BOM group values likewise memoized per
     symbol/field; identical measured. BOM row sort values likewise decorated once.
-    identical measured.
+    identical measured. Label name caches likewise nested by sheet; identical
+    measured.
     Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
