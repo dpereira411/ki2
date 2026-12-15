@@ -11843,9 +11843,12 @@ fn update_item_connectivity(
         let mut pin_groups = BTreeMap::<String, Vec<ConnectionItemIdentity>>::new();
         for pin in &pins {
             if let Some(number) = pin.pin_number.as_ref() {
+                if !pin_groups.contains_key(number.as_str()) {
+                    pin_groups.insert(number.clone(), Vec::new());
+                }
                 pin_groups
-                    .entry(number.clone())
-                    .or_default()
+                    .get_mut(number.as_str())
+                    .expect("pin group bucket just ensured")
                     .push(pin.source_item);
             }
         }
@@ -11860,12 +11863,15 @@ fn update_item_connectivity(
         let mut first_pin_by_number = BTreeMap::<String, ConnectionItemIdentity>::new();
         for pin in &all_unit_pins {
             if let Some(number) = pin.number.as_ref() {
-                first_pin_by_number.entry(number.clone()).or_insert(
-                    ConnectionItemIdentity::SymbolPin {
-                        screen_item_index,
-                        pin_index: pin.pin_index,
-                    },
-                );
+                if !first_pin_by_number.contains_key(number.as_str()) {
+                    first_pin_by_number.insert(
+                        number.clone(),
+                        ConnectionItemIdentity::SymbolPin {
+                            screen_item_index,
+                            pin_index: pin.pin_index,
+                        },
+                    );
+                }
             }
         }
         for group in &lib_symbol.jumper_pin_groups {
@@ -12453,11 +12459,19 @@ fn collect_connection_components_with_options(
     for (point_index, (point, _)) in layered_points.iter().enumerate() {
         for member in &point.members {
             if member.kind == ConnectionMemberKind::SymbolPin {
-                symbol_pin_points
-                    .entry(member.symbol_uuid.clone())
-                    .or_default()
-                    .entry(member.pin_number.clone())
-                    .or_default()
+                if !symbol_pin_points.contains_key(&member.symbol_uuid) {
+                    symbol_pin_points.insert(member.symbol_uuid.clone(), BTreeMap::new());
+                }
+                let by_number = symbol_pin_points
+                    .get_mut(&member.symbol_uuid)
+                    .expect("symbol-pin-points uuid bucket just ensured");
+                if !by_number.contains_key(&member.pin_number) {
+                    by_number.insert(member.pin_number.clone(), BTreeMap::new());
+                }
+                let by_point = by_number
+                    .get_mut(&member.pin_number)
+                    .expect("symbol-pin-points number bucket just ensured");
+                by_point
                     .entry(point_key(member.at))
                     .or_default()
                     .push(point_index);
@@ -12513,9 +12527,12 @@ fn collect_connection_components_with_options(
                 continue;
             }
 
+            if !point_indexes_by_number.contains_key(pin_number.as_str()) {
+                point_indexes_by_number.insert(pin_number.clone(), Vec::new());
+            }
             point_indexes_by_number
-                .entry(pin_number.clone())
-                .or_default()
+                .get_mut(pin_number.as_str())
+                .expect("point-indexes-by-number bucket just ensured")
                 .extend(point_indexes);
         }
 
@@ -12532,7 +12549,9 @@ fn collect_connection_components_with_options(
         let mut first_pin_by_number = BTreeMap::<String, usize>::new();
         for (pin_index, pin) in all_unit_pins.iter().enumerate() {
             if let Some(number) = pin.number.as_ref() {
-                first_pin_by_number.entry(number.clone()).or_insert(pin_index);
+                if !first_pin_by_number.contains_key(number.as_str()) {
+                    first_pin_by_number.insert(number.clone(), pin_index);
+                }
             }
         }
         for group in &lib_symbol.jumper_pin_groups {
