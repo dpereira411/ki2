@@ -764,6 +764,7 @@ This file is the authoritative execution backlog for parity work in this reposit
     NC-split kept-uuid lookup likewise borrowed; identical measured. Projected-pin
     binding maps likewise borrowed keys; identical measured. Leftover pin reuse
     likewise bool-array scan; identical measured. BOM group-value cache likewise
+    nested borrowed lookup; identical measured. Symbol text-state cache likewise
     nested borrowed lookup; identical measured.
     Ordered sheet paths likewise iterate without
     collecting; identical measured. Connected-bus owners likewise indexed by

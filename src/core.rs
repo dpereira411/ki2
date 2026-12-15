@@ -41,8 +41,10 @@ pub struct SchematicProject {
         RefCell<Option<std::rc::Rc<Vec<crate::connectivity::ReducedProjectNetEntry>>>>,
     reduced_project_net_map_cache_for_board:
         RefCell<Option<std::rc::Rc<Vec<crate::connectivity::ReducedProjectNetEntry>>>>,
+    // Nested by symbol identity, then instance path, so cache
+    // hits borrow the path instead of cloning it into a tuple key.
     resolved_symbol_text_state_cache: RefCell<
-        HashMap<(usize, String), std::rc::Rc<crate::loader::ResolvedSymbolTextState>>,
+        HashMap<usize, HashMap<String, std::rc::Rc<crate::loader::ResolvedSymbolTextState>>>,
     >,
     resolved_sheet_text_state_cache:
         RefCell<HashMap<usize, std::rc::Rc<crate::loader::ResolvedSheetTextState>>>,
@@ -585,11 +587,13 @@ impl SchematicProject {
         symbol: &Symbol,
         instance_path: &str,
     ) -> std::rc::Rc<crate::loader::ResolvedSymbolTextState> {
-        let key = (
-            symbol as *const Symbol as usize,
-            instance_path.to_string(),
-        );
-        if let Some(state) = self.resolved_symbol_text_state_cache.borrow().get(&key) {
+        let symbol_key = symbol as *const Symbol as usize;
+        if let Some(state) = self
+            .resolved_symbol_text_state_cache
+            .borrow()
+            .get(&symbol_key)
+            .and_then(|by_path| by_path.get(instance_path))
+        {
             return state.clone();
         }
         let state = std::rc::Rc::new(crate::loader::resolved_symbol_text_state(
@@ -599,7 +603,9 @@ impl SchematicProject {
         ));
         self.resolved_symbol_text_state_cache
             .borrow_mut()
-            .insert(key, state.clone());
+            .entry(symbol_key)
+            .or_default()
+            .insert(instance_path.to_string(), state.clone());
         state
     }
 
