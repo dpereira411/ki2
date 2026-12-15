@@ -644,7 +644,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     likewise precomputes child port names; identical measured. Dirty recurse
     targets likewise borrowed from the live slice; identical measured. Refreshed
     link application likewise removes map entries instead of cloning; identical.
-    Sheet
+    Symbol iteration order likewise cached per schematic per exporter run;
+    identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

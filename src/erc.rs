@@ -1014,6 +1014,10 @@ fn resolved_property_value(properties: &[Property], token: &str) -> Option<Strin
 
 fn collect_symbol_occurrences(project: &SchematicProject) -> Vec<SymbolOccurrence> {
     let mut occurrences = Vec::new();
+    let mut traversal_ranks_cache: std::collections::HashMap<
+        std::path::PathBuf,
+        std::rc::Rc<BTreeMap<usize, usize>>,
+    > = std::collections::HashMap::new();
 
     for (sheet_ordinal, sheet_path) in project.sheet_paths.iter().enumerate() {
         let Some(schematic) = project
@@ -1028,12 +1032,17 @@ fn collect_symbol_occurrences(project: &SchematicProject) -> Vec<SymbolOccurrenc
         //   Items().OfType(SCH_SYMBOL_T) in R-tree traversal order; the
         //   reference list's first entry (base_ref) is the first symbol in
         //   that order per sheet.
-        let traversal_ranks: BTreeMap<usize, usize> =
-            crate::screen_rtree::symbol_iteration_order(&schematic.screen)
-                .into_iter()
-                .enumerate()
-                .map(|(rank, item_index)| (item_index, rank))
-                .collect();
+        let traversal_ranks = traversal_ranks_cache
+            .entry(schematic.path.clone())
+            .or_insert_with(|| {
+                std::rc::Rc::new(
+                    crate::screen_rtree::symbol_iteration_order(&schematic.screen)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(rank, item_index)| (item_index, rank))
+                        .collect(),
+                )
+            });
 
         for (item_index, item) in schematic.screen.items.iter().enumerate() {
             let SchItem::Symbol(symbol) = item else {

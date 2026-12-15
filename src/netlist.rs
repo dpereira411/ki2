@@ -698,6 +698,10 @@ fn collect_ordered_netlist_symbols<'a>(
 ) -> Vec<OrderedNetlistSymbol<'a>> {
     let mut ordered = Vec::new();
     let mut seen_multi_unit_refs = BTreeMap::<String, ()>::new();
+    let mut symbol_order_cache: std::collections::HashMap<
+        std::path::PathBuf,
+        std::rc::Rc<Vec<usize>>,
+    > = std::collections::HashMap::new();
 
     for sheet_path in exporter_sheet_paths(project) {
         if for_board
@@ -741,7 +745,10 @@ fn collect_ordered_netlist_symbols<'a>(
         let mut primary_symbols =
             BTreeMap::<String, (String, String, &'a Symbol, Vec<&'a Symbol>)>::new();
 
-        for item_index in symbol_iteration_order(&schematic.screen) {
+        let symbol_order = symbol_order_cache
+            .entry(schematic.path.clone())
+            .or_insert_with(|| std::rc::Rc::new(symbol_iteration_order(&schematic.screen)));
+        for item_index in symbol_order.iter().copied() {
             let SchItem::Symbol(symbol) = &schematic.screen.items[item_index] else {
                 continue;
             };

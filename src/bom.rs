@@ -360,13 +360,22 @@ fn split_reference(text: &str) -> (String, i64, String) {
 // remove_when: none
 fn collect_bom_refs<'a>(project: &'a SchematicProject) -> Vec<BomRef<'a>> {
     let mut refs = Vec::new();
+    // Symbol iteration order is a property of the schematic screen,
+    // shared by every occurrence of a reused sheet.
+    let mut symbol_order_cache: std::collections::HashMap<
+        std::path::PathBuf,
+        std::rc::Rc<Vec<usize>>,
+    > = std::collections::HashMap::new();
 
     for sheet_path in crate::netlist::exporter_sheet_paths(project) {
         let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
             continue;
         };
 
-        for item_index in symbol_iteration_order(&schematic.screen) {
+        let symbol_order = symbol_order_cache
+            .entry(schematic.path.clone())
+            .or_insert_with(|| std::rc::Rc::new(symbol_iteration_order(&schematic.screen)));
+        for item_index in symbol_order.iter().copied() {
             let SchItem::Symbol(symbol) = &schematic.screen.items[item_index] else {
                 continue;
             };
