@@ -8748,12 +8748,8 @@ fn refresh_reduced_live_graph_propagation_with_handles(
     LiveReducedSubgraph::run_dirty_roots(&live_subgraphs, false);
     LiveReducedSubgraph::run_dirty_roots(&live_subgraphs, true);
 
-    let all_indexes = (0..live_subgraphs.len()).collect::<Vec<_>>();
     LiveReducedSubgraph::refresh_multiple_bus_parent_names(&live_subgraphs);
-    let component = all_indexes
-        .iter()
-        .filter_map(|index| live_subgraphs.get(*index).cloned())
-        .collect::<Vec<_>>();
+    let component = live_subgraphs.clone();
     LiveReducedSubgraph::refresh_bus_link_members(&live_subgraphs, &component);
     refresh_reduced_live_post_propagation_item_connections_on_handles(&live_subgraphs);
     apply_live_reduced_driver_connections_from_handles(reduced_subgraphs, &live_subgraphs);
