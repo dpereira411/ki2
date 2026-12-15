@@ -5127,15 +5127,12 @@ pub(crate) fn resolved_sheet_on_board(
 fn ordered_sheet_paths<'a>(
     sheet_paths: &'a [LoadedSheetPath],
     current_path: &'a LoadedSheetPath,
-) -> Vec<&'a LoadedSheetPath> {
-    let mut ordered = Vec::with_capacity(sheet_paths.len());
-    ordered.push(current_path);
-    ordered.extend(
+) -> impl Iterator<Item = &'a LoadedSheetPath> {
+    std::iter::once(current_path).chain(
         sheet_paths
             .iter()
-            .filter(|sheet_path| sheet_path.instance_path != current_path.instance_path),
-    );
-    ordered
+            .filter(move |sheet_path| sheet_path.instance_path != current_path.instance_path),
+    )
 }
 
 fn upsert_symbol_state_property(properties: &mut Vec<Property>, kind: PropertyKind, value: String) {
