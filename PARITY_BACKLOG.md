@@ -2610,10 +2610,18 @@ Library-symbol ERC issues:
 Footprint-link ERC issues:
 - blocker:
   - no footprint-library / CvPcb-side subsystem exists yet
+  - progress 2026-12-15: reduced manager now follows
+    FOOTPRINT_LIBRARY_ADAPTER/CV::testFootprintLink ordering — row-type plugin
+    dispatch (only KiCad implemented; known non-KiCad types report NO_LIBRARY
+    instead of dispatching), opened-library probe before the enabled check,
+    then FootprintExists. Remaining: non-KiCad plugin implementations,
+    corrupt-sibling enumeration errors (LOAD_ERROR), LIB_DATA/plugin cache
+    lifecycle (async load, timestamps, preload)
 - unblock path:
-  1. add reduced footprint-library table / project source layer
-  2. add reduced footprint-link resolution for symbols with assigned footprints
-  3. only then port the CvPcb-facing mismatch checks
+  1. [x] add reduced footprint-library table / project source layer
+  2. [x] add reduced footprint-link resolution for symbols with assigned footprints
+  3. [x] port the CvPcb-facing mismatch checks (TestFootprintLinkIssues caller +
+     testFootprintLink ordering); plugin dispatch beyond KiCad remains open above
 
 Fuller pin-to-pin exactness:
 - blocker:

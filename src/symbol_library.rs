@@ -425,7 +425,7 @@ impl SymbolLibraryManager {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FootprintLinkError {
     InvalidIdentifier(String),
     MissingLibrary(String),
@@ -435,12 +435,14 @@ pub(crate) enum FootprintLinkError {
 
 // upstream: PROJECT_PCB::FootprintLibAdapter / FOOTPRINT_LIBRARY_ADAPTER
 // parity_status: partial
-// local_kind: local-only-transitional
-// divergence: resolves KiCad-format .pretty libraries from project/global tables and the stock
-//   footprint directory; other PCB_IO plugins and URI schemes are not implemented
-// local_only_reason: no PCB plugin/footprint-library adapter subsystem exists yet
-// replaced_by: full FOOTPRINT_LIBRARY_ADAPTER with PCB_IO plugin dispatch and cache ownership
-// remove_when: footprint table rows resolve through the shared library adapter
+// local_kind: upstream-native
+// divergence: rows are flattened at load (no LIB_DATA/plugin cache or async
+//   load lifecycle); only the KiCad sexpr plugin is implemented — known
+//   non-KiCad plugin types report MissingLibrary instead of dispatching;
+//   corrupt sibling .kicad_mod enumeration errors are not probed
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 pub(crate) struct FootprintLibraryManager {
     project_dir: PathBuf,
     rows: BTreeMap<String, LibraryTableRow>,
@@ -448,11 +450,28 @@ pub(crate) struct FootprintLibraryManager {
 
 impl FootprintLibraryManager {
     pub(crate) fn load(schematic_path: &Path) -> Self {
+        let global_table_path = user_settings_path().map(|path| path.join("fp-lib-table"));
+        Self::load_with_global_table(schematic_path, global_table_path.as_deref())
+    }
+
+    // upstream: LIBRARY_MANAGER::LoadGlobalTables/LoadProjectTables for the
+    //   FOOTPRINT type (same source layer as the symbol manager)
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: rows are flattened at load instead of kept per-scope with
+    //   a row cache; nested-table expansion matches Rows() (disabled/hidden
+    //   nested tables skipped, project rows replace global rows)
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub(crate) fn load_with_global_table(
+        schematic_path: &Path,
+        global_table_path: Option<&Path>,
+    ) -> Self {
         let project_dir = schematic_path
             .parent()
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf();
-        let global_table_path = user_settings_path().map(|path| path.join("fp-lib-table"));
         let global = global_table_path
             .as_deref()
             .and_then(|path| LibraryTable::load_with_root(path, "fp_lib_table"));
@@ -519,15 +538,20 @@ impl FootprintLibraryManager {
         Self { project_dir, rows }
     }
 
-    // upstream: KIFACE_TEST_FOOTPRINT_LINK tester branches (NO_LIBRARY /
-    //   LIBRARY_NOT_ENABLED / NO_FOOTPRINT) behind ERC_TESTER::TestFootprintLinkIssues
+    // upstream: CV::testFootprintLink() (cvpcb.cpp) over
+    //   FOOTPRINT_LIBRARY_ADAPTER: LoadOne (createPlugin by row type +
+    //   FootprintEnumerate, bestEfforts=false) -> HasLibrary(false) ->
+    //   HasLibrary(true) (enabled) -> FootprintExists
     // parity_status: partial
-    // local_kind: local-only-transitional
-    // divergence: library existence is probed via the filesystem instead of the
-    //   PCB_IO footprint adapter; other plugin formats are not opened
-    // local_only_reason: footprint checking still runs on this reduced manager
-    // replaced_by: FOOTPRINT_LIBRARY_ADAPTER with PCB_IO plugin dispatch
-    // remove_when: footprint resolution moves onto the adapter owner
+    // local_kind: upstream-native
+    // divergence: only the KiCad sexpr plugin is implemented — known
+    //   non-KiCad plugin types (Legacy/Eagle/...) and unknown types both
+    //   report MissingLibrary here, where upstream dispatches to the
+    //   registered plugin; enumeration failure from corrupt sibling
+    //   .kicad_mod files (LOAD_ERROR upstream) is not probed
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
     pub(crate) fn check(&self, identifier: &str) -> Result<(), FootprintLinkError> {
         let Some((library, footprint)) = identifier.split_once(':') else {
             return Err(FootprintLinkError::InvalidIdentifier(
@@ -543,21 +567,35 @@ impl FootprintLibraryManager {
         let Some(row) = self.rows.get(library) else {
             return Err(FootprintLinkError::MissingLibrary(library.to_string()));
         };
-        if row.disabled {
-            return Err(FootprintLinkError::DisabledLibrary(library.to_string()));
+
+        // upstream: FOOTPRINT_LIBRARY_ADAPTER::createPlugin() —
+        //   EnumFromStr(row->Type()) case-insensitive plugin dispatch;
+        //   PCB_FILE_UNKNOWN fails before any LIB_DATA exists, so the
+        //   tester sees NO_LIBRARY. Only the KiCad plugin is ported.
+        if !row.row_type.eq_ignore_ascii_case("KiCad") {
+            return Err(FootprintLinkError::MissingLibrary(library.to_string()));
         }
 
+        // upstream: LoadOne() FootprintEnumerate(uri, bestEfforts=false)
+        //   throws on an unopenable library -> LOAD_ERROR -> fetchIfLoaded
+        //   is empty -> HasLibrary(false) false -> NO_LIBRARY. This check
+        //   precedes the enabled check.
         let uri = expand_env_var_substitutions(&row.uri, &self.project_dir);
         let mut library_path = PathBuf::from(uri);
         if library_path.is_relative() {
             library_path = self.project_dir.join(library_path);
         }
-        // upstream: the PCB footprint tester reports NO_LIBRARY when the
-        //   library itself cannot be opened (e.g. an unexpanded $(KISYSMOD)
-        //   URI), and NO_FOOTPRINT only when the opened library lacks the item
         if !library_path.is_dir() {
             return Err(FootprintLinkError::MissingLibrary(library.to_string()));
         }
+
+        // upstream: HasLibrary(name, true) — loaded && !row->Disabled()
+        if row.disabled {
+            return Err(FootprintLinkError::DisabledLibrary(library.to_string()));
+        }
+
+        // upstream: PCB_IO_KICAD_SEXPR::FootprintExists() — native
+        //   filesystem existence of <name>.kicad_mod in the library dir
         let footprint_path = library_path.join(format!("{footprint}.kicad_mod"));
         if footprint_path.is_file() {
             Ok(())
@@ -811,5 +849,84 @@ mod tests {
             expand_env_var_substitutions("${KICAD9_SYMBOL_DIR}/a", project_dir),
             "/legacy/symbols/a"
         );
+    }
+
+    // upstream: CV::testFootprintLink() ordering — plugin dispatch and
+    //   library open (LoadOne/FootprintEnumerate) precede the enabled
+    //   check; FootprintExists is last.
+    #[test]
+    fn footprint_check_dispatches_plugin_and_orders_open_before_enabled() {
+        let dir = temp_dir("fpcheck");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        let lib_dir = project.join("Lib.pretty");
+        std::fs::create_dir_all(&lib_dir).expect("mkdir lib");
+        write(&lib_dir.join("R_0805.kicad_mod"), "(footprint \"R_0805\")");
+        let missing_dir = project.join("Missing.pretty");
+
+        write(
+            &project.join("fp-lib-table"),
+            &format!(
+                r#"(fp_lib_table (version 7)
+                    (lib (name "Good")(type "KiCad")(uri "{}"))
+                    (lib (name "Gone")(type "KiCad")(uri "{}"))
+                    (lib (name "Off")(type "KiCad")(uri "{}")(disabled))
+                    (lib (name "OffGone")(type "KiCad")(uri "{}")(disabled))
+                    (lib (name "Bogus")(type "BogusType")(uri "{}"))
+                    (lib (name "Legacy")(type "Legacy")(uri "{}")))"#,
+                lib_dir.display(),
+                missing_dir.display(),
+                lib_dir.display(),
+                missing_dir.display(),
+                lib_dir.display(),
+                lib_dir.display(),
+            ),
+        );
+        let manager = FootprintLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+
+        // Opened KiCad library: footprint present / absent.
+        assert_eq!(manager.check("Good:R_0805"), Ok(()));
+        assert!(matches!(
+            manager.check("Good:NOPE"),
+            Err(FootprintLinkError::MissingFootprint { .. })
+        ));
+        // Unopenable library -> NO_LIBRARY, including when disabled
+        // (open precedes the enabled check).
+        assert!(matches!(
+            manager.check("Gone:R_0805"),
+            Err(FootprintLinkError::MissingLibrary(_))
+        ));
+        assert!(matches!(
+            manager.check("OffGone:R_0805"),
+            Err(FootprintLinkError::MissingLibrary(_))
+        ));
+        // Opened but disabled -> LIBRARY_NOT_ENABLED.
+        assert!(matches!(
+            manager.check("Off:R_0805"),
+            Err(FootprintLinkError::DisabledLibrary(_))
+        ));
+        // Unknown and unimplemented plugin types dispatch-fail -> NO_LIBRARY.
+        assert!(matches!(
+            manager.check("Bogus:R_0805"),
+            Err(FootprintLinkError::MissingLibrary(_))
+        ));
+        assert!(matches!(
+            manager.check("Legacy:R_0805"),
+            Err(FootprintLinkError::MissingLibrary(_))
+        ));
+        // No row at all -> NO_LIBRARY; malformed identifiers stay invalid.
+        assert!(matches!(
+            manager.check("Absent:R_0805"),
+            Err(FootprintLinkError::MissingLibrary(_))
+        ));
+        assert!(matches!(
+            manager.check("NoColon"),
+            Err(FootprintLinkError::InvalidIdentifier(_))
+        ));
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
