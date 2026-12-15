@@ -7265,6 +7265,7 @@ impl LiveReducedSubgraph {
             }
 
             let child_sheet_instance_path = child_handle.borrow().sheet_instance_path.clone();
+            let child_connection_sheet = child_connection.borrow().sheet_instance_path.clone();
             let parent_links = child_handle.borrow().bus_parent_links.clone();
 
             for link in parent_links {
@@ -7274,7 +7275,6 @@ impl LiveReducedSubgraph {
                 };
                 let parent_connection =
                     live_reduced_subgraph_effective_driver_connection_from_handle(&parent_handle);
-                let child_connection_sheet = child_connection.borrow().sheet_instance_path.clone();
                 let parent_sheet_instance_path = parent_handle.borrow().sheet_instance_path.clone();
                 if child_connection_sheet != child_sheet_instance_path
                     && child_connection_sheet != parent_sheet_instance_path
