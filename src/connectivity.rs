@@ -11342,6 +11342,21 @@ fn update_item_connectivity(
             &owned_snapshot
         }
     };
+    // Overlapping-line queries repeat per point across the label,
+    // junction, and ordered-point passes below; cache by rounded IU
+    // point (the same key overlapping_at rounds to).
+    let mut overlapping_cache: BTreeMap<(i64, i64), std::rc::Rc<Vec<usize>>> = BTreeMap::new();
+    let mut overlapping_at_60 = |at: [f64; 2]| -> std::rc::Rc<Vec<usize>> {
+        let key = (
+            (at[0] * IU_PER_MM).round() as i64,
+            (at[1] * IU_PER_MM).round() as i64,
+        );
+        overlapping_cache
+            .entry(key)
+            .or_insert_with(|| std::rc::Rc::new(screen_index.overlapping_at(60, at)))
+            .clone()
+    };
+
     let mut point_members = point_snapshot
         .values()
         .map(|point| (point_key(point.at), point.members.clone()))
@@ -11440,7 +11455,7 @@ fn update_item_connectivity(
         let SchItem::Label(label) = item else {
             continue;
         };
-        let line_candidates = screen_index.overlapping_at(60, label.at);
+        let line_candidates = overlapping_at_60(label.at);
         let hit_line_indexes: Vec<usize> = line_candidates
             .iter()
             .copied()
@@ -11473,7 +11488,7 @@ fn update_item_connectivity(
         };
         let key = connection_point_key_for_at(&point_members, junction.at);
         let members = point_members.entry(key).or_default();
-        for line_index in screen_index.overlapping_at(60, junction.at) {
+        for line_index in overlapping_at_60(junction.at).iter().copied() {
             let Some(item) = schematic.screen.items.get(line_index) else {
                 continue;
             };
@@ -11517,7 +11532,7 @@ fn update_item_connectivity(
         });
         members.dedup_by_key(|member| member.source_item);
         let at = [f64::from_bits(key.0), f64::from_bits(key.1)];
-        let point_line_candidates = screen_index.overlapping_at(60, at);
+        let point_line_candidates = overlapping_at_60(at);
         // upstream: SCH_LINE* busLine = screen->GetBus(point); GetBus forwards
         // to SCH_SCREEN::GetLine, which floors accuracy to 1 before
         // SCH_LINE::HitTest adds GetPenWidth()/2, so the threshold is pen/2 + 1.
