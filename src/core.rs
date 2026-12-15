@@ -478,6 +478,21 @@ impl SchematicProject {
         ancestors
     }
 
+    pub fn child_sheet_path_for_uuid<'a>(
+        &'a self,
+        parent_instance_path: &str,
+        sheet_uuid: Option<&str>,
+    ) -> Option<&'a LoadedSheetPath> {
+        self.sheet_children_by_parent
+            .get(parent_instance_path)
+            .and_then(|indexes| {
+                indexes
+                    .iter()
+                    .filter_map(|index| self.sheet_paths.get(*index))
+                    .find(|child| child.sheet_uuid.as_deref() == sheet_uuid)
+            })
+    }
+
     pub fn child_sheet_paths<'a>(&'a self, instance_path: &str) -> Vec<&'a LoadedSheetPath> {
         self.sheet_children_by_parent
             .get(instance_path)

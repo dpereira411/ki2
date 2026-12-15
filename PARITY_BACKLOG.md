@@ -743,7 +743,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     Named label entries likewise cached on the graph; identical measured. Label
     name caches likewise cached on the graph; identical measured.
     Hierarchical-sheet name sets likewise memoized per sheet item; identical
-    measured. Schematic lookup likewise exact-hits before canonicalizing; identical
+    measured. Child-sheet-by-UUID lookups likewise use the children index;
+    identical measured. Schematic lookup likewise exact-hits before canonicalizing; identical
     measured. Netlist BOM-exclusion checks likewise use indexed sheet lookup
     and cached sheet state; identical measured. Symbol-by-UUID lookups likewise
     indexed per schematic; identical measured.

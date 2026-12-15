@@ -1555,10 +1555,10 @@ fn child_sheet_path_for_sheet<'a>(
     parent_path: &crate::loader::LoadedSheetPath,
     sheet: &crate::model::Sheet,
 ) -> Option<&'a crate::loader::LoadedSheetPath> {
-    project
-        .child_sheet_paths(&parent_path.instance_path)
-        .into_iter()
-        .find(|child| child.sheet_uuid == sheet.uuid)
+    project.child_sheet_path_for_uuid(
+        &parent_path.instance_path,
+        sheet.uuid.as_deref(),
+    )
 }
 
 fn shown_symbol_property_text(
