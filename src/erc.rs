@@ -2889,7 +2889,7 @@ pub fn check_hierarchical_sheets(project: &SchematicProject) -> Vec<Diagnostic> 
     // follows the upstream iteration owner).
     {
         use std::collections::HashMap;
-        let mut traversal_rank: HashMap<(std::path::PathBuf, (i32, i32)), usize> =
+        let mut traversal_rank: HashMap<std::path::PathBuf, HashMap<(i32, i32), usize>> =
             HashMap::new();
         for schematic in &project.schematics {
             let index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
@@ -2905,7 +2905,9 @@ pub fn check_hierarchical_sheets(project: &SchematicProject) -> Vec<Diagnostic> 
                     schematic.screen.items.get(*item_index)
                 {
                     traversal_rank
-                        .insert((schematic.path.clone(), marker_iu(label.at)), rank);
+                        .entry(schematic.path.clone())
+                        .or_default()
+                        .insert(marker_iu(label.at), rank);
                 }
             }
         }
@@ -2931,7 +2933,11 @@ pub fn check_hierarchical_sheets(project: &SchematicProject) -> Vec<Diagnostic> 
                     .and_then(|pos| {
                         diag.path
                             .as_ref()
-                            .and_then(|path| traversal_rank.get(&(path.clone(), pos)))
+                            .and_then(|path| {
+                                traversal_rank
+                                    .get(path)
+                                    .and_then(|by_pos| by_pos.get(&pos))
+                            })
                     })
                     .copied()
                     .unwrap_or(usize::MAX)

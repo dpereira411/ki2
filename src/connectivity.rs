@@ -1568,7 +1568,8 @@ pub(crate) struct ReducedProjectNetGraph {
     live_sheet_pin_subgraph_identities: BTreeMap<ReducedProjectSheetPinIdentityKey, usize>,
     live_item_subgraph_identities: BTreeMap<(String, usize), usize>,
     live_handle_positions: BTreeMap<usize, usize>,
-    live_label_subgraph_identities: BTreeMap<(String, String), Vec<(usize, u8, PointKey)>>,
+    live_label_subgraph_identities:
+        BTreeMap<String, BTreeMap<String, Vec<(usize, u8, PointKey)>>>,
     live_no_connect_subgraph_identities: BTreeMap<ReducedProjectNoConnectIdentityKey, usize>,
     live_symbol_pin_identities: LiveSymbolPinIdentities,
     live_bus_entry_identities: LiveBusEntryIdentities,
@@ -14440,35 +14441,35 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             acc
         },
     );
-    let child_sheet_by_parent_and_uuid = inputs
-        .sheet_paths
-        .iter()
-        .filter_map(|sheet_path| {
-            let sheet_uuid = sheet_path.sheet_uuid.clone()?;
-            let parent_symbol_path = sheet_path
-                .symbol_path
-                .rsplit_once('/')
-                .map(|(parent, _)| parent)
-                .unwrap_or_default();
-            let parent_instance_path = inputs
-                .sheet_paths
-                .iter()
-                .filter(|candidate| {
-                    crate::loader::path_is_self_or_descendant(
-                        parent_symbol_path,
-                        &candidate.symbol_path,
-                    )
-                })
-                .max_by_key(|candidate| candidate.symbol_path.len())
-                .map(|candidate| candidate.instance_path.clone())
-                .unwrap_or_default();
+    let mut child_sheet_by_parent_and_uuid: BTreeMap<String, BTreeMap<String, String>> =
+        BTreeMap::new();
+    for sheet_path in inputs.sheet_paths.iter() {
+        let Some(sheet_uuid) = sheet_path.sheet_uuid.as_ref() else {
+            continue;
+        };
+        let parent_symbol_path = sheet_path
+            .symbol_path
+            .rsplit_once('/')
+            .map(|(parent, _)| parent)
+            .unwrap_or_default();
+        let parent_instance_path = inputs
+            .sheet_paths
+            .iter()
+            .filter(|candidate| {
+                crate::loader::path_is_self_or_descendant(
+                    parent_symbol_path,
+                    &candidate.symbol_path,
+                )
+            })
+            .max_by_key(|candidate| candidate.symbol_path.len())
+            .map(|candidate| candidate.instance_path.clone())
+            .unwrap_or_default();
 
-            Some((
-                (parent_instance_path, sheet_uuid),
-                sheet_path.instance_path.clone(),
-            ))
-        })
-        .collect::<BTreeMap<_, _>>();
+        child_sheet_by_parent_and_uuid
+            .entry(parent_instance_path)
+            .or_default()
+            .insert(sheet_uuid.clone(), sheet_path.instance_path.clone());
+    }
     let mut hier_parent_indexes = vec![None; reduced_subgraphs.len()];
     let mut hier_child_indexes = vec![BTreeSet::<usize>::new(); reduced_subgraphs.len()];
     let mut bus_parent_indexes = vec![BTreeSet::<usize>::new(); reduced_subgraphs.len()];
@@ -14479,11 +14480,12 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
 
     for (parent_index, subgraph) in reduced_subgraphs.iter().enumerate() {
         for hier_pin in &subgraph.hier_sheet_pins {
-            let Some(child_sheet_uuid) = hier_pin.child_sheet_uuid.clone() else {
+            let Some(child_sheet_uuid) = hier_pin.child_sheet_uuid.as_ref() else {
                 continue;
             };
             let Some(child_sheet_instance_path) = child_sheet_by_parent_and_uuid
-                .get(&(subgraph.sheet_instance_path.clone(), child_sheet_uuid))
+                .get(subgraph.sheet_instance_path.as_str())
+                .and_then(|by_uuid| by_uuid.get(child_sheet_uuid.as_str()))
             else {
                 continue;
             };
@@ -14644,8 +14646,8 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     let mut live_item_subgraph_identities = BTreeMap::new();
     let mut live_handle_positions = BTreeMap::new();
     let mut live_label_subgraph_identities: BTreeMap<
-        (String, String),
-        Vec<(usize, u8, PointKey)>,
+        String,
+        BTreeMap<String, Vec<(usize, u8, PointKey)>>,
     > = BTreeMap::new();
     let mut live_no_connect_subgraph_identities = BTreeMap::new();
     let mut live_symbol_pin_identities = LiveSymbolPinIdentities::default();
@@ -14749,7 +14751,9 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             let link = link.borrow();
             if let Some(uuid) = &link.label_uuid {
                 live_label_subgraph_identities
-                    .entry((subgraph.sheet_instance_path.clone(), uuid.clone()))
+                    .entry(subgraph.sheet_instance_path.clone())
+                    .or_default()
+                    .entry(uuid.clone())
                     .or_default()
                     .push((
                         link.source_item_index,
@@ -15829,7 +15833,8 @@ fn live_reduced_project_subgraph_index_for_label(
     let indexed_matching = match &label.uuid {
         Some(uuid) => graph
             .live_label_subgraph_identities
-            .get(&(sheet_path.instance_path.clone(), uuid.clone()))
+            .get(sheet_path.instance_path.as_str())
+            .and_then(|by_uuid| by_uuid.get(uuid.as_str()))
             .map(|candidates| {
                 candidates
                     .iter()
