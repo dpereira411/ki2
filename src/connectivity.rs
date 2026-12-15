@@ -1576,7 +1576,7 @@ pub(crate) struct ReducedProjectNetGraph {
     four_way_junction_points: Vec<ReducedFourWayJunctionPoint>,
     junction_endpoints: Vec<ReducedJunctionEndpoint>,
     nc_pin_connected_points: BTreeSet<(String, PointKey)>,
-    live_point_subgraph_identities: BTreeMap<ReducedProjectPointIdentityKey, usize>,
+    live_point_subgraph_identities: BTreeMap<String, BTreeMap<PointKey, usize>>,
     live_sheet_pin_subgraph_identities: BTreeMap<ReducedProjectSheetPinIdentityKey, usize>,
     live_item_subgraph_identities: BTreeMap<String, BTreeMap<usize, usize>>,
     live_handle_positions: BTreeMap<usize, usize>,
@@ -14675,7 +14675,8 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
 
     // First-wins live point index (live handle order); lookups fall
     // back to the epsilon scan on exact-key miss.
-    let mut live_point_subgraph_identities = BTreeMap::new();
+    let mut live_point_subgraph_identities: BTreeMap<String, BTreeMap<PointKey, usize>> =
+        BTreeMap::new();
     let mut live_sheet_pin_subgraph_identities = BTreeMap::new();
     let mut live_item_subgraph_identities: BTreeMap<String, BTreeMap<usize, usize>> =
         BTreeMap::new();
@@ -14695,10 +14696,9 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             .or_insert(position);
         for point in &subgraph.points {
             live_point_subgraph_identities
-                .entry(ReducedProjectPointIdentityKey {
-                    sheet_instance_path: subgraph.sheet_instance_path.clone(),
-                    at: *point,
-                })
+                .entry(subgraph.sheet_instance_path.clone())
+                .or_default()
+                .entry(*point)
                 .or_insert(subgraph.source_index);
         }
         for (item_index, wire_item) in subgraph.wire_items.iter().enumerate() {
@@ -15769,7 +15769,8 @@ fn live_reduced_project_subgraph_index_at(
 ) -> Option<usize> {
     if let Some(index) = graph
         .live_point_subgraph_identities
-        .get(&reduced_project_point_identity_key(sheet_path, at))
+        .get(sheet_path.instance_path.as_str())
+        .and_then(|by_point| by_point.get(&point_key(at)))
     {
         return Some(*index);
     }
@@ -15789,18 +15790,12 @@ fn live_reduced_project_subgraph_index_at(
     // The point index holds every live subgraph point by
     // (instance, point); among epsilon matches in this instance's
     // range, the scan's winner is the earliest handle position.
-    let start = ReducedProjectPointIdentityKey {
-        sheet_instance_path: sheet_path.instance_path.clone(),
-        at: PointKey(0, 0),
-    };
-    let end = ReducedProjectPointIdentityKey {
-        sheet_instance_path: sheet_path.instance_path.clone(),
-        at: PointKey(u64::MAX, u64::MAX),
-    };
     graph
         .live_point_subgraph_identities
-        .range(start..=end)
-        .filter(|(key, _index)| point_key_matches(key.at, at))
+        .get(sheet_path.instance_path.as_str())
+        .into_iter()
+        .flat_map(|by_point| by_point.range(PointKey(0, 0)..=PointKey(u64::MAX, u64::MAX)))
+        .filter(|(point, _index)| point_key_matches(**point, at))
         .filter_map(|(_key, index)| {
             graph
                 .live_handle_positions
