@@ -48,6 +48,10 @@ pub struct SchematicProject {
         RefCell<HashMap<usize, std::rc::Rc<crate::loader::ResolvedSheetTextState>>>,
     sheet_parent_by_instance: HashMap<String, String>,
     sheet_children_by_parent: HashMap<String, Vec<usize>>,
+    symbol_traversal_rank_cache:
+        RefCell<HashMap<usize, std::rc::Rc<std::collections::BTreeMap<usize, usize>>>>,
+    screen_item_index_cache:
+        RefCell<HashMap<usize, std::rc::Rc<crate::screen_rtree::ScreenItemIndex>>>,
 }
 
 impl SchematicProject {
@@ -122,6 +126,8 @@ impl SchematicProject {
             resolved_sheet_text_state_cache: RefCell::new(HashMap::new()),
             sheet_parent_by_instance,
             sheet_children_by_parent,
+            symbol_traversal_rank_cache: RefCell::new(HashMap::new()),
+            screen_item_index_cache: RefCell::new(HashMap::new()),
         }
     }
 
@@ -547,6 +553,44 @@ impl SchematicProject {
             .borrow_mut()
             .insert(key, state.clone());
         state
+    }
+
+    pub(crate) fn cached_symbol_traversal_ranks(
+        &self,
+        schematic: &Schematic,
+    ) -> std::rc::Rc<std::collections::BTreeMap<usize, usize>> {
+        let key = schematic as *const Schematic as usize;
+        if let Some(ranks) = self.symbol_traversal_rank_cache.borrow().get(&key) {
+            return ranks.clone();
+        }
+        let ranks: std::rc::Rc<std::collections::BTreeMap<usize, usize>> = std::rc::Rc::new(
+            crate::screen_rtree::symbol_iteration_order(&schematic.screen)
+                .into_iter()
+                .enumerate()
+                .map(|(rank, item_index)| (item_index, rank))
+                .collect(),
+        );
+        self.symbol_traversal_rank_cache
+            .borrow_mut()
+            .insert(key, ranks.clone());
+        ranks
+    }
+
+    pub(crate) fn cached_screen_item_index(
+        &self,
+        schematic: &Schematic,
+    ) -> std::rc::Rc<crate::screen_rtree::ScreenItemIndex> {
+        let key = schematic as *const Schematic as usize;
+        if let Some(index) = self.screen_item_index_cache.borrow().get(&key) {
+            return index.clone();
+        }
+        let index = std::rc::Rc::new(crate::screen_rtree::ScreenItemIndex::new(
+            &schematic.screen,
+        ));
+        self.screen_item_index_cache
+            .borrow_mut()
+            .insert(key, index.clone());
+        index
     }
 
     pub(crate) fn cached_resolved_sheet_text_state(

@@ -517,6 +517,7 @@ impl ScreenRTree {
 
 /// A point-queryable screen index built from the same item rectangles used by
 /// the parser's symbol-order projection.
+#[derive(Debug)]
 pub(crate) struct ScreenItemIndex {
     tree: ScreenRTree,
 }

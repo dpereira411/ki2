@@ -625,7 +625,7 @@ fn apply_marker_equivalence_filter(
                 Some(schematic) => {
                     // One screen index build serves both the symbol
                     // rank projection below and the marker traversal.
-                    let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
+                    let screen_index = project.cached_screen_item_index(schematic);
                     let mut insert_order: Vec<usize> = indexes.clone();
                     // upstream: TestLibSymbolIssues/TestFootprintLinkIssues
                     // append markers in screen symbol traversal order
@@ -1027,10 +1027,6 @@ fn resolved_property_value(properties: &[Property], token: &str) -> Option<Strin
 
 fn collect_symbol_occurrences(project: &SchematicProject) -> Vec<SymbolOccurrence> {
     let mut occurrences = Vec::new();
-    let mut traversal_ranks_cache: std::collections::HashMap<
-        std::path::PathBuf,
-        std::rc::Rc<BTreeMap<usize, usize>>,
-    > = std::collections::HashMap::new();
 
     for (sheet_ordinal, sheet_path) in project.sheet_paths.iter().enumerate() {
         let Some(schematic) = project
@@ -1045,17 +1041,7 @@ fn collect_symbol_occurrences(project: &SchematicProject) -> Vec<SymbolOccurrenc
         //   Items().OfType(SCH_SYMBOL_T) in R-tree traversal order; the
         //   reference list's first entry (base_ref) is the first symbol in
         //   that order per sheet.
-        let traversal_ranks = traversal_ranks_cache
-            .entry(schematic.path.clone())
-            .or_insert_with(|| {
-                std::rc::Rc::new(
-                    crate::screen_rtree::symbol_iteration_order(&schematic.screen)
-                        .into_iter()
-                        .enumerate()
-                        .map(|(rank, item_index)| (item_index, rank))
-                        .collect(),
-                )
-            });
+        let traversal_ranks = project.cached_symbol_traversal_ranks(schematic);
 
         for (item_index, item) in schematic.screen.items.iter().enumerate() {
             let SchItem::Symbol(symbol) = item else {
@@ -2881,7 +2867,7 @@ pub fn check_hierarchical_sheets(project: &SchematicProject) -> Vec<Diagnostic> 
         let mut traversal_rank: HashMap<std::path::PathBuf, HashMap<(i32, i32), usize>> =
             HashMap::new();
         for schematic in &project.schematics {
-            let index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
+            let index = project.cached_screen_item_index(schematic);
             let order = index.traversal_with_inserts(
                 &[],
                 crate::screen_rtree::Rect {
