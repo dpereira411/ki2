@@ -11993,15 +11993,12 @@ fn collect_connection_components_with_options(
 ) -> (Vec<ConnectionComponent>, bool) {
     // The DSU oracle must be occurrence-scoped like the cache it gates:
     // projected pins (unit selection) come from this sheet occurrence.
-    let owned_snapshot;
-    let point_snapshot = match point_snapshot {
-        Some(snapshot) => snapshot,
-        None => {
-            owned_snapshot = collect_connection_points_for_sheet(schematic, sheet_path);
-            &owned_snapshot
-        }
+    let points = match point_snapshot {
+        Some(snapshot) => snapshot.values().cloned().collect::<Vec<_>>(),
+        None => collect_connection_points_for_sheet(schematic, sheet_path)
+            .into_values()
+            .collect::<Vec<_>>(),
     };
-    let points = point_snapshot.values().cloned().collect::<Vec<_>>();
     let owned_segments;
     let owned_view;
     let segments_data = match segments {
