@@ -7372,6 +7372,8 @@ impl LiveReducedSubgraph {
         let mut refreshed_parent_links =
             BTreeMap::<usize, Vec<LiveReducedSubgraphLinkHandle>>::new();
 
+        let mut parent_connection_cache: BTreeMap<usize, LiveProjectConnectionHandle> =
+            BTreeMap::new();
         for child_handle in component {
             let child_id = live_subgraph_handle_id(child_handle);
             let child_connection =
@@ -7417,30 +7419,27 @@ impl LiveReducedSubgraph {
                     .find(|link| link.borrow().subgraph_handle.ptr_eq(&child_weak))
                     .map(|link| link.borrow().member.clone());
 
+                let parent_connection = parent_connection_cache
+                    .entry(live_subgraph_handle_id(&parent_handle))
+                    .or_insert_with(|| {
+                        live_reduced_subgraph_effective_driver_connection_from_handle(
+                            &parent_handle,
+                        )
+                    });
                 let refreshed_member = existing_member
                     .as_ref()
                     .and_then(|search| {
-                        live_reduced_subgraph_effective_driver_connection_from_handle(
-                            &parent_handle,
-                        )
-                        .borrow()
-                        .find_member_live(&search.borrow())
+                        parent_connection.borrow().find_member_live(&search.borrow())
                     })
                     .or_else(|| {
                         parent_neighbor_member.as_ref().and_then(|search| {
-                            live_reduced_subgraph_effective_driver_connection_from_handle(
-                                &parent_handle,
-                            )
-                            .borrow()
-                            .find_member_live(&search.borrow())
+                            parent_connection.borrow().find_member_live(&search.borrow())
                         })
                     })
                     .or_else(|| {
-                        live_reduced_subgraph_effective_driver_connection_from_handle(
-                            &parent_handle,
-                        )
-                        .borrow()
-                        .find_member_for_connection(&child_connection.borrow())
+                        parent_connection
+                            .borrow()
+                            .find_member_for_connection(&child_connection.borrow())
                     });
 
                 let Some(refreshed_member) = refreshed_member else {
