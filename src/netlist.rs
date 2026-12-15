@@ -855,20 +855,22 @@ fn collect_ordered_netlist_symbols<'a>(
             }
 
             let key = reference.to_ascii_uppercase();
-            let uuid = symbol.uuid.clone().unwrap_or_default();
+            // Borrowed until an insert/replace actually stores it;
+            // the former clone was paid per symbol occurrence.
+            let uuid = symbol.uuid.as_deref().unwrap_or_default();
 
             match primary_symbols.get_mut(&key) {
                 Some((_, current_uuid, current_symbol, extra_symbols)) => {
-                    if uuid < *current_uuid {
+                    if uuid < current_uuid.as_str() {
                         extra_symbols.push(*current_symbol);
-                        *current_uuid = uuid.clone();
+                        *current_uuid = uuid.to_string();
                         *current_symbol = symbol;
                     } else {
                         extra_symbols.push(symbol);
                     }
                 }
                 None => {
-                    primary_symbols.insert(key, (reference, uuid, symbol, Vec::new()));
+                    primary_symbols.insert(key, (reference, uuid.to_string(), symbol, Vec::new()));
                 }
             }
         }
