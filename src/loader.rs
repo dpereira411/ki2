@@ -989,6 +989,10 @@ pub struct LoadResult {
     pub intersheet_ref_values: HashMap<String, String>,
     pub intersheet_ref_pages_by_label: HashMap<String, BTreeSet<usize>>,
     pub sheet_pages_by_virtual_page: HashMap<usize, String>,
+    sheet_paths_by_instance: HashMap<String, usize>,
+    sheet_paths_by_symbol_path: HashMap<String, Vec<usize>>,
+    sheet_parent_by_instance: HashMap<String, String>,
+    sheet_children_by_parent: HashMap<String, Vec<usize>>,
 }
 impl LoadResult {
     pub fn root_sheet_path(&self) -> Option<&LoadedSheetPath> {
@@ -1271,18 +1275,25 @@ impl LoadResult {
     }
 
     pub fn sheet_path(&self, instance_path: &str) -> Option<&LoadedSheetPath> {
-        self.sheet_paths
-            .iter()
-            .find(|sheet_path| sheet_path.instance_path == instance_path)
+        self.sheet_paths_by_instance
+            .get(instance_path)
+            .and_then(|index| self.sheet_paths.get(*index))
     }
 
     pub fn sheet_path_for_symbol_path(&self, symbol_path: &str) -> Option<&LoadedSheetPath> {
-        self.sheet_paths
-            .iter()
-            .filter(|sheet_path| {
-                path_is_self_or_descendant(symbol_path, &sheet_path.symbol_path)
-            })
-            .max_by_key(|sheet_path| sheet_path.symbol_path.len())
+        // Longest equal-or-ancestor symbol_path wins (segment-boundary
+        // prefixes of the query, longest first); within one symbol_path
+        // the last sheet in load order wins, as max_by_key did.
+        let mut probe = symbol_path;
+        loop {
+            if let Some(indexes) = self.sheet_paths_by_symbol_path.get(probe) {
+                return indexes.last().and_then(|index| self.sheet_paths.get(*index));
+            }
+            match probe.rsplit_once('/') {
+                Some((parent, _)) => probe = parent,
+                None => return None,
+            }
+        }
     }
 
     pub fn parent_sheet_path(&self, instance_path: &str) -> Option<&LoadedSheetPath> {
@@ -1290,14 +1301,10 @@ impl LoadResult {
             return None;
         }
 
-        let current = self.sheet_path(instance_path)?;
-        let parent_symbol_path = current
-            .symbol_path
-            .rsplit_once('/')
-            .map(|(parent, _)| parent)
-            .unwrap_or_default();
-
-        self.sheet_path_for_symbol_path(parent_symbol_path)
+        let _current = self.sheet_path(instance_path)?;
+        self.sheet_parent_by_instance
+            .get(instance_path)
+            .and_then(|parent_instance| self.sheet_path(parent_instance))
     }
 
     pub fn ancestor_sheet_paths<'a>(&'a self, instance_path: &str) -> Vec<&'a LoadedSheetPath> {
@@ -1313,13 +1320,15 @@ impl LoadResult {
     }
 
     pub fn child_sheet_paths<'a>(&'a self, instance_path: &str) -> Vec<&'a LoadedSheetPath> {
-        self.sheet_paths
-            .iter()
-            .filter(|sheet_path| {
-                self.parent_sheet_path(&sheet_path.instance_path)
-                    .is_some_and(|parent| parent.instance_path == instance_path)
+        self.sheet_children_by_parent
+            .get(instance_path)
+            .map(|indexes| {
+                indexes
+                    .iter()
+                    .filter_map(|index| self.sheet_paths.get(*index))
+                    .collect()
             })
-            .collect()
+            .unwrap_or_default()
     }
 }
 
@@ -1481,6 +1490,43 @@ pub fn load_schematic_tree(root: &Path) -> Result<LoadResult, Error> {
         schematic.screen.sheet_path_occurrences =
             occurrence_counts.get(index).copied().unwrap_or(0).max(1);
     }
+    let mut sheet_paths_by_instance: HashMap<String, usize> = HashMap::new();
+    let mut sheet_paths_by_symbol_path: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut sheet_parent_by_instance: HashMap<String, String> = HashMap::new();
+    let mut sheet_children_by_parent: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, sheet_path) in sheet_paths.iter().enumerate() {
+        sheet_paths_by_instance.insert(sheet_path.instance_path.clone(), index);
+        sheet_paths_by_symbol_path
+            .entry(sheet_path.symbol_path.clone())
+            .or_default()
+            .push(index);
+    }
+    for (index, sheet_path) in sheet_paths.iter().enumerate() {
+        if sheet_path.instance_path.is_empty() {
+            continue;
+        }
+        let parent_symbol_path = sheet_path
+            .symbol_path
+            .rsplit_once('/')
+            .map(|(parent, _)| parent)
+            .unwrap_or_default();
+        if let Some(parent) = sheet_paths
+            .iter()
+            .filter(|candidate| {
+                path_is_self_or_descendant(parent_symbol_path, &candidate.symbol_path)
+            })
+            .max_by_key(|candidate| candidate.symbol_path.len())
+        {
+            sheet_parent_by_instance.insert(
+                sheet_path.instance_path.clone(),
+                parent.instance_path.clone(),
+            );
+            sheet_children_by_parent
+                .entry(parent.instance_path.clone())
+                .or_default()
+                .push(index);
+        }
+    }
     Ok(LoadResult {
         root_path,
         project,
@@ -1493,6 +1539,10 @@ pub fn load_schematic_tree(root: &Path) -> Result<LoadResult, Error> {
         intersheet_ref_values: loader.intersheet_ref_values,
         intersheet_ref_pages_by_label: loader.intersheet_ref_pages_by_label,
         sheet_pages_by_virtual_page: loader.sheet_pages_by_virtual_page,
+        sheet_paths_by_instance,
+        sheet_paths_by_symbol_path,
+        sheet_parent_by_instance,
+        sheet_children_by_parent,
     })
 }
 
