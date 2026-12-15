@@ -718,7 +718,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     identities likewise nested by base-pin key; identical measured. Live base-pin
     points likewise nested by path; identical measured. NC connected points
     likewise nested by path; identical measured. Junction endpoints likewise
-    nested by path; identical measured.
+    nested by path; identical measured. Symbol-pin snapshots likewise resolve
+    via the by-number index; identical measured.
     Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live

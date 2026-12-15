@@ -17749,22 +17749,41 @@ fn live_reduced_project_symbol_pin_snapshot(
     pin: &ReducedProjectSymbolPin,
 ) -> Option<ReducedProjectSymbolPin> {
     let subgraph_index = graph
-        .live_subgraphs
-        .iter()
-        .find_map(|subgraph| {
-            let source_index = subgraph.borrow().source_index;
-            subgraph
-                .borrow()
-                .base_pins
+        .live_symbol_pin_identities
+        .by_number
+        .get(pin.sheet_instance_path.as_str())
+        .and_then(|by_uuid| by_uuid.get(symbol_uuid))
+        .and_then(|by_point| by_point.get(&pin.at))
+        .and_then(|by_number| {
+            by_number
                 .iter()
-                .any(|candidate| {
-                    let candidate = candidate.borrow();
-                    candidate.pin.key.sheet_instance_path == pin.sheet_instance_path
-                        && candidate.pin.key.symbol_uuid == *symbol_uuid
-                        && candidate.pin.key.at == pin.at
-                        && candidate.pin.key.number == pin.number
+                .find(|(number, _)| number.as_deref() == pin.number.as_deref())
+                .map(|(_number, index)| index)
+        })
+        .copied()
+        .or_else(|| {
+            // The by-number index is populated per live base pin at
+            // graph construction with exactly the scan's fields, so a
+            // miss on a built index is final; hand-built graphs with
+            // an empty index keep the scan.
+            graph.live_symbol_pin_identities.by_number.is_empty().then_some(())
+                .and_then(|()| {
+                    graph.live_subgraphs.iter().find_map(|subgraph| {
+                        let source_index = subgraph.borrow().source_index;
+                        subgraph
+                            .borrow()
+                            .base_pins
+                            .iter()
+                            .any(|candidate| {
+                                let candidate = candidate.borrow();
+                                candidate.pin.key.sheet_instance_path == pin.sheet_instance_path
+                                    && candidate.pin.key.symbol_uuid == *symbol_uuid
+                                    && candidate.pin.key.at == pin.at
+                                    && candidate.pin.key.number == pin.number
+                            })
+                            .then_some(source_index)
+                    })
                 })
-                .then_some(source_index)
         })
         .or(pin.subgraph_index)?;
     let live_pin = live_subgraph_handle_by_projection_index(graph, subgraph_index)
