@@ -1550,6 +1550,64 @@ fn fp_validate_structural(list: &[Token]) -> bool {
     walk(&list[1..])
 }
 
+// upstream: parseZONE() T_filled_polygon —
+//   (filled_polygon [(layer "...")] [(island [yes|no])] (pts ...))
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: none for the token shapes above (island's optional bool is
+//   a single atom when present)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn fp_validate_filled_polygon(list: &[Token]) -> bool {
+    let Some(children) = fp_children(&list[1..]) else {
+        return false;
+    };
+    let mut index = 0;
+    if children.first().is_some_and(|c| fp_atom(c.first()) == Some("layer")) {
+        if !fp_single_atom(children[0]) {
+            return false;
+        }
+        index += 1;
+    }
+    if children.get(index).is_some_and(|c| fp_atom(c.first()) == Some("island")) {
+        let island = children[index];
+        if island.len() > 2
+            || (island.len() == 2 && fp_atom(island.get(1)).is_none())
+        {
+            return false;
+        }
+        index += 1;
+    }
+    children.len() == index + 1
+        && fp_atom(children[index].first()) == Some("pts")
+        && fp_validate_pts(children[index])
+}
+
+// upstream: parseZONE() T_fill_segments (legacy) —
+//   (fill_segments (pts (xy..) (xy..))+)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: none
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn fp_validate_fill_segments(list: &[Token]) -> bool {
+    let Some(children) = fp_children(&list[1..]) else {
+        return false;
+    };
+    !children.is_empty()
+        && children.iter().all(|child| {
+            fp_atom(child.first()) == Some("pts")
+                && fp_children(&child[1..]).is_some_and(|points| {
+                    points.len() == 2
+                        && points.iter().all(|pt| {
+                            fp_atom(pt.first()) == Some("xy") && fp_numeric_args(pt, &[2])
+                        })
+                })
+        })
+}
+
 // upstream: PCB_IO_KICAD_SEXPR_PARSER::parseZONE() token grammar
 // parity_status: partial
 // local_kind: upstream-native
@@ -1631,7 +1689,8 @@ fn fp_validate_zone(list: &[Token]) -> bool {
                 && fp_atom(parts[0].first()) == Some("pts")
                 && fp_validate_pts(parts[0])
         }),
-        Some("filled_polygon" | "fill_segments") => fp_validate_structural(child),
+        Some("filled_polygon") => fp_validate_filled_polygon(child),
+        Some("fill_segments") => fp_validate_fill_segments(child),
         _ => false,
     })
 }
@@ -1804,9 +1863,70 @@ fn fp_validate_dimension(list: &[Token]) -> bool {
         return false;
     }
     rest.iter().all(|child| match fp_atom(child.first()) {
-        Some("layer" | "tstamp" | "uuid" | "gr_text") => fp_validate_structural(child),
+        Some("layer" | "tstamp" | "uuid") => fp_single_atom(child),
+        Some("gr_text") => {
+            // (gr_text "<text>" (at..)(layer..)(effects..)...)
+            child.len() >= 2
+                && fp_atom(child.get(1)).is_some()
+                && fp_children(&child[2..]).is_some_and(|parts| {
+                    parts.iter().all(|part| match fp_atom(part.first()) {
+                        Some("at") => fp_numeric_args(part, &[2, 3]),
+                        Some("layer" | "hide" | "show_name" | "unlocked" | "uuid") => {
+                            fp_single_atom(part)
+                        }
+                        Some("effects") => fp_validate_effects(part),
+                        Some("justify") => {
+                            part[1..].iter().all(|t| fp_atom(Some(t)).is_some())
+                        }
+                        _ => false,
+                    })
+                })
+        }
         Some("pts") => fp_validate_pts(child),
-        _ => fp_validate_structural(child),
+        Some("height" | "leader_length" | "orientation") => fp_single_number(child),
+        Some("format") => fp_children(&child[1..]).is_some_and(|parts| {
+            parts.iter().all(|part| match fp_atom(part.first()) {
+                Some("prefix" | "suffix" | "override_value" | "suppress_zeroes") => {
+                    fp_single_atom(part)
+                }
+                Some("units" | "units_format" | "precision") => fp_single_number(part),
+                _ => false,
+            })
+        }),
+        Some("style") => fp_children(&child[1..]).is_some_and(|parts| {
+            parts.iter().all(|part| match fp_atom(part.first()) {
+                Some("thickness" | "arrow_length" | "extension_height" | "extension_offset") => {
+                    fp_single_number(part)
+                }
+                Some("arrow_direction") => {
+                    fp_single_atom(part)
+                        && matches!(fp_atom(part.get(1)), Some("inward" | "outward"))
+                }
+                Some("text_position_mode" | "text_frame") => fp_single_number(part),
+                Some("keep_text_aligned") => fp_single_atom(part),
+                _ => false,
+            })
+        }),
+        Some("feature1" | "feature2") => fp_children(&child[1..]).is_some_and(|parts| {
+            parts.len() == 1
+                && fp_atom(parts[0].first()) == Some("pts")
+                && fp_validate_pts(parts[0])
+        }),
+        Some("crossbar" | "arrow1a" | "arrow1b" | "arrow2a" | "arrow2b") => {
+            fp_children(&child[1..]).is_some_and(|parts| {
+                parts.len() == 1
+                    && fp_atom(parts[0].first()) == Some("pts")
+                    && fp_children(&parts[0][1..]).is_some_and(|points| {
+                        points.len() == 2
+                            && points.iter().all(|pt| {
+                                fp_atom(pt.first()) == Some("xy")
+                                    && fp_numeric_args(pt, &[2])
+                            })
+                    })
+            })
+        }
+        Some("locked") => fp_single_atom(child),
+        _ => false,
     })
 }
 
@@ -3013,6 +3133,22 @@ mod tests {
             (
                 "badbarcode",
                 "(footprint \"X\" (barcode (at 0 0) (bogus_child 1)))",
+            ),
+            (
+                "badfilledzone",
+                "(footprint \"X\" (zone (layer \"F.Cu\") (filled_polygon (layer \"F.Cu\"))))",
+            ),
+            (
+                "badfillseg",
+                "(footprint \"X\" (zone (layer \"F.Cu\") (fill_segments (pts (xy 0 0) (xy 1 1) (xy 2 2)))))",
+            ),
+            (
+                "baddimstyle",
+                "(footprint \"X\" (dimension (type aligned) (style (arrow_direction sideways))))",
+            ),
+            (
+                "baddimformat",
+                "(footprint \"X\" (dimension (type aligned) (format (bogus_token 1))))",
             ),
         ] {
             write(&fp_dir.join(format!("{name}.kicad_mod")), body);

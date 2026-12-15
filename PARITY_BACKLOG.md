@@ -2635,9 +2635,9 @@ Footprint-link ERC issues:
     LOADED/LOAD_ERROR never re-probed, FootprintExists still hits the FS).
     Remaining: non-KiCad plugin implementations, full .kicad_mod object
     parsing (enumerate probe is token-level validation incl. dedicated
-    zone/group/table/image/barcode/dimension/point grammars, verified
-    against all 155 stock .pretty dirs; filled_polygon and dimension
-    flavor-specific children structural only), async load/timestamps/preload
+    zone/filled_polygon/fill_segments/group/table/image/barcode/
+    dimension-flavor/point grammars, verified against all 155 stock
+    .pretty dirs), async load/timestamps/preload
 - unblock path:
   1. [x] add reduced footprint-library table / project source layer
   2. [x] add reduced footprint-link resolution for symbols with assigned footprints
