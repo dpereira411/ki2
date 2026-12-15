@@ -729,7 +729,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     resolves from cached symbol state; identical measured. Screen traversal
     indexes likewise cached on the project; identical measured. Symbol iteration
     orders likewise cached on the project; identical measured. ERC schematic
-    lookups likewise use the path index; identical measured. Sheet parent/child lookups likewise indexed at
+    lookups likewise use the path index; identical measured. Connected-wire
+    labels likewise resolve via the project index; identical measured. Sheet parent/child lookups likewise indexed at
     construction; identical measured. Per-sheet live handles likewise borrowed
     from the instance index; identical measured. ERC sheet states likewise cached
     on the project; identical measured. BOM group values likewise memoized per

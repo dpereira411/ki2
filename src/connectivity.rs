@@ -20028,11 +20028,8 @@ pub(crate) fn reduced_project_bus_entry_conflicts(
         candidate
             .test_names
             .extend(reduced_connected_wire_label_full_names_at(
-                &project.schematics,
-                &project.sheet_paths,
+                project,
                 sheet_path,
-                project.project.as_ref(),
-                project.current_variant(),
                 candidate.entry_at,
             ));
         candidate.test_names.sort();
@@ -22830,17 +22827,11 @@ pub(crate) fn connected_wire_segment_indices(
 // re-deriving it independently inside ERC. Remaining divergence is fuller live item ownership and
 // cached connection-object names.
 pub(crate) fn reduced_connected_wire_label_full_names_at(
-    schematics: &[Schematic],
-    sheet_paths: &[LoadedSheetPath],
+    project: &SchematicProject,
     sheet_path: &LoadedSheetPath,
-    project: Option<&LoadedProjectSettings>,
-    current_variant: Option<&str>,
     at: [f64; 2],
 ) -> Vec<String> {
-    let Some(schematic) = schematics
-        .iter()
-        .find(|schematic| schematic.path == sheet_path.schematic_path)
-    else {
+    let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
         return Vec::new();
     };
 
@@ -22851,11 +22842,11 @@ pub(crate) fn reduced_connected_wire_label_full_names_at(
     let junctions = &inputs.junctions;
     let connected_segments = connected_wire_segment_indices(wire_segments, junctions, at);
     let sheet_path_prefix = reduced_net_name_sheet_path_prefix(
-        schematics,
-        sheet_paths,
+        &project.schematics,
+        &project.sheet_paths,
         sheet_path,
-        project,
-        current_variant,
+        project.project.as_ref(),
+        project.current_variant(),
     );
 
     let mut names = schematic
@@ -22872,11 +22863,11 @@ pub(crate) fn reduced_connected_wire_label_full_names_at(
                 })
                 .then(|| {
                     let shown = shown_label_text_without_connectivity(
-                        schematics,
-                        sheet_paths,
+                        &project.schematics,
+                        &project.sheet_paths,
                         sheet_path,
-                        project,
-                        current_variant,
+                        project.project.as_ref(),
+                        project.current_variant(),
                         label,
                     );
                     let source = match label.kind {
