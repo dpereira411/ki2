@@ -5810,6 +5810,47 @@ fn worksheet_parser_rejects_unknown_items_and_tbtext_children() {
 }
 
 #[test]
+fn worksheet_parser_validates_graphic_item_bodies() {
+    // upstream: DRAWING_SHEET_PARSER::parseGraphic()/parsePolygon()/
+    //   parseBitmap() token sets, Unexpected() defaults, and
+    //   parseInt( 1, 100 ) repeat range.
+    let dir = env::temp_dir().join(format!(
+        "ki2_worksheet_graphics_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let path = dir.join("graphics.kicad_wks");
+    let parse = |raw: &str| {
+        ki2::worksheet::parse_reduced_worksheet_text_items(&path, raw, Some(1), None)
+    };
+
+    let valid = parse(
+        "(kicad_wks (version 20210606) (generator pl_editor) \
+         (rect (name \"\") (start 110 34) (end 2 2) (comment \"frame\")) \
+         (line (start 50 2 ltcorner) (end 50 0 ltcorner) (repeat 30) (incrx 50)) \
+         (polygon (pos 1 2) (pts (xy 0 0) (xy 5 0) (xy 5 5)) (linewidth 0.2) (rotate 90)) \
+         (bitmap (pos 3 4) (scale 1.5) (data QUJD REVG)))",
+    );
+    assert!(valid.is_ok(), "{valid:?}");
+
+    for raw in [
+        "(kicad_wks (version 20210606) (rect (bogus 1)))",
+        "(kicad_wks (version 20210606) (line (start 0 0) (end 1 1) (repeat 101)))",
+        "(kicad_wks (version 20210606) (line (start 0 0) (end 1 1) (repeat 0)))",
+        "(kicad_wks (version 20210606) (polygon (pts (zz 0 0))))",
+        "(kicad_wks (version 20210606) (bitmap (bogus 1)))",
+        "(kicad_wks (version 20210606) (bitmap (data (nested))))",
+    ] {
+        assert!(parse(raw).is_err(), "expected rejection: {raw}");
+    }
+
+    let _ = fs::remove_dir(dir);
+}
+
+#[test]
 fn current_drawing_sheet_text_items_parse_filesystem_tbtext() {
     let dir = std::env::temp_dir().join(format!(
         "ki2_filesystem_drawing_sheet_text_items_{}",

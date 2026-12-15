@@ -206,11 +206,12 @@ impl ReducedWorksheetParser {
                 }
                 "setup" => self.parse_setup()?,
                 "tbtext" => items.extend(self.parse_tbtext()?),
-                // upstream: DRAWING_SHEET_PARSER::Parse() graphic branches
-                //   (line/rect/polygon/bitmap) — bodies are validated by
-                //   parseGraphic/parsePolygon/parseBitmap upstream; the
-                //   reduced model skips them (no text payload for ERC).
-                "line" | "rect" | "polygon" | "bitmap" => self.skip_current_list_body()?,
+                // upstream: Parse() graphic branches validate bodies via
+                //   parseGraphic/parsePolygon/parseBitmap; values are
+                //   discarded locally (graphics carry no ERC text payload).
+                "line" | "rect" => self.parse_graphic()?,
+                "polygon" => self.parse_polygon()?,
+                "bitmap" => self.parse_bitmap()?,
                 // upstream: default: Unexpected( CurText() )
                 _ => {
                     return Err(self.validation(
@@ -289,6 +290,201 @@ impl ReducedWorksheetParser {
 
         self.need_right()?;
         Ok(self.expand_repeated_text_item(&item))
+    }
+
+    // upstream: DRAWING_SHEET_PARSER::parseGraphic()
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: values are validated and discarded (no DS_DATA_ITEM
+    //   graphics model); the legacy bare-`end` token tolerance upstream
+    //   ("ugly hack" for a few demo files) is not reproduced — a bare
+    //   non-`(` child is an error here
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    fn parse_graphic(&mut self) -> Result<(), Error> {
+        while !self.at_right() {
+            self.need_left()?;
+            let span = self.current_span();
+            let head = self.need_atom("graphic child")?;
+
+            match head.as_str() {
+                "comment" | "name" => {
+                    self.need_symbol_number_or_quoted("graphic text")?;
+                    self.need_right()?;
+                }
+                "option" => {
+                    self.parse_page_option()?;
+                }
+                "start" | "end" => {
+                    self.parse_pos()?;
+                }
+                "repeat" => {
+                    let span = self.current_span();
+                    let count = self.parse_int("repeat count")?;
+                    if !(1..=100).contains(&count) {
+                        return Err(self.validation(span, "repeat count out of range 1..100"));
+                    }
+                    self.need_right()?;
+                }
+                "incrx" | "incry" | "linewidth" => {
+                    self.parse_double("graphic increment/width")?;
+                    self.need_right()?;
+                }
+                _ => {
+                    return Err(self.validation(
+                        span,
+                        format!("unexpected graphic child '{head}'"),
+                    ));
+                }
+            }
+        }
+
+        self.need_right()
+    }
+
+    // upstream: DRAWING_SHEET_PARSER::parsePolygon() + parsePolyOutline()
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: outline points are validated and discarded (no
+    //   DS_DATA_ITEM_POLYGONS model)
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    fn parse_polygon(&mut self) -> Result<(), Error> {
+        while !self.at_right() {
+            self.need_left()?;
+            let span = self.current_span();
+            let head = self.need_atom("polygon child")?;
+
+            match head.as_str() {
+                "comment" | "name" => {
+                    self.need_symbol_number_or_quoted("polygon text")?;
+                    self.need_right()?;
+                }
+                "option" => {
+                    self.parse_page_option()?;
+                }
+                "pos" => {
+                    self.parse_pos()?;
+                }
+                "pts" => {
+                    while !self.at_right() {
+                        self.need_left()?;
+                        let point_span = self.current_span();
+                        let point_head = self.need_atom("polygon point")?;
+                        if point_head != "xy" {
+                            return Err(self.validation(
+                                point_span,
+                                format!("unexpected polygon point '{point_head}'"),
+                            ));
+                        }
+                        self.parse_double("x coordinate")?;
+                        self.parse_double("y coordinate")?;
+                        self.need_right()?;
+                    }
+                    self.need_right()?;
+                }
+                "rotate" | "incrx" | "incry" | "linewidth" => {
+                    self.parse_double("polygon value")?;
+                    self.need_right()?;
+                }
+                "repeat" => {
+                    let span = self.current_span();
+                    let count = self.parse_int("repeat count")?;
+                    if !(1..=100).contains(&count) {
+                        return Err(self.validation(span, "repeat count out of range 1..100"));
+                    }
+                    self.need_right()?;
+                }
+                _ => {
+                    return Err(self.validation(
+                        span,
+                        format!("unexpected polygon child '{head}'"),
+                    ));
+                }
+            }
+        }
+
+        self.need_right()
+    }
+
+    // upstream: DRAWING_SHEET_PARSER::parseBitmap() + readPngdata()
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: image payloads are token-validated and discarded; the
+    //   base64/image decode upstream (ReadImageFile/LoadLegacyData) is not
+    //   ported, so corrupt image data is accepted here
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    fn parse_bitmap(&mut self) -> Result<(), Error> {
+        while !self.at_right() {
+            self.need_left()?;
+            let span = self.current_span();
+            let head = self.need_atom("bitmap child")?;
+
+            match head.as_str() {
+                "comment" | "name" => {
+                    self.need_symbol_number_or_quoted("bitmap text")?;
+                    self.need_right()?;
+                }
+                "option" => {
+                    self.parse_page_option()?;
+                }
+                "pos" => {
+                    self.parse_pos()?;
+                }
+                "repeat" => {
+                    let span = self.current_span();
+                    let count = self.parse_int("repeat count")?;
+                    if !(1..=100).contains(&count) {
+                        return Err(self.validation(span, "repeat count out of range 1..100"));
+                    }
+                    self.need_right()?;
+                }
+                "incrx" | "incry" | "linewidth" | "scale" => {
+                    self.parse_double("bitmap value")?;
+                    self.need_right()?;
+                }
+                "data" => {
+                    while !self.at_right() {
+                        if self.at_left() {
+                            return Err(self.validation(
+                                self.current_span(),
+                                "expecting base64 image data",
+                            ));
+                        }
+                        self.idx += 1;
+                    }
+                    self.need_right()?;
+                }
+                "pngdata" => {
+                    while !self.at_right() {
+                        self.need_left()?;
+                        let data_span = self.current_span();
+                        let data_head = self.need_atom("pngdata child")?;
+                        if data_head != "data" {
+                            return Err(self.validation(
+                                data_span,
+                                format!("unexpected pngdata child '{data_head}'"),
+                            ));
+                        }
+                        self.need_symbol_number_or_quoted("png data")?;
+                        self.need_right()?;
+                    }
+                    self.need_right()?;
+                }
+                _ => {
+                    return Err(self.validation(
+                        span,
+                        format!("unexpected bitmap child '{head}'"),
+                    ));
+                }
+            }
+        }
+
+        self.need_right()
     }
 
     fn parse_pos(&mut self) -> Result<([f64; 2], WorksheetCornerAnchor), Error> {

@@ -2579,12 +2579,16 @@ Drawing-sheet text-vars:
     iterates items per sheet with assertion suppression, " (in drawing sheet)" suffix,
     and marker positions. Native kicad-cli probe did not load the custom worksheet in
     the probe fixture shape, so per-sheet counts are source-derived, not native-verified.
-  - graphic worksheet items (line/rect/polygon/bitmap) are skipped without upstream
-    body validation; shown-text resolution uses current-sheet context instead of the
-    dummy page/sheet/file values upstream ERC passes
+  - graphic worksheet item bodies are validated token-wise (2026-12-15:
+    parseGraphic/parsePolygon/parseBitmap token sets + repeat range) but values are
+    discarded, image payloads are not decoded, and upstream's legacy bare-`end`
+    tolerance is not reproduced; shown-text resolution uses current-sheet context
+    instead of the dummy page/sheet/file values upstream ERC passes. Native
+    kicad-cli probes did not load the custom worksheet in the probe fixture shape,
+    so drawing-sheet ERC counts remain source-derived, not native-verified
 - unblock path:
   1. expand beyond reduced `tbtext`-only carrier (text items done; graphics carry no text)
-  2. model non-`tbtext` worksheet items (strictness done; graphic body validation remains)
+  2. [x] model non-`tbtext` worksheet items (strictness + graphic body validation done)
   3. [x] port fuller drawing-sheet shown-text / painter semantics only as needed by the owning ERC path
      (per-sheet TestTextVars branch; full painter/title-block resolver still open)
 
