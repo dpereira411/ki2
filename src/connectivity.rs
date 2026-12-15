@@ -15212,7 +15212,12 @@ fn collect_reduced_project_net_map_from_subgraphs(
 
         let net_map_name = reduced_subgraph_net_map_name(&subgraph);
         if reduced_project_chosen_driver_index(&subgraph).is_some() {
-            driven.entry(subgraph.code).or_default().insert(net_map_name.clone());
+            if !driven
+                .get(&subgraph.code)
+                .is_some_and(|names| names.contains(net_map_name.as_str()))
+            {
+                driven.entry(subgraph.code).or_default().insert(net_map_name.clone());
+            }
         }
         if grouped
             .get(&subgraph.code)
@@ -15632,7 +15637,12 @@ fn live_reduced_project_net_map_entries(
             .map(|live| live_reduced_subgraph_primary_driver(live).is_some())
             .unwrap_or_else(|| reduced_project_chosen_driver_index(subgraph).is_some());
         if has_driver {
-            driven.entry(net_identity.code).or_default().insert(net_identity.name.clone());
+            if !driven
+                .get(&net_identity.code)
+                .is_some_and(|names| names.contains(net_identity.name.as_str()))
+            {
+                driven.entry(net_identity.code).or_default().insert(net_identity.name.clone());
+            }
         }
         if grouped
             .get(&net_identity.code)
