@@ -16561,24 +16561,25 @@ fn live_reduced_project_sheet_pin_names(
         .collect()
 }
 
-fn live_reduced_project_subgraph_handles_in_sheet(
-    graph: &ReducedProjectNetGraph,
+fn live_reduced_project_subgraph_handles_in_sheet<'a>(
+    graph: &'a ReducedProjectNetGraph,
     sheet_instance_path: &str,
-) -> Vec<LiveReducedSubgraphHandle> {
+) -> std::borrow::Cow<'a, [LiveReducedSubgraphHandle]> {
     if graph.live_handles_by_instance.is_empty() && !graph.live_subgraphs.is_empty() {
         // Manually built graphs without the cached index: scan.
-        return graph
-            .live_subgraphs
-            .iter()
-            .filter(|subgraph| subgraph.borrow().sheet_instance_path == sheet_instance_path)
-            .cloned()
-            .collect();
+        return std::borrow::Cow::Owned(
+            graph
+                .live_subgraphs
+                .iter()
+                .filter(|subgraph| subgraph.borrow().sheet_instance_path == sheet_instance_path)
+                .cloned()
+                .collect(),
+        );
     }
-    graph
-        .live_handles_by_instance
-        .get(sheet_instance_path)
-        .cloned()
-        .unwrap_or_default()
+    match graph.live_handles_by_instance.get(sheet_instance_path) {
+        Some(handles) => std::borrow::Cow::Borrowed(handles),
+        None => std::borrow::Cow::Borrowed(&[]),
+    }
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
