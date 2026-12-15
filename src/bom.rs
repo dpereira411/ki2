@@ -634,14 +634,21 @@ fn shorthand_refs(refs: &[&BomRef<'_>], ref_delimiter: &str, ref_range_delimiter
 // replaced_by: none
 // remove_when: none
 fn dedup_refs<'a>(refs: &[&'a BomRef<'_>]) -> Vec<&'a BomRef<'a>> {
-    let mut sorted: Vec<&BomRef<'_>> = refs.to_vec();
-    sorted.sort_by(|lhs, rhs| {
-        crate::netlist::str_num_cmp(
-            &format!("{}{}", lhs.ref_prefix, lhs.ref_number()),
-            &format!("{}{}", rhs.ref_prefix, rhs.ref_number()),
-            true,
-        )
-    });
+    let mut decorated_refs: Vec<(crate::netlist::NetlistStrNumKey, &BomRef<'_>)> = refs
+        .iter()
+        .map(|bom_ref| {
+            (
+                crate::netlist::netlist_str_num_key(
+                    &format!("{}{}", bom_ref.ref_prefix, bom_ref.ref_number()),
+                    true,
+                ),
+                *bom_ref,
+            )
+        })
+        .collect();
+    decorated_refs.sort_by(|(lhs_key, _), (rhs_key, _)| lhs_key.cmp(rhs_key));
+    let mut sorted: Vec<&BomRef<'_>> =
+        decorated_refs.into_iter().map(|(_key, bom_ref)| bom_ref).collect();
     sorted.dedup_by(|a, b| {
         if a.num_ref < 0 {
             return false;
@@ -1244,9 +1251,18 @@ fn libcpp_sort<T: Clone, F: FnMut(&T, &T) -> bool>(values: &mut [T], comp: &mut 
 // remove_when: none
 fn sort_rows<'a>(project: &SchematicProject, rows: &mut [BomRow<'a>], preset: &BomPreset) {
     for row in rows.iter_mut() {
-        row.refs.sort_by(|lhs, rhs| {
-            crate::netlist::str_num_cmp(&lhs.full_ref_key(), &rhs.full_ref_key(), true)
-        });
+        let mut decorated_refs: Vec<(crate::netlist::NetlistStrNumKey, &BomRef<'_>)> = row
+            .refs
+            .iter()
+            .map(|bom_ref| {
+                (
+                    crate::netlist::netlist_str_num_key(&bom_ref.full_ref_key(), true),
+                    *bom_ref,
+                )
+            })
+            .collect();
+        decorated_refs.sort_by(|(lhs_key, _), (rhs_key, _)| lhs_key.cmp(rhs_key));
+        row.refs = decorated_refs.into_iter().map(|(_key, bom_ref)| bom_ref).collect();
     }
 
     let sort_field = if preset.fields.iter().any(|f| f.name == preset.sort_field) {

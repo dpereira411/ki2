@@ -587,6 +587,84 @@ fn natural_compare_segment(a: &str, b: &str) -> std::cmp::Ordering {
         .then_with(|| a.len().cmp(&b.len()))
 }
 
+// Decorate-sort key form of str_num_cmp: digit runs key by
+// (normalized length, normalized digits, raw length), matching
+// natural_compare_segment including its raw-length tiebreak;
+// non-digit chars key by the (optionally lowercased) char.
+#[derive(Clone)]
+pub(crate) enum NetlistStrNumChunk {
+    Char(char),
+    Num(char, String, usize),
+}
+
+impl PartialEq for NetlistStrNumChunk {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (NetlistStrNumChunk::Char(a), NetlistStrNumChunk::Char(b)) => a == b,
+            (NetlistStrNumChunk::Num(_, a, la), NetlistStrNumChunk::Num(_, b, lb)) => {
+                a == b && la == lb
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Eq for NetlistStrNumChunk {}
+
+impl PartialOrd for NetlistStrNumChunk {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for NetlistStrNumChunk {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match (self, other) {
+            (NetlistStrNumChunk::Char(a), NetlistStrNumChunk::Char(b)) => a.cmp(b),
+            (NetlistStrNumChunk::Num(_, a, la), NetlistStrNumChunk::Num(_, b, lb)) => a
+                .len()
+                .cmp(&b.len())
+                .then_with(|| a.cmp(b))
+                .then_with(|| la.cmp(lb)),
+            (NetlistStrNumChunk::Num(first, _, _), NetlistStrNumChunk::Char(b)) => first.cmp(b),
+            (NetlistStrNumChunk::Char(a), NetlistStrNumChunk::Num(first, _, _)) => a.cmp(first),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct NetlistStrNumKey(Vec<NetlistStrNumChunk>);
+
+pub(crate) fn netlist_str_num_key(text: &str, ignore_case: bool) -> NetlistStrNumKey {
+    let mut chunks = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch.is_ascii_digit() {
+            let first = ch;
+            let mut digits = String::new();
+            digits.push(ch);
+            while let Some(next) = chars.peek().copied() {
+                if !next.is_ascii_digit() {
+                    break;
+                }
+                digits.push(next);
+                chars.next();
+            }
+            let raw_len = digits.len();
+            let trimmed = digits.trim_start_matches('0');
+            let normalized = if trimmed.is_empty() { "0" } else { trimmed };
+            chunks.push(NetlistStrNumChunk::Num(first, normalized.to_string(), raw_len));
+        } else {
+            chunks.push(NetlistStrNumChunk::Char(if ignore_case {
+                ch.to_ascii_lowercase()
+            } else {
+                ch
+            }));
+        }
+    }
+    NetlistStrNumKey(chunks)
+}
+
 pub(crate) fn str_num_cmp(a: &str, b: &str, ignore_case: bool) -> std::cmp::Ordering {
     use std::cmp::Ordering;
 
@@ -812,8 +890,12 @@ fn collect_ordered_netlist_symbols<'a>(
             }
         }
 
-        let mut primaries = primary_symbols.into_values().collect::<Vec<_>>();
-        primaries.sort_by(|(lhs_ref, ..), (rhs_ref, ..)| str_num_cmp(lhs_ref, rhs_ref, true));
+        let mut primaries: Vec<(NetlistStrNumKey, _)> = primary_symbols
+            .into_values()
+            .map(|entry| (netlist_str_num_key(&entry.0, true), entry))
+            .collect();
+        primaries.sort_by(|(lhs_key, _), (rhs_key, _)| lhs_key.cmp(rhs_key));
+        let primaries: Vec<_> = primaries.into_iter().map(|(_key, entry)| entry).collect();
 
         for (reference, _uuid, symbol, extra_symbols) in primaries {
             // findNextSymbol(): libSymbol->GetUnitCount() > 1.
@@ -1575,8 +1657,13 @@ fn lib_symbol_to_xml_libpart(lib_id: &str, lib_symbol: &crate::model::LibSymbol)
         }
     }
 
-    let mut pins = pins.into_values().collect::<Vec<_>>();
-    pins.sort_by(|lhs, rhs| str_num_cmp(&lhs.number, &rhs.number, true));
+    let mut decorated_pins: Vec<(NetlistStrNumKey, NetlistLibPartPin)> = pins
+        .into_values()
+        .map(|pin| (netlist_str_num_key(&pin.number, true), pin))
+        .collect();
+    decorated_pins.sort_by(|(lhs_key, _), (rhs_key, _)| lhs_key.cmp(rhs_key));
+    let pins: Vec<NetlistLibPartPin> =
+        decorated_pins.into_iter().map(|(_key, pin)| pin).collect();
 
     NetlistLibPart {
         lib,
