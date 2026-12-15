@@ -2619,11 +2619,13 @@ Library-symbol ERC issues:
      EAGLE symbol dispatch ported 2026-12-15 (XML enumerate probe +
      deviceset/gate pin conversion; graphics and <connects> pad mapping
      unconverted).
-     Remaining: other SCH_IO/PCB_IO plugins (Altium/CADSTAR/Database/
+     Remaining: other SCH_IO/PCB_IO plugins (CADSTAR/Database/
      EasyEDAPro/HTTP/PADS; gEDA/LTspice library loading is NOT_IMPLEMENTED
      upstream so dispatch-failure parity already holds; EasyEDA Std
      dispatched 2026-12-15 with SYMBOL/LIB pin conversion, graphics
-     unconverted),
+     unconverted; Altium dispatched 2026-12-15 with CFB reader +
+     FileHeader probe + text/binary PIN record conversion, graphics and
+     PinFrac corrections unported),
      change-notification reload; async LIB_DATA lifecycle ported 2026-12-15
      (AsyncLoad worker pool with LOADING-at-queue-time, BlockUntilLoaded,
      abortLoad, AsyncLoadProgress, LOADING-retry on synchronous LoadOne);

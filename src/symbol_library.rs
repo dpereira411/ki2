@@ -873,7 +873,7 @@ impl SymbolLibraryManager {
             };
             if !matches!(
                 row.row_type.as_str(),
-                "KiCad" | "Legacy" | "EAGLE" | "EasyEDA (JLCEDA) Std"
+                "KiCad" | "Legacy" | "EAGLE" | "EasyEDA (JLCEDA) Std" | "Altium"
             ) {
                 continue;
             }
@@ -1083,7 +1083,7 @@ impl SymbolLibraryManager {
                 };
                 if !matches!(
                     row.row_type.as_str(),
-                    "KiCad" | "Legacy" | "EAGLE" | "EasyEDA (JLCEDA) Std"
+                    "KiCad" | "Legacy" | "EAGLE" | "EasyEDA (JLCEDA) Std" | "Altium"
                 ) {
                     return Err(());
                 }
@@ -1226,6 +1226,9 @@ fn symbol_library_file_opens(path: &Path, row_type: &str) -> bool {
         //   "EasyEDA (JLCEDA) Std" spelling); enumerate =
         //   FindSchFileInStream JSON docType recognition
         "EasyEDA (JLCEDA) Std" => crate::parser::easyeda_symbol_library_opens(path),
+        // upstream: SCH_IO_ALTIUM plugin dispatch (exact "Altium"
+        //   spelling); enumerate = ensureLoadedLibrary CFB conversion
+        "Altium" => crate::parser::altium_symbol_library_opens(path),
         "Legacy" => {
             let Ok(raw) = std::fs::read_to_string(path) else {
                 return false;
@@ -3495,6 +3498,204 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    // Minimal OLE2/CFB writer for Altium tests: one miniFAT, streams
+    //   "FileHeader" and "<symbol>/Data" (regular directory layout v3).
+    fn write_test_schlib(path: &Path, symbol_name: &str, data_stream: &[u8], header: &str) {
+        fn record(text: &str) -> Vec<u8> {
+            let mut payload = text.as_bytes().to_vec();
+            payload.push(0);
+            let mut out = (payload.len() as u32).to_le_bytes().to_vec();
+            out.extend_from_slice(&payload);
+            out
+        }
+        fn dir_entry(
+            name: &str,
+            obj_type: u8,
+            start: i32,
+            size: u64,
+            left: i32,
+            right: i32,
+            child: i32,
+        ) -> Vec<u8> {
+            let mut entry = vec![0u8; 128];
+            let mut units: Vec<u8> = Vec::new();
+            for unit in name.encode_utf16().chain(std::iter::once(0)) {
+                units.extend_from_slice(&unit.to_le_bytes());
+            }
+            entry[..units.len()].copy_from_slice(&units);
+            entry[64..66].copy_from_slice(&(units.len() as u16).to_le_bytes());
+            entry[66] = obj_type;
+            entry[68..72].copy_from_slice(&left.to_le_bytes());
+            entry[72..76].copy_from_slice(&right.to_le_bytes());
+            entry[76..80].copy_from_slice(&child.to_le_bytes());
+            entry[116..120].copy_from_slice(&start.to_le_bytes());
+            entry[120..128].copy_from_slice(&size.to_le_bytes());
+            entry
+        }
+
+        let header_stream = record(&format!("|HEADER={header}|SIZE1=6|"));
+        let streams: Vec<&[u8]> = vec![&header_stream, data_stream];
+        // Mini container: FileHeader mini sectors then Data mini sectors.
+        let mut mini_container: Vec<u8> = Vec::new();
+        let mut mini_fat: Vec<i32> = Vec::new();
+        let mut stream_starts = Vec::new();
+        for content in &streams {
+            let start = (mini_container.len() / 64) as i32;
+            stream_starts.push(start);
+            let sectors = content.chunks(64).count().max(1);
+            for i in 0..sectors {
+                let chunk = &content[i * 64..((i + 1) * 64).min(content.len())];
+                mini_container.extend_from_slice(chunk);
+                mini_container.resize(mini_container.len() + (64 - chunk.len()), 0);
+                mini_fat.push(if i + 1 == sectors { -2 } else { start + i as i32 + 1 });
+            }
+        }
+        while mini_container.len() % 512 != 0 {
+            mini_container.push(0);
+        }
+        // Sectors: 0=directory, 1=mini container, 2=miniFAT, 3=FAT.
+        let mut fat = vec![0xFFFF_FFFFu32; 128];
+        fat[0] = 0xFFFF_FFFD;
+        fat[1] = 0xFFFF_FFFE;
+        fat[2] = 0xFFFF_FFFE;
+        fat[3] = 0xFFFF_FFFD;
+        let mut minifat_sector = vec![0xFFu8; 512];
+        for (i, value) in mini_fat.iter().enumerate() {
+            minifat_sector[i * 4..i * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let mut fat_sector = vec![0xFFu8; 512];
+        for (i, value) in fat.iter().enumerate() {
+            fat_sector[i * 4..i * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        }
+
+        let no_stream: i32 = -1;
+        let mut directory = Vec::new();
+        directory.extend(dir_entry("Root Entry", 5, 1, mini_container.len() as u64, no_stream, no_stream, 1));
+        directory.extend(dir_entry("FileHeader", 2, stream_starts[0], streams[0].len() as u64, no_stream, 2, no_stream));
+        directory.extend(dir_entry(symbol_name, 1, 0, 0, no_stream, no_stream, 3));
+        directory.extend(dir_entry("Data", 2, stream_starts[1], streams[1].len() as u64, no_stream, no_stream, no_stream));
+        let _ = directory.len();
+
+        let mut header = vec![0u8; 512];
+        header[..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+        header[24..26].copy_from_slice(&0x003Eu16.to_le_bytes());
+        header[26..28].copy_from_slice(&0x0003u16.to_le_bytes());
+        header[28..30].copy_from_slice(&0xFFFEu16.to_le_bytes());
+        header[30..32].copy_from_slice(&9u16.to_le_bytes());
+        header[32..34].copy_from_slice(&6u16.to_le_bytes());
+        header[40..44].copy_from_slice(&0u32.to_le_bytes());
+        header[44..48].copy_from_slice(&1u32.to_le_bytes());
+        header[48..52].copy_from_slice(&0u32.to_le_bytes());
+        header[56..60].copy_from_slice(&4096u32.to_le_bytes());
+        header[60..64].copy_from_slice(&2u32.to_le_bytes());
+        header[64..68].copy_from_slice(&1u32.to_le_bytes());
+        header[68..72].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
+        header[72..76].copy_from_slice(&0u32.to_le_bytes());
+        header[76..80].copy_from_slice(&3u32.to_le_bytes());
+        for i in 1..109 {
+            header[76 + i * 4..76 + i * 4 + 4].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        }
+
+        let mut file = header;
+        file.extend_from_slice(&directory);
+        file.extend_from_slice(&mini_container);
+        file.extend_from_slice(&minifat_sector);
+        file.extend_from_slice(&fat_sector);
+        std::fs::write(path, file).expect("write schlib");
+    }
+
+    // upstream: SCH_IO_ALTIUM dispatch ("Altium" exact spelling) —
+    //   ensureLoadedLibrary CFB conversion; LoadSymbol via
+    //   ALTIUM_BINARY_PARSER records (COMPONENT first, PIN records with
+    //   (x,-y) flip and Altium2KiCadUnit scaling).
+    #[test]
+    fn resolve_dispatches_altium_symbol_libraries() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("altiumdispatch");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+
+        fn record(text: &str) -> Vec<u8> {
+            let mut payload = text.as_bytes().to_vec();
+            payload.push(0);
+            let mut out = (payload.len() as u32).to_le_bytes().to_vec();
+            out.extend_from_slice(&payload);
+            out
+        }
+        let mut data = record("|RECORD=1|NAME=R_0805|");
+        data.extend(record(
+            "|RECORD=2|NAME=A|DESIGNATOR=1|LOCATION.X=100|LOCATION.Y=50|PINLENGTH=200|PINCONGLOMERATE=0|ELECTRICAL=4|",
+        ));
+        write_test_schlib(
+            &project.join("parts.SchLib"),
+            "R_0805",
+            &data,
+            "Protel for Windows - Schematic Library Editor Binary File Version 5.0",
+        );
+        write_test_schlib(
+            &project.join("bad.SchLib"),
+            "R_0805",
+            &data,
+            "Something Else Entirely",
+        );
+        write(
+            &project.join("sym-lib-table"),
+            "(sym_lib_table (lib (name \"Alt\")(type \"Altium\")(uri \"parts.SchLib\")) \
+             (lib (name \"Bad\")(type \"Altium\")(uri \"bad.SchLib\")) \
+             (lib (name \"WrongCase\")(type \"altium\")(uri \"parts.SchLib\")))",
+        );
+        let manager = SymbolLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+        assert!(matches!(
+            manager.resolve("Alt"),
+            SymbolLibraryLocation::Available(_)
+        ));
+        assert!(matches!(
+            manager.resolve("Bad"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+        assert!(matches!(
+            manager.resolve("WrongCase"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+
+        let loaded = crate::parser::load_flattened_symbol_library_symbol(
+            &project.join("parts.SchLib"),
+            "Alt",
+            "R_0805",
+        )
+        .expect("load altium symbol")
+        .expect("symbol R_0805 present");
+        assert_eq!(loaded.lib_id, "Alt:R_0805");
+        let pins: Vec<_> = loaded
+            .units
+            .iter()
+            .flat_map(|unit| unit.draw_items.iter())
+            .filter(|item| item.kind == "pin")
+            .collect();
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0].number.as_deref(), Some("1"));
+        assert_eq!(pins[0].name.as_deref(), Some("A"));
+        assert_eq!(pins[0].electrical_type.as_deref(), Some("passive"));
+        // Root (100,50) mil + length 200 along +x -> connection (300,50) mil,
+        // ki2 storage flips y: [7.62, -1.27]; RIGHTWARDS -> angle 180.
+        assert_eq!(pins[0].at, Some([7.62, -1.27]));
+        assert_eq!(pins[0].angle, Some(180.0));
+        assert_eq!(pins[0].length, Some(5.08));
+
+        let missing = crate::parser::load_flattened_symbol_library_symbol(
+            &project.join("parts.SchLib"),
+            "Alt",
+            "NOPE",
+        )
+        .expect("load absent altium symbol");
+        assert!(missing.is_none());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     // upstream: LIBRARY_MANAGER::LoadGlobalTables PCM pass —
     //   PCM_LIB_TRAVERSER adds rows for $3RD_PARTY/symbols/<pkgid>/*.kicad_sym
     //   and footprints/<pkgid>/*.pretty (nicknames PCM_-prefixed and
@@ -3663,5 +3864,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
 
 

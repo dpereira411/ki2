@@ -262,6 +262,20 @@ pub fn load_flattened_symbol_library_symbol(
     lib_nickname: &str,
     item_name: &str,
 ) -> Result<Option<LibSymbol>, Error> {
+    // OLE2/CFB container (.SchLib) — binary, must dispatch before text read.
+    {
+        use std::io::Read;
+        let mut signature = [0u8; 8];
+        if let Ok(mut file) = std::fs::File::open(path) {
+            if file.read_exact(&mut signature).is_ok()
+                && signature == [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]
+            {
+                return Ok(parse_altium_flattened_symbol_library_symbol(
+                    path, lib_nickname, item_name,
+                ));
+            }
+        }
+    }
     let raw = std::fs::read_to_string(path).map_err(|source| Error::Io {
         path: path.to_path_buf(),
         source,
@@ -791,7 +805,647 @@ fn parse_eagle_flattened_symbol_library_symbol(
     None
 }
 
-// upstream: SCH_IO_EASYEDA::CanReadLibrary()/FindSchFileInStream() —
+// upstream: CFB::CompoundFileReader (OLE2 compound file) as used by
+//   ALTIUM_COMPOUND_FILE — FAT/DIFAT/miniFAT chain walking over the
+//   in-memory buffer
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: read-only subset (regular + mini FAT streams); transaction
+//   signatures, sector validation depth and error taxonomy are reduced
+//   to Ok/None; .IntLib nested compound streams unported
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+struct CfbEntry {
+    name: String,
+    is_stream: bool,
+    data: Vec<u8>,
+}
+
+struct CfbReader {
+    buffer: Vec<u8>,
+    sector_size: usize,
+    mini_size: usize,
+    mini_cutoff: u32,
+    fat: Vec<i64>,
+    mini_fat: Vec<i64>,
+    root_start: i64,
+    entries: Vec<CfbEntry>,
+}
+
+fn cfb_u16(bytes: &[u8], offset: usize) -> Option<u16> {
+    let chunk = bytes.get(offset..offset + 2)?;
+    Some(u16::from_le_bytes([chunk[0], chunk[1]]))
+}
+
+fn cfb_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    let chunk = bytes.get(offset..offset + 4)?;
+    Some(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+}
+
+impl CfbReader {
+    fn sector(&self, index: i64) -> Option<&[u8]> {
+        let start = 512usize.checked_add((index as usize).checked_mul(self.sector_size)?)?;
+        self.buffer.get(start..start + self.sector_size)
+    }
+
+    fn chain(&self, mut sector: i64, table: &[i64]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut guard = 0;
+        while sector >= 0 {
+            guard += 1;
+            if guard >= 1_000_000 {
+                break;
+            }
+            match table.get(sector as usize) {
+                Some(&next) => {
+                    let Some(bytes) = self.sector(sector).map(|bytes| bytes.to_vec()) else {
+                        break;
+                    };
+                    out.extend_from_slice(&bytes);
+                    sector = next;
+                }
+                None => break,
+            }
+        }
+        out
+    }
+
+    fn open(path: &Path) -> Option<Self> {
+        let buffer = std::fs::read(path).ok()?;
+        if buffer.len() < 512
+            || buffer[..8] != [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]
+        {
+            return None;
+        }
+        let sector_shift = cfb_u16(&buffer, 30)? as usize;
+        let sector_size = 1usize << sector_shift;
+        if !(512..=4096).contains(&sector_size) {
+            return None;
+        }
+        let mini_size = 1usize << (cfb_u16(&buffer, 32)? as usize);
+        let mini_cutoff = cfb_u32(&buffer, 56).unwrap_or(4096);
+        let first_dir = cfb_u32(&buffer, 48)? as i64;
+
+        // DIFAT: header array (109 entries) + extension sector chain.
+        let mut difat: Vec<i64> = (0..109)
+            .filter_map(|i| cfb_u32(&buffer, 76 + i * 4))
+            .filter(|&v| v < 0xFFFFFFFA)
+            .map(|v| v as i64)
+            .collect();
+        let mut difat_sector = cfb_u32(&buffer, 68)? as i64;
+        let mut guard = 0;
+        while difat_sector >= 0 && difat_sector < 0xFFFFFFFA && guard < 100_000 {
+            guard += 1;
+            let start = 512 + (difat_sector as usize) * sector_size;
+            let entries_per = sector_size / 4 - 1;
+            if start + sector_size > buffer.len() {
+                break;
+            }
+            for i in 0..entries_per {
+                let value = cfb_u32(&buffer, start + i * 4).unwrap_or(0xFFFFFFFF);
+                if value < 0xFFFFFFFA {
+                    difat.push(value as i64);
+                }
+            }
+            difat_sector = cfb_u32(&buffer, start + entries_per * 4)? as i64;
+        }
+
+        let mut reader = Self {
+            buffer,
+            sector_size,
+            mini_size,
+            mini_cutoff,
+            fat: Vec::new(),
+            mini_fat: Vec::new(),
+            root_start: -1,
+            entries: Vec::new(),
+        };
+        for &sector in &difat {
+            let Some(bytes) = reader.sector(sector).map(|bytes| bytes.to_vec()) else {
+                continue;
+            };
+            for chunk in bytes.chunks_exact(4) {
+                reader
+                    .fat
+                    .push(i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as i64);
+            }
+        }
+        if reader.fat.is_empty() {
+            return None;
+        }
+
+        // Directory chain.
+        let dir_bytes = reader.chain(first_dir, &reader.fat.clone());
+        struct RawEntry {
+            name: String,
+            obj_type: u8,
+            start: i64,
+            size: u64,
+            left: i64,
+            right: i64,
+            child: i64,
+        }
+        let mut raw_entries: Vec<RawEntry> = Vec::new();
+        for chunk in dir_bytes.chunks_exact(128) {
+            let name_len = cfb_u16(chunk, 64).unwrap_or(0) as usize;
+            if name_len < 2 || name_len > 64 {
+                continue;
+            }
+            let mut units: Vec<u8> = Vec::new();
+            for i in (0..name_len - 2).step_by(2) {
+                units.extend_from_slice(&chunk[i..i + 2]);
+            }
+            let name = String::from_utf16_lossy(
+                &units
+                    .chunks_exact(2)
+                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                    .collect::<Vec<_>>(),
+            );
+            raw_entries.push(RawEntry {
+                name,
+                obj_type: chunk[66],
+                start: i32::from_le_bytes([
+                    chunk[116],
+                    chunk[117],
+                    chunk[118],
+                    chunk[119],
+                ]) as i64,
+                size: u64::from_le_bytes([
+                    chunk[120], chunk[121], chunk[122], chunk[123], chunk[124], chunk[125],
+                    chunk[126], chunk[127],
+                ]),
+                left: i32::from_le_bytes([chunk[68], chunk[69], chunk[70], chunk[71]]) as i64,
+                right: i32::from_le_bytes([chunk[72], chunk[73], chunk[74], chunk[75]]) as i64,
+                child: i32::from_le_bytes([chunk[76], chunk[77], chunk[78], chunk[79]]) as i64,
+            });
+        }
+        if raw_entries.is_empty() {
+            return None;
+        }
+        let root = &raw_entries[0];
+        reader.root_start = root.start;
+        let root_stream_size = root.size;
+
+        // MiniFAT chain.
+        let first_minifat = cfb_u32(&reader.buffer, 60).unwrap_or(0xFFFFFFFF) as i64;
+        if first_minifat >= 0 && first_minifat < 0xFFFFFFFA {
+            let minifat_bytes = reader.chain(first_minifat, &reader.fat.clone());
+            for chunk in minifat_bytes.chunks_exact(4) {
+                reader
+                    .mini_fat
+                    .push(i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as i64);
+            }
+        }
+        let mini_stream = if reader.root_start >= 0 {
+            let mut data = reader.chain(reader.root_start, &reader.fat.clone());
+            data.truncate(root_stream_size as usize);
+            data
+        } else {
+            Vec::new()
+        };
+
+        // Flatten the storage tree (child/sibling links), prefixing paths.
+        fn visit(
+            reader: &CfbReader,
+            raw_entries: &[RawEntry],
+            mini_stream: &[u8],
+            index: i64,
+            prefix: &str,
+            out: &mut Vec<CfbEntry>,
+            depth: usize,
+        ) {
+            if index < 0 || depth > 64 {
+                return;
+            }
+            let Some(entry) = raw_entries.get(index as usize) else {
+                return;
+            };
+            visit(reader, raw_entries, mini_stream, entry.left, prefix, out, depth + 1);
+            visit(reader, raw_entries, mini_stream, entry.right, prefix, out, depth + 1);
+            let name = if prefix.is_empty() {
+                entry.name.clone()
+            } else {
+                format!("{prefix}/{}", entry.name)
+            };
+            if entry.obj_type == 2 {
+                let size = entry.size as usize;
+                let data = if (size as u64) < reader.mini_cutoff as u64 {
+                    let mut data = Vec::new();
+                    let mut sector = entry.start;
+                    let mut guard = 0;
+                    while sector >= 0 {
+                        guard += 1;
+                        if guard >= 1_000_000 {
+                            break;
+                        }
+                        let start = (sector as usize) * reader.mini_size;
+                        let piece = mini_stream
+                            .get(start..(start + reader.mini_size).min(mini_stream.len()))
+                            .map(|piece| piece.to_vec());
+                        match piece {
+                            Some(piece) => data.extend_from_slice(&piece),
+                            None => break,
+                        }
+                        match reader.mini_fat.get(sector as usize) {
+                            Some(&next) => sector = next,
+                            None => break,
+                        }
+                    }
+                    data.truncate(size);
+                    data
+                } else {
+                    let mut data = reader.chain(entry.start, &reader.fat.clone());
+                    data.truncate(size);
+                    data
+                };
+                out.push(CfbEntry {
+                    name: name.clone(),
+                    is_stream: true,
+                    data,
+                });
+            } else if entry.obj_type == 5 {
+                out.push(CfbEntry {
+                    name: name.clone(),
+                    is_stream: false,
+                    data: Vec::new(),
+                });
+            }
+            visit(reader, raw_entries, mini_stream, entry.child, &name, out, depth + 1);
+        }
+        let mut entries = Vec::new();
+        if raw_entries[0].obj_type == 5 {
+            visit(&reader, &raw_entries, &mini_stream, raw_entries[0].child, "", &mut entries, 0);
+        }
+        reader.entries = entries;
+        Some(reader)
+    }
+
+    fn stream(&self, path: &str) -> Option<&[u8]> {
+        self.entries
+            .iter()
+            .find(|entry| entry.is_stream && entry.name.eq_ignore_ascii_case(path))
+            .map(|entry| entry.data.as_slice())
+    }
+}
+
+// upstream: ALTIUM_BINARY_PARSER::ReadProperties() record framing —
+//   u32 LE length (top byte flags binary), payload text
+//   "|KEY=VALUE|...\0"; binary records dispatch to the pin handler
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: values are byte strings trimmed of the trailing NUL only
+//   (upstream converts ISO-8859-1 to wxString; non-ASCII bytes pass
+//   through lossily here)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn altium_read_properties(
+    bytes: &[u8],
+    pos: &mut usize,
+) -> Option<std::collections::BTreeMap<String, String>> {
+    if bytes.len() - *pos < 4 {
+        return None;
+    }
+    let length_word = u32::from_le_bytes([
+        bytes[*pos],
+        bytes[*pos + 1],
+        bytes[*pos + 2],
+        bytes[*pos + 3],
+    ]);
+    *pos += 4;
+    let is_binary = length_word & 0xFF00_0000 != 0;
+    let length = (length_word & 0x00FF_FFFF) as usize;
+    if length > bytes.len() - *pos {
+        return None;
+    }
+    let payload = &bytes[*pos..*pos + length];
+    *pos += length;
+    if length == 0 {
+        return Some(std::collections::BTreeMap::new());
+    }
+    if is_binary {
+        return altium_read_binary_pin(payload);
+    }
+    let text = &payload[..payload.len() - usize::from(payload.last() == Some(&0))];
+    let text = String::from_utf8_lossy(text);
+    let mut props = std::collections::BTreeMap::new();
+    for token in text.split('|') {
+        if token.is_empty() {
+            continue;
+        }
+        match token.split_once('=') {
+            Some((key, value)) => {
+                props.insert(key.to_string(), value.to_string());
+            }
+            None => {
+                props.insert(token.to_string(), String::new());
+            }
+        }
+    }
+    Some(props)
+}
+
+// upstream: handleBinaryPinLambda in ParseLibFile — binary PIN record
+//   layout (int32 id, byte, i16 ownerpartid, bytes, pascal strings...)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: trailing COLOR/PART fields are read by the same layout;
+//   bytes consumed beyond the documented prefix are ignored
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn altium_read_binary_pin(data: &[u8]) -> Option<std::collections::BTreeMap<String, String>> {
+    struct Cursor<'a> {
+        bytes: &'a [u8],
+        pos: usize,
+    }
+    impl Cursor<'_> {
+        fn take(&mut self, n: usize) -> Option<&[u8]> {
+            let out = self.bytes.get(self.pos..self.pos + n)?;
+            self.pos += n;
+            Some(out)
+        }
+        fn byte(&mut self) -> Option<u8> {
+            Some(self.take(1)?[0])
+        }
+        fn i16(&mut self) -> Option<i32> {
+            let b = self.take(2)?;
+            Some(i16::from_le_bytes([b[0], b[1]]) as i32)
+        }
+        fn i32(&mut self) -> Option<i32> {
+            let b = self.take(4)?;
+            Some(i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        }
+        fn short_pascal(&mut self) -> Option<String> {
+            let len = self.byte()? as usize;
+            Some(String::from_utf8_lossy(self.take(len)?).into_owned())
+        }
+    }
+    let mut cur = Cursor { bytes: data, pos: 0 };
+    if cur.i32()? != 2 {
+        return None;
+    }
+    let mut props = std::collections::BTreeMap::new();
+    props.insert("RECORD".to_string(), "2".to_string());
+    cur.byte()?;
+    props.insert(
+        "OWNERPARTID".to_string(),
+        cur.i16()?.to_string(),
+    );
+    props.insert(
+        "OWNERPARTDISPLAYMODE".to_string(),
+        cur.byte()?.to_string(),
+    );
+    props.insert("SYMBOL_INNEREDGE".to_string(), cur.byte()?.to_string());
+    props.insert("SYMBOL_OUTEREDGE".to_string(), cur.byte()?.to_string());
+    props.insert("SYMBOL_INNER".to_string(), cur.byte()?.to_string());
+    props.insert("SYMBOL_OUTER".to_string(), cur.byte()?.to_string());
+    props.insert("TEXT".to_string(), cur.short_pascal()?);
+    cur.byte()?;
+    props.insert("ELECTRICAL".to_string(), cur.byte()?.to_string());
+    props.insert("PINCONGLOMERATE".to_string(), cur.byte()?.to_string());
+    props.insert("PINLENGTH".to_string(), cur.i16()?.to_string());
+    props.insert("LOCATION.X".to_string(), cur.i16()?.to_string());
+    props.insert("LOCATION.Y".to_string(), cur.i16()?.to_string());
+    cur.i32()?;
+    props.insert("NAME".to_string(), cur.short_pascal()?);
+    props.insert("DESIGNATOR".to_string(), cur.short_pascal()?);
+    props.insert("SWAPIDGROUP".to_string(), cur.short_pascal()?);
+    Some(props)
+}
+
+fn altium_prop_int(
+    props: &std::collections::BTreeMap<String, String>,
+    key: &str,
+) -> i64 {
+    props
+        .get(key)
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .unwrap_or(0)
+}
+
+fn altium_prop_str<'a>(
+    props: &'a std::collections::BTreeMap<String, String>,
+    key: &str,
+) -> &'a str {
+    props.get(key).map(String::as_str).unwrap_or("")
+}
+
+// upstream: SCH_IO_ALTIUM::ParseLibHeader() — FileHeader stream must
+//   carry HEADER "Protel for Windows - Schematic Library Editor Binary
+//   File Version 5.0" (case-insensitive), non-empty properties
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: FONTID/SIZE font-size table parsing unported (only the
+//   header gate is probed; conversion does not build text objects)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn altium_header_ok(reader: &CfbReader) -> bool {
+    let Some(bytes) = reader.stream("FileHeader") else {
+        return false;
+    };
+    if bytes.is_empty() {
+        return false;
+    }
+    let mut pos = 0;
+    let Some(props) = altium_read_properties(bytes, &mut pos) else {
+        return false;
+    };
+    props.get("HEADER").is_some_and(|header| {
+        header.eq_ignore_ascii_case(
+            "Protel for Windows - Schematic Library Editor Binary File Version 5.0",
+        )
+    })
+}
+
+// upstream: SCH_IO_ALTIUM::CanReadLibrary()/ensureLoadedLibrary()
+//   enumerate probe for .SchLib compound files
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: .IntLib nested compound streams unported (upstream
+//   decodes SchLib streams out of .IntLib containers)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn altium_symbol_library_opens(path: &Path) -> bool {
+    let Some(reader) = CfbReader::open(path) else {
+        return false;
+    };
+    altium_header_ok(&reader)
+}
+
+// upstream: SCH_IO_ALTIUM::ParseLibFile() + ASCH_PIN conversion
+//   (altium_parser_sch.cpp) for the requested symbol: COMPONENT record
+//   first, PIN records become KiCad pins (connection point = root +
+//   length along orientation, Altium y-up flipped, fracs in 1e-4 mil
+//   units via Altium2KiCadUnit). Graphics records are skipped.
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: graphics records (line/arc/polygon/text/...) unconverted;
+//   PinFrac fractional corrections unported; PART/SEQ split of binary
+//   pins unported; field setup is Reference-from-DESIGNATOR-record and
+//   Value-from-symbol-name only
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn parse_altium_flattened_symbol_library_symbol(
+    path: &Path,
+    lib_nickname: &str,
+    item_name: &str,
+) -> Option<LibSymbol> {
+    let reader = CfbReader::open(path)?;
+    if !altium_header_ok(&reader) {
+        return None;
+    }
+    // Symbol folders are root-level storages named after the symbol,
+    // each carrying a "Data" stream (upstream CASE_INSENSITIVE_MAP).
+    let data_stream = reader.entries.iter().find(|entry| {
+        entry.is_stream
+            && entry
+                .name
+                .rsplit('/')
+                .next()
+                .is_some_and(|leaf| leaf.eq_ignore_ascii_case("Data"))
+            && entry
+                .name
+                .rsplit('/')
+                .nth(1)
+                .is_some_and(|folder| folder.eq_ignore_ascii_case(item_name))
+    })?;
+    let bytes = &data_stream.data;
+    let mut pos = 0usize;
+    let first = altium_read_properties(bytes, &mut pos)?;
+    if altium_prop_int(&first, "RECORD") != 1 {
+        return None;
+    }
+
+    let mut symbol = LibSymbol::new(item_name.to_string());
+    symbol.lib_id = format!("{lib_nickname}:{item_name}");
+    for property in &mut symbol.properties {
+        if property.kind == crate::model::PropertyKind::SymbolValue {
+            property.value = item_name.to_string();
+        }
+    }
+
+    let unit_mm = |val: i64, frac: i64| (val as f64) * 0.0254 + (frac as f64) * 0.00000254;
+    let mut draw_items = Vec::new();
+    while pos < bytes.len() {
+        let Some(props) = altium_read_properties(bytes, &mut pos) else {
+            return None;
+        };
+        if props.is_empty() {
+            continue;
+        }
+        match altium_prop_int(&props, "RECORD") {
+            2 => {
+                let conglomerate = altium_prop_int(&props, "PINCONGLOMERATE");
+                let orientation = conglomerate & 0x03;
+                let hidden = conglomerate & 0x04 != 0;
+                let root_x = unit_mm(
+                    altium_prop_int(&props, "LOCATION.X"),
+                    altium_prop_int(&props, "LOCATION.X_FRAC"),
+                );
+                let root_y = unit_mm(
+                    altium_prop_int(&props, "LOCATION.Y"),
+                    altium_prop_int(&props, "LOCATION.Y_FRAC"),
+                );
+                let pin_len = unit_mm(
+                    altium_prop_int(&props, "PINLENGTH"),
+                    altium_prop_int(&props, "PINLENGTH_FRAC"),
+                );
+                let (dx, dy) = match orientation {
+                    0 => (pin_len, 0.0f64),
+                    1 => (0.0, pin_len),
+                    2 => (-pin_len, 0.0),
+                    _ => (0.0, -pin_len),
+                };
+                // ki2 storage: x as-is, y flipped from Altium y-up coords
+                // (parser flips KiCad file y on load; connection point is
+                // root + length along orientation in Altium coords).
+                let conn = [root_x + dx, -(root_y + dy)];
+                let angle = match orientation {
+                    0 => 180.0,
+                    1 => 90.0,
+                    2 => 0.0,
+                    _ => 270.0,
+                };
+                let electrical_type = match altium_prop_int(&props, "ELECTRICAL") {
+                    0 => "input",
+                    1 => "bidirectional",
+                    2 => "output",
+                    3 => "open_collector",
+                    4 => "passive",
+                    5 => "tri_state",
+                    6 => "open_emitter",
+                    _ => "power_in",
+                };
+                draw_items.push(crate::model::LibDrawItem {
+                    kind: "pin".to_string(),
+                    is_private: false,
+                    field_ordinal: None,
+                    field_id: None,
+                    unit_number: 1,
+                    body_style: 1,
+                    visible: !hidden,
+                    show_name: false,
+                    can_autoplace: false,
+                    at: Some(conn),
+                    angle: Some(angle),
+                    points: Vec::new(),
+                    end: None,
+                    radius: None,
+                    arc_center: None,
+                    arc_start_angle: None,
+                    arc_end_angle: None,
+                    length: Some(pin_len),
+                    text: None,
+                    name: Some(altium_prop_str(&props, "NAME").to_string()),
+                    number: Some(altium_prop_str(&props, "DESIGNATOR").to_string()),
+                    name_effects: None,
+                    number_effects: None,
+                    electrical_type: Some(electrical_type.to_string()),
+                    graphic_shape: Some("line".to_string()),
+                    alternates: std::collections::BTreeMap::new(),
+                    stroke: None,
+                    fill: None,
+                    effects: None,
+                    margins: None,
+                });
+            }
+            34 => {
+                // DESIGNATOR record (record id 34 in ALTIUM_SCH_RECORD):
+                // upstream ParseLibDesignator sets the reference field text.
+                let text = altium_prop_str(&props, "TEXT");
+                if !text.is_empty() {
+                    for property in &mut symbol.properties {
+                        if property.kind == crate::model::PropertyKind::SymbolReference {
+                            property.value = text.to_string();
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let kinds = if draw_items.is_empty() {
+        Vec::new()
+    } else {
+        vec!["pin".to_string()]
+    };
+    symbol.units = vec![crate::model::LibSymbolUnit {
+        name: format!("{item_name}_1_1"),
+        unit_number: 1,
+        body_style: 1,
+        unit_name: None,
+        draw_item_kinds: kinds,
+        draw_items,
+    }];
+    Some(symbol)
+}
+
+// upstream: SCH_IO_KICAD_LEGACY_LIB_CACHE::LoadPart() / loadAliases() / loadField() /
 //   .json document whose docType (top-level or head) is SCHEMATIC_SHEET
 //   (1), SYMBOL (2) or SCHEMATIC_LIST (5)
 // parity_status: partial
@@ -8883,3 +9537,4 @@ fn kiid_from_string(raw: &str) -> Uuid {
         Uuid::parse_str(raw).unwrap_or_else(|_| Uuid::new_v4())
     }
 }
+
