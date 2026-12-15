@@ -14442,8 +14442,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 .sheet_paths
                 .iter()
                 .filter(|candidate| {
-                    parent_symbol_path == candidate.symbol_path
-                        || parent_symbol_path.starts_with(&(candidate.symbol_path.clone() + "/"))
+                    crate::loader::path_is_self_or_descendant(
+                        parent_symbol_path,
+                        &candidate.symbol_path,
+                    )
                 })
                 .max_by_key(|candidate| candidate.symbol_path.len())
                 .map(|candidate| candidate.instance_path.clone())

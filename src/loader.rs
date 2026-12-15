@@ -1280,8 +1280,7 @@ impl LoadResult {
         self.sheet_paths
             .iter()
             .filter(|sheet_path| {
-                symbol_path == sheet_path.symbol_path
-                    || symbol_path.starts_with(&(sheet_path.symbol_path.clone() + "/"))
+                path_is_self_or_descendant(symbol_path, &sheet_path.symbol_path)
             })
             .max_by_key(|sheet_path| sheet_path.symbol_path.len())
     }
@@ -3504,10 +3503,7 @@ pub(crate) fn refresh_live_sheet_variant_state(
                     .instances
                     .iter()
                     .filter(|instance| {
-                        selected.instance_path == instance.path
-                            || instance
-                                .path
-                                .starts_with(&(selected.instance_path.clone() + "/"))
+                        path_is_self_or_descendant(&instance.path, &selected.instance_path)
                     })
                     .max_by_key(|instance| instance.path.len())
                     .or_else(|| sheet.instances.first())
@@ -4840,6 +4836,15 @@ pub(crate) struct ResolvedSymbolTextState {
     pub properties: Vec<Property>,
 }
 
+/// True when `path` equals `ancestor` or starts with
+/// `ancestor + "/"`, without allocating the suffixed string.
+pub(crate) fn path_is_self_or_descendant(path: &str, ancestor: &str) -> bool {
+    match path.strip_prefix(ancestor) {
+        Some(rest) => rest.is_empty() || rest.starts_with('/'),
+        None => false,
+    }
+}
+
 fn find_sheet_for_loaded_path<'a>(
     schematics: &'a [Schematic],
     sheet_paths: &'a [LoadedSheetPath],
@@ -4857,12 +4862,7 @@ fn find_sheet_for_loaded_path<'a>(
     let parent_sheet_path = sheet_paths
         .iter()
         .filter(|sheet_path| {
-            // Equivalent to `parent == cand || parent.starts_with(cand + "/")`
-            // without allocating the per-candidate suffixed string.
-            match parent_symbol_path.strip_prefix(sheet_path.symbol_path.as_str()) {
-                Some(rest) => rest.is_empty() || rest.starts_with('/'),
-                None => false,
-            }
+            path_is_self_or_descendant(parent_symbol_path, &sheet_path.symbol_path)
         })
         .max_by_key(|sheet_path| sheet_path.symbol_path.len())?;
     let parent = schematics
@@ -6993,8 +6993,7 @@ fn resolve_sheet_text_var_with_context(
         sheet_paths
             .iter()
             .filter(|sheet_path| {
-                parent_symbol_path == sheet_path.symbol_path
-                    || parent_symbol_path.starts_with(&(sheet_path.symbol_path.clone() + "/"))
+                path_is_self_or_descendant(parent_symbol_path, &sheet_path.symbol_path)
             })
             .max_by_key(|sheet_path| sheet_path.symbol_path.len())
     });
