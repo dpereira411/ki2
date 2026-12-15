@@ -2619,13 +2619,19 @@ Library-symbol ERC issues:
      EAGLE symbol dispatch ported 2026-12-15 (XML enumerate probe +
      deviceset/gate pin conversion; graphics and <connects> pad mapping
      unconverted).
-     Remaining: other SCH_IO/PCB_IO plugins (CADSTAR/Database/
-     EasyEDAPro/HTTP/PADS; gEDA/LTspice library loading is NOT_IMPLEMENTED
-     upstream so dispatch-failure parity already holds; EasyEDA Std
-     dispatched 2026-12-15 with SYMBOL/LIB pin conversion, graphics
-     unconverted; Altium dispatched 2026-12-15 with CFB reader +
-     FileHeader probe + text/binary PIN record conversion, graphics and
-     PinFrac corrections unported),
+     Remaining: other SCH_IO/PCB_IO plugins (CADSTAR/Database/HTTP/PADS;
+     gEDA/LTspice library loading is NOT_IMPLEMENTED upstream so
+     dispatch-failure parity already holds; EasyEDA Std dispatched
+     2026-12-15 with SYMBOL/LIB pin conversion, graphics unconverted;
+     Altium dispatched 2026-12-15 with CFB reader + FileHeader probe +
+     text/binary PIN record conversion, graphics and PinFrac corrections
+     unported. EasyEDA (JLCEDA) Pro deliberately descoped 2026-12-15: an
+     uncommitted symbol-dispatch implementation was removed rather than
+     landed — no exercised corpus fixture or upstream eeschema QA case
+     covers SCH_IO_EASYEDAPRO loading, and the sign-off criteria do not
+     require this plugin; revisit only if a project/fixture actually
+     references an "EasyEDA (JLCEDA) Pro" library row (schematic/project
+     .epro import and PCB_IO_EASYEDAPRO remain separate unported paths)),
      change-notification reload; async LIB_DATA lifecycle ported 2026-12-15
      (AsyncLoad worker pool with LOADING-at-queue-time, BlockUntilLoaded,
      abortLoad, AsyncLoadProgress, LOADING-retry on synchronous LoadOne);
