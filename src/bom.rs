@@ -1300,21 +1300,32 @@ fn sort_rows<'a>(project: &SchematicProject, rows: &mut [BomRow<'a>], preset: &B
         }
     };
 
+    // Decorate rows with their sort values once (the comparator below
+    // is a pure function of these), instead of recomputing and
+    // re-trimming sort values on every comparison.
+    let mut decorated_rows: Vec<(String, String, BomRow<'a>)> = rows
+        .iter()
+        .cloned()
+        .map(|row| {
+            (
+                sort_value(&row).trim().to_string(),
+                row.refs[0].full_ref_key(),
+                row,
+            )
+        })
+        .collect();
+
     // upstream: std::sort (libc++ __introsort) over rows in
     // SCH_SHEET_PATH::GetSymbols EE_RTREE traversal order (collect_bom_refs
     // already follows symbol_iteration_order); emulate the build's sort
     // permutation exactly, including inside comparator-equivalence classes.
-    let mut bom_less = |lhs: &BomRow<'a>, rhs: &BomRow<'a>| -> bool {
-        let lhs_value = sort_value(lhs).trim().to_string();
-        let rhs_value = sort_value(rhs).trim().to_string();
+    let mut bom_less = |lhs: &(String, String, BomRow<'a>), rhs: &(String, String, BomRow<'a>)| -> bool {
+        let lhs_value = &lhs.0;
+        let rhs_value = &rhs.0;
         let ordering = if lhs_value == rhs_value || sort_field == "Reference" {
-            crate::netlist::str_num_cmp(
-                &lhs.refs[0].full_ref_key(),
-                &rhs.refs[0].full_ref_key(),
-                true,
-            )
+            crate::netlist::str_num_cmp(&lhs.1, &rhs.1, true)
         } else {
-            value_string_compare(&lhs_value, &rhs_value)
+            value_string_compare(lhs_value, rhs_value)
         };
         if ascending {
             ordering == std::cmp::Ordering::Less
@@ -1322,7 +1333,10 @@ fn sort_rows<'a>(project: &SchematicProject, rows: &mut [BomRow<'a>], preset: &B
             ordering == std::cmp::Ordering::Greater
         }
     };
-    libcpp_sort(rows, &mut bom_less);
+    libcpp_sort(&mut decorated_rows, &mut bom_less);
+    for (dst, (_value, _ref_key, src)) in rows.iter_mut().zip(decorated_rows) {
+        *dst = src;
+    }
 
     for (index, row) in rows.iter_mut().enumerate() {
         row.item_number = index + 1;
