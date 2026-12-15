@@ -2494,7 +2494,11 @@ pub fn check_four_way_junction(project: &SchematicProject) -> Vec<Diagnostic> {
 pub fn check_no_connect_pins(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let graph = project.reduced_project_net_graph(false);
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeSet<crate::connectivity::PointKey>,
+    >
+        = std::collections::BTreeMap::new();
 
     // upstream: ERC_TESTER::TestNoConnectPins() geometric point map —
     // NC pins seed the map, connectable items join existing points; a
@@ -2511,10 +2515,15 @@ pub fn check_no_connect_pins(project: &SchematicProject) -> Vec<Diagnostic> {
             || !qualified_points
                 .get(pin.sheet_instance_path.as_str())
                 .is_some_and(|points| points.contains(&pin.at))
-            || !seen.insert((pin.sheet_instance_path.clone(), pin.at))
+            || seen
+                .get(pin.sheet_instance_path.as_str())
+                .is_some_and(|points| points.contains(&pin.at))
         {
             continue;
         }
+        seen.entry(pin.sheet_instance_path.clone())
+            .or_default()
+            .insert(pin.at);
 
         diagnostics.push(Diagnostic {
             severity: Severity::Error,
@@ -4207,8 +4216,10 @@ pub fn check_footprint_link_issues(project: &SchematicProject) -> Vec<Diagnostic
     let mut diagnostics = Vec::new();
     // upstream: markers are appended to the shared screen, so a symbol on a
     //   reused sheet is reported once per unique screen item, not per occurrence
-    let mut seen: std::collections::BTreeSet<(String, String, String)> =
-        std::collections::BTreeSet::new();
+    let mut seen: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    > = std::collections::BTreeMap::new();
 
     for sheet_path in &project.sheet_paths {
         let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
@@ -4245,14 +4256,19 @@ pub fn check_footprint_link_issues(project: &SchematicProject) -> Vec<Diagnostic
                     format!("Footprint '{footprint}' not found in library '{library}'")
                 }
             };
-            let dedup_key = (
-                sheet_path.instance_path.clone(),
-                symbol.uuid.clone().unwrap_or_default(),
-                message.clone(),
-            );
-            if !seen.insert(dedup_key) {
+            let symbol_uuid = symbol.uuid.as_deref().unwrap_or_default();
+            let already_seen = seen
+                .get(sheet_path.instance_path.as_str())
+                .and_then(|by_uuid| by_uuid.get(symbol_uuid))
+                .is_some_and(|messages| messages.contains(message.as_str()));
+            if already_seen {
                 continue;
             }
+            seen.entry(sheet_path.instance_path.clone())
+                .or_default()
+                .entry(symbol_uuid.to_string())
+                .or_default()
+                .insert(message.clone());
             diagnostics.push(Diagnostic {
                 severity: Severity::Warning,
                 code: "erc-footprint-link-issues",
