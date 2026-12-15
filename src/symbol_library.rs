@@ -871,7 +871,7 @@ impl SymbolLibraryManager {
             } else {
                 &self.global_rows[nickname]
             };
-            if !matches!(row.row_type.as_str(), "KiCad" | "Legacy") {
+            if !matches!(row.row_type.as_str(), "KiCad" | "Legacy" | "EAGLE") {
                 continue;
             }
             // upstream check(): skip when LOADED/LOADING in either map.
@@ -1078,7 +1078,7 @@ impl SymbolLibraryManager {
                 let Some(row) = scope_rows.get(nickname) else {
                     return Ok(None);
                 };
-                if !matches!(row.row_type.as_str(), "KiCad" | "Legacy") {
+                if !matches!(row.row_type.as_str(), "KiCad" | "Legacy" | "EAGLE") {
                     return Err(());
                 }
                 cache
@@ -1213,6 +1213,9 @@ impl SymbolLibraryManager {
 // remove_when: none
 fn symbol_library_file_opens(path: &Path, row_type: &str) -> bool {
     match row_type {
+        // upstream: SCH_IO_EAGLE plugin dispatch (exact "EAGLE" spelling);
+        //   enumerate = ensureLoadedLibrary XML conversion
+        "EAGLE" => crate::parser::eagle_symbol_library_opens(path),
         "Legacy" => {
             let Ok(raw) = std::fs::read_to_string(path) else {
                 return false;
@@ -3288,6 +3291,113 @@ mod tests {
             manager.check("OffOld:R_0805"),
             Err(FootprintLinkError::DisabledLibrary(_))
         ));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: SCH_IO_EAGLE plugin dispatch — row type "EAGLE" (exact
+    //   EnumFromStr spelling) loads .lbr XML via ensureLoadedLibrary;
+    //   symbols are deviceset+device concatenations with per-gate pins
+    //   numbered sequentially, positions (x,-y) mils->mm.
+    #[test]
+    fn resolve_dispatches_eagle_symbol_libraries() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("eagledispatch");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        write(
+            &project.join("parts.lbr"),
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<eagle version="9.6.2">
+ <drawing>
+  <library>
+   <symbols>
+    <symbol name="R-US">
+     <pin name="1" x="-300" y="100" length="middle" rot="R0" direction="pas"/>
+     <pin name="2" x="300" y="-100" length="short" rot="R180" direction="in"/>
+    </symbol>
+   </symbols>
+   <devicesets>
+    <deviceset name="R-" prefix="R">
+     <description>Resistor</description>
+     <gates><gate name="G$1" symbol="R-US" x="0" y="0"/></gates>
+     <devices>
+      <device name="US" package="R0805">
+       <connects><connect gate="G$1" pin="1" pad="1"/><connect gate="G$1" pin="2" pad="2"/></connects>
+      </device>
+     </devices>
+    </deviceset>
+   </devicesets>
+  </library>
+ </drawing>
+</eagle>
+"#,
+        );
+        write(
+            &project.join("bad.lbr"),
+            "<?xml version=\"1.0\"?>\n<eagle version=\"9.6.2\">\n <drawing>\n  <library>\n</eagle>\n",
+        );
+        write(
+            &project.join("sym-lib-table"),
+            "(sym_lib_table (lib (name \"Parts\")(type \"EAGLE\")(uri \"parts.lbr\")) \
+             (lib (name \"Bad\")(type \"EAGLE\")(uri \"bad.lbr\")) \
+             (lib (name \"WrongCase\")(type \"eagle\")(uri \"parts.lbr\")))",
+        );
+        let manager = SymbolLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+        assert!(matches!(
+            manager.resolve("Parts"),
+            SymbolLibraryLocation::Available(_)
+        ));
+        assert!(matches!(
+            manager.resolve("Bad"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+        assert!(matches!(
+            manager.resolve("WrongCase"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+
+        let loaded = crate::parser::load_flattened_symbol_library_symbol(
+            &project.join("parts.lbr"),
+            "Parts",
+            "R-US",
+        )
+        .expect("load eagle symbol")
+        .expect("symbol R-US present");
+        assert_eq!(loaded.lib_id, "Parts:R-US");
+        let pins: Vec<_> = loaded
+            .units
+            .iter()
+            .flat_map(|unit| unit.draw_items.iter())
+            .filter(|item| item.kind == "pin")
+            .collect();
+        assert_eq!(pins.len(), 2);
+        assert_eq!(pins[0].number.as_deref(), Some("1"));
+        assert_eq!(pins[0].name.as_deref(), Some("1"));
+        assert_eq!(pins[0].electrical_type.as_deref(), Some("passive"));
+        assert_eq!(pins[0].at, Some([-7.62, -2.54]));
+        assert_eq!(pins[0].length, Some(5.08));
+        assert_eq!(pins[1].number.as_deref(), Some("2"));
+        assert_eq!(pins[1].electrical_type.as_deref(), Some("input"));
+        assert_eq!(pins[1].at, Some([7.62, 2.54]));
+        assert_eq!(pins[1].angle, Some(180.0));
+        let reference = loaded
+            .properties
+            .iter()
+            .find(|p| p.kind == crate::model::PropertyKind::SymbolReference)
+            .expect("reference field");
+        assert_eq!(reference.value, "R");
+
+        let missing = crate::parser::load_flattened_symbol_library_symbol(
+            &project.join("parts.lbr"),
+            "Parts",
+            "NOPE",
+        )
+        .expect("load absent");
+        assert!(missing.is_none());
 
         let _ = std::fs::remove_dir_all(dir);
     }

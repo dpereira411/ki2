@@ -2615,8 +2615,12 @@ Library-symbol ERC issues:
      at load); per-scope project/global LIB_DATA maps with loadFromScope PROJECT-first
      shadowing and reload() invalidation (loadTables clearing LIB_DATA + row cache);
      PCM auto-add/auto-remove ported (settings-gated package scan, PCM_ nickname
-     uniquification, global table save via LIBRARY_TABLE format).
-     Remaining: non-KiCad SCH_IO/PCB_IO plugins,
+     uniquification, global table save via LIBRARY_TABLE format;
+     EAGLE symbol dispatch ported 2026-12-15 (XML enumerate probe +
+     deviceset/gate pin conversion; graphics and <connects> pad mapping
+     unconverted).
+     Remaining: other SCH_IO/PCB_IO plugins (Altium/CADSTAR/Database/
+     EasyEDA/gEDA/LTspice/HTTP/PADS),
      change-notification reload; async LIB_DATA lifecycle ported 2026-12-15
      (AsyncLoad worker pool with LOADING-at-queue-time, BlockUntilLoaded,
      abortLoad, AsyncLoadProgress, LOADING-retry on synchronous LoadOne);

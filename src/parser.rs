@@ -277,6 +277,11 @@ pub fn load_flattened_symbol_library_symbol(
     // replaced_by: none
     // remove_when: none
     let trimmed = raw.trim_start();
+    if eagle_header_present(&raw) {
+        return Ok(parse_eagle_flattened_symbol_library_symbol(
+            path, &raw, lib_nickname, item_name,
+        ));
+    }
     if trimmed.starts_with("EESchema-LIBRARY") || raw.contains("\nDEF ") {
         return Ok(parse_legacy_flattened_symbol_library_symbol(
             path, &raw, lib_nickname, item_name,
@@ -338,6 +343,448 @@ pub fn load_flattened_symbol_library_symbol(
         })
 }
 
+
+// upstream: SCH_IO_EAGLE::checkHeader() — first 8 lines contain "<eagle"
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn eagle_header_present(raw: &str) -> bool {
+    raw.lines().take(8).any(|line| line.contains("<eagle"))
+}
+
+struct XmlElem {
+    name: String,
+    attrs: std::collections::BTreeMap<String, String>,
+    children: Vec<XmlElem>,
+    text: String,
+}
+
+fn xml_unescape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(idx) = rest.find('&') {
+        out.push_str(&rest[..idx]);
+        let after = &rest[idx + 1..];
+        let Some(end) = after.find(';') else {
+            out.push('&');
+            break;
+        };
+        let entity = &after[..end];
+        match entity {
+            "amp" => out.push('&'),
+            "lt" => out.push('<'),
+            "gt" => out.push('>'),
+            "quot" => out.push('"'),
+            "apos" => out.push('\''),
+            _ => {
+                out.push('&');
+                out.push_str(entity);
+                out.push(';');
+            }
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+// Minimal XML scanner for Eagle .lbr documents (elements/attributes/text;
+// comments, processing instructions, directives and CDATA skipped as
+// non-markup). Unbalanced or malformed markup yields None, mirroring
+// wxXmlDocument::Load failure inside ensureLoadedLibrary().
+fn parse_eagle_xml(raw: &str) -> Option<XmlElem> {
+    let bytes = raw.as_bytes();
+    let mut pos = 0usize;
+    let mut stack: Vec<XmlElem> = Vec::new();
+    let mut root: Option<XmlElem> = None;
+    let skip_ws = |pos: &mut usize| {
+        while *pos < bytes.len() && bytes[*pos].is_ascii_whitespace() {
+            *pos += 1;
+        }
+    };
+    while pos < bytes.len() {
+        if bytes[pos] != b'<' {
+            // Text content until next markup.
+            let start = pos;
+            while pos < bytes.len() && bytes[pos] != b'<' {
+                pos += 1;
+            }
+            if let Some(top) = stack.last_mut() {
+                top.text.push_str(&xml_unescape(&raw[start..pos]));
+            }
+            continue;
+        }
+        if raw[pos..].starts_with("<!--") {
+            let end = raw[pos + 4..].find("-->")? + pos + 4;
+            pos = end + 3;
+            continue;
+        }
+        if raw[pos..].starts_with("<![CDATA[") {
+            let end = raw[pos + 9..].find("]]>")? + pos + 9;
+            if let Some(top) = stack.last_mut() {
+                top.text.push_str(&raw[pos + 9..end]);
+            }
+            pos = end + 3;
+            continue;
+        }
+        if raw[pos..].starts_with("<?") {
+            let end = raw[pos + 2..].find("?>")? + pos + 2;
+            pos = end + 2;
+            continue;
+        }
+        if raw[pos..].starts_with("<!") {
+            let end = raw[pos + 2..].find('>')? + pos + 2;
+            pos = end + 1;
+            continue;
+        }
+        if raw[pos..].starts_with("</") {
+            let name_start = pos + 2;
+            let end = raw[name_start..].find('>')? + name_start;
+            let name = raw[name_start..end].trim();
+            let elem = stack.pop()?;
+            if elem.name != name {
+                return None;
+            }
+            match stack.last_mut() {
+                Some(parent) => parent.children.push(elem),
+                None => {
+                    if root.is_some() {
+                        return None;
+                    }
+                    root = Some(elem);
+                }
+            }
+            pos = end + 1;
+            continue;
+        }
+        // Start tag.
+        pos += 1;
+        let name_start = pos;
+        while pos < bytes.len()
+            && !bytes[pos].is_ascii_whitespace()
+            && bytes[pos] != b'>'
+            && bytes[pos] != b'/'
+        {
+            pos += 1;
+        }
+        let name = raw[name_start..pos].to_string();
+        if name.is_empty() {
+            return None;
+        }
+        let mut attrs = std::collections::BTreeMap::new();
+        let mut self_closing = false;
+        loop {
+            skip_ws(&mut pos);
+            if pos >= bytes.len() {
+                return None;
+            }
+            if bytes[pos] == b'>' {
+                pos += 1;
+                break;
+            }
+            if bytes[pos] == b'/' && bytes.get(pos + 1) == Some(&b'>') {
+                self_closing = true;
+                pos += 2;
+                break;
+            }
+            let attr_start = pos;
+            while pos < bytes.len()
+                && bytes[pos] != b'='
+                && !bytes[pos].is_ascii_whitespace()
+                && bytes[pos] != b'>'
+                && bytes[pos] != b'/'
+            {
+                pos += 1;
+            }
+            let attr_name = raw[attr_start..pos].to_string();
+            skip_ws(&mut pos);
+            if attr_name.is_empty() || pos >= bytes.len() || bytes[pos] != b'=' {
+                return None;
+            }
+            pos += 1;
+            skip_ws(&mut pos);
+            if pos >= bytes.len() || (bytes[pos] != b'"' && bytes[pos] != b'\'') {
+                return None;
+            }
+            let quote = bytes[pos];
+            pos += 1;
+            let value_start = pos;
+            while pos < bytes.len() && bytes[pos] != quote {
+                pos += 1;
+            }
+            if pos >= bytes.len() {
+                return None;
+            }
+            attrs.insert(
+                attr_name,
+                xml_unescape(&raw[value_start..pos]),
+            );
+            pos += 1;
+        }
+        let elem = XmlElem {
+            name,
+            attrs,
+            children: Vec::new(),
+            text: String::new(),
+        };
+        if self_closing {
+            match stack.last_mut() {
+                Some(parent) => parent.children.push(elem),
+                None => {
+                    if root.is_some() {
+                        return None;
+                    }
+                    root = Some(elem);
+                }
+            }
+        } else {
+            stack.push(elem);
+        }
+    }
+    if !stack.is_empty() {
+        return None;
+    }
+    root
+}
+
+fn xml_child<'a>(elem: &'a XmlElem, name: &str) -> Option<&'a XmlElem> {
+    elem.children.iter().find(|child| child.name == name)
+}
+
+fn xml_descendant<'a>(elem: &'a XmlElem, name: &str) -> Option<&'a XmlElem> {
+    if elem.name == name {
+        return Some(elem);
+    }
+    elem.children.iter().find_map(|child| xml_descendant(child, name))
+}
+
+// upstream: SCH_IO_EAGLE::CanReadLibrary()/ensureLoadedLibrary()
+//   enumerate probe — header present, XML loads, root <eagle> carries a
+//   <drawing><library> (legacy Eagle 6 used <library> under <drawing> too)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: structural XML scan instead of wxXmlDocument + full
+//   EAGLE_DOC conversion; symbol conversion errors beyond malformed XML
+//   are not probed here (they settle at load time instead)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn eagle_symbol_library_opens(path: &Path) -> bool {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    if !eagle_header_present(&raw) {
+        return false;
+    }
+    let Some(root) = parse_eagle_xml(&raw) else {
+        return false;
+    };
+    root.name == "eagle" && xml_descendant(&root, "library").is_some()
+}
+
+// upstream: SCH_IO_EAGLE::loadLibrary() + loadSymbol()/loadPin() for the
+//   requested deviceset+device: gates become units (sorted by gate name,
+//   upstream std::map iteration), pins numbered sequentially per gate
+//   (connect-pad mapping unported), positions (x,-y) in mils->mm,
+//   orientation from rot, lengths short/middle/long/point = 100/200/300/0
+//   mils (absent = long), types via pinDirectionsMap (default bidi).
+//   Graphics elements are not converted (recorded divergence: ERC
+//   mismatch comparison against embedded copies will differ).
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: see above; <connects> pad-number mapping unported (pins
+//   keep sequential numbers); description text is taken verbatim
+//   (upstream convertDescription unescapes HTML entities)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn parse_eagle_flattened_symbol_library_symbol(
+    path: &Path,
+    raw: &str,
+    lib_nickname: &str,
+    item_name: &str,
+) -> Option<LibSymbol> {
+    let _ = path;
+    let root = parse_eagle_xml(raw)?;
+    let library = xml_descendant(&root, "library")?;
+    let symbols_elem = xml_child(library, "symbols")?;
+    let devicesets_elem = xml_child(library, "devicesets")?;
+
+    let eagle_attr = |elem: &XmlElem, key: &str| elem.attrs.get(key).cloned().unwrap_or_default();
+    let mils_to_mm = |value: &str| value.parse::<f64>().unwrap_or(0.0) * 0.0254;
+
+    for deviceset in devicesets_elem
+        .children
+        .iter()
+        .filter(|child| child.name == "deviceset")
+    {
+        let ds_name = eagle_attr(deviceset, "name");
+        let Some(devices_elem) = xml_child(deviceset, "devices") else {
+            continue;
+        };
+        for device in devices_elem
+            .children
+            .iter()
+            .filter(|child| child.name == "device")
+        {
+            let symbol_name = format!("{}{}", ds_name, eagle_attr(device, "name"))
+                .replace('*', "");
+            if symbol_name != item_name {
+                continue;
+            }
+
+            let mut symbol = LibSymbol::new(item_name.to_string());
+            symbol.lib_id = format!("{lib_nickname}:{item_name}");
+            symbol.locked_units = true;
+            if let Some(description) = xml_child(deviceset, "description") {
+                let text = description.text.trim().to_string();
+                if !text.is_empty() {
+                    symbol.description = Some(text);
+                }
+            }
+            let prefix = eagle_attr(deviceset, "prefix");
+            let package = eagle_attr(device, "package");
+            for property in &mut symbol.properties {
+                match property.kind {
+                    crate::model::PropertyKind::SymbolReference => {
+                        if prefix.is_empty() {
+                            property.visible = false;
+                        } else if package.is_empty() {
+                            property.value = format!("#{prefix}");
+                        } else {
+                            property.value = prefix.clone();
+                        }
+                    }
+                    crate::model::PropertyKind::SymbolValue => {
+                        property.value = symbol_name.clone();
+                    }
+                    crate::model::PropertyKind::SymbolFootprint => {
+                        if !package.is_empty() {
+                            property.value = format!("{lib_nickname}:{package}");
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            let mut units: Vec<crate::model::LibSymbolUnit> = Vec::new();
+            let mut any_supply_pin = false;
+            if let Some(gates_elem) = xml_child(deviceset, "gates") {
+                let mut gates: Vec<&XmlElem> = gates_elem
+                    .children
+                    .iter()
+                    .filter(|child| child.name == "gate")
+                    .collect();
+                gates.sort_by_key(|gate| eagle_attr(gate, "name"));
+                let mut gate_number = 0i32;
+                for gate in gates {
+                    let gate_symbol_name = eagle_attr(gate, "symbol");
+                    let Some(gate_symbol) = symbols_elem
+                        .children
+                        .iter()
+                        .find(|child| child.name == "symbol" && eagle_attr(child, "name") == gate_symbol_name)
+                    else {
+                        continue;
+                    };
+                    gate_number += 1;
+                    let mut draw_items = Vec::new();
+                    let mut pin_count = 0i32;
+                    for pin_elem in gate_symbol.children.iter().filter(|c| c.name == "pin") {
+                        pin_count += 1;
+                        let direction = eagle_attr(pin_elem, "direction").to_lowercase();
+                        if direction == "sup" {
+                            any_supply_pin = true;
+                        }
+                        let electrical_type = match direction.as_str() {
+                            "in" => "input",
+                            "out" => "output",
+                            "io" | "" => "bidirectional",
+                            "pas" => "passive",
+                            "nc" => "no_connect",
+                            "oc" => "open_collector",
+                            "hiz" => "tri_state",
+                            "pwr" | "sup" => "power_in",
+                            _ => "bidirectional",
+                        };
+                        let rot_text = eagle_attr(pin_elem, "rot");
+                        let rot_digits = rot_text
+                            .trim_start_matches("MR")
+                            .trim_start_matches('R');
+                        let rot = rot_digits.parse::<i32>().unwrap_or(0);
+                        let angle = (360 - rot).rem_euclid(360) as f64;
+                        let length = match eagle_attr(pin_elem, "length").as_str() {
+                            "short" => 2.54,
+                            "middle" => 5.08,
+                            "point" => 0.0,
+                            _ => 7.62,
+                        };
+                        let graphic_shape = match eagle_attr(pin_elem, "function").as_str() {
+                            "dot" => "inverted",
+                            "clk" => "clock",
+                            "dotclk" => "inverted_clock",
+                            _ => "line",
+                        };
+                        draw_items.push(crate::model::LibDrawItem {
+                            kind: "pin".to_string(),
+                            is_private: false,
+                            field_ordinal: None,
+                            field_id: None,
+                            unit_number: gate_number,
+                            body_style: 1,
+                            visible: true,
+                            show_name: false,
+                            can_autoplace: false,
+                            at: Some([
+                                mils_to_mm(&eagle_attr(pin_elem, "x")),
+                                -mils_to_mm(&eagle_attr(pin_elem, "y")),
+                            ]),
+                            angle: Some(angle),
+                            points: Vec::new(),
+                            end: None,
+                            radius: None,
+                            arc_center: None,
+                            arc_start_angle: None,
+                            arc_end_angle: None,
+                            length: Some(length),
+                            text: None,
+                            name: Some(eagle_attr(pin_elem, "name")),
+                            number: Some(pin_count.to_string()),
+                            name_effects: None,
+                            number_effects: None,
+                            electrical_type: Some(electrical_type.to_string()),
+                            graphic_shape: Some(graphic_shape.to_string()),
+                            alternates: std::collections::BTreeMap::new(),
+                            stroke: None,
+                            fill: None,
+                            effects: None,
+                            margins: None,
+                        });
+                    }
+                    let has_pins = !draw_items.is_empty();
+                    units.push(crate::model::LibSymbolUnit {
+                        name: format!("{item_name}_{gate_number}_1"),
+                        unit_number: gate_number,
+                        body_style: 1,
+                        unit_name: None,
+                        draw_item_kinds: if has_pins { vec!["pin".to_string()] } else { Vec::new() },
+                        draw_items,
+                    });
+                }
+            }
+            if any_supply_pin && units.len() == 1 {
+                symbol.power = true;
+            }
+            if !units.is_empty() {
+                symbol.units = units;
+            }
+            return Some(symbol);
+        }
+    }
+    None
+}
 
 // upstream: SCH_IO_KICAD_LEGACY_LIB_CACHE::LoadPart() / loadAliases() / loadField() /
 //   loadDrawEntries() / loadPin() / loadArc() / loadCircle() / loadRect() / loadPolyLine() /
