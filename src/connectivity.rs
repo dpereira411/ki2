@@ -19855,23 +19855,33 @@ pub(crate) fn reduced_project_bus_entry_conflicts(
     graph: &ReducedProjectNetGraph,
 ) -> Vec<ReducedProjectBusEntryConflict> {
     let mut conflicts = Vec::new();
+    // First-match indexes for the per-candidate sheet/schematic
+    // lookups in the closure below (or_insert keeps find() order).
+    let mut sheet_path_index_by_instance: BTreeMap<String, usize> = BTreeMap::new();
+    for (index, sheet_path) in project.sheet_paths.iter().enumerate() {
+        sheet_path_index_by_instance
+            .entry(sheet_path.instance_path.clone())
+            .or_insert(index);
+    }
+    let mut schematic_index_by_path: BTreeMap<std::path::PathBuf, usize> = BTreeMap::new();
+    for (index, schematic) in project.schematics.iter().enumerate() {
+        schematic_index_by_path
+            .entry(schematic.path.clone())
+            .or_insert(index);
+    }
     let mut process_candidate = |mut candidate: ReducedProjectBusEntryConflictCandidate| {
         if candidate.suppress_conflict {
             return;
         }
 
-        let Some(sheet_path) = project
-            .sheet_paths
-            .iter()
-            .find(|sheet_path| sheet_path.instance_path == candidate.sheet_instance_path)
+        let Some(&sheet_path_index) =
+            sheet_path_index_by_instance.get(&candidate.sheet_instance_path)
         else {
             return;
         };
-        if let Some(schematic) = project
-            .schematics
-            .iter()
-            .find(|schematic| schematic.path == sheet_path.schematic_path)
-        {
+        let sheet_path = &project.sheet_paths[sheet_path_index];
+        if let Some(&schematic_index) = schematic_index_by_path.get(&sheet_path.schematic_path) {
+            let schematic = &project.schematics[schematic_index];
             let sheet_prefix = reduced_net_name_sheet_path_prefix(
                 &project.schematics,
                 &project.sheet_paths,
