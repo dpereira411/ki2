@@ -5763,10 +5763,16 @@ fn resolve_symbol_pin_text_var(
         return Some(format!("<Unresolved: pin {pin_number}>"));
     };
 
+    let mut schematic_index_by_path: HashMap<&Path, usize> = HashMap::new();
+    for (index, schematic) in schematics.iter().enumerate() {
+        schematic_index_by_path
+            .entry(schematic.path.as_path())
+            .or_insert(index);
+    }
     for alternate_path in ordered_sheet_paths(sheet_paths, loaded_path) {
-        let Some(schematic) = schematics
-            .iter()
-            .find(|schematic| schematic.path == alternate_path.schematic_path)
+        let Some(schematic) = schematic_index_by_path
+            .get(alternate_path.schematic_path.as_path())
+            .and_then(|index| schematics.get(*index))
         else {
             continue;
         };
@@ -5986,10 +5992,16 @@ fn resolve_cross_reference_text_var_with_graph(
     let mut parent_symbol_fallback: Option<(String, Vec<Property>)> = None;
     let mut matched_sheet_reference = false;
 
+    let mut schematic_index_by_path: HashMap<&Path, usize> = HashMap::new();
+    for (index, schematic) in schematics.iter().enumerate() {
+        schematic_index_by_path
+            .entry(schematic.path.as_path())
+            .or_insert(index);
+    }
     for candidate_path in ordered_sheet_paths(sheet_paths, loaded_path) {
-        let Some(schematic) = schematics
-            .iter()
-            .find(|schematic| schematic.path == candidate_path.schematic_path)
+        let Some(schematic) = schematic_index_by_path
+            .get(candidate_path.schematic_path.as_path())
+            .and_then(|index| schematics.get(*index))
         else {
             continue;
         };

@@ -749,7 +749,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     identical measured. BOM wildcard matching likewise allocation-free per
     offset; identical measured. Footprint wildcard matching likewise case-folds
     in place; identical measured. Ordered sheet paths likewise iterate without
-    collecting; identical measured. Schematic lookup likewise exact-hits before canonicalizing; identical
+    collecting; identical measured. Loader text-resolution schematic loops
+    likewise index by path; identical measured. Schematic lookup likewise exact-hits before canonicalizing; identical
     measured. Netlist BOM-exclusion checks likewise use indexed sheet lookup
     and cached sheet state; identical measured. Symbol-by-UUID lookups likewise
     indexed per schematic; identical measured.
