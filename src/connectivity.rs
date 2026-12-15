@@ -15196,7 +15196,9 @@ fn collect_reduced_project_net_map_from_subgraphs(
 
     // GetNetMap() is rebuilt from every driver subgraph, so a net with a strong driver but no
     // pins (a bus or a label-only net) still owns an entry.
-    let mut driven = std::collections::BTreeSet::<(usize, String)>::new();
+    // Nested by code, then name, so drain membership checks
+    // borrow the name instead of cloning a tuple key.
+    let mut driven = BTreeMap::<usize, BTreeSet<String>>::new();
 
     for subgraph in &graph.subgraphs {
         if !reduced_subgraph_is_net_map_driver(&subgraph) {
@@ -15205,7 +15207,7 @@ fn collect_reduced_project_net_map_from_subgraphs(
 
         let net_map_name = reduced_subgraph_net_map_name(&subgraph);
         if reduced_project_chosen_driver_index(&subgraph).is_some() {
-            driven.insert((subgraph.code, net_map_name.clone()));
+            driven.entry(subgraph.code).or_default().insert(net_map_name.clone());
         }
         let entry = grouped
             .entry((subgraph.code, net_map_name.clone()))
@@ -15310,7 +15312,7 @@ fn collect_reduced_project_net_map_from_subgraphs(
                     .collect::<Vec<_>>();
                 ((!nodes.is_empty())
                     || !base_pins.is_empty()
-                    || driven.contains(&(code, name.clone())))
+                    || driven.get(&code).is_some_and(|names| names.contains(name.as_str())))
                 .then_some((code, name, class, has_no_connect, nodes, base_pins))
             },
         )
@@ -15522,7 +15524,9 @@ fn live_reduced_project_net_map_entries(
 
     // GetNetMap() is rebuilt from every driver subgraph, so a net with a strong driver but no
     // pins (a bus or a label-only net) still owns an entry.
-    let mut driven = std::collections::BTreeSet::<(usize, String)>::new();
+    // Nested by code, then name, so drain membership checks
+    // borrow the name instead of cloning a tuple key.
+    let mut driven = BTreeMap::<usize, BTreeSet<String>>::new();
 
     for (index, subgraph) in graph.subgraphs.iter().enumerate() {
         let live_handle = live_subgraph_handle_by_projection_index(graph, index);
@@ -15581,7 +15585,7 @@ fn live_reduced_project_net_map_entries(
             .map(|live| live_reduced_subgraph_primary_driver(live).is_some())
             .unwrap_or_else(|| reduced_project_chosen_driver_index(subgraph).is_some());
         if has_driver {
-            driven.insert((net_identity.code, net_identity.name.clone()));
+            driven.entry(net_identity.code).or_default().insert(net_identity.name.clone());
         }
         let entry = grouped
             .entry((net_identity.code, net_identity.name.clone()))
@@ -15719,7 +15723,7 @@ fn live_reduced_project_net_map_entries(
                     .collect::<Vec<_>>();
                 ((!nodes.is_empty())
                     || !base_pins.is_empty()
-                    || driven.contains(&(code, name.clone())))
+                    || driven.get(&code).is_some_and(|names| names.contains(name.as_str())))
                 .then_some((code, name, class, has_no_connect, nodes, base_pins))
             },
         )
