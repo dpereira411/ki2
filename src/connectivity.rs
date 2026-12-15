@@ -11521,29 +11521,25 @@ fn update_item_connectivity(
         // upstream: SCH_LINE* busLine = screen->GetBus(point); GetBus forwards
         // to SCH_SCREEN::GetLine, which floors accuracy to 1 before
         // SCH_LINE::HitTest adds GetPenWidth()/2, so the threshold is pen/2 + 1.
-        let bus_at_point = point_line_candidates.iter().any(|index| {
-            let Some(item) = schematic.screen.items.get(*index) else {
-                return false;
-            };
-            matches!(item, SchItem::Bus(_)) && line_item_hit_test_with_accuracy(item, at, 1)
+        let first_bus_item = point_line_candidates.iter().find_map(|index| {
+            let item = schematic.screen.items.get(*index)?;
+            match item {
+                SchItem::Bus(_) if line_item_hit_test_with_accuracy(item, at, 1) => {
+                    Some(ConnectionItemIdentity::ScreenItem {
+                        screen_item_index: *index,
+                    })
+                }
+                _ => None,
+            }
         });
+        let bus_at_point = first_bus_item.is_some();
 
         for member in &members {
             if member.kind == ConnectionMemberKind::Junction && bus_at_point {
                 cache.bus_junctions.insert(member.source_item);
             }
-            if member.kind == ConnectionMemberKind::BusEntry && bus_at_point {
-                if let Some(bus_item) = point_line_candidates.iter().find_map(|item_index| {
-                    let item = schematic.screen.items.get(*item_index)?;
-                    match item {
-                        SchItem::Bus(_) if line_item_hit_test_with_accuracy(item, at, 1) => {
-                            Some(ConnectionItemIdentity::ScreenItem {
-                                screen_item_index: *item_index,
-                            })
-                        }
-                        _ => None,
-                    }
-                }) {
+            if member.kind == ConnectionMemberKind::BusEntry {
+                if let Some(bus_item) = first_bus_item {
                     cache
                         .connected_bus_items
                         .insert(member.source_item, bus_item);

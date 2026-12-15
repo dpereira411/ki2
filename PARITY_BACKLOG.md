@@ -657,6 +657,7 @@ This file is the authoritative execution backlog for parity work in this reposit
     Dead fixture debug stubs in Level-D gate likewise removed; identical
     measured. Level-C synthesis likewise precomputes universe sets per
     component; identical measured. Label overlap hits likewise collected once;
+    identical measured. Point bus-hit likewise found once per point;
     identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
