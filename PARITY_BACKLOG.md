@@ -85,7 +85,18 @@ This file is the authoritative execution backlog for parity work in this reposit
   visitMarkers set with its inconsistent comparator (exact-position
   pair plus a same-length class whose visible/file-position
   members were not found) — not creation-side absence as concluded
-  in 9494ca5, which is superseded. Follow-up search 2026-12-15:
+  in 9494ca5, which is superseded. Exhaustive computed-position
+  search 2026-12-15 (ki2 projection over every bus_pci item: placed
+  symbol pins, wire/bus/polyline points, junctions, labels, texts,
+  sheet pins, bus entries, no-connects): the only positions at
+  SYSRST-'s squared length are the SYSRST- label itself and a wire
+  endpoint at its exact position. With only the exact-position
+  isolated/pnc pair in that length class, set equivalence keeps
+  both regardless of insertion order, so B's absence in normal
+  runs remains unexplained by the set alone (creation-side
+  absence at the original position despite the unconditional loop
+  in source, or an unidentified same-length marker source outside
+  item positions). Follow-up search 2026-12-15:
   only four checks default to IGNORE severity (single_global_label,
   footprint_filters, simulation_model, four_way_junction — exactly
   the ignored_checks in native output), project drc_exclusions is
