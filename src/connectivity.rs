@@ -1566,7 +1566,7 @@ pub(crate) struct ReducedProjectNetGraph {
     nc_pin_connected_points: BTreeSet<(String, PointKey)>,
     live_point_subgraph_identities: BTreeMap<ReducedProjectPointIdentityKey, usize>,
     live_sheet_pin_subgraph_identities: BTreeMap<ReducedProjectSheetPinIdentityKey, usize>,
-    live_item_subgraph_identities: BTreeMap<(String, usize), usize>,
+    live_item_subgraph_identities: BTreeMap<String, BTreeMap<usize, usize>>,
     live_handle_positions: BTreeMap<usize, usize>,
     live_label_subgraph_identities:
         BTreeMap<String, BTreeMap<String, Vec<(usize, u8, PointKey)>>>,
@@ -5581,7 +5581,7 @@ impl LiveReducedSubgraphWireItem {
             Weak<RefCell<LiveReducedSubgraph>>,
             Vec<(PointKey, PointKey)>,
         )],
-        bus_endpoint_owners: &BTreeMap<(String, PointKey), usize>,
+        bus_endpoint_owners: &BTreeMap<String, BTreeMap<PointKey, usize>>,
     ) {
         if !self.is_bus_entry {
             return;
@@ -5592,7 +5592,8 @@ impl LiveReducedSubgraphWireItem {
         // scan only runs over subgraphs before it. First-match
         // semantics of the former full scan are preserved.
         let endpoint_index = bus_endpoint_owners
-            .get(&(sheet_instance_path.to_string(), bus_side))
+            .get(sheet_instance_path)
+            .and_then(|by_point| by_point.get(&bus_side))
             .copied();
         let interior_limit = endpoint_index.unwrap_or(usize::MAX);
         let attached_bus = bus_subgraphs
@@ -5902,16 +5903,21 @@ impl LiveReducedSubgraph {
 
         // Earliest bus-subgraph index per exact segment endpoint,
         // built once and shared by every bus-entry attachment below.
-        let mut bus_endpoint_owners: BTreeMap<(String, PointKey), usize> = BTreeMap::new();
+        let mut bus_endpoint_owners: BTreeMap<String, BTreeMap<PointKey, usize>> =
+            BTreeMap::new();
         for (index, (bus_sheet_path, _connection, _handle, bus_segments)) in
             bus_subgraphs.iter().enumerate()
         {
             for (start, end) in bus_segments {
                 bus_endpoint_owners
-                    .entry((bus_sheet_path.clone(), *start))
+                    .entry(bus_sheet_path.clone())
+                    .or_default()
+                    .entry(*start)
                     .or_insert(index);
                 bus_endpoint_owners
-                    .entry((bus_sheet_path.clone(), *end))
+                    .entry(bus_sheet_path.clone())
+                    .or_default()
+                    .entry(*end)
                     .or_insert(index);
             }
         }
@@ -12287,18 +12293,18 @@ fn collect_connection_components_with_options(
     // Jumper grouping indexes layered points by pin identity instead of
     // rescanning all points per symbol pin.
     let mut symbol_pin_points: BTreeMap<
-        (Option<String>, Option<String>, PointKey),
-        Vec<usize>,
+        Option<String>,
+        BTreeMap<Option<String>, BTreeMap<PointKey, Vec<usize>>>,
     > = BTreeMap::new();
     for (point_index, (point, _)) in layered_points.iter().enumerate() {
         for member in &point.members {
             if member.kind == ConnectionMemberKind::SymbolPin {
                 symbol_pin_points
-                    .entry((
-                        member.symbol_uuid.clone(),
-                        member.pin_number.clone(),
-                        point_key(member.at),
-                    ))
+                    .entry(member.symbol_uuid.clone())
+                    .or_default()
+                    .entry(member.pin_number.clone())
+                    .or_default()
+                    .entry(point_key(member.at))
                     .or_default()
                     .push(point_index);
             }
@@ -12327,11 +12333,9 @@ fn collect_connection_components_with_options(
                 continue;
             };
             let point_indexes = symbol_pin_points
-                .get(&(
-                    symbol.uuid.clone(),
-                    pin.number.clone(),
-                    point_key(pin.at),
-                ))
+                .get(&symbol.uuid)
+                .and_then(|by_number| by_number.get(&pin.number))
+                .and_then(|by_point| by_point.get(&point_key(pin.at)))
                 .map(|candidates| {
                     candidates
                         .iter()
@@ -12384,11 +12388,9 @@ fn collect_connection_components_with_options(
                 .flat_map(|&all_pin_index| {
                     let target_pin = &all_unit_pins[all_pin_index];
                     symbol_pin_points
-                        .get(&(
-                            symbol.uuid.clone(),
-                            target_pin.number.clone(),
-                            point_key(target_pin.at),
-                        ))
+                        .get(&symbol.uuid)
+                        .and_then(|by_number| by_number.get(&target_pin.number))
+                        .and_then(|by_point| by_point.get(&point_key(target_pin.at)))
                         .map(|candidates| {
                             candidates
                                 .iter()
@@ -14643,7 +14645,8 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     // back to the epsilon scan on exact-key miss.
     let mut live_point_subgraph_identities = BTreeMap::new();
     let mut live_sheet_pin_subgraph_identities = BTreeMap::new();
-    let mut live_item_subgraph_identities = BTreeMap::new();
+    let mut live_item_subgraph_identities: BTreeMap<String, BTreeMap<usize, usize>> =
+        BTreeMap::new();
     let mut live_handle_positions = BTreeMap::new();
     let mut live_label_subgraph_identities: BTreeMap<
         String,
@@ -14764,7 +14767,9 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         }
         for item_index in subgraph.source_items.keys() {
             live_item_subgraph_identities
-                .entry((subgraph.sheet_instance_path.clone(), *item_index))
+                .entry(subgraph.sheet_instance_path.clone())
+                .or_default()
+                .entry(*item_index)
                 .or_insert(subgraph.source_index);
         }
         for pin in &subgraph.hier_sheet_pins {
@@ -15888,10 +15893,8 @@ fn live_reduced_project_subgraph_index_for_label(
     (matching_item_indexes.len() == 1).then(|| {
         graph
             .live_item_subgraph_identities
-            .get(&(
-                sheet_path.instance_path.clone(),
-                matching_item_indexes[0],
-            ))
+            .get(sheet_path.instance_path.as_str())
+            .and_then(|by_item| by_item.get(&matching_item_indexes[0]))
             .copied()
             .or_else(|| {
                 // The item index is populated per source_items key at

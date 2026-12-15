@@ -3764,19 +3764,19 @@ pub fn check_mult_unit_pin_conflicts(project: &SchematicProject) -> Vec<Diagnost
     let graph = project.reduced_project_net_graph(false);
 
     // upstream: SCH_PIN::GetParentSymbol()->IsMultiUnit() per placed symbol
-    let mut multiunit_by_symbol = BTreeMap::<(String, String), bool>::new();
+    let mut multiunit_by_symbol = BTreeMap::<String, BTreeMap<String, bool>>::new();
     for pin_inventory in reduced_project_symbol_pin_inventories(&graph) {
         if pin_inventory.unit.is_none() {
             continue;
         }
         for pin in &pin_inventory.pins {
-            multiunit_by_symbol.insert(
-                (
-                    pin.sheet_instance_path.clone(),
+            multiunit_by_symbol
+                .entry(pin.sheet_instance_path.clone())
+                .or_default()
+                .insert(
                     pin.symbol_uuid.clone().unwrap_or_default(),
-                ),
-                pin_inventory.unit_count >= 2,
-            );
+                    pin_inventory.unit_count >= 2,
+                );
         }
     }
 
@@ -3801,10 +3801,10 @@ pub fn check_mult_unit_pin_conflicts(project: &SchematicProject) -> Vec<Diagnost
                 continue;
             };
             if !multiunit_by_symbol
-                .get(&(
-                    pin.key.sheet_instance_path.clone(),
-                    pin.key.symbol_uuid.clone().unwrap_or_default(),
-                ))
+                .get(pin.key.sheet_instance_path.as_str())
+                .and_then(|by_uuid| {
+                    by_uuid.get(pin.key.symbol_uuid.as_deref().unwrap_or_default())
+                })
                 .copied()
                 .unwrap_or(false)
             {
