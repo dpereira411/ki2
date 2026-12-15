@@ -44,6 +44,8 @@ pub struct SchematicProject {
     resolved_symbol_text_state_cache: RefCell<
         HashMap<(usize, String), std::rc::Rc<crate::loader::ResolvedSymbolTextState>>,
     >,
+    resolved_sheet_text_state_cache:
+        RefCell<HashMap<usize, std::rc::Rc<crate::loader::ResolvedSheetTextState>>>,
     sheet_parent_by_instance: HashMap<String, String>,
     sheet_children_by_parent: HashMap<String, Vec<usize>>,
 }
@@ -117,6 +119,7 @@ impl SchematicProject {
             reduced_project_net_map_cache: RefCell::new(None),
             reduced_project_net_map_cache_for_board: RefCell::new(None),
             resolved_symbol_text_state_cache: RefCell::new(HashMap::new()),
+            resolved_sheet_text_state_cache: RefCell::new(HashMap::new()),
             sheet_parent_by_instance,
             sheet_children_by_parent,
         }
@@ -546,11 +549,32 @@ impl SchematicProject {
         state
     }
 
+    pub(crate) fn cached_resolved_sheet_text_state(
+        &self,
+        sheet_path: &LoadedSheetPath,
+    ) -> Option<std::rc::Rc<crate::loader::ResolvedSheetTextState>> {
+        let key = sheet_path as *const LoadedSheetPath as usize;
+        if let Some(state) = self.resolved_sheet_text_state_cache.borrow().get(&key) {
+            return Some(state.clone());
+        }
+        let state = std::rc::Rc::new(crate::loader::resolved_sheet_text_state(
+            &self.schematics,
+            &self.sheet_paths,
+            sheet_path,
+            self.current_variant(),
+        )?);
+        self.resolved_sheet_text_state_cache
+            .borrow_mut()
+            .insert(key, state.clone());
+        Some(state)
+    }
+
     fn clear_reduced_project_net_graph_cache(&self) {
         *self.reduced_project_net_graph.borrow_mut() = None;
         *self.reduced_project_net_graph_for_board.borrow_mut() = None;
         *self.reduced_project_net_map_cache.borrow_mut() = None;
         *self.reduced_project_net_map_cache_for_board.borrow_mut() = None;
         self.resolved_symbol_text_state_cache.borrow_mut().clear();
+        self.resolved_sheet_text_state_cache.borrow_mut().clear();
     }
 }

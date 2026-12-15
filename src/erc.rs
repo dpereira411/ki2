@@ -14,7 +14,6 @@ use crate::diagnostic::{Diagnostic, Severity};
 use crate::loader::{
     LoadedErcSeverity, resolve_cross_reference_text_var, resolve_label_connectivity_text_var,
     resolve_label_text_token_without_connectivity, resolve_sheet_text_var, resolve_text_variables,
-    resolved_sheet_text_state,
 };
 use crate::model::{LabelKind, LibSymbol, Property, PropertyKind, SchItem};
 use crate::parser::load_flattened_symbol_library_symbol;
@@ -1656,12 +1655,7 @@ fn shown_sheet_property_text(
     sheet_path: &crate::loader::LoadedSheetPath,
     property: &Property,
 ) -> String {
-    let Some(state) = resolved_sheet_text_state(
-        &project.schematics,
-        &project.sheet_paths,
-        sheet_path,
-        project.current_variant(),
-    ) else {
+    let Some(state) = project.cached_resolved_sheet_text_state(sheet_path) else {
         return property.value.clone();
     };
 

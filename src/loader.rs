@@ -4822,7 +4822,7 @@ pub(crate) fn canonical_text_var_name(property: &Property) -> String {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct ResolvedSheetTextState {
     pub properties: Vec<Property>,
     pub excluded_from_sim: bool,
