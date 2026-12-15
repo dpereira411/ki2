@@ -398,14 +398,22 @@ impl SymbolLibraryManager {
     }
 
     // upstream: the GetRow / Disabled / IsLibraryLoaded branches of
-    //   ERC_TESTER::TestLibSymbolIssues
+    //   ERC_TESTER::TestLibSymbolIssues over SYMBOL_LIBRARY_ADAPTER:
+    //   LoadOne (createPlugin by exact row-type spelling +
+    //   EnumerateSymbolLib; IO_ERROR -> LOAD_ERROR -> fetchIfLoaded empty)
     // parity_status: partial
-    // local_kind: local-only-transitional
-    // divergence: "loaded" means the substituted URI names an existing file
-    // local_only_reason: ERC needs the three-way split before the adapter stack exists
-    // replaced_by: SYMBOL_LIBRARY_ADAPTER::IsLibraryLoaded
-    // remove_when: the adapter stack is ported
+    // local_kind: upstream-native
+    // divergence: only KiCad/Legacy plugins are implemented (other known
+    //   SCH_IO_MGR type spellings report Missing instead of dispatching);
+    //   the enumerate probe checks file presence + format header only, so
+    //   deeper corrupt content still counts as loaded here (the symbol
+    //   load itself, downstream, keeps the not-found branch)
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
     pub(crate) fn resolve(&self, nickname: &str) -> SymbolLibraryLocation {
+        // upstream branch 1: !GetRow || row->Disabled() — checked before
+        //   any plugin dispatch or load attempt.
         let Some(row) = self.get_row(nickname).filter(|row| !row.disabled) else {
             return SymbolLibraryLocation::Unconfigured;
         };
@@ -417,10 +425,52 @@ impl SymbolLibraryManager {
             self.project_dir.join(candidate)
         };
 
-        if candidate.is_file() {
+        // upstream: SYMBOL_LIBRARY_ADAPTER::createPlugin() —
+        //   SCH_IO_MGR::EnumFromStr exact spellings; SCH_FILE_UNKNOWN (and
+        //   known-but-unimplemented plugins here) never produce a loaded
+        //   LIB_DATA, so IsLibraryLoaded is false.
+        if !matches!(row.row_type.as_str(), "KiCad" | "Legacy") {
+            return SymbolLibraryLocation::Missing(candidate);
+        }
+
+        if candidate.is_file() && symbol_library_file_opens(&candidate, &row.row_type) {
             SymbolLibraryLocation::Available(candidate)
         } else {
             SymbolLibraryLocation::Missing(candidate)
+        }
+    }
+}
+
+// upstream: SCH_IO plugin EnumerateSymbolLib() open probe (LoadOne
+//   bestEfforts=false equivalent): the file must read as the row plugin's
+//   format. KiCad sexpr libraries must lex with a kicad_symbol_lib root;
+//   Legacy libraries must carry the EESchema-LIBRARY header / DEF records
+//   (same header detection as load_flattened_symbol_library_symbol).
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: header-level probe only — full enumeration would parse every
+//   symbol and throw on corrupt bodies
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn symbol_library_file_opens(path: &Path, row_type: &str) -> bool {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    match row_type {
+        "Legacy" => {
+            let trimmed = raw.trim_start();
+            trimmed.starts_with("EESchema-LIBRARY") || raw.contains("\nDEF ")
+        }
+        _ => {
+            let Ok(tokens) = lex(&raw) else {
+                return false;
+            };
+            let mut remaining = tokens.as_slice();
+            take_list(&mut remaining)
+                .and_then(|body| body.first())
+                .and_then(|head| atom(Some(head)))
+                .is_some_and(|head| head == "kicad_symbol_lib")
         }
     }
 }
@@ -925,6 +975,83 @@ mod tests {
         assert!(matches!(
             manager.check("NoColon"),
             Err(FootprintLinkError::InvalidIdentifier(_))
+        ));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: SYMBOL_LIBRARY_ADAPTER::createPlugin dispatch (exact
+    //   SCH_IO_MGR::EnumFromStr spellings) + LoadOne enumerate probe
+    //   behind TestLibSymbolIssues' IsLibraryLoaded branch.
+    #[test]
+    fn resolve_dispatches_symbol_plugin_types_and_probes_format() {
+        let dir = temp_dir("symresolve");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        write(
+            &project.join("good.kicad_sym"),
+            "(kicad_symbol_lib (version 20220920) (generator \"x\") (symbol \"R\"))",
+        );
+        write(&project.join("garbage.kicad_sym"), "not a library at all");
+        write(
+            &project.join("legacy.lib"),
+            "EESchema-LIBRARY Version 2.3\nDEF R U 0 40 Y Y 1 F N\nENDDEF\n",
+        );
+        write(
+            &project.join("table.kicad_sym"),
+            "(kicad_symbol_lib (version 20220920))",
+        );
+        write(
+            &project.join("sym-lib-table"),
+            r#"(sym_lib_table (version 7)
+                (lib (name "Good")(type "KiCad")(uri "good.kicad_sym"))
+                (lib (name "Garbage")(type "KiCad")(uri "garbage.kicad_sym"))
+                (lib (name "WrongCase")(type "kicad")(uri "good.kicad_sym"))
+                (lib (name "Bogus")(type "BogusType")(uri "good.kicad_sym"))
+                (lib (name "Eagle")(type "EAGLE")(uri "good.kicad_sym"))
+                (lib (name "LegacyGood")(type "Legacy")(uri "legacy.lib"))
+                (lib (name "LegacyBad")(type "Legacy")(uri "table.kicad_sym"))
+                (lib (name "Off")(type "BogusType")(uri "good.kicad_sym")(disabled)))"#,
+        );
+        let manager = SymbolLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+
+        assert!(matches!(
+            manager.resolve("Good"),
+            SymbolLibraryLocation::Available(_)
+        ));
+        assert!(matches!(
+            manager.resolve("LegacyGood"),
+            SymbolLibraryLocation::Available(_)
+        ));
+        // Unopenable format -> LOAD_ERROR -> not found at URI.
+        assert!(matches!(
+            manager.resolve("Garbage"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+        assert!(matches!(
+            manager.resolve("LegacyBad"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+        // Dispatch failures (exact spellings upstream) -> Missing, and
+        // disabled still wins first (branch 1) even for bogus types.
+        assert!(matches!(
+            manager.resolve("WrongCase"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+        assert!(matches!(
+            manager.resolve("Bogus"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+        assert!(matches!(
+            manager.resolve("Eagle"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+        assert!(matches!(
+            manager.resolve("Off"),
+            SymbolLibraryLocation::Unconfigured
         ));
 
         let _ = std::fs::remove_dir_all(dir);

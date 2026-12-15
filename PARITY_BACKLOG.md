@@ -2606,6 +2606,10 @@ Library-symbol ERC issues:
 - unblock path:
   1. [x] extend the project source layer to global table lookup and KiCad environment defaults
   2. route library reads through the adapter and cache as their exercised paths are ported
+     (progress 2026-12-15: SYMBOL_LIBRARY_ADAPTER dispatch + enumerate probe ported into
+     SymbolLibraryManager::resolve — exact KiCad/Legacy type spellings, openable-format
+     probe, disabled-first branch order; non-KiCad SCH_IO plugins and LIB_DATA cache
+     lifecycle remain open)
 
 Footprint-link ERC issues:
 - blocker:
