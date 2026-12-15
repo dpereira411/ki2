@@ -13157,7 +13157,6 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         wire_items: Vec<ReducedSubgraphWireItem>,
     }
 
-    let mut all_base_pins_by_net = BTreeMap::<String, Vec<ReducedNetBasePinKey>>::new();
     let mut pending_subgraphs = Vec::<PendingProjectSubgraph>::new();
     let mut candidates = BTreeMap::<
         (String, String, String),
@@ -13202,15 +13201,12 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             bool,
         ),
     > = BTreeMap::new();
-    let mut nets = BTreeMap::<
-        String,
-        (
-            String,
-            bool,
-            BTreeMap<String, BTreeMap<String, ReducedNetNode>>,
-            Vec<ReducedNetBasePinKey>,
-        ),
-    >::new();
+    // Only class/has_no_connect are ever read from nets (by the
+    // pending-loop net identity destructure below); the former
+    // node-map and base-pin-key fields were write-only and their
+    // collection machinery (all_base_pins_by_net seeding,
+    // net_base_pin_keys dedup) has been removed with them.
+    let mut nets = BTreeMap::<String, (String, bool)>::new();
     // First-match schematic index for the per-occurrence lookup
     // below (or_insert keeps the find() first match on duplicates).
     let mut schematic_index_by_path: BTreeMap<std::path::PathBuf, usize> = BTreeMap::new();
@@ -14009,27 +14005,13 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     wire_items,
                 });
 
-                nets.entry(pending_name.clone()).or_insert_with(|| {
-                    (
-                        class.clone(),
-                        has_no_connect,
-                        BTreeMap::new(),
-                        all_base_pins_by_net
-                            .get(&pending_name)
-                            .cloned()
-                            .unwrap_or_default(),
-                    )
-                });
+                nets.entry(pending_name.clone())
+                    .or_insert_with(|| (class.clone(), has_no_connect));
 
                 let pushed_base_pins = &pending_subgraphs
                     .last()
                     .expect("pending subgraph just pushed")
                     .base_pins;
-                all_base_pins_by_net
-                    .entry(pending_name.clone())
-                    .or_default()
-                    .extend(pushed_base_pins.iter().map(|base_pin| base_pin.key.clone()));
-
                 for node in nodes {
                     let key = (
                         sheet_path.instance_path.clone(),
@@ -14314,37 +14296,18 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     }
     pending_subgraphs.extend(implicit_members);
 
-    let mut net_base_pin_keys = BTreeMap::<String, BTreeSet<ReducedNetBasePinKey>>::new();
     for (
-        (_sheet_instance_path, reference, pin_number),
-        (net_name, net_class, has_no_connect, node, base_pin_key),
+        (_sheet_instance_path, _reference, _pin_number),
+        (net_name, net_class, has_no_connect, _node, _base_pin_key),
     ) in candidates
     {
-        let net_nodes = nets.entry(net_name.clone()).or_insert_with(|| {
-            (
-                net_class.clone(),
-                false,
-                BTreeMap::new(),
-                all_base_pins_by_net.remove(&net_name).unwrap_or_default(),
-            )
-        });
+        let net_nodes = nets
+            .entry(net_name.clone())
+            .or_insert_with(|| (net_class.clone(), false));
         if net_nodes.0.is_empty() && !net_class.is_empty() {
             net_nodes.0 = net_class.clone();
         }
         net_nodes.1 |= has_no_connect;
-        net_nodes
-            .2
-            .entry(reference)
-            .or_default()
-            .insert(pin_number, node);
-        let seen_keys = net_base_pin_keys.entry(net_name.clone()).or_default();
-        if seen_keys.is_empty() {
-            // Seed from any pins the entry was created with.
-            seen_keys.extend(net_nodes.3.iter().cloned());
-        }
-        if seen_keys.insert(base_pin_key.clone()) {
-            net_nodes.3.push(base_pin_key);
-        }
     }
 
     let mut reduced_subgraphs = Vec::new();
@@ -14376,7 +14339,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     for (subgraph_index, pending) in pending_subgraphs.into_iter().enumerate() {
         let pending_name = pending.driver_connection.name.clone();
         if !pending_name.is_empty() && !net_identities_by_name.contains_key(&pending_name) {
-            let (class, has_no_connect, _nodes, _base_pins) =
+            let (class, has_no_connect) =
                 nets.get(&pending_name).cloned().unwrap_or_default();
             let code = net_identities_by_name.len() + 1;
             net_identities_by_name.insert(
