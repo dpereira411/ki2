@@ -7264,9 +7264,9 @@ impl LiveReducedSubgraph {
 
             let child_sheet_instance_path = child_handle.borrow().sheet_instance_path.clone();
             let child_connection_sheet = child_connection.borrow().sheet_instance_path.clone();
-            let parent_links = child_handle.borrow().bus_parent_links.clone();
+            let child_ref = child_handle.borrow();
 
-            for link in parent_links {
+            for link in &child_ref.bus_parent_links {
                 let Some(parent_handle) = live_subgraph_handle_for_link(live_subgraphs, &link)
                 else {
                     continue;
@@ -7378,12 +7378,13 @@ impl LiveReducedSubgraph {
             let child_id = live_subgraph_handle_id(child_handle);
             let child_connection =
                 live_reduced_subgraph_effective_driver_connection_from_handle(child_handle);
-            let existing_parent_links = child_handle.borrow().bus_parent_links.clone();
+            let child_ref = child_handle.borrow();
+            let existing_parent_links = &child_ref.bus_parent_links;
 
             let mut parent_handles = live_subgraph_bus_parent_handles_from_handle(child_handle)
                 .into_iter()
                 .collect::<Vec<_>>();
-            for link in &existing_parent_links {
+            for link in existing_parent_links {
                 let Some(parent_handle) = live_subgraph_handle_for_link(live_subgraphs, link)
                 else {
                     continue;
@@ -7518,8 +7519,8 @@ impl LiveReducedSubgraph {
             build_live_reduced_name_handle_caches_from_handles(live_subgraphs);
 
         for subgraph_handle in live_subgraphs {
-            let bus_parent_links = subgraph_handle.borrow().bus_parent_links.clone();
-            if bus_parent_links.len() < 2 {
+            let subgraph_ref = subgraph_handle.borrow();
+            if subgraph_ref.bus_parent_links.len() < 2 {
                 continue;
             }
 
@@ -7529,8 +7530,8 @@ impl LiveReducedSubgraph {
                 continue;
             }
 
-            for link in bus_parent_links {
-                let Some(parent_handle) = live_subgraph_handle_for_link(live_subgraphs, &link)
+            for link in &subgraph_ref.bus_parent_links {
+                let Some(parent_handle) = live_subgraph_handle_for_link(live_subgraphs, link)
                 else {
                     continue;
                 };
