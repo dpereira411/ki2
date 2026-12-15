@@ -2582,10 +2582,11 @@ Drawing-sheet text-vars:
   - graphic worksheet item bodies are validated token-wise (2026-12-15:
     parseGraphic/parsePolygon/parseBitmap token sets + repeat range) but values are
     discarded, image payloads are not decoded, and upstream's legacy bare-`end`
-    tolerance is not reproduced; shown-text resolution uses current-sheet context
-    instead of the dummy page/sheet/file values upstream ERC passes. Native
-    kicad-cli probes did not load the custom worksheet in the probe fixture shape,
-    so drawing-sheet ERC counts remain source-derived, not native-verified
+    tolerance is not reproduced; ERC shown-text resolution now uses upstream's
+    dummy TestTextVars context (page "1", dummyFilename/dummySheet/dummyLayer,
+    empty sheet path/variant) with the actual title-block/project fallthrough.
+    Native kicad-cli probes did not load the custom worksheet in the probe fixture
+    shape, so drawing-sheet ERC counts remain source-derived, not native-verified
 - unblock path:
   1. expand beyond reduced `tbtext`-only carrier (text items done; graphics carry no text)
   2. [x] model non-`tbtext` worksheet items (strictness + graphic body validation done)

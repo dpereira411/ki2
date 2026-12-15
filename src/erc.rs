@@ -1940,7 +1940,7 @@ pub fn check_unresolved_text_variables(project: &SchematicProject) -> Vec<Diagno
     //   appended to every sheet's screen), testAssertion (raw text) runs
     //   first and suppresses the unresolved check for that item.
     if let Ok(raw_items) = project.current_drawing_sheet_text_items() {
-        if let Ok(shown_items) = project.current_drawing_sheet_shown_text_items() {
+        if let Ok(shown_items) = project.current_drawing_sheet_shown_text_items_for_erc() {
             // Both lists come from the same parse in the same order.
             let paired_items: Vec<(&crate::worksheet::WorksheetTextItem, &str)> = raw_items
                 .iter()

@@ -1099,6 +1099,47 @@ impl LoadResult {
         }
     }
 
+    // upstream: DS_DRAW_ITEM_LIST::BuildFullText() under the
+    //   ERC_TESTER::TestTextVars() dummy context (see
+    //   resolve_drawing_sheet_text_var_for_erc)
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: same fallthrough divergences as the for_erc resolver
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub fn current_drawing_sheet_shown_text_items_for_erc(
+        &self,
+    ) -> Result<Vec<WorksheetTextItem>, Error> {
+        let Some(loaded_path) = self.current_sheet_path() else {
+            return Ok(Vec::new());
+        };
+
+        let raw_items = self.current_drawing_sheet_text_items()?;
+
+        Ok(raw_items
+            .into_iter()
+            .map(|mut item| {
+                item.text = resolve_text_variables(
+                    &item.text,
+                    &|token| {
+                        resolve_drawing_sheet_text_var_for_erc(
+                            &self.schematics,
+                            &self.sheet_paths,
+                            loaded_path,
+                            self.project.as_ref(),
+                            self.current_variant.as_deref(),
+                            token,
+                        )
+                    },
+                    0,
+                );
+                item.text = replace_worksheet_backslash_sequences(&item.text);
+                item
+            })
+            .collect())
+    }
+
     // Upstream parity: reduced local analogue for `DS_DRAW_ITEM_TEXT::GetShownText()` on the
     // exercised drawing-sheet ERC path. This is not 1:1 because the local tree still lacks the
     // full worksheet painter/title-block resolver stack, but it now reuses the existing
@@ -6987,6 +7028,48 @@ pub(crate) fn resolve_drawing_sheet_text_var(
     .or_else(|| {
         resolve_schematic_text_var(schematics, loaded_path, project, current_variant, token)
     })
+}
+
+// upstream: DS_DRAW_ITEM_LIST::BuildFullText() wsResolver under the
+//   ERC_TESTER::TestTextVars() dummy context (page "1", sheet count 1,
+//   dummyFilename/dummySheet/dummyLayer; sheet path unset -> "")
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: title-block/project fallthrough reuses ki2's case-insensitive
+//   sheet chain (upstream TITLE_BLOCK::TextVarResolver is case-sensitive
+//   IsSameAs, so e.g. lowercase ${title} stays unresolved upstream);
+//   KICAD_VERSION falls through to ki2's generator-metadata value instead
+//   of the Pgm product/base-version string (unobservable for ERC)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn resolve_drawing_sheet_text_var_for_erc(
+    schematics: &[Schematic],
+    sheet_paths: &[LoadedSheetPath],
+    loaded_path: &LoadedSheetPath,
+    project: Option<&LoadedProjectSettings>,
+    current_variant: Option<&str>,
+    token: &str,
+) -> Option<String> {
+    match token {
+        "#" => return Some("1".to_string()),
+        "##" => return Some("1".to_string()),
+        "SHEETNAME" => return Some("dummySheet".to_string()),
+        "SHEETPATH" => return Some(String::new()),
+        "FILENAME" | "FILEPATH" => return Some("dummyFilename".to_string()),
+        "LAYER" => return Some("dummyLayer".to_string()),
+        "VARIANT" | "VARIANT_DESC" => return Some(String::new()),
+        _ => {}
+    }
+
+    resolve_drawing_sheet_text_var(
+        schematics,
+        sheet_paths,
+        loaded_path,
+        project,
+        current_variant,
+        token,
+    )
 }
 
 // Upstream parity: local helper for the page-ref-map portion of

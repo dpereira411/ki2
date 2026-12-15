@@ -5777,6 +5777,83 @@ fn erc_drawing_sheet_text_vars_are_tested_per_sheet_with_assertion_suppression()
 }
 
 #[test]
+fn erc_drawing_sheet_dummy_context_resolves_ws_tokens() {
+    // upstream: ERC_TESTER::TestTextVars() builds DS_DRAW_ITEM_LIST with
+    //   dummy context (page "1", count 1, dummyFilename/dummySheet/
+    //   dummyLayer, sheet path unset) and BuildFullText resolves the WS
+    //   tokens (#, ##, SHEETNAME, SHEETPATH, FILENAME, FILEPATH, LAYER,
+    //   VARIANT, VARIANT_DESC) before the title-block/project chain.
+    let dir = env::temp_dir().join(format!(
+        "ki2_erc_drawing_sheet_dummy_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("root.kicad_sch");
+    let project_path = dir.join("root.kicad_pro");
+    let worksheet_path = dir.join("custom.kicad_wks");
+
+    fs::write(
+        &worksheet_path,
+        r#"(kicad_wks
+  (version 20210606)
+  (generator pl_editor)
+  (tbtext "${LAYER}" (pos 10 1))
+  (tbtext "${VARIANT}" (pos 10 2))
+  (tbtext "${VARIANT_DESC}" (pos 10 3))
+  (tbtext "${SHEETPATH}" (pos 10 4))
+  (tbtext "${FILENAME}" (pos 10 5))
+  (tbtext "${FILEPATH}" (pos 10 6))
+  (tbtext "${SHEETNAME}" (pos 10 7))
+  (tbtext "${#}/${##}" (pos 10 8))
+  (tbtext "${TITLE}" (pos 10 9))
+  (tbtext "${UNKNOWN_VAR_XYZ}" (pos 10 10))
+)"#,
+    )
+    .expect("write worksheet");
+    fs::write(
+        &root_path,
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "75000000-0000-0000-0000-000000000501")
+  (paper "A4")
+  (title_block (title "My Title"))
+  (wire (pts (xy 0 0) (xy 10 0)))
+  (global_label "SIG" (shape input) (at 10 0 0))
+)"#,
+    )
+    .expect("write root");
+    fs::write(
+        &project_path,
+        r#"{
+  "meta": { "version": 2 },
+  "schematic": {
+    "page_layout_descr_file": "${KIPRJMOD}/custom.kicad_wks"
+  }
+}"#,
+    )
+    .expect("write project");
+
+    let loaded = load_schematic_tree(&root_path).expect("load tree");
+    let project = SchematicProject::from_load_result(loaded);
+    let diagnostics = erc::run(&project)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "erc-unresolved-variable")
+        .collect::<Vec<_>>();
+
+    // Only the genuinely unknown token reports, once for the single sheet.
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+
+    let _ = fs::remove_file(root_path);
+    let _ = fs::remove_file(project_path);
+    let _ = fs::remove_file(worksheet_path);
+    let _ = fs::remove_dir(dir);
+}
+
+#[test]
 fn worksheet_parser_rejects_unknown_items_and_tbtext_children() {
     // upstream: DRAWING_SHEET_PARSER::Parse() default: Unexpected();
     //   parseText() default: Unexpected().

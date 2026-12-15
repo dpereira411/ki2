@@ -292,6 +292,49 @@ impl SchematicProject {
         }
     }
 
+    // upstream: DS_DRAW_ITEM_LIST::BuildFullText() under the
+    //   ERC_TESTER::TestTextVars() dummy context (see
+    //   loader::resolve_drawing_sheet_text_var_for_erc)
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: same fallthrough divergences as the for_erc resolver;
+    //   item positions/page gating use the current sheet instead of the
+    //   dummy page-1 environment BuildDrawItemsList is built with
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub fn current_drawing_sheet_shown_text_items_for_erc(
+        &self,
+    ) -> Result<Vec<WorksheetTextItem>, Error> {
+        let Some(loaded_path) = self.current_sheet_path() else {
+            return Ok(Vec::new());
+        };
+
+        let raw_items = self.current_drawing_sheet_text_items()?;
+
+        Ok(raw_items
+            .into_iter()
+            .map(|mut item| {
+                item.text = resolve_text_variables(
+                    &item.text,
+                    &|token| {
+                        crate::loader::resolve_drawing_sheet_text_var_for_erc(
+                            &self.schematics,
+                            &self.sheet_paths,
+                            loaded_path,
+                            self.project.as_ref(),
+                            self.current_variant(),
+                            token,
+                        )
+                    },
+                    0,
+                );
+                item.text = replace_worksheet_backslash_sequences(&item.text);
+                item
+            })
+            .collect())
+    }
+
     // Upstream parity: reduced local analogue for `DS_DRAW_ITEM_TEXT::GetShownText()` on the
     // project-facing ERC path. This is not 1:1 because the local tree still lacks the full
     // worksheet painter/title-block resolver stack, but it reuses the same reduced worksheet

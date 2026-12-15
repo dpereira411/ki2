@@ -1302,6 +1302,14 @@ fn take_list<'a>(tokens: &mut &'a [Token]) -> Option<&'a [Token]> {
 mod tests {
     use super::*;
 
+    // Manager loads consult process env (KICAD_CONFIG_HOME,
+    // KICAD10_3RD_PARTY, KICAD10_SYMBOL_DIR) via the PCM pass and URI
+    // expansion; serialize env-mutating/reading tests against each other.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+        ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "ki2_symlib_{name}_{}",
@@ -1337,6 +1345,7 @@ mod tests {
 
     #[test]
     fn rows_merge_global_nested_and_project_tables_like_library_manager() {
+        let _env_lock = env_lock();
         let dir = temp_dir("rows");
         let nested = dir.join("nested-table");
         let hidden = dir.join("hidden-table");
@@ -1426,6 +1435,7 @@ mod tests {
     //   COMMON_SETTINGS::InitializeEnvironment).
     #[test]
     fn expand_env_var_substitutions_pattern_fallbacks_and_defaults() {
+        let _env_lock = env_lock();
         struct EnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
         impl EnvGuard {
             fn set(vars: &[(&'static str, Option<&str>)]) -> Self {
@@ -1519,6 +1529,7 @@ mod tests {
     //   check; FootprintExists is last.
     #[test]
     fn footprint_check_dispatches_plugin_and_orders_open_before_enabled() {
+        let _env_lock = env_lock();
         let dir = temp_dir("fpcheck");
         let project = dir.join("project");
         std::fs::create_dir_all(&project).expect("mkdir");
@@ -1598,6 +1609,7 @@ mod tests {
     //   behind TestLibSymbolIssues' IsLibraryLoaded branch.
     #[test]
     fn resolve_dispatches_symbol_plugin_types_and_probes_format() {
+        let _env_lock = env_lock();
         let dir = temp_dir("symresolve");
         let project = dir.join("project");
         std::fs::create_dir_all(&project).expect("mkdir");
@@ -1675,6 +1687,7 @@ mod tests {
     //   cache afterwards (no re-probe, no retry), for both managers.
     #[test]
     fn lib_data_status_is_cached_without_reprobe() {
+        let _env_lock = env_lock();
         let dir = temp_dir("libcache");
         let project = dir.join("project");
         std::fs::create_dir_all(&project).expect("mkdir");
@@ -1763,6 +1776,7 @@ mod tests {
     //   clears LIB_DATA and the row cache.
     #[test]
     fn per_scope_lib_data_shadows_global_and_reload_clears_cache() {
+        let _env_lock = env_lock();
         let dir = temp_dir("scope_shadow");
         let project = dir.join("project");
         let global_dir = dir.join("global");
@@ -1858,6 +1872,7 @@ mod tests {
     //   symbol/footprint-not-found branch).
     #[test]
     fn corrupt_library_bodies_fail_the_enumerate_probe() {
+        let _env_lock = env_lock();
         let dir = temp_dir("corruptprobe");
         let project = dir.join("project");
         std::fs::create_dir_all(&project).expect("mkdir");
@@ -1929,6 +1944,7 @@ mod tests {
     //   files vanished, and modified global tables are saved.
     #[test]
     fn pcm_auto_add_and_remove_global_libraries() {
+        let _env_lock = env_lock();
         struct EnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
         impl EnvGuard {
             fn set(vars: &[(&'static str, Option<&str>)]) -> Self {
