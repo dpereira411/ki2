@@ -741,7 +741,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     measured. Remaining ERC dedup sets likewise borrowed; identical measured.
     Schematic lookup likewise exact-hits before canonicalizing; identical
     measured. Netlist BOM-exclusion checks likewise use indexed sheet lookup
-    and cached sheet state; identical measured.
+    and cached sheet state; identical measured. Symbol-by-UUID lookups likewise
+    indexed per schematic; identical measured.
     Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live

@@ -1011,11 +1011,13 @@ fn base_pin_excluded_from_bom(
     let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
         return false;
     };
-    let Some(SchItem::Symbol(symbol)) = schematic
-        .screen
-        .items
-        .iter()
-        .find(|item| matches!(item, SchItem::Symbol(symbol) if symbol.uuid.as_ref() == Some(symbol_uuid)))
+    let Some(symbol) = project
+        .symbol_item_index_for_uuid(schematic, symbol_uuid)
+        .and_then(|index| schematic.screen.items.get(index))
+        .and_then(|item| match item {
+            SchItem::Symbol(symbol) => Some(symbol),
+            _ => None,
+        })
     else {
         return false;
     };

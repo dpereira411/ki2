@@ -51,6 +51,8 @@ pub struct SchematicProject {
     symbol_traversal_rank_cache:
         RefCell<HashMap<usize, std::rc::Rc<std::collections::BTreeMap<usize, usize>>>>,
     symbol_iteration_order_cache: RefCell<HashMap<usize, std::rc::Rc<Vec<usize>>>>,
+    symbol_item_index_cache:
+        RefCell<HashMap<usize, std::rc::Rc<HashMap<String, usize>>>>,
     screen_item_index_cache:
         RefCell<HashMap<usize, std::rc::Rc<crate::screen_rtree::ScreenItemIndex>>>,
 }
@@ -129,6 +131,7 @@ impl SchematicProject {
             sheet_children_by_parent,
             symbol_traversal_rank_cache: RefCell::new(HashMap::new()),
             symbol_iteration_order_cache: RefCell::new(HashMap::new()),
+            symbol_item_index_cache: RefCell::new(HashMap::new()),
             screen_item_index_cache: RefCell::new(HashMap::new()),
         }
     }
@@ -618,6 +621,31 @@ impl SchematicProject {
             .borrow_mut()
             .insert(key, index.clone());
         index
+    }
+
+    pub(crate) fn symbol_item_index_for_uuid(
+        &self,
+        schematic: &Schematic,
+        uuid: &str,
+    ) -> Option<usize> {
+        let key = schematic as *const Schematic as usize;
+        if !self.symbol_item_index_cache.borrow().contains_key(&key) {
+            let mut by_uuid: HashMap<String, usize> = HashMap::new();
+            for (index, item) in schematic.screen.items.iter().enumerate() {
+                if let crate::model::SchItem::Symbol(symbol) = item {
+                    if let Some(uuid) = symbol.uuid.as_ref() {
+                        by_uuid.entry(uuid.clone()).or_insert(index);
+                    }
+                }
+            }
+            self.symbol_item_index_cache
+                .borrow_mut()
+                .insert(key, std::rc::Rc::new(by_uuid));
+        }
+        self.symbol_item_index_cache
+            .borrow()
+            .get(&key)
+            .and_then(|by_uuid| by_uuid.get(uuid).copied())
     }
 
     pub(crate) fn cached_resolved_sheet_text_state(
