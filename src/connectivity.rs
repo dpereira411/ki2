@@ -648,9 +648,12 @@ fn reduced_project_rename_weak_conflict_subgraphs(
         subgraphs[index].driver_connection =
             reduced_project_effective_driver_connection(&subgraphs[index]).clone();
         subgraphs[index].sync_boundary_state_from_driver_owner();
+        if !subgraphs_by_name.contains_key(subgraphs[index].name.as_str()) {
+            subgraphs_by_name.insert(subgraphs[index].name.clone(), Vec::new());
+        }
         subgraphs_by_name
-            .entry(subgraphs[index].name.clone())
-            .or_default()
+            .get_mut(subgraphs[index].name.as_str())
+            .expect("name bucket just ensured")
             .push(index);
     }
 
@@ -13398,9 +13401,15 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             continue;
         };
         let schematic = &inputs.schematics[schematic_index];
+        if !screen_indexes.contains_key(schematic.path.as_path()) {
+            screen_indexes.insert(
+                schematic.path.clone(),
+                crate::screen_rtree::ScreenItemIndex::new(&schematic.screen),
+            );
+        }
         let screen_index = screen_indexes
-            .entry(schematic.path.clone())
-            .or_insert_with(|| crate::screen_rtree::ScreenItemIndex::new(&schematic.screen));
+            .get_mut(schematic.path.as_path())
+            .expect("screen index just ensured");
         // One occurrence point snapshot shared by the cache builder, DSU
         // oracle, gate synthesis, and bus-entry wire-side selection.
         let point_snapshot = collect_connection_points_for_sheet(schematic, Some(sheet_path));
@@ -13418,6 +13427,120 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         // Line segments are schematic facts computed once per schematic
         // (shared across its occurrences) instead of per occurrence or
         // per component/label rescans in local membership/dangling checks.
+        if !schematic_line_cache.contains_key(schematic.path.as_path()) {
+            schematic_line_cache.insert(
+                schematic.path.clone(),
+            (
+                collect_wire_segments(schematic),
+                collect_line_overlap_segments(schematic),
+                schematic
+                    .screen
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        SchItem::Shape(shape) if shape.kind == ShapeKind::RuleArea => {
+                            Some(shape.points.clone())
+                        }
+                        _ => None,
+                    })
+                    .collect(),
+                schematic
+                    .screen
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, item)| match item {
+                        SchItem::Wire(line) => Some((
+                            index,
+                            line.points.first().copied()?,
+                            line.points.last().copied()?,
+                        )),
+                        _ => None,
+                    })
+                    .collect(),
+                schematic
+                    .screen
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, item)| match item {
+                        SchItem::Bus(line) => Some((
+                            index,
+                            line.points.first().copied()?,
+                            line.points.last().copied()?,
+                        )),
+                        _ => None,
+                    })
+                    .collect(),
+                schematic
+                    .screen
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        SchItem::Wire(line) => Some(&line.points),
+                        _ => None,
+                    })
+                    .flat_map(|points| points.windows(2).map(|pair| [pair[0], pair[1]]))
+                    .collect(),
+                schematic
+                    .screen
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        SchItem::Bus(line) => Some(&line.points),
+                        _ => None,
+                    })
+                    .flat_map(|points| points.windows(2).map(|pair| [pair[0], pair[1]]))
+                    .collect(),
+                schematic
+                    .screen
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        SchItem::Bus(line) => Some(
+                            line.points
+                                .windows(2)
+                                .filter_map(|pair| {
+                                    (!points_equal(pair[0], pair[1]))
+                                        .then_some([pair[0], pair[1]])
+                                })
+                                .collect::<Vec<_>>(),
+                        ),
+                        _ => None,
+                    })
+                    .flatten()
+                    .collect(),
+                schematic
+                    .screen
+                    .items
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(index, item)| match item {
+                        SchItem::Wire(line) => line
+                            .points
+                            .windows(2)
+                            .filter(|pair| !points_equal(pair[0], pair[1]))
+                            .map(|_| index)
+                            .collect::<Vec<_>>(),
+                        SchItem::Bus(line) => line
+                            .points
+                            .windows(2)
+                            .filter(|pair| !points_equal(pair[0], pair[1]))
+                            .map(|_| index)
+                            .collect::<Vec<_>>(),
+                        _ => Vec::new(),
+                    })
+                    .collect(),
+                collect_reduced_junction_points(schematic),
+                schematic
+                    .screen
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, SchItem::BusEntry(_))),
+                schematic_has_netclass_fields(schematic),
+            )
+            );
+        }
         let (
             wire_segments,
             line_overlap_segments,
@@ -13432,118 +13555,8 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             has_bus_entry_cached,
             has_netclass_fields_cached,
         ) = schematic_line_cache
-            .entry(schematic.path.clone())
-            .or_insert_with(|| {
-                (
-                    collect_wire_segments(schematic),
-                    collect_line_overlap_segments(schematic),
-                    schematic
-                        .screen
-                        .items
-                        .iter()
-                        .filter_map(|item| match item {
-                            SchItem::Shape(shape) if shape.kind == ShapeKind::RuleArea => {
-                                Some(shape.points.clone())
-                            }
-                            _ => None,
-                        })
-                        .collect(),
-                    schematic
-                        .screen
-                        .items
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(index, item)| match item {
-                            SchItem::Wire(line) => Some((
-                                index,
-                                line.points.first().copied()?,
-                                line.points.last().copied()?,
-                            )),
-                            _ => None,
-                        })
-                        .collect(),
-                    schematic
-                        .screen
-                        .items
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(index, item)| match item {
-                            SchItem::Bus(line) => Some((
-                                index,
-                                line.points.first().copied()?,
-                                line.points.last().copied()?,
-                            )),
-                            _ => None,
-                        })
-                        .collect(),
-                    schematic
-                        .screen
-                        .items
-                        .iter()
-                        .filter_map(|item| match item {
-                            SchItem::Wire(line) => Some(&line.points),
-                            _ => None,
-                        })
-                        .flat_map(|points| points.windows(2).map(|pair| [pair[0], pair[1]]))
-                        .collect(),
-                    schematic
-                        .screen
-                        .items
-                        .iter()
-                        .filter_map(|item| match item {
-                            SchItem::Bus(line) => Some(&line.points),
-                            _ => None,
-                        })
-                        .flat_map(|points| points.windows(2).map(|pair| [pair[0], pair[1]]))
-                        .collect(),
-                    schematic
-                        .screen
-                        .items
-                        .iter()
-                        .filter_map(|item| match item {
-                            SchItem::Bus(line) => Some(
-                                line.points
-                                    .windows(2)
-                                    .filter_map(|pair| {
-                                        (!points_equal(pair[0], pair[1]))
-                                            .then_some([pair[0], pair[1]])
-                                    })
-                                    .collect::<Vec<_>>(),
-                            ),
-                            _ => None,
-                        })
-                        .flatten()
-                        .collect(),
-                    schematic
-                        .screen
-                        .items
-                        .iter()
-                        .enumerate()
-                        .flat_map(|(index, item)| match item {
-                            SchItem::Wire(line) => line
-                                .points
-                                .windows(2)
-                                .filter(|pair| !points_equal(pair[0], pair[1]))
-                                .map(|_| index)
-                                .collect::<Vec<_>>(),
-                            SchItem::Bus(line) => line
-                                .points
-                                .windows(2)
-                                .filter(|pair| !points_equal(pair[0], pair[1]))
-                                .map(|_| index)
-                                .collect::<Vec<_>>(),
-                            _ => Vec::new(),
-                        })
-                        .collect(),
-                    collect_reduced_junction_points(schematic),
-                    schematic
-                        .screen
-                        .items
-                        .iter()
-                        .any(|item| matches!(item, SchItem::BusEntry(_))),
-                    schematic_has_netclass_fields(schematic),
-                )
-            });
+            .get_mut(schematic.path.as_path())
+            .expect("schematic line cache entry just ensured");
         // four-way junction points are aggregated per final component
         // below via collect_reduced_subgraph_four_way_junction_points.
         // junction endpoints are aggregated per final component below
