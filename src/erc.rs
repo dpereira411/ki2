@@ -972,8 +972,8 @@ fn dedup_reused_screen_erc_pins(pins: &mut Vec<ReducedErcPinContext>) {
     *pins = deduped;
 }
 
-#[derive(Clone)]
-struct SymbolOccurrence {
+#[derive(Clone, Debug)]
+pub(crate) struct SymbolOccurrence {
     schematic_path: std::path::PathBuf,
     reference: String,
     footprint: String,
@@ -1035,7 +1035,12 @@ fn resolved_property_value(properties: &[Property], token: &str) -> Option<Strin
         .map(|property| property.value.clone())
 }
 
-fn collect_symbol_occurrences(project: &SchematicProject) -> Vec<SymbolOccurrence> {
+fn collect_symbol_occurrences(
+    project: &SchematicProject,
+) -> std::rc::Rc<Vec<SymbolOccurrence>> {
+    if let Some(cached) = project.cached_symbol_occurrences() {
+        return cached;
+    }
     let mut occurrences = Vec::new();
 
     for (sheet_ordinal, sheet_path) in project.sheet_paths.iter().enumerate() {
@@ -1105,7 +1110,9 @@ fn collect_symbol_occurrences(project: &SchematicProject) -> Vec<SymbolOccurrenc
         }
     }
 
-    occurrences
+    let cached = std::rc::Rc::new(occurrences);
+    project.store_symbol_occurrences(cached.clone());
+    cached
 }
 
 // Upstream parity: reduced local analogue for the duplicate-pin-number pre-check KiCad runs
@@ -2103,11 +2110,12 @@ pub fn check_text_assertions(project: &SchematicProject) -> Vec<Diagnostic> {
 // marker context.
 pub fn check_multiunit_footprints(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
-    let mut by_reference: BTreeMap<String, Vec<SymbolOccurrence>> = BTreeMap::new();
+    let all_occurrences = collect_symbol_occurrences(project);
+    let mut by_reference: BTreeMap<&str, Vec<&SymbolOccurrence>> = BTreeMap::new();
 
-    for occurrence in collect_symbol_occurrences(project) {
+    for occurrence in all_occurrences.iter() {
         by_reference
-            .entry(occurrence.reference.clone())
+            .entry(occurrence.reference.as_str())
             .or_default()
             .push(occurrence);
     }
@@ -2190,11 +2198,12 @@ pub fn check_missing_units(project: &SchematicProject) -> Vec<Diagnostic> {
     }
 
     let mut diagnostics = Vec::new();
-    let mut by_reference: BTreeMap<String, Vec<SymbolOccurrence>> = BTreeMap::new();
+    let all_occurrences = collect_symbol_occurrences(project);
+    let mut by_reference: BTreeMap<&str, Vec<&SymbolOccurrence>> = BTreeMap::new();
 
-    for occurrence in collect_symbol_occurrences(project) {
+    for occurrence in all_occurrences.iter() {
         by_reference
-            .entry(occurrence.reference.clone())
+            .entry(occurrence.reference.as_str())
             .or_default()
             .push(occurrence);
     }

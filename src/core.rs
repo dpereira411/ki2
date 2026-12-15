@@ -51,6 +51,8 @@ pub struct SchematicProject {
     symbol_traversal_rank_cache:
         RefCell<HashMap<usize, std::rc::Rc<std::collections::BTreeMap<usize, usize>>>>,
     symbol_iteration_order_cache: RefCell<HashMap<usize, std::rc::Rc<Vec<usize>>>>,
+    symbol_occurrences_cache:
+        RefCell<Option<std::rc::Rc<Vec<crate::erc::SymbolOccurrence>>>>,
     symbol_item_index_cache:
         RefCell<HashMap<usize, std::rc::Rc<HashMap<String, usize>>>>,
     screen_item_index_cache:
@@ -131,6 +133,7 @@ impl SchematicProject {
             sheet_children_by_parent,
             symbol_traversal_rank_cache: RefCell::new(HashMap::new()),
             symbol_iteration_order_cache: RefCell::new(HashMap::new()),
+            symbol_occurrences_cache: RefCell::new(None),
             symbol_item_index_cache: RefCell::new(HashMap::new()),
             screen_item_index_cache: RefCell::new(HashMap::new()),
         }
@@ -589,6 +592,19 @@ impl SchematicProject {
         ranks
     }
 
+    pub(crate) fn cached_symbol_occurrences(
+        &self,
+    ) -> Option<std::rc::Rc<Vec<crate::erc::SymbolOccurrence>>> {
+        self.symbol_occurrences_cache.borrow().clone()
+    }
+
+    pub(crate) fn store_symbol_occurrences(
+        &self,
+        occurrences: std::rc::Rc<Vec<crate::erc::SymbolOccurrence>>,
+    ) {
+        *self.symbol_occurrences_cache.borrow_mut() = Some(occurrences);
+    }
+
     pub(crate) fn cached_symbol_iteration_order(
         &self,
         schematic: &Schematic,
@@ -675,5 +691,6 @@ impl SchematicProject {
         *self.reduced_project_net_map_cache_for_board.borrow_mut() = None;
         self.resolved_symbol_text_state_cache.borrow_mut().clear();
         self.resolved_sheet_text_state_cache.borrow_mut().clear();
+        *self.symbol_occurrences_cache.borrow_mut() = None;
     }
 }
