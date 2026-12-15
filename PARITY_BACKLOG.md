@@ -759,6 +759,7 @@ This file is the authoritative execution backlog for parity work in this reposit
     iterate lazily in model/netlist pin lists (differential-tested); identical measured.
     Net-map stacked expansion likewise lazy (count via nth(1)); identical measured.
     Builder neighbor lists likewise iterate by copy, not clone; identical measured.
+    Global power pins likewise a set for membership; identical measured.
     Ordered sheet paths likewise iterate without
     collecting; identical measured. Connected-bus owners likewise indexed by
     connection pointer; identical measured. Live wire/bus items likewise indexed by

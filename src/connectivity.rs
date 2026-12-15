@@ -1593,7 +1593,7 @@ struct ConnectedItemsForOccurrence {
     connection_types: BTreeMap<ConnectionItemIdentity, ReducedProjectConnectionType>,
     default_net_names: BTreeMap<ConnectionItemIdentity, Option<String>>,
     connection_names: BTreeMap<ConnectionItemIdentity, String>,
-    global_power_pins: Vec<ConnectionItemIdentity>,
+    global_power_pins: BTreeSet<ConnectionItemIdentity>,
     connected_bus_items: BTreeMap<ConnectionItemIdentity, ConnectionItemIdentity>,
     bus_junctions: BTreeSet<ConnectionItemIdentity>,
 }
@@ -11478,7 +11478,7 @@ fn update_item_connectivity(
                         .default_net_names
                         .insert(identity, default_name.clone());
                     if connection_member_is_global_power_pin(symbol, &pin) {
-                        cache.global_power_pins.push(identity);
+                        cache.global_power_pins.insert(identity);
                         if let Some(name) = default_name {
                             cache.connection_names.insert(identity, name);
                         }
@@ -34497,7 +34497,10 @@ mod tests {
         let jump_d = pin_id(by_number("4")[0]);
 
         // Global power pin captured with its connection name
-        assert_eq!(cache.global_power_pins, vec![power_pin]);
+        assert_eq!(
+            cache.global_power_pins,
+            std::collections::BTreeSet::from([power_pin])
+        );
         assert_eq!(cache.connection_names[&power_pin], "VCC");
 
         // Duplicate-number pins link together; jumper group pins link together
@@ -34616,7 +34619,10 @@ mod tests {
             cache.connection_types[&pin_identity],
             super::ReducedProjectConnectionType::Net
         );
-        assert_eq!(cache.global_power_pins, vec![pin_identity]);
+        assert_eq!(
+            cache.global_power_pins,
+            std::collections::BTreeSet::from([pin_identity])
+        );
 
         let point_snapshot =
             super::collect_connection_points_for_sheet(&schematic, Some(&sheet_path));
@@ -41176,7 +41182,10 @@ mod tests {
             screen_item_index: 0,
             pin_index: 1,
         };
-        assert_eq!(power_cache.global_power_pins, vec![power_pin_identity]);
+        assert_eq!(
+            power_cache.global_power_pins,
+            std::collections::BTreeSet::from([power_pin_identity])
+        );
         assert_eq!(
             power_cache.default_net_names[&power_pin_identity].as_deref(),
             Some("Stacked")
