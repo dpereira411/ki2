@@ -1330,6 +1330,19 @@ fn fp_validate_stroke(list: &[Token]) -> bool {
     })
 }
 
+// upstream: outline point lists — (xy <n> <n>) points and
+//   (arc (start ..)(mid ..)(end ..)) segments
+fn fp_validate_pts(list: &[Token]) -> bool {
+    fp_children(&list[1..]).is_some_and(|points| {
+        !points.is_empty()
+            && points.iter().all(|pt| match fp_atom(pt.first()) {
+                Some("xy") => fp_numeric_args(pt, &[2]),
+                Some("arc") => fp_validate_shape(pt, "fp_arc"),
+                _ => false,
+            })
+    })
+}
+
 fn fp_validate_shape(list: &[Token], kind: &str) -> bool {
     let Some(children) = fp_children(&list[1..]) else {
         return false;
@@ -1343,22 +1356,7 @@ fn fp_validate_shape(list: &[Token], kind: &str) -> bool {
     };
     children.iter().all(|child| match fp_atom(child.first()) {
         Some(head) if coordinate_heads.contains(&head) => fp_numeric_args(child, &[2]),
-        Some("pts") => fp_children(&child[1..]).is_some_and(|points| {
-            !points.is_empty()
-                && points.iter().all(|pt| match fp_atom(pt.first()) {
-                    Some("xy") => fp_numeric_args(pt, &[2]),
-                    // upstream: outline arcs (arc (start..)(mid..)(end..))
-                    Some("arc") => fp_validate_shape(
-                        &{
-                            let mut v = vec![pt[0].clone()];
-                            v.extend(pt[1..].iter().cloned());
-                            v
-                        },
-                        "fp_arc",
-                    ),
-                    _ => false,
-                })
-        }),
+        Some("pts") => fp_validate_pts(child),
         Some("stroke") => fp_validate_stroke(child),
         Some("width") => fp_single_number(child),
         Some("layer") => fp_single_atom(child),
@@ -1552,6 +1550,329 @@ fn fp_validate_structural(list: &[Token]) -> bool {
     walk(&list[1..])
 }
 
+// upstream: PCB_IO_KICAD_SEXPR_PARSER::parseZONE() token grammar
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: fill sublists beyond the parsed heads are validated
+//   structurally; polygon/filled_polygon point lists use the shared
+//   (pts (xy..)...) shape validator
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn fp_validate_zone(list: &[Token]) -> bool {
+    let Some(children) = fp_children(&list[1..]) else {
+        return false;
+    };
+    children.iter().all(|child| match fp_atom(child.first()) {
+        Some("net") => fp_single_number(child),
+        Some("net_name" | "layer" | "tstamp" | "uuid" | "name") => fp_single_atom(child),
+        Some("layers") => {
+            !child[1..].is_empty() && child[1..].iter().all(|t| fp_atom(Some(t)).is_some())
+        }
+        Some("property") => fp_validate_property(child),
+        Some("hatch") => {
+            child.len() >= 2
+                && matches!(fp_atom(child.get(1)), Some("none" | "edge" | "full"))
+                && child[2..].iter().all(fp_is_number)
+        }
+        Some("priority" | "min_thickness") => fp_single_number(child),
+        Some("filled_areas_thickness") => fp_single_atom(child) || fp_single_number(child),
+        Some("connect_pads") => {
+            // (connect_pads yes|no|thru_hole_only) or (connect_pads (clearance <n>))
+            let has_list = child[1..].iter().any(|t| matches!(t.kind, TokKind::Left));
+            if has_list {
+                fp_children(&child[1..]).is_some_and(|subs| {
+                    subs.len() == 1
+                        && fp_atom(subs[0].first()) == Some("clearance")
+                        && fp_single_number(subs[0])
+                })
+            } else {
+                child[1..].iter().all(|t| {
+                    fp_atom(Some(t))
+                        .is_some_and(|a| matches!(a, "yes" | "no" | "thru_hole_only"))
+                })
+            }
+        }
+        Some("fill") => fp_children(&child[1..]).is_some_and(|parts| {
+            parts.iter().all(|part| match fp_atom(part.first()) {
+                Some("mode") => fp_single_atom(part),
+                Some(
+                    "arc_segments" | "thermal_gap" | "thermal_bridge_width"
+                    | "hatch_thickness" | "hatch_gap" | "hatch_orientation"
+                    | "hatch_smoothing_level" | "hatch_smoothing_value"
+                    | "hatch_min_hole_area" | "island_area_min",
+                ) => fp_single_number(part),
+                Some("hatch_border_algorithm") => fp_single_atom(part),
+                Some("smoothing") => part[1..].iter().all(|t| fp_atom(Some(t)).is_some()),
+                Some("island_removal_mode") => fp_single_atom(part),
+                Some("radius") => fp_single_number(part),
+                Some("hatch" | "segment" | "polygon") => fp_validate_structural(part),
+                _ => false,
+            })
+        }),
+        Some("placement") => fp_children(&child[1..]).is_some_and(|parts| {
+            parts.iter().all(|part| match fp_atom(part.first()) {
+                Some("sheetname" | "component_class" | "group") => fp_single_atom(part),
+                Some("enabled") => fp_single_atom(part),
+                _ => false,
+            })
+        }),
+        Some("keepout") => fp_children(&child[1..]).is_some_and(|parts| {
+            !parts.is_empty()
+                && parts.iter().all(|part| {
+                    matches!(
+                        fp_atom(part.first()),
+                        Some("tracks" | "vias" | "copperpour" | "pads" | "footprints")
+                    ) && fp_single_atom(part)
+                })
+        }),
+        Some("polygon") => fp_children(&child[1..]).is_some_and(|parts| {
+            parts.len() == 1
+                && fp_atom(parts[0].first()) == Some("pts")
+                && fp_validate_pts(parts[0])
+        }),
+        Some("filled_polygon" | "fill_segments") => fp_validate_structural(child),
+        _ => false,
+    })
+}
+
+// upstream: PCB_IO_KICAD_SEXPR_PARSER::parseGROUP() — (group ["name"]
+//   (locked|uuid|lib_id|members (item...))...); members validate as
+//   footprint children recursively
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: none beyond fp_validate_footprint_child coverage
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn fp_validate_group(list: &[Token]) -> bool {
+    let mut rest = &list[1..];
+    // Optional quoted group name as first token.
+    if let Some(first) = rest.first() {
+        if fp_atom(Some(first)).is_some() && !matches!(first.kind, TokKind::Left) {
+            rest = &rest[1..];
+        }
+    }
+    let Some(children) = fp_children(rest) else {
+        return false;
+    };
+    children.iter().all(|child| match fp_atom(child.first()) {
+        Some("locked" | "uuid" | "id") => fp_single_atom(child),
+        Some("lib_id") => {
+            !child[1..].is_empty() && child[1..].iter().all(|t| fp_atom(Some(t)).is_some())
+        }
+        // upstream: parseGROUP_members() reads member KIID strings; board
+        //   files may also nest item lists — accept atoms and/or items.
+        Some("members") => {
+            let mut remaining = &child[1..];
+            let mut ok = true;
+            while !remaining.is_empty() {
+                if let Some(member) = take_list(&mut remaining) {
+                    if !fp_validate_footprint_child(member) {
+                        ok = false;
+                        break;
+                    }
+                } else if fp_atom(remaining.first()).is_none() {
+                    ok = false;
+                    break;
+                } else {
+                    remaining = &remaining[1..];
+                }
+            }
+            ok
+        }
+        _ => false,
+    })
+}
+
+// upstream: PCB_IO_KICAD_SEXPR_PARSER::parsePCB_TABLE() +
+//   parsePCB_TABLECELL()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: cell border/separators subtrees are structural-only
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn fp_validate_table(list: &[Token]) -> bool {
+    let Some(children) = fp_children(&list[1..]) else {
+        return false;
+    };
+    children.iter().all(|child| match fp_atom(child.first()) {
+        Some("column_count") => fp_single_number(child),
+        Some("uuid" | "locked" | "layer") => fp_single_atom(child),
+        Some("angle") => fp_single_number(child),
+        Some("column_widths" | "row_heights") => {
+            child[1..].iter().all(fp_is_number)
+        }
+        Some("cells") => fp_children(&child[1..]).is_some_and(|cells| {
+            cells.iter().all(|cell| {
+                fp_atom(cell.first()) == Some("table_cell")
+                    && cell.len() >= 2
+                    && fp_atom(cell.get(1)).is_some()
+                    && fp_children(&cell[2..]).is_some_and(|parts| {
+                        parts.iter().all(|part| match fp_atom(part.first()) {
+                            Some("locked" | "uuid") => fp_single_atom(part),
+                            Some("start" | "end") => fp_numeric_args(part, &[2]),
+                            Some("pts") => fp_validate_structural(part),
+                            Some("angle") => fp_single_number(part),
+                            Some("stroke" | "border" | "margins") => {
+                                fp_validate_structural(part)
+                            }
+                            _ => false,
+                        })
+                    })
+            })
+        }),
+        Some("border" | "separators") => fp_validate_structural(child),
+        _ => false,
+    })
+}
+
+// upstream: PCB_IO_KICAD_SEXPR_PARSER::parsePCB_REFERENCE_IMAGE()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: (data ...) base64 payload is token-checked only (image
+//   decode unported, as in the footprint enumerate probe)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn fp_validate_image(list: &[Token]) -> bool {
+    let Some(children) = fp_children(&list[1..]) else {
+        return false;
+    };
+    children.iter().all(|child| match fp_atom(child.first()) {
+        Some("at") => fp_numeric_args(child, &[2, 3]),
+        Some("layer" | "locked" | "uuid") => fp_single_atom(child),
+        Some("scale") => fp_single_number(child),
+        Some("data") => {
+            // Bare symbol tokens until the closing paren (handled by
+            // fp_children seeing only nested lists; raw check here):
+            child[1..].iter().all(|t| fp_atom(Some(t)).is_some())
+        }
+        _ => false,
+    })
+}
+
+// upstream: PCB_IO_KICAD_SEXPR_PARSER::parsePCB_BARCODE()
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: (type ...) and (ecc_level ...) token values are accepted
+//   as single atoms without upstream's value-set checks
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn fp_validate_barcode(list: &[Token]) -> bool {
+    let Some(children) = fp_children(&list[1..]) else {
+        return false;
+    };
+    children.iter().all(|child| match fp_atom(child.first()) {
+        Some("at") => fp_numeric_args(child, &[2, 3]),
+        Some("layer" | "text" | "type" | "ecc_level" | "locked" | "hide" | "knockout" | "tstamp" | "uuid") => {
+            fp_single_atom(child)
+        }
+        Some("size") => fp_numeric_args(child, &[1, 2]),
+        Some("text_height") => fp_single_number(child),
+        Some("margins") => fp_numeric_args(child, &[1, 2, 4]),
+        _ => false,
+    })
+}
+
+// upstream: PCB_IO_KICAD_SEXPR_PARSER::parseDIMENSION() —
+//   (dimension (type aligned|orthogonal|leader|center|radial) ...)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: dimension-specific children beyond type/layer/tstamp/uuid/
+//   gr_text/pts are accepted structurally (upstream dedicated parsers
+//   per dimension flavor unported)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn fp_validate_dimension(list: &[Token]) -> bool {
+    let Some(children) = fp_children(&list[1..]) else {
+        return false;
+    };
+    let Some((type_child, rest)) = children.split_first() else {
+        return false;
+    };
+    if fp_atom(type_child.first()) != Some("type")
+        || !matches!(
+            fp_atom(type_child.get(1)),
+            Some("aligned" | "orthogonal" | "leader" | "center" | "radial")
+        )
+        || type_child.len() != 2
+    {
+        return false;
+    }
+    rest.iter().all(|child| match fp_atom(child.first()) {
+        Some("layer" | "tstamp" | "uuid" | "gr_text") => fp_validate_structural(child),
+        Some("pts") => fp_validate_pts(child),
+        _ => fp_validate_structural(child),
+    })
+}
+
+// upstream: PCB_IO_KICAD_SEXPR_PARSER::parsePCB_POINT()
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn fp_validate_point(list: &[Token]) -> bool {
+    let Some(children) = fp_children(&list[1..]) else {
+        return false;
+    };
+    children.iter().all(|child| match fp_atom(child.first()) {
+        Some("at") => fp_numeric_args(child, &[2, 3]),
+        Some("size") => fp_single_number(child),
+        Some("layer" | "uuid") => fp_single_atom(child),
+        _ => false,
+    })
+}
+
+fn fp_validate_footprint_child(child: &[Token]) -> bool {
+    match fp_atom(child.first()) {
+        Some("version") => fp_single_number(child),
+        Some("generator" | "generator_version" | "layer" | "descr" | "tags" | "tstamp" | "uuid" | "tedit") => {
+            fp_single_atom(child)
+        }
+        Some("property") => fp_validate_property(child),
+        Some("attr") => {
+            !child[1..].is_empty() && child[1..].iter().all(|t| fp_atom(Some(t)).is_some())
+        }
+        Some("duplicate_pad_numbers_are_jumpers") => fp_single_atom(child),
+        Some("embedded_fonts") => fp_single_atom(child),
+        Some("embedded_files") => fp_validate_structural(child),
+        Some(
+            "autoplace_cost90" | "autoplace_cost180" | "solder_mask_margin"
+            | "solder_paste_margin" | "solder_paste_margin_ratio" | "solder_paste_ratio"
+            | "clearance" | "zone_connect" | "thermal_width" | "thermal_gap",
+        ) => fp_single_atom(child) || fp_single_number(child),
+        Some("private_layers") => {
+            child[1..].iter().all(|t| fp_atom(Some(t)).is_some())
+        }
+        Some("jumper_pad_groups") => fp_children(&child[1..]).is_some(),
+        Some("net_tie_pad_groups") => {
+            !child[1..].is_empty() && child[1..].iter().all(|t| fp_atom(Some(t)).is_some())
+        }
+        Some(
+            kind @ ("fp_line" | "fp_rect" | "fp_circle" | "fp_arc" | "fp_curve"
+            | "fp_poly"),
+        ) => fp_validate_shape(child, kind),
+        Some("fp_text") => fp_validate_text(child, false),
+        Some("fp_text_box") => fp_validate_text_box(child),
+        Some("pad") => fp_validate_pad(child),
+        Some("model") => fp_validate_model(child),
+        Some("zone") => fp_validate_zone(child),
+        Some("group") => fp_validate_group(child),
+        Some("table") => fp_validate_table(child),
+        Some("image") => fp_validate_image(child),
+        Some("barcode") => fp_validate_barcode(child),
+        Some("dimension") => fp_validate_dimension(child),
+        Some("point") => fp_validate_point(child),
+        _ => false,
+    }
+}
+
 fn footprint_file_valid(raw: &str) -> bool {
     let Ok(tokens) = lex(raw) else {
         return false;
@@ -1575,46 +1896,7 @@ fn footprint_file_valid(raw: &str) -> bool {
     let Some(children) = fp_children(&body[2..]) else {
         return false;
     };
-    children.iter().all(|child| {
-        let ok = match fp_atom(child.first()) {
-            Some("version") => fp_single_number(child),
-            Some("generator" | "generator_version" | "layer" | "descr" | "tags" | "tstamp" | "uuid" | "tedit") => {
-                fp_single_atom(child)
-            }
-            Some("property") => fp_validate_property(child),
-            Some("attr") => {
-                !child[1..].is_empty() && child[1..].iter().all(|t| fp_atom(Some(t)).is_some())
-            }
-            Some("duplicate_pad_numbers_are_jumpers") => fp_single_atom(child),
-            Some("embedded_fonts") => fp_single_atom(child),
-            Some("embedded_files") => fp_validate_structural(child),
-            Some(
-                "autoplace_cost90" | "autoplace_cost180" | "solder_mask_margin"
-                | "solder_paste_margin" | "solder_paste_margin_ratio" | "solder_paste_ratio"
-                | "clearance" | "zone_connect" | "thermal_width" | "thermal_gap",
-            ) => fp_single_atom(child) || fp_single_number(child),
-            Some("private_layers") => {
-                child[1..].iter().all(|t| fp_atom(Some(t)).is_some())
-            }
-            Some("jumper_pad_groups") => fp_children(&child[1..]).is_some(),
-            Some("net_tie_pad_groups") => {
-                !child[1..].is_empty() && child[1..].iter().all(|t| fp_atom(Some(t)).is_some())
-            }
-            Some(
-                kind @ ("fp_line" | "fp_rect" | "fp_circle" | "fp_arc" | "fp_curve"
-                | "fp_poly"),
-            ) => fp_validate_shape(child, kind),
-            Some("fp_text") => fp_validate_text(child, false),
-            Some("fp_text_box") => fp_validate_text_box(child),
-            Some("pad") => fp_validate_pad(child),
-            Some("model") => fp_validate_model(child),
-            Some("zone" | "group" | "table" | "image" | "barcode" | "dimension" | "point") => {
-                fp_validate_structural(child)
-            }
-            _ => false,
-        };
-        ok
-    })
+    children.iter().all(|child| fp_validate_footprint_child(child))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1628,10 +1910,10 @@ pub(crate) enum FootprintLinkError {
 // upstream: PROJECT_PCB::FootprintLibAdapter / FOOTPRINT_LIBRARY_ADAPTER
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: rows are flattened at load (no LIB_DATA/plugin cache or async
-//   load lifecycle); only the KiCad sexpr plugin is implemented — known
-//   non-KiCad plugin types report MissingLibrary instead of dispatching;
-//   corrupt sibling .kicad_mod enumeration errors are not probed
+// divergence: rows are flattened at load (upstream keeps per-scope
+//   LIBRARY_TABLE objects behind the row cache); only the KiCad sexpr
+//   plugin is implemented — known non-KiCad plugin types report
+//   MissingLibrary instead of dispatching
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -2716,6 +2998,22 @@ mod tests {
                 "(footprint \"X\" (fp_text user \"T\" (at 0 0) (bogus yes)))",
             ),
             ("wrongroot", "(not_a_footprint \"X\")"),
+            (
+                "badzone",
+                "(footprint \"X\" (zone (layer \"F.Cu\") (bogus_child 1)))",
+            ),
+            (
+                "badgroup",
+                "(footprint \"X\" (group \"g\" (bogus_child 1)))",
+            ),
+            (
+                "baddimension",
+                "(footprint \"X\" (dimension (type bogus_type)))",
+            ),
+            (
+                "badbarcode",
+                "(footprint \"X\" (barcode (at 0 0) (bogus_child 1)))",
+            ),
         ] {
             write(&fp_dir.join(format!("{name}.kicad_mod")), body);
             assert!(
