@@ -5777,6 +5777,58 @@ fn netlist_net_name_pin_function_distinguishes_local_and_global_power() {
     let _ = fs::remove_dir_all(dir);
 }
 
+// upstream: SCH_ITEM::ResolveExcludedFromBOM() rule-area half and
+//   SCH_SYMBOL::ResolveTextVar EXCLUDE_* tokens — a symbol contained in a
+//   rule area carrying (in_bom no) / (exclude_from_sim yes) resolves its
+//   EXCLUDE_FROM_* tokens through the area flags; a symbol outside does
+//   not. Verified against kicad-cli 10.0.0 netlist export:
+//   inside "Excluded from BOM||Excluded from simulation|", outside "|||".
+#[test]
+fn netlist_exclude_tokens_resolve_through_containing_rule_area() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_rule_area_exclude_tokens_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("root.kicad_sch");
+    let project_path = dir.join("root.kicad_pro");
+    let report_path = dir.join("root.xml");
+
+    fs::write(&root_path, r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73a00000-0000-0000-0000-000000000001") (paper "A4")
+  (lib_symbols (symbol "Device:R" (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1)))) (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1)))) (symbol "R_1_1" (pin passive line (at 0 0 180) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))) (pin passive line (at 10 0 0) (length 2.54) (name "2" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1))))))))
+  (rule_area (polyline (pts (xy 0 0) (xy 30 0) (xy 30 30) (xy 0 30)) (uuid "73a00000-0000-0000-0000-000000000009")) (in_bom no) (exclude_from_sim yes))
+  (symbol (lib_id "Device:R") (at 10 0 0) (uuid "73a00000-0000-0000-0000-000000000002") (property "Reference" "U1" (at 10 -2 0) (effects (font (size 1 1)))) (property "Value" "${EXCLUDE_FROM_BOM}|${EXCLUDE_FROM_BOARD}|${EXCLUDE_FROM_SIM}|${DNP}" (at 10 2 0) (effects (font (size 1 1)))) (instances (project "probe" (path "/73a00000-0000-0000-0000-000000000002" (reference "U1") (unit 1)))))
+  (symbol (lib_id "Device:R") (at 500 0 0) (uuid "73a00000-0000-0000-0000-000000000003") (property "Reference" "U2" (at 500 -2 0) (effects (font (size 1 1)))) (property "Value" "${EXCLUDE_FROM_BOM}|${EXCLUDE_FROM_BOARD}|${EXCLUDE_FROM_SIM}|${DNP}" (at 500 2 0) (effects (font (size 1 1)))) (instances (project "probe" (path "/73a00000-0000-0000-0000-000000000003" (reference "U2") (unit 1)))))
+)"##).expect("write root");
+    fs::write(&project_path, r##"{ "meta": { "filename": "root.kicad_pro", "version": 1 }, "net_settings": { "classes": [{ "name": "Default", "priority": 2147483647 }], "meta": { "version": 3 }, "netclass_assignments": {}, "netclass_patterns": [] }, "sheets": [["73a00000-0000-0000-0000-000000000001", "root"]] }"##).expect("write project");
+
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "xml",
+            "--output",
+            report_path.to_str().expect("path string"),
+            root_path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "netlist must succeed");
+    let xml = fs::read_to_string(&report_path).expect("read netlist");
+    assert_eq!(
+        xml.matches("<value>Excluded from BOM||Excluded from simulation|</value>")
+            .count(),
+        1,
+        "{xml}"
+    );
+    assert_eq!(xml.matches("<value>|||</value>").count(), 1, "{xml}");
+
+    let _ = fs::remove_dir_all(dir);
+}
+
 #[test]
 fn erc_reports_unresolved_text_variables_in_linked_library_items() {
     let path = temp_schematic(

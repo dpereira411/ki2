@@ -24832,6 +24832,49 @@ fn connection_component_in_inputs<'a>(
 // replaced_by: none
 // remove_when: none
 
+// upstream: SCH_ITEM::ResolveExcludedFromBOM/Board/Sim + ResolveDNP
+//   rule-area half — any rule area in the item's rule-area cache whose own
+//   exclusion flag is set (SCH_RULE_AREA flags live on the area item)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: rule areas come from the reduced cache projection (symbol-pin
+//   owner areas merged onto the symbol item, matching the netclass sweep
+//   boundary); flag matching itself is exact
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReducedRuleAreaExcludeFlag {
+    Bom,
+    Board,
+    Sim,
+    Dnp,
+}
+
+pub(crate) fn reduced_symbol_in_excluded_rule_area(
+    schematic: &Schematic,
+    sheet_path: &LoadedSheetPath,
+    symbol_item_index: usize,
+    flag: ReducedRuleAreaExcludeFlag,
+) -> bool {
+    let inputs = cached_point_inputs(schematic, Some(sheet_path));
+    inputs
+        .rule_area_cache
+        .rule_areas_for_item(symbol_item_index)
+        .iter()
+        .any(|area_index| {
+            let Some(SchItem::Shape(shape)) = schematic.screen.items.get(*area_index) else {
+                return false;
+            };
+            match flag {
+                ReducedRuleAreaExcludeFlag::Bom => !shape.in_bom,
+                ReducedRuleAreaExcludeFlag::Board => !shape.on_board,
+                ReducedRuleAreaExcludeFlag::Sim => shape.excluded_from_sim,
+                ReducedRuleAreaExcludeFlag::Dnp => shape.dnp,
+            }
+        })
+}
+
 // Upstream parity: reduced local analogue for the driver-netclass lookup side of
 // `CONNECTION_SUBGRAPH::GetNetclassesForDriver()`. This is not a 1:1 KiCad graph query because the
 // Rust tree still lacks cached rule-area ownership, child-item traversal, and full subgraph

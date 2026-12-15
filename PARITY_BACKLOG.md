@@ -2109,8 +2109,13 @@ Loader / hierarchy:
   NET_NAME/SHORT_NET_NAME/NET_CLASS(pin) through pin connections incl. the
   "/<NO NET>" driverless form and "<Unresolved: pin N>" miss form; verified against
   kicad-cli ERC + netlist values). Remaining in this family: OP(...) operating-point
-  tokens (SPICE subsystem, out of scope), rule-area directive flag contribution to
-  ResolveExcluded*; instance unit-selection in delegated NET_*/PIN_NAME search and
+  tokens (SPICE subsystem, out of scope); rule-area flag contribution to
+  ResolveExcluded* ported 2026-12-15 (SCH_ITEM::ResolveExcluded* rule-area half:
+  connectivity::reduced_symbol_in_excluded_rule_area over the cached rule-area
+  containment, flags read from the area item itself — verified against kicad-cli
+  inside/outside probes; edge divergence remains the reduced field-box projection
+  for symbols whose raw token field text is wider than its shown text);
+  instance unit-selection in delegated NET_*/PIN_NAME search and
   the loader-chain cross-reference branch ported 2026-12-15 (GetUnitSelection per
   candidate sheet path in resolve_symbol_pin_text_var + cross-ref-first ordering in
   resolved_symbol_text_property_value_with_state; SCHEMATIC::ResolveCrossReference

@@ -5395,14 +5395,11 @@ fn symbol_short_reference(symbol: &crate::model::Symbol, state: &ResolvedSymbolT
 // parity_status: partial
 // local_kind: upstream-native
 // divergence: OP(...) operating-point tokens stay unresolved (the SPICE
-//   model subsystem is out of scope); pin-function tokens
-//   (NET_NAME(pin), REFERENCE(pin), ...) stay unresolved in symbol-field
-//   context (graph-backed pin resolution exists only on cross-reference
-//   paths); rule-area directive flags do not contribute to the
-//   ResolveExcluded* side (sheet-state flags only, matching the existing
-//   sheet resolver limitation); footprint/description/keyword texts
-//   resolve nested tokens through the sheet/schematic chain only, and
-//   field-loop values are returned raw (single-pass expansion)
+//   model subsystem is out of scope); the rule-area contribution to
+//   ResolveExcluded* locates the symbol by pointer identity in its
+//   schematic (clone-projected symbols miss it); footprint/description/
+//   keyword texts resolve nested tokens through the sheet/schematic chain
+//   only, and field-loop values are returned raw (single-pass expansion)
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -5566,6 +5563,37 @@ pub(crate) fn resolve_symbol_special_text_var(
                 _ => "DNP",
             };
             if own_excluded {
+                return Some(excluded_text.to_string());
+            }
+            // upstream: ResolveExcluded* also fires when any rule area in
+            //   the symbol's rule-area cache carries the flag (the cache is
+            //   occurrence-scoped through cached_point_inputs)
+            let rule_area_excluded = {
+                let flag = match token {
+                    "EXCLUDE_FROM_BOM" => crate::connectivity::ReducedRuleAreaExcludeFlag::Bom,
+                    "EXCLUDE_FROM_BOARD" => {
+                        crate::connectivity::ReducedRuleAreaExcludeFlag::Board
+                    }
+                    "EXCLUDE_FROM_SIM" => crate::connectivity::ReducedRuleAreaExcludeFlag::Sim,
+                    _ => crate::connectivity::ReducedRuleAreaExcludeFlag::Dnp,
+                };
+                schematics
+                    .iter()
+                    .find(|schematic| schematic.path == loaded_path.schematic_path)
+                    .and_then(|schematic| {
+                        let item_index = schematic.screen.items.iter().position(|item| {
+                            matches!(item, SchItem::Symbol(candidate) if std::ptr::eq(candidate, symbol))
+                        })?;
+                        Some(crate::connectivity::reduced_symbol_in_excluded_rule_area(
+                            schematic,
+                            loaded_path,
+                            item_index,
+                            flag,
+                        ))
+                    })
+                    .unwrap_or(false)
+            };
+            if rule_area_excluded {
                 return Some(excluded_text.to_string());
             }
             let sheet_excluded = resolve_sheet_text_var(
