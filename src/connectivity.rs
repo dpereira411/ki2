@@ -14463,10 +14463,14 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
 
     for (index, subgraph) in reduced_subgraphs.iter_mut().enumerate() {
         subgraph.hier_parent_index = hier_parent_indexes[index];
-        subgraph.hier_child_indexes = hier_child_indexes[index].iter().copied().collect();
-        subgraph.bus_neighbor_links = bus_neighbor_links[index].iter().cloned().collect();
-        subgraph.bus_parent_links = bus_parent_links[index].iter().cloned().collect();
-        subgraph.bus_parent_indexes = bus_parent_indexes[index].iter().copied().collect();
+        subgraph.hier_child_indexes =
+            std::mem::take(&mut hier_child_indexes[index]).into_iter().collect();
+        subgraph.bus_neighbor_links =
+            std::mem::take(&mut bus_neighbor_links[index]).into_iter().collect();
+        subgraph.bus_parent_links =
+            std::mem::take(&mut bus_parent_links[index]).into_iter().collect();
+        subgraph.bus_parent_indexes =
+            std::mem::take(&mut bus_parent_indexes[index]).into_iter().collect();
     }
 
     let live_subgraphs =

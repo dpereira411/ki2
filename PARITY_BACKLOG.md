@@ -671,7 +671,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     identical measured. Neighbor-link lookup likewise finds in place without
     vec clone; identical measured. Bus-parent link loops likewise iterate
     borrowed vecs; identical measured. DSU owned-snapshot points likewise move
-    instead of clone; identical measured. Sheet
+    instead of clone; identical measured. Reduced link/index sets likewise
+    taken at assembly; identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
