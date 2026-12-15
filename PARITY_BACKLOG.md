@@ -761,7 +761,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     Builder neighbor lists likewise iterate by copy, not clone; identical measured.
     Global power pins likewise a set for membership; identical measured. Built
     subgraph drivers likewise set-backed membership (Vec order kept); identical measured.
-    NC-split kept-uuid lookup likewise borrowed; identical measured.
+    NC-split kept-uuid lookup likewise borrowed; identical measured. Projected-pin
+    binding maps likewise borrowed keys; identical measured.
     Ordered sheet paths likewise iterate without
     collecting; identical measured. Connected-bus owners likewise indexed by
     connection pointer; identical measured. Live wire/bus items likewise indexed by

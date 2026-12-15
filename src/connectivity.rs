@@ -9720,10 +9720,12 @@ fn projected_symbol_pin_info_with_unit(
     // SCH_SYMBOL::UpdatePins() keeps the placed symbol's existing m_pins order. It binds the
     // library pins to serialized child records by number, then reuses leftover records for
     // unmatched library pins before appending any remaining children.
-    let mut available_symbol_pins = BTreeMap::<String, VecDeque<usize>>::new();
+    // Borrowed &str keys: same BTreeMap ordering as the former
+    // owned String keys, without cloning each placed pin number.
+    let mut available_symbol_pins = BTreeMap::<&str, VecDeque<usize>>::new();
     for (symbol_pin_index, symbol_pin) in symbol.pins.iter().enumerate() {
         available_symbol_pins
-            .entry(symbol_pin.number.clone())
+            .entry(symbol_pin.number.as_str())
             .or_default()
             .push_back(symbol_pin_index);
     }
@@ -9737,7 +9739,7 @@ fn projected_symbol_pin_info_with_unit(
         let assigned = library_pin
             .number
             .as_ref()
-            .and_then(|number| available_symbol_pins.get_mut(number))
+            .and_then(|number| available_symbol_pins.get_mut(number.as_str()))
             .and_then(VecDeque::pop_front);
         if let Some(symbol_pin_index) = assigned {
             assigned_symbol_pins[library_pin_index] = Some(symbol_pin_index);
@@ -9768,11 +9770,11 @@ fn projected_symbol_pin_info_with_unit(
         .collect::<Vec<_>>();
 
     // upstream: SCH_SYMBOL::UpdatePins() altPinMap construction over m_pins
-    let mut alt_pin_map = std::collections::BTreeMap::<String, String>::new();
+    let mut alt_pin_map = std::collections::BTreeMap::<&str, &str>::new();
     for instance_pin in &symbol.pins {
         if let Some(alternate) = instance_pin.alternate.as_deref() {
             if !alternate.is_empty() {
-                alt_pin_map.insert(instance_pin.number.clone(), alternate.to_string());
+                alt_pin_map.insert(instance_pin.number.as_str(), alternate);
             }
         }
     }
@@ -9801,7 +9803,7 @@ fn projected_symbol_pin_info_with_unit(
             //   change (GUI), which this loader never performs.
             let selected_alternate = alt_pin_map
                 .get(pin.number.as_deref().unwrap_or_default())
-                .and_then(|alternate| pin.alternates.get(alternate));
+                .and_then(|alternate| pin.alternates.get(*alternate));
 
             Some(ProjectedSymbolPin {
                 pin_index,
