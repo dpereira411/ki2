@@ -12686,7 +12686,11 @@ where
             net_name_order.push(net_name.clone());
         }
 
-        let mut nodes = BTreeMap::<(String, String), ReducedNetNode>::new();
+        // Nested by reference, then pin number: same lexicographic
+        // (reference, pin) iteration order as the former tuple key,
+        // with borrowed lookups instead of per-pin key clones.
+        let mut nodes =
+            BTreeMap::<String, BTreeMap<String, ReducedNetNode>>::new();
         let mut base_pins = Vec::new();
 
         // upstream: subgraph pin enumeration from the component's own
@@ -12824,14 +12828,23 @@ where
                         None
                     };
 
-                    nodes
-                        .entry((reference.clone(), pin_number.clone()))
-                        .or_insert_with(|| ReducedNetNode {
-                            reference: reference.clone(),
-                            pin: pin_number,
-                            pinfunction,
-                            pintype: pin.electrical_type.clone().unwrap_or_default(),
-                        });
+                    let node_exists = nodes
+                        .get(reference.as_str())
+                        .is_some_and(|by_pin| by_pin.contains_key(pin_number.as_str()));
+                    if !node_exists {
+                        nodes
+                            .entry(reference.clone())
+                            .or_default()
+                            .insert(
+                                pin_number.clone(),
+                                ReducedNetNode {
+                                    reference: reference.clone(),
+                                    pin: pin_number,
+                                    pinfunction,
+                                    pintype: pin.electrical_type.clone().unwrap_or_default(),
+                                },
+                            );
+                    }
                 }
         }
 
@@ -12864,7 +12877,10 @@ where
                     points.dedup();
                     points
                 },
-                nodes: nodes.into_values().collect(),
+                nodes: nodes
+                    .into_values()
+                    .flat_map(|by_pin| by_pin.into_values())
+                    .collect(),
                 base_pins,
             });
     }

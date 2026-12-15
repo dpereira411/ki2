@@ -768,7 +768,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     nested borrowed lookup; identical measured. Symbol-pin projection caches
     likewise nested borrowed lookup; identical measured. Child-sheet-path cache
     likewise nested borrowed lookup; identical measured. Live sheet+name handle
-    index likewise nested borrowed lookup; identical measured.
+    index likewise nested borrowed lookup; identical measured. Net-map node
+    dedup map likewise nested borrowed lookup; identical measured.
     Ordered sheet paths likewise iterate without
     collecting; identical measured. Connected-bus owners likewise indexed by
     connection pointer; identical measured. Live wire/bus items likewise indexed by
