@@ -2546,8 +2546,8 @@ pub fn check_no_connect_pins(project: &SchematicProject) -> Vec<Diagnostic> {
         crate::connectivity::reduced_project_nc_pin_connected_points(&graph);
 
     for pin in reduced_project_symbol_pin_inventories(&graph)
-        .into_iter()
-        .flat_map(|inventory| inventory.pins.into_iter())
+        .iter()
+        .flat_map(|inventory| inventory.pins.iter())
     {
         if pin.electrical_type.as_deref() != Some("no_connect")
             || !qualified_points
@@ -3767,7 +3767,7 @@ pub fn check_mult_unit_pin_conflicts(project: &SchematicProject) -> Vec<Diagnost
 
     // upstream: SCH_PIN::GetParentSymbol()->IsMultiUnit() per placed symbol
     let mut multiunit_by_symbol = BTreeMap::<String, BTreeMap<String, bool>>::new();
-    for pin_inventory in reduced_project_symbol_pin_inventories(&graph) {
+    for pin_inventory in reduced_project_symbol_pin_inventories(&graph).iter() {
         if pin_inventory.unit.is_none() {
             continue;
         }
@@ -3861,7 +3861,7 @@ pub fn check_duplicate_pin_nets(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let graph = project.reduced_project_net_graph(false);
 
-    for pin_inventory in reduced_project_symbol_pin_inventories(&graph) {
+    for pin_inventory in reduced_project_symbol_pin_inventories(&graph).iter() {
         if pin_inventory.duplicate_pin_numbers_are_jumpers {
             continue;
         }
@@ -4330,7 +4330,7 @@ pub fn check_stacked_pin_notation(project: &SchematicProject) -> Vec<Diagnostic>
     let mut diagnostics = Vec::new();
     let graph = project.reduced_project_net_graph(false);
 
-    for pin_inventory in reduced_project_symbol_pin_inventories(&graph) {
+    for pin_inventory in reduced_project_symbol_pin_inventories(&graph).iter() {
         for pin in &pin_inventory.pins {
             let Some(number) = pin.number.as_deref() else {
                 continue;
@@ -4383,7 +4383,7 @@ pub fn check_ground_pins(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let graph = project.reduced_project_net_graph(false);
 
-    for pin_inventory in reduced_project_symbol_pin_inventories(&graph) {
+    for pin_inventory in reduced_project_symbol_pin_inventories(&graph).iter() {
         let mut has_ground_net = false;
         let mut mismatched_pins = Vec::new();
 
@@ -4542,7 +4542,7 @@ pub fn check_off_grid_endpoints(project: &SchematicProject) -> Vec<Diagnostic> {
         }
     }
 
-    for pin_inventory in reduced_project_symbol_pin_inventories(&graph) {
+    for pin_inventory in reduced_project_symbol_pin_inventories(&graph).iter() {
         let Some(pin) = pin_inventory.pins.iter().find(|pin| {
             pin.electrical_type.as_deref() != Some("no_connect")
                 && !point_is_on_grid(
