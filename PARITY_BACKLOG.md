@@ -822,7 +822,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     caches likewise get-then-insert lookup; identical measured. Net-map grouped
     entries likewise get-then-insert lookup; identical measured. Grouped base-pin
     key sets likewise get-then-insert lookup; identical measured. Driven-set
-    inserts likewise probe before cloning; identical measured.
+    inserts likewise probe before cloning; identical measured. Name-index buckets
+    likewise probe before cloning; identical measured.
     Ordered sheet paths likewise iterate without
     collecting; identical measured. Connected-bus owners likewise indexed by
     connection pointer; identical measured. Live wire/bus items likewise indexed by

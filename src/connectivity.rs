@@ -409,9 +409,12 @@ fn reduced_project_rebuild_process_name_indexes(
         let owner_name = reduced_project_effective_driver_connection(subgraph)
             .name
             .clone();
+        if !subgraphs_by_name.contains_key(owner_name.as_str()) {
+            subgraphs_by_name.insert(owner_name.clone(), Vec::new());
+        }
         subgraphs_by_name
-            .entry(owner_name.clone())
-            .or_default()
+            .get_mut(owner_name.as_str())
+            .expect("name bucket just ensured")
             .push(index);
 
         if owner_name.contains('[') {
@@ -422,11 +425,19 @@ fn reduced_project_rebuild_process_name_indexes(
                 .push(index);
         }
 
+        if !subgraphs_by_sheet_and_name
+            .get(subgraph.sheet_instance_path.as_str())
+            .is_some_and(|by_name| by_name.contains_key(owner_name.as_str()))
+        {
+            subgraphs_by_sheet_and_name
+                .entry(subgraph.sheet_instance_path.clone())
+                .or_default()
+                .insert(owner_name.clone(), Vec::new());
+        }
         subgraphs_by_sheet_and_name
-            .entry(subgraph.sheet_instance_path.clone())
-            .or_default()
-            .entry(owner_name)
-            .or_default()
+            .get_mut(subgraph.sheet_instance_path.as_str())
+            .and_then(|by_name| by_name.get_mut(owner_name.as_str()))
+            .expect("sheet/name bucket just ensured")
             .push(index);
     }
 
@@ -7710,9 +7721,12 @@ impl LiveReducedSubgraph {
         subgraph_handle: &LiveReducedSubgraphHandle,
     ) {
         let name = self.cache_name();
+        if !subgraphs_by_name.contains_key(name.as_str()) {
+            subgraphs_by_name.insert(name.clone(), Vec::new());
+        }
         subgraphs_by_name
-            .entry(name.clone())
-            .or_default()
+            .get_mut(name.as_str())
+            .expect("name bucket just ensured")
             .push(subgraph_handle.clone());
 
         if let Some(prefix_only) = self.cache_prefix_name() {
@@ -7722,11 +7736,19 @@ impl LiveReducedSubgraph {
                 .push(subgraph_handle.clone());
         }
 
+        if !subgraphs_by_sheet_and_name
+            .get(self.sheet_instance_path.as_str())
+            .is_some_and(|by_name| by_name.contains_key(name.as_str()))
+        {
+            subgraphs_by_sheet_and_name
+                .entry(self.sheet_instance_path.clone())
+                .or_default()
+                .insert(name.clone(), Vec::new());
+        }
         subgraphs_by_sheet_and_name
-            .entry(self.sheet_instance_path.clone())
-            .or_default()
-            .entry(name)
-            .or_default()
+            .get_mut(self.sheet_instance_path.as_str())
+            .and_then(|by_name| by_name.get_mut(name.as_str()))
+            .expect("sheet/name bucket just ensured")
             .push(subgraph_handle.clone());
     }
 }
@@ -8814,15 +8836,26 @@ fn recache_live_reduced_subgraph_name_handle_cache_from_handles(
     }
 
     let name = subgraph.cache_name();
+    if !subgraphs_by_name.contains_key(name.as_str()) {
+        subgraphs_by_name.insert(name.clone(), Vec::new());
+    }
     subgraphs_by_name
-        .entry(name.clone())
-        .or_default()
+        .get_mut(name.as_str())
+        .expect("name bucket just ensured")
         .push(subgraph_handle.clone());
+    if !subgraphs_by_sheet_and_name
+        .get(subgraph.sheet_instance_path.as_str())
+        .is_some_and(|by_name| by_name.contains_key(name.as_str()))
+    {
+        subgraphs_by_sheet_and_name
+            .entry(subgraph.sheet_instance_path.clone())
+            .or_default()
+            .insert(name.clone(), Vec::new());
+    }
     subgraphs_by_sheet_and_name
-        .entry(subgraph.sheet_instance_path.clone())
-        .or_default()
-        .entry(name)
-        .or_default()
+        .get_mut(subgraph.sheet_instance_path.as_str())
+        .and_then(|by_name| by_name.get_mut(name.as_str()))
+        .expect("sheet/name bucket just ensured")
         .push(subgraph_handle.clone());
 }
 
@@ -9216,9 +9249,12 @@ fn rebuild_reduced_project_graph_name_caches(
                 assign_reduced_connection_net_codes(&mut driver.connection, &mut net_codes);
             }
 
+            if !subgraphs_by_name.contains_key(owner_name.as_str()) {
+                subgraphs_by_name.insert(owner_name.clone(), Vec::new());
+            }
             subgraphs_by_name
-                .entry(owner_name.clone())
-                .or_default()
+                .get_mut(owner_name.as_str())
+                .expect("name bucket just ensured")
                 .push(index);
             if owner_name.contains('[') {
                 let prefix_only = format!("{}[]", owner_name.split('[').next().unwrap_or(""));
@@ -9227,11 +9263,19 @@ fn rebuild_reduced_project_graph_name_caches(
                     .or_default()
                     .push(index);
             }
+            if !subgraphs_by_sheet_and_name
+                .get(subgraph.sheet_instance_path.as_str())
+                .is_some_and(|by_name| by_name.contains_key(owner_name.as_str()))
+            {
+                subgraphs_by_sheet_and_name
+                    .entry(subgraph.sheet_instance_path.clone())
+                    .or_default()
+                    .insert(owner_name.clone(), Vec::new());
+            }
             subgraphs_by_sheet_and_name
-                .entry(subgraph.sheet_instance_path.clone())
-                .or_default()
-                .entry(owner_name)
-                .or_default()
+                .get_mut(subgraph.sheet_instance_path.as_str())
+                .and_then(|by_name| by_name.get_mut(owner_name.as_str()))
+                .expect("sheet/name bucket just ensured")
                 .push(index);
         } else {
             subgraph.name.clear();
@@ -14405,9 +14449,12 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         let owner_name = subgraph.name.clone();
 
         let index = reduced_subgraphs.len();
+        if !subgraphs_by_name.contains_key(owner_name.as_str()) {
+            subgraphs_by_name.insert(owner_name.clone(), Vec::new());
+        }
         subgraphs_by_name
-            .entry(owner_name.clone())
-            .or_default()
+            .get_mut(owner_name.as_str())
+            .expect("name bucket just ensured")
             .push(index);
         if owner_name.contains('[') {
             let prefix_only = format!("{}[]", owner_name.split('[').next().unwrap_or(""));
@@ -14416,11 +14463,19 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 .or_default()
                 .push(index);
         }
+        if !subgraphs_by_sheet_and_name
+            .get(subgraph.sheet_instance_path.as_str())
+            .is_some_and(|by_name| by_name.contains_key(owner_name.as_str()))
+        {
+            subgraphs_by_sheet_and_name
+                .entry(subgraph.sheet_instance_path.clone())
+                .or_default()
+                .insert(owner_name.clone(), Vec::new());
+        }
         subgraphs_by_sheet_and_name
-            .entry(subgraph.sheet_instance_path.clone())
-            .or_default()
-            .entry(owner_name)
-            .or_default()
+            .get_mut(subgraph.sheet_instance_path.as_str())
+            .and_then(|by_name| by_name.get_mut(owner_name.as_str()))
+            .expect("sheet/name bucket just ensured")
             .push(index);
         for base_pin in &subgraph.base_pins {
             pin_subgraph_identities
