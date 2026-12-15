@@ -7,8 +7,8 @@ use crate::core::SchematicProject;
 use crate::loader::{
     LoadedProjectSettings, LoadedSheetPath, SymbolPinTextVarKind, collect_wire_segments,
     points_equal, reduced_net_name_sheet_path_prefix, reduced_shown_sheet_pin_text,
-    resolve_point_connectivity_text_var, resolve_schematic_text_var, resolve_sheet_field_text,
-    resolve_sheet_text_var, resolve_text_variables,
+    resolve_point_connectivity_text_var, resolve_schematic_text_var, resolve_sheet_text_var,
+    resolve_text_variables,
     resolved_label_text_property_values_without_connectivity, resolved_symbol_text_property_value,
     shown_label_text_without_connectivity, shown_sheet_pin_text,
 };
@@ -9022,26 +9022,13 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
                     //   GetNetclassesForDriver. Verified against kicad-cli:
                     //   a symbol Netclass field leaves the net class Default.
                     Some(SchItem::Symbol(_)) => {}
-                    Some(SchItem::Sheet(sheet)) => {
-                        for property in &sheet.properties {
-                            if property.canonical_name(false) != "Netclass" {
-                                continue;
-                            }
-                            let value = resolve_sheet_field_text(
-                                inputs.schematics,
-                                inputs.sheet_paths,
-                                sheet_path,
-                                Some(sheet_path),
-                                inputs.project,
-                                inputs.current_variant,
-                                &property.value,
-                                0,
-                            );
-                            if !value.is_empty() {
-                                netclasses.insert(value);
-                            }
-                        }
-                    }
+                    // upstream: SCH_SHEET itself also never enters m_items
+                    //   (updateItemConnectivity emplaces only its
+                    //   SCH_SHEET_PIN children), so sheet child fields are
+                    //   likewise never read by GetNetclassesForDriver. The
+                    //   sheet item's rule-area cache is still read directly
+                    //   by getSheetComponentClasses (component classes).
+                    Some(SchItem::Sheet(_)) => {}
                     _ => {}
                 }
 
@@ -24957,8 +24944,9 @@ where
 // upstream: gate for the Recalculate netclass sweep — upstream always runs
 //   GetNetclassesForDriver over every m_items item; this reduced gate only
 //   skips schematics that cannot produce a canonical "Netclass" field on
-//   any label or sheet child field (label-parent "Net Class" mapped).
-//   Symbol fields are excluded: SCH_SYMBOL never enters m_items upstream.
+//   any label child field (label-parent "Net Class" mapped).
+//   Symbol/sheet fields are excluded: neither parent enters m_items
+//   upstream (only their pins do).
 // parity_status: partial
 // local_kind: upstream-native
 // divergence: broader than upstream need (case-insensitive label keys also
@@ -24975,10 +24963,6 @@ fn schematic_has_netclass_fields(schematic: &Schematic) -> bool {
                         .iter()
                         .any(|key| property.key.eq_ignore_ascii_case(key)))
         }),
-        SchItem::Sheet(sheet) => sheet
-            .properties
-            .iter()
-            .any(|property| property.canonical_name(false) == "Netclass"),
         _ => false,
     })
 }
