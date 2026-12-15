@@ -600,7 +600,13 @@ fn apply_marker_equivalence_filter(
     let mut groups: BTreeMap<Option<std::path::PathBuf>, Vec<usize>> = BTreeMap::new();
     for (index, diag) in diagnostics.iter().enumerate() {
         if diag.marker_position_iu.is_some() {
-            groups.entry(diag.path.clone()).or_default().push(index);
+            if !groups.contains_key(&diag.path) {
+                groups.insert(diag.path.clone(), Vec::new());
+            }
+            groups
+                .get_mut(&diag.path)
+                .expect("marker group just ensured")
+                .push(index);
         }
     }
     let mut dropped: BTreeSet<usize> = BTreeSet::new();
@@ -938,13 +944,24 @@ fn dedup_reused_screen_erc_pins(pins: &mut Vec<ReducedErcPinContext>) {
         if already_seen {
             continue;
         }
-        seen_reused_identities
-            .entry(pin.path.clone())
-            .or_default()
-            .entry(symbol_uuid.to_string())
-            .or_default()
-            .entry(pin.pin_number.clone())
-            .or_default()
+        if !seen_reused_identities.contains_key(pin.path.as_path()) {
+            seen_reused_identities.insert(pin.path.clone(), BTreeMap::new());
+        }
+        let by_uuid = seen_reused_identities
+            .get_mut(pin.path.as_path())
+            .expect("reused-identity path bucket just ensured");
+        if !by_uuid.contains_key(symbol_uuid) {
+            by_uuid.insert(symbol_uuid.to_string(), BTreeMap::new());
+        }
+        let by_number = by_uuid
+            .get_mut(symbol_uuid)
+            .expect("reused-identity uuid bucket just ensured");
+        if !by_number.contains_key(pin.pin_number.as_str()) {
+            by_number.insert(pin.pin_number.clone(), BTreeSet::new());
+        }
+        by_number
+            .get_mut(pin.pin_number.as_str())
+            .expect("reused-identity number bucket just ensured")
             .insert(at_key);
         deduped.push(pin);
     }

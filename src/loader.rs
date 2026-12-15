@@ -1951,7 +1951,12 @@ impl SchematicLoader {
             sheet_paths
                 .iter()
                 .fold(HashMap::new(), |mut counts, sheet_path| {
-                    *counts.entry(sheet_path.schematic_path.clone()).or_insert(0) += 1;
+                    match counts.get_mut(sheet_path.schematic_path.as_path()) {
+                        Some(count) => *count += 1,
+                        None => {
+                            counts.insert(sheet_path.schematic_path.clone(), 1);
+                        }
+                    }
                     counts
                 });
         let mut seeded_reused_schematics = BTreeSet::new();
@@ -2884,7 +2889,12 @@ impl SchematicLoader {
             sheet_paths
                 .iter()
                 .fold(HashMap::new(), |mut counts, sheet_path| {
-                    *counts.entry(sheet_path.schematic_path.clone()).or_insert(0) += 1;
+                    match counts.get_mut(sheet_path.schematic_path.as_path()) {
+                        Some(count) => *count += 1,
+                        None => {
+                            counts.insert(sheet_path.schematic_path.clone(), 1);
+                        }
+                    }
                     counts
                 });
 
@@ -2962,7 +2972,12 @@ impl SchematicLoader {
             sheet_paths
                 .iter()
                 .fold(HashMap::new(), |mut counts, sheet_path| {
-                    *counts.entry(sheet_path.schematic_path.clone()).or_insert(0) += 1;
+                    match counts.get_mut(sheet_path.schematic_path.as_path()) {
+                        Some(count) => *count += 1,
+                        None => {
+                            counts.insert(sheet_path.schematic_path.clone(), 1);
+                        }
+                    }
                     counts
                 });
         let mut seeded_reused_schematics = BTreeSet::new();
@@ -3481,7 +3496,12 @@ pub(crate) fn refresh_live_symbol_occurrence_state(
         sheet_paths
             .iter()
             .fold(HashMap::new(), |mut counts, sheet_path| {
-                *counts.entry(sheet_path.schematic_path.clone()).or_insert(0) += 1;
+                match counts.get_mut(sheet_path.schematic_path.as_path()) {
+                    Some(count) => *count += 1,
+                    None => {
+                        counts.insert(sheet_path.schematic_path.clone(), 1);
+                    }
+                }
                 counts
             });
     let selected_sheet_path = sheet_paths
