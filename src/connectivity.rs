@@ -8875,21 +8875,32 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
 ) {
     // Components/segments/junctions are schematic facts; reuse the
     // shared cached point inputs instead of a private per-call cache.
+    // First-match indexes for the per-subgraph sheet/schematic
+    // lookups below (or_insert keeps the find() first match).
+    let mut sheet_path_index_by_instance: BTreeMap<String, usize> = BTreeMap::new();
+    for (index, sheet_path) in inputs.sheet_paths.iter().enumerate() {
+        sheet_path_index_by_instance
+            .entry(sheet_path.instance_path.clone())
+            .or_insert(index);
+    }
+    let mut schematic_index_by_path: BTreeMap<std::path::PathBuf, usize> = BTreeMap::new();
+    for (index, schematic) in inputs.schematics.iter().enumerate() {
+        schematic_index_by_path
+            .entry(schematic.path.clone())
+            .or_insert(index);
+    }
     for subgraph in reduced_subgraphs {
-        let Some(sheet_path) = inputs
-            .sheet_paths
-            .iter()
-            .find(|sheet_path| sheet_path.instance_path == subgraph.sheet_instance_path)
+        let Some(&sheet_path_index) =
+            sheet_path_index_by_instance.get(&subgraph.sheet_instance_path)
         else {
             continue;
         };
-        let Some(schematic) = inputs
-            .schematics
-            .iter()
-            .find(|schematic| schematic.path == sheet_path.schematic_path)
+        let sheet_path = &inputs.sheet_paths[sheet_path_index];
+        let Some(&schematic_index) = schematic_index_by_path.get(&sheet_path.schematic_path)
         else {
             continue;
         };
+        let schematic = &inputs.schematics[schematic_index];
 
         let cached_inputs = cached_point_inputs(schematic, Some(sheet_path));
         let wire_segments = &cached_inputs.wire_segments;
