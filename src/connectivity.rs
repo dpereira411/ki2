@@ -11247,30 +11247,49 @@ fn cache_derived_connection_components(
         }
     }
 
+    // Universe parents/identities per DSU component, computed once
+    // instead of per merged group.
+    let component_parents: Vec<BTreeSet<usize>> = dsu_components
+        .iter()
+        .map(|component| {
+            component
+                .source_items
+                .keys()
+                .copied()
+                .filter(|parent| universe.contains(parent))
+                .collect()
+        })
+        .collect();
+    let component_universe_identities: Vec<BTreeSet<ConnectionItemIdentity>> = dsu_components
+        .iter()
+        .map(|component| {
+            component
+                .members
+                .iter()
+                .map(|member| member.source_item)
+                .filter(|id| universe.contains(&id.screen_item_index()))
+                .collect()
+        })
+        .collect();
+
     let mut synthesized: Vec<ConnectionComponent> = Vec::new();
     for (group, identities) in merged_groups.iter().zip(merged_identities.iter()) {
         let mut members: Vec<ConnectionMember> = Vec::new();
         let mut source_items: BTreeMap<usize, BTreeSet<ConnectionMemberKind>> = BTreeMap::new();
         let mut anchor: Option<[f64; 2]> = None;
-        for component in dsu_components {
-            let parents: BTreeSet<usize> = component
-                .source_items
-                .keys()
-                .copied()
-                .filter(|parent| universe.contains(parent))
-                .collect();
-            if parents.is_empty() || !group.is_superset(&parents) {
+        for (((component, parents), universe_identities)) in dsu_components
+            .iter()
+            .zip(component_parents.iter())
+            .zip(component_universe_identities.iter())
+        {
+            if parents.is_empty() || !group.is_superset(parents) {
                 continue;
             }
             // Parent-level subset inclusion would wrongly pull a second
             // pin's singleton DSU component (same parent, different pin
             // identity) into this group; require identity-level subset for
             // members inside the cache universe.
-            let identity_subset = component.members.iter().all(|member| {
-                !universe.contains(&member.source_item.screen_item_index())
-                    || identities.contains(&member.source_item)
-            });
-            if !identity_subset {
+            if !universe_identities.is_subset(identities) {
                 continue;
             }
             if anchor.is_none() {
@@ -11288,12 +11307,8 @@ fn cache_derived_connection_components(
         });
     }
     // DSU components outside the cache universe keep their own entries.
-    for component in dsu_components {
-        let has_universe_parent = component
-            .source_items
-            .keys()
-            .any(|parent| universe.contains(parent));
-        if !has_universe_parent {
+    for (component, parents) in dsu_components.iter().zip(component_parents.iter()) {
+        if parents.is_empty() {
             synthesized.push(component.clone());
         }
     }

@@ -655,7 +655,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     Directive netclass lookups likewise; identical measured. Loader property
     matching likewise drops sole-purpose uppercase copies; identical measured.
     Dead fixture debug stubs in Level-D gate likewise removed; identical
-    measured. Sheet
+    measured. Level-C synthesis likewise precomputes universe sets per
+    component; identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
