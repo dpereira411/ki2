@@ -625,7 +625,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     move at construction; identical measured. Pending base pins likewise
     move and are read back from the pushed pending; identical measured.
     Export-node pin snapshots likewise skipped for pins without nodes;
-    identical measured. Sheet
+    identical measured. Local-driver predicate likewise early-exits
+    as existence; identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

@@ -7999,38 +7999,16 @@ fn live_reduced_subgraph_has_multiple_drivers(subgraph: &LiveReducedSubgraph) ->
 // replaced_by: fuller live `CONNECTION_SUBGRAPH` owner with stored `m_local_driver`
 // remove_when: secondary promotion reads final `m_local_driver` directly from the live owner
 fn live_subgraph_has_local_driver(subgraph: &LiveReducedSubgraph) -> bool {
-    live_reduced_subgraph_highest_driver_priority(subgraph)
-        < reduced_global_power_pin_driver_priority()
+    // Highest-priority < global-power-priority iff no driver reaches
+    // it (the no-drivers fallback priorities 1/0 are both below), so
+    // this early-exits at the first qualifying driver.
+    subgraph.drivers.iter().all(|driver| {
+        driver.borrow().priority() < reduced_global_power_pin_driver_priority()
+    })
 }
 
 fn live_subgraph_base_pin_count(subgraph: &LiveReducedSubgraph) -> usize {
     subgraph.base_pins.len()
-}
-
-// upstream: CONNECTION_SUBGRAPH::ResolveDrivers highest-priority candidate scan or none
-// parity_status: partial
-// local_kind: local-only-transitional
-// divergence: still scans reduced live driver owners instead of final `m_drivers`, but remains
-// separate from chosen-driver fallback because some post-ResolveDrivers gates key off the highest
-// candidate priority rather than the final `m_driver`
-// local_only_reason: keeps candidate-set priority available for `m_local_driver`-shaped decisions
-// while final live subgraph state is still transitional
-// replaced_by: fuller live `CONNECTION_SUBGRAPH` owner with stored candidate-set flags
-// remove_when: candidate-set queries read final live `m_local_driver` / related state directly
-fn live_reduced_subgraph_highest_driver_priority(subgraph: &LiveReducedSubgraph) -> i32 {
-    subgraph
-        .drivers
-        .iter()
-        .map(|driver| driver.borrow().priority())
-        .max()
-        .or_else(|| {
-            (!matches!(
-                subgraph.driver_connection.borrow().connection_type,
-                ReducedProjectConnectionType::None
-            ))
-            .then_some(reduced_pin_driver_priority())
-        })
-        .unwrap_or(0)
 }
 
 // upstream: CONNECTION_SUBGRAPH::GetDriverPriority / ResolveDrivers chosen-driver priority
