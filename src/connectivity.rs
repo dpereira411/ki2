@@ -7754,6 +7754,7 @@ fn live_base_pin_handle_snapshot(base_pin: &LiveReducedBasePinHandle) -> Reduced
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn live_base_pin_handles_to_snapshots(
     base_pins: &[LiveReducedBasePinHandle],
 ) -> Vec<ReducedProjectBasePin> {
@@ -11440,31 +11441,24 @@ fn update_item_connectivity(
             continue;
         };
         let line_candidates = screen_index.overlapping_at(60, label.at);
-        let overlapping_line_exceeds_one = line_candidates
+        let hit_line_indexes: Vec<usize> = line_candidates
             .iter()
-            .filter_map(|line_index| {
-                let item = schematic.screen.items.get(*line_index)?;
-                line_item_hit_test_at(item, label.at).then_some(
-                    ConnectionItemIdentity::ScreenItem {
-                        screen_item_index: *line_index,
-                    },
-                )
+            .copied()
+            .filter(|line_index| {
+                schematic
+                    .screen
+                    .items
+                    .get(*line_index)
+                    .is_some_and(|item| line_item_hit_test_at(item, label.at))
             })
-            .nth(1)
-            .is_some();
-        if !overlapping_line_exceeds_one {
+            .collect();
+        if hit_line_indexes.len() < 2 {
             continue;
         }
 
         let key = connection_point_key_for_at(&point_members, label.at);
         let members = point_members.entry(key).or_default();
-        for line_index in line_candidates {
-            let Some(item) = schematic.screen.items.get(line_index) else {
-                continue;
-            };
-            if !line_item_hit_test_at(item, label.at) {
-                continue;
-            }
+        for line_index in hit_line_indexes {
             if let Some(member) = connection_item_member_at(schematic, line_index, label.at) {
                 members.push(member);
             }
