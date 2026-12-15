@@ -37,6 +37,10 @@ pub struct SchematicProject {
     sheet_paths_by_instance: HashMap<String, usize>,
     reduced_project_net_graph: RefCell<Option<std::rc::Rc<ReducedProjectNetGraph>>>,
     reduced_project_net_graph_for_board: RefCell<Option<std::rc::Rc<ReducedProjectNetGraph>>>,
+    reduced_project_net_map_cache:
+        RefCell<Option<std::rc::Rc<Vec<crate::connectivity::ReducedProjectNetEntry>>>>,
+    reduced_project_net_map_cache_for_board:
+        RefCell<Option<std::rc::Rc<Vec<crate::connectivity::ReducedProjectNetEntry>>>>,
 }
 
 impl SchematicProject {
@@ -70,6 +74,8 @@ impl SchematicProject {
             sheet_paths_by_instance,
             reduced_project_net_graph: RefCell::new(None),
             reduced_project_net_graph_for_board: RefCell::new(None),
+            reduced_project_net_map_cache: RefCell::new(None),
+            reduced_project_net_map_cache_for_board: RefCell::new(None),
         }
     }
 
@@ -451,8 +457,35 @@ impl SchematicProject {
         graph
     }
 
+    pub(crate) fn cached_reduced_project_net_map(
+        &self,
+        for_board: bool,
+    ) -> Option<std::rc::Rc<Vec<crate::connectivity::ReducedProjectNetEntry>>> {
+        let cache = if for_board {
+            &self.reduced_project_net_map_cache_for_board
+        } else {
+            &self.reduced_project_net_map_cache
+        };
+        cache.borrow().clone()
+    }
+
+    pub(crate) fn store_reduced_project_net_map(
+        &self,
+        for_board: bool,
+        entries: std::rc::Rc<Vec<crate::connectivity::ReducedProjectNetEntry>>,
+    ) {
+        let cache = if for_board {
+            &self.reduced_project_net_map_cache_for_board
+        } else {
+            &self.reduced_project_net_map_cache
+        };
+        *cache.borrow_mut() = Some(entries);
+    }
+
     fn clear_reduced_project_net_graph_cache(&self) {
         *self.reduced_project_net_graph.borrow_mut() = None;
         *self.reduced_project_net_graph_for_board.borrow_mut() = None;
+        *self.reduced_project_net_map_cache.borrow_mut() = None;
+        *self.reduced_project_net_map_cache_for_board.borrow_mut() = None;
     }
 }

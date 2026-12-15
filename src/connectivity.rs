@@ -14987,6 +14987,9 @@ pub(crate) fn collect_reduced_project_net_map(
     project: &SchematicProject,
     for_board: bool,
 ) -> Vec<ReducedProjectNetEntry> {
+    if let Some(cached) = project.cached_reduced_project_net_map(for_board) {
+        return (*cached).clone();
+    }
     let graph = project.reduced_project_net_graph(for_board);
     let net_settings = project
         .project
@@ -15013,7 +15016,9 @@ pub(crate) fn collect_reduced_project_net_map(
             .name();
     }
 
-    entries
+    let cached = std::rc::Rc::new(entries);
+    project.store_reduced_project_net_map(for_board, cached.clone());
+    (*cached).clone()
 }
 
 // upstream: CONNECTION_GRAPH::Recalculate checkNetclassDrivers pass
