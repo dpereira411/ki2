@@ -10995,8 +10995,6 @@ fn cache_derived_connection_components(
                                                             .copied()
                                                     })
                                                 });
-                                            if m.source_item.screen_item_index() == 42 {
-                                            }
                                             match survivor {
                                                 Some(code)
                                                     if absorbed_survivors.contains(&code) =>
@@ -11019,12 +11017,6 @@ fn cache_derived_connection_components(
                                         survivor_by_identity.get(&m.source_item).copied()
                                     })
                                 });
-                            if component.source_items.len() == 1 && schematic.path.to_string_lossy().contains("bus_pci") {
-                            }
-                            if survivor.is_none() && schematic.path.to_string_lossy().contains("bus_pci") {
-                            }
-                            if component.members.iter().any(|m| m.source_item.screen_item_index() == 42) && schematic.path.to_string_lossy().contains("bus_pci") {
-                            }
                             let key = match survivor {
                                 Some(code) if absorbed_survivors.contains(&code) => {
                                     *survivor_component_counts.entry(code).or_insert(0) += 1;
@@ -11153,8 +11145,6 @@ fn cache_derived_connection_components(
                 constituent_groups.clone()
             };
             let expected_groups: &BTreeSet<BTreeSet<usize>> = &expected_merged;
-            if schematic.path.to_string_lossy().contains("LED_matrix") {
-            }
             if layered_groups != *expected_groups {
                 // Level D: accept when the layered (cache-derived)
                 // partition refines the DSU constituent partition at
