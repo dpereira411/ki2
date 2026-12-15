@@ -6422,6 +6422,12 @@ impl LiveReducedSubgraph {
         visited_set.insert(live_subgraph_handle_id(start));
 
         while let Some(handle) = stack.pop() {
+            let handle_connection_type = {
+                let handle_ref = handle.borrow();
+                live_reduced_subgraph_effective_driver_connection(&handle_ref)
+                    .borrow()
+                    .connection_type
+            };
             for parent_handle in
                 live_subgraph_parent_handles_from_handle(live_subgraphs, &handle, Some(parents_by_child))
             {
@@ -6435,13 +6441,6 @@ impl LiveReducedSubgraph {
                         .borrow()
                         .connection_type
                 };
-                let handle_connection_type = {
-                    let handle_ref = handle.borrow();
-                    live_reduced_subgraph_effective_driver_connection(&handle_ref)
-                        .borrow()
-                        .connection_type
-                };
-
                 if parent_connection_type != handle_connection_type {
                     continue;
                 }
@@ -6618,6 +6617,12 @@ impl LiveReducedSubgraph {
         let mut component = Vec::new();
 
         while let Some(handle) = queue.pop_front() {
+            let handle_connection_type = {
+                let handle_ref = handle.borrow();
+                live_reduced_subgraph_effective_driver_connection(&handle_ref)
+                    .borrow()
+                    .connection_type
+            };
             for parent_handle in live_subgraph_parent_handles_from_handle(
                 _live_subgraphs,
                 &handle,
@@ -6633,13 +6638,6 @@ impl LiveReducedSubgraph {
                         .borrow()
                         .connection_type
                 };
-                let handle_connection_type = {
-                    let handle_ref = handle.borrow();
-                    live_reduced_subgraph_effective_driver_connection(&handle_ref)
-                        .borrow()
-                        .connection_type
-                };
-
                 if parent_connection_type != handle_connection_type {
                     continue;
                 }
