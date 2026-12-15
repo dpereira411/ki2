@@ -1210,9 +1210,19 @@ fn symbol_to_xml_component(
         }
     }
 
-    let state =
-        resolved_symbol_text_state(symbol, &sheet_path.instance_path, project.current_variant());
-    let base_state = resolved_symbol_text_state(symbol, &sheet_path.instance_path, None);
+    let base_state = std::rc::Rc::new(resolved_symbol_text_state(
+        symbol,
+        &sheet_path.instance_path,
+        None,
+    ));
+    let state = match project.current_variant() {
+        Some(_) => std::rc::Rc::new(resolved_symbol_text_state(
+            symbol,
+            &sheet_path.instance_path,
+            project.current_variant(),
+        )),
+        None => base_state.clone(),
+    };
     let base_dnp = symbol
         .occurrence_base
         .as_ref()
