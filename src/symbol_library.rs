@@ -164,6 +164,44 @@ pub(crate) fn user_settings_path() -> Option<PathBuf> {
     Some(config_dir.join("kicad").join(KICAD_MAJOR_MINOR_VERSION))
 }
 
+// upstream: PATHS::getUserDocumentPath + GetDefault3rdPartyPath
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: documents directory approximated from KICAD_DOCUMENTS_HOME /
+//   HOME / XDG_DOCUMENTS_DIR instead of KIPLATFORM::ENV::GetDocumentsPath
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn default_3rdparty_path() -> Option<PathBuf> {
+    let documents = if let Some(home) =
+        std::env::var_os("KICAD_DOCUMENTS_HOME").filter(|value| !value.is_empty())
+    {
+        PathBuf::from(home)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Documents"))?
+    } else if cfg!(target_os = "windows") {
+        std::env::var_os("USERPROFILE").map(|profile| PathBuf::from(profile).join("Documents"))?
+    } else {
+        std::env::var_os("XDG_DOCUMENTS_DIR")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Documents"))
+            })?
+    };
+    let app_dir = if cfg!(target_os = "windows") {
+        "KiCad"
+    } else {
+        "kicad"
+    };
+    Some(
+        documents
+            .join(app_dir)
+            .join(KICAD_MAJOR_MINOR_VERSION)
+            .join("3rdparty"),
+    )
+}
+
 // upstream: PATHS::GetStockSymbolsPath
 // parity_status: partial
 // local_kind: local-only-transitional
@@ -199,9 +237,11 @@ fn stock_3dmodels_path() -> PathBuf {
 //   (PATHS::GetStockSymbolsPath/GetStockFootprintsPath/GetStock3dmodelsPath)
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: TEMPLATE_DIR/3RD_PARTY/DESIGN_BLOCK_DIR/KICAD_USER_TEMPLATE_DIR
-//   defaults are not modeled (no exercised library-URI consumers); stock
-//   roots are fixed bundle paths (see stock_symbols_path)
+// divergence: TEMPLATE_DIR/DESIGN_BLOCK_DIR/KICAD_USER_TEMPLATE_DIR defaults
+//   are registered upstream but unreachable through KIwxExpandEnvVars (no
+//   expansion pattern consumes them — verified in common.cpp), so only the
+//   pattern-reachable defaults are modeled; stock roots are fixed bundle
+//   paths (see stock_symbols_path)
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -210,6 +250,7 @@ fn env_var_stock_default(base: &str) -> Option<String> {
         "SYMBOL_DIR" => stock_symbols_path(),
         "FOOTPRINT_DIR" => stock_footprints_path(),
         "3DMODEL_DIR" => stock_3dmodels_path(),
+        "3RD_PARTY" => default_3rdparty_path()?,
         _ => return None,
     };
     Some(path.to_string_lossy().into_owned())
@@ -219,7 +260,8 @@ fn env_var_stock_default(base: &str) -> Option<String> {
 //   (process env wins when non-empty; otherwise the registered default)
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: defaults exist only for SYMBOL_DIR/FOOTPRINT_DIR/3DMODEL_DIR
+// divergence: defaults exist only for the pattern-reachable bases
+//   (SYMBOL_DIR/FOOTPRINT_DIR/3DMODEL_DIR/3RD_PARTY)
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -238,8 +280,7 @@ fn versioned_env_value(base: &str) -> Option<String> {
 //   through the versioned variable; unmatched variables stay unexpanded
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: project text vars beyond KIPRJMOD are not consulted;
-//   TEMPLATE_DIR/3RD_PARTY stock defaults unmodeled (see above)
+// divergence: project text vars beyond KIPRJMOD are not consulted
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -2685,6 +2726,9 @@ mod tests {
             ("KICAD10_SYMBOL_DIR", None),
             ("KICAD10_FOOTPRINT_DIR", None),
             ("KICAD10_3DMODEL_DIR", None),
+            ("KICAD10_3RD_PARTY", None),
+            ("KICAD_DOCUMENTS_HOME", Some("/documents-home")),
+            ("KICAD10_TEMPLATE_DIR", None),
         ]);
         let stock_symbols = stock_symbols_path().to_string_lossy().into_owned();
         let stock_footprints = stock_footprints_path().to_string_lossy().into_owned();
@@ -2711,6 +2755,24 @@ mod tests {
         assert_eq!(
             expand_env_var_substitutions("${KICAD10_SYMBOL_DIR}/a", project_dir),
             format!("{stock_symbols}/a")
+        );
+        // 3RD_PARTY falls back to the user-documents 3rdparty default
+        //   (PATHS::GetDefault3rdPartyPath) through both the exact
+        //   versioned name and the KICAD*_3RD_PARTY pattern.
+        let expected_3rdparty = format!("/documents-home/kicad/{KICAD_MAJOR_MINOR_VERSION}/3rdparty");
+        assert_eq!(
+            expand_env_var_substitutions("${KICAD10_3RD_PARTY}/symbols/x.kicad_sym", project_dir),
+            format!("{expected_3rdparty}/symbols/x.kicad_sym")
+        );
+        assert_eq!(
+            expand_env_var_substitutions("${KICAD9_3RD_PARTY}/a", project_dir),
+            format!("{expected_3rdparty}/a")
+        );
+        // TEMPLATE_DIR has a registered default upstream but no expansion
+        //   pattern consumes it, so it stays literal when unset.
+        assert_eq!(
+            expand_env_var_substitutions("${KICAD10_TEMPLATE_DIR}/a", project_dir),
+            "${KICAD10_TEMPLATE_DIR}/a"
         );
         // Unknown variables stay unexpanded; KIPRJMOD is the project dir.
         assert_eq!(

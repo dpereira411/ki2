@@ -2692,9 +2692,13 @@ Library-symbol ERC issues:
     the user settings path (KICAD_CONFIG_HOME override honored); env expansion unified
     on upstream KIwxExpandEnvVars order (project vars -> exact env -> KICAD*_SYMBOL_DIR/
     FOOTPRINT_DIR/3DMODEL_DIR/3RD_PARTY + KISYS3DMOD pattern fallbacks through the
-    versioned variable with COMMON_SETTINGS stock defaults). Remaining: TEMPLATE_DIR/
-    3RD_PARTY/DESIGN_BLOCK_DIR stock defaults, stock-root derivation from an install,
-    plugin/cache ownership
+    versioned variable with COMMON_SETTINGS stock defaults). Remaining:
+    stock-root derivation from an install, plugin/cache ownership
+    (2026-12-15: 3RD_PARTY stock default ported — user-documents
+    kicad/<ver>/3rdparty via default_3rdparty_path, verified end-to-end
+    against kicad-cli with a fake-HOME library; TEMPLATE_DIR/
+    DESIGN_BLOCK_DIR defaults are registered upstream but unreachable
+    through KIwxExpandEnvVars patterns, so they correctly stay literal)
 - unblock path:
   1. [x] extend the project source layer to global table lookup and KiCad environment defaults
   2. route library reads through the adapter and cache as their exercised paths are ported
@@ -2722,7 +2726,13 @@ Library-symbol ERC issues:
      covers SCH_IO_EASYEDAPRO loading, and the sign-off criteria do not
      require this plugin; revisit only if a project/fixture actually
      references an "EasyEDA (JLCEDA) Pro" library row (schematic/project
-     .epro import and PCB_IO_EASYEDAPRO remain separate unported paths)),
+     .epro import and PCB_IO_EASYEDAPRO remain separate unported paths).
+     CADSTAR Schematic Archive likewise deliberately deferred 2026-12-15:
+     no upstream .csa fixture exists to verify pin conversion against, and
+     SCH_IO_CADSTAR_ARCHIVE::LoadSymbol couples the parts-lib parser to the
+     full 3,452-line archive schematic loader; revisit only if a
+     project/fixture actually references a "CADSTAR Schematic Archive"
+     library row),
      change-notification reload; async LIB_DATA lifecycle ported 2026-12-15
      (AsyncLoad worker pool with LOADING-at-queue-time, BlockUntilLoaded,
      abortLoad, AsyncLoadProgress, LOADING-retry on synchronous LoadOne);
