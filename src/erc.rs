@@ -624,16 +624,25 @@ fn apply_marker_equivalence_filter(
             });
             match schematic {
                 Some(schematic) => {
+                    // One screen index build serves both the symbol
+                    // rank projection below and the marker traversal.
+                    let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
                     let mut insert_order: Vec<usize> = indexes.clone();
                     // upstream: TestLibSymbolIssues/TestFootprintLinkIssues
                     // append markers in screen symbol traversal order
                     // (OfType(SCH_SYMBOL_T)); insertion order into the
                     // simulated tree must follow it (symbol_iteration_order
                     // is the load-path traversal projection).
-                    let symbol_rank: std::collections::HashMap<String, usize> =
-                        crate::screen_rtree::symbol_iteration_order(&schematic.screen)
-                            .into_iter()
-                            .enumerate()
+                    let symbol_rank: std::collections::HashMap<String, usize> = screen_index
+                        .item_order()
+                        .into_iter()
+                        .filter(|item_index| {
+                            matches!(
+                                schematic.screen.items[*item_index],
+                                crate::model::SchItem::Symbol(_)
+                            )
+                        })
+                        .enumerate()
                             .filter_map(|(rank, item_index)| {
                                 match &schematic.screen.items[item_index] {
                                     crate::model::SchItem::Symbol(symbol) => {
@@ -678,7 +687,6 @@ fn apply_marker_equivalence_filter(
                         (phase, creation_rank, subrank, rank)
                     });
                     let item_count = schematic.screen.items.len();
-                    let index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
                     let inserts: Vec<(crate::screen_rtree::Rect, usize)> = insert_order
                         .iter()
                         .enumerate()
@@ -694,7 +702,7 @@ fn apply_marker_equivalence_filter(
                             )
                         })
                         .collect();
-                    let traversal = index.traversal_with_inserts(
+                    let traversal = screen_index.traversal_with_inserts(
                         &inserts,
                         crate::screen_rtree::Rect {
                             min: [55, i32::MIN, i32::MIN],
