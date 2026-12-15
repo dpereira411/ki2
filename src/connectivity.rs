@@ -19518,11 +19518,23 @@ pub(crate) fn reduced_project_subgraph_bus_entry_conflict_candidate(
         ]
     };
 
-    let bus_connection =
-        reduced_project_connected_bus_subgraph_index_for_wire_item(graph, subgraph, bus_entry)
-            .and_then(|index| graph.subgraphs.get(index))
-            .map(reduced_project_effective_driver_connection)
-            .unwrap_or_else(|| reduced_project_effective_driver_connection(subgraph));
+    let connected_bus_index =
+        reduced_project_connected_bus_subgraph_index_for_wire_item(graph, subgraph, bus_entry);
+    let bus_connection = connected_bus_index
+        .and_then(|index| live_subgraph_handle_by_projection_index(graph, index))
+        .map(|handle| {
+            live_reduced_subgraph_effective_driver_connection_from_handle(&handle)
+                .borrow()
+                .snapshot()
+        })
+        .or_else(|| {
+            connected_bus_index
+                .and_then(|index| graph.subgraphs.get(index))
+                .map(|candidate| {
+                    reduced_project_effective_driver_connection(candidate).clone()
+                })
+        })
+        .unwrap_or_else(|| reduced_project_effective_driver_connection(subgraph).clone());
 
     if !reduced_connection_is_bus(bus_connection.connection_type) {
         return None;
