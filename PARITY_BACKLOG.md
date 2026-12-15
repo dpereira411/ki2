@@ -2628,11 +2628,16 @@ Netclass ownership in the live connection graph:
      (recacheName), verified against kicad-cli (single-child net "<NO NET>"/
      Default). Remaining divergences: when a local/hierarchical label also
      drives, upstream's empty-name global wins and merges nets (ki2 keeps the
-     local driver — intersheet fixtures); sweep-time field reads resolve patterns
-     against "<NO NET>" instead of the final net name; project-file label
-     assignments for "<NO NET>" unloaded (existing NetSettings divergence);
-     merged-net sweep class differs from native "Default" on the reused-sheet
-     probe (ki2 unions both occurrences' field classes))
+     local driver — intersheet fixtures); sweep-time field reads ported
+     2026-12-15 (patterns-only effective class against the final net name via
+     resolved_label_text_property_values_with_net_class, plus the upstream
+     effective-class cache effect: nets whose sweep fields resolved
+     ${NET_CLASS} keep the patterns-only class at export —
+     sweep_netclass_token_seen in the sweep pass and net-map collect;
+     verified against kicad-cli on SIG* and /SIG* pattern probes); project-file
+     label assignments for "<NO NET>" unloaded (existing NetSettings
+     divergence); merged-net sweep class differs from native "Default" on
+     the reused-sheet probe (ki2 unions both occurrences' field classes))
 
 Drawing-sheet text-vars:
 - blocker:

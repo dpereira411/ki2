@@ -6016,6 +6016,60 @@ fn netlist_label_op_tokens_resolve_by_current_sheet_lookup() {
     let _ = fs::remove_dir_all(dir);
 }
 
+// upstream: checkNetclassDrivers sweep field reads resolve ${NET_CLASS}
+//   through GetEffectiveNetClass(final connection name) with label
+//   assignments cleared (patterns only), and that lookup caches the
+//   patterns-only effective class for the name, which later exporter
+//   reads reuse verbatim — so a Netclass field "X${NET_CLASS}" on net
+//   SIG1 with pattern SIG*->FAST collects "XFAST,Default" yet the exported
+//   class stays "FAST,Default". Verified against kicad-cli 10.0.0 netlist
+//   export (both SIG* and /SIG* pattern variants).
+#[test]
+fn netlist_sweep_net_class_token_resolves_against_final_net_name() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_sweep_net_class_token_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("root.kicad_sch");
+    let project_path = dir.join("root.kicad_pro");
+    let report_path = dir.join("root.xml");
+
+    fs::write(&root_path, r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73e00000-0000-0000-0000-000000000001") (paper "A4")
+  (lib_symbols (symbol "Device:R" (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1)))) (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1)))) (symbol "R_1_1" (pin passive line (at 0 0 180) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))) (pin passive line (at 10 0 0) (length 2.54) (name "2" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1))))))))
+  (wire (pts (xy 0 0) (xy 5 0)))
+  (global_label "SIG1" (shape bidirectional) (at 0 0 0))
+  (label "SIG1" (at 2.5 0 0) (property "Netclass" "X${NET_CLASS}"))
+  (wire (pts (xy 15 0) (xy 20 0)))
+  (global_label "OTHER" (shape bidirectional) (at 20 0 0))
+  (symbol (lib_id "Device:R") (at 5 0 0) (uuid "73e00000-0000-0000-0000-000000000002") (property "Reference" "R1" (at 5 -2 0) (effects (font (size 1 1)))) (property "Value" "10k" (at 5 2 0) (effects (font (size 1 1)))) (instances (project "probe" (path "/73e00000-0000-0000-0000-000000000002" (reference "R1") (unit 1)))))
+)"##).expect("write root");
+    fs::write(&project_path, r##"{"meta": {"filename": "root.kicad_pro", "version": 1}, "net_settings": {"classes": [{"name": "Default", "priority": 2147483647}, {"name": "FAST", "priority": 1}], "meta": {"version": 3}, "netclass_assignments": {}, "netclass_patterns": [{"netclass": "FAST", "pattern": "SIG*"}]}, "sheets": [["73e00000-0000-0000-0000-000000000001", "root"]]}"##).expect("write project");
+
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "xml",
+            "--output",
+            report_path.to_str().expect("path string"),
+            root_path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "netlist must succeed");
+    let xml = fs::read_to_string(&report_path).expect("read netlist");
+    assert!(
+        xml.contains(r#"<net code="2" name="SIG1" class="FAST,Default">"#),
+        "{xml}"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
 #[test]
 fn erc_reports_unresolved_text_variables_in_linked_library_items() {
     let path = temp_schematic(

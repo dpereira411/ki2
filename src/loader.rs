@@ -6142,6 +6142,61 @@ pub(crate) fn resolved_label_text_property_values_without_connectivity(
     label: &crate::model::Label,
     canonical_name: &str,
 ) -> Vec<String> {
+    resolved_label_text_property_values_inner(
+        schematics,
+        sheet_paths,
+        loaded_path,
+        project,
+        current_variant,
+        label,
+        canonical_name,
+        None,
+    )
+}
+
+// upstream: SCH_FIELD::GetShownText during the checkNetclassDrivers sweep
+//   — NET_CLASS resolves through GetEffectiveNetClass() on the label's
+//   final connection name (label assignments are cleared and rebuilding
+//   at that point, so only pattern assignments participate; the caller
+//   supplies that patterns-only effective name)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: other tokens keep the without-connectivity resolution
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn resolved_label_text_property_values_with_net_class(
+    schematics: &[Schematic],
+    sheet_paths: &[LoadedSheetPath],
+    loaded_path: &LoadedSheetPath,
+    project: Option<&LoadedProjectSettings>,
+    current_variant: Option<&str>,
+    label: &crate::model::Label,
+    canonical_name: &str,
+    net_class_resolution: &str,
+) -> Vec<String> {
+    resolved_label_text_property_values_inner(
+        schematics,
+        sheet_paths,
+        loaded_path,
+        project,
+        current_variant,
+        label,
+        canonical_name,
+        Some(net_class_resolution),
+    )
+}
+
+fn resolved_label_text_property_values_inner(
+    schematics: &[Schematic],
+    sheet_paths: &[LoadedSheetPath],
+    loaded_path: &LoadedSheetPath,
+    project: Option<&LoadedProjectSettings>,
+    current_variant: Option<&str>,
+    label: &crate::model::Label,
+    canonical_name: &str,
+    net_class_resolution: Option<&str>,
+) -> Vec<String> {
     label
         .properties
         .iter()
@@ -6150,6 +6205,11 @@ pub(crate) fn resolved_label_text_property_values_without_connectivity(
             resolve_text_variables(
                 &property.value,
                 &|nested| {
+                    if let Some(resolution) = net_class_resolution {
+                        if nested.to_ascii_uppercase() == "NET_CLASS" {
+                            return Some(resolution.to_string());
+                        }
+                    }
                     resolve_label_text_token_without_connectivity(
                         schematics,
                         sheet_paths,
