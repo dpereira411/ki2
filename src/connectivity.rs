@@ -1653,16 +1653,22 @@ pub(crate) fn build_item_subgraphs(
             drivers: Vec::new(),
             has_no_connect: false,
         };
+        // Membership mirror of subgraph.drivers (whose Vec order is
+        // encounter order): the former linear contains scan per
+        // candidate driver is replaced by set insertion, with the
+        // push happening exactly on first insertion.
+        let mut driver_set: BTreeSet<ConnectionItemIdentity> = BTreeSet::new();
         let mut add_item = |subgraph: &mut BuiltItemSubgraph,
                             code_of: &mut BTreeMap<ConnectionItemIdentity, i32>,
+                            driver_set: &mut BTreeSet<ConnectionItemIdentity>,
                             candidate: ConnectionItemIdentity| {
             code_of.insert(candidate, code);
             subgraph.items.insert(candidate);
-            if is_driver(&candidate) && !subgraph.drivers.contains(&candidate) {
+            if is_driver(&candidate) && driver_set.insert(candidate) {
                 subgraph.drivers.push(candidate);
             }
         };
-        add_item(&mut subgraph, &mut code_of, *item);
+        add_item(&mut subgraph, &mut code_of, &mut driver_set, *item);
 
         // CONNECTIVITY_CANDIDATE flags, scoped to this subgraph build like upstream
         let mut flagged: BTreeSet<ConnectionItemIdentity> = BTreeSet::new();
@@ -1696,7 +1702,7 @@ pub(crate) fn build_item_subgraphs(
             if code_of.contains_key(&connected_item) {
                 continue;
             }
-            add_item(&mut subgraph, &mut code_of, connected_item);
+            add_item(&mut subgraph, &mut code_of, &mut driver_set, connected_item);
             if let Some(neighbors) = occurrence.by_item.get(&connected_item) {
                 for citem in neighbors.iter().copied() {
                     if flagged.contains(&citem) {
