@@ -15189,16 +15189,25 @@ fn collect_reduced_project_net_map_from_subgraphs(
             Vec<ReducedProjectBasePin>,
         ),
     >::new();
+    // Nested by reference, pin number, then occurrence key: same
+    // lexicographic order as the former tuple key, with borrowed
+    // probe lookups instead of per-node key clones.
     let mut candidates = BTreeMap::<
-        (String, String, Option<(String, String)>),
-        (
-            usize,
+        String,
+        BTreeMap<
             String,
-            String,
-            bool,
-            ReducedNetNode,
-            Option<ReducedProjectBasePin>,
-        ),
+            BTreeMap<
+                Option<(String, String)>,
+                (
+                    usize,
+                    String,
+                    String,
+                    bool,
+                    ReducedNetNode,
+                    Option<ReducedProjectBasePin>,
+                ),
+            >,
+        >,
     >::new();
 
     let mut grouped_base_pin_keys =
@@ -15237,7 +15246,7 @@ fn collect_reduced_project_net_map_from_subgraphs(
         let export_nodes = reduced_subgraph_exports_nodes(&subgraph, &net_map_name);
         for node in subgraph.nodes.iter().cloned().filter(|_| export_nodes) {
             let owner = reduced_export_node_owner(&node, &subgraph.base_pins);
-            let key = reduced_export_node_key(&node, owner);
+            let occurrence_key = reduced_export_node_occurrence_key(owner);
             let candidate = (
                 subgraph.code,
                 net_map_name.clone(),
@@ -15247,17 +15256,21 @@ fn collect_reduced_project_net_map_from_subgraphs(
                 owner.cloned(),
             );
 
-            match candidates.get(&key) {
-                Some(existing)
-                    if is_auto_generated_net_name(&existing.1)
-                        && !is_auto_generated_net_name(&candidate.1) =>
-                {
-                    candidates.insert(key, candidate);
-                }
-                None => {
-                    candidates.insert(key, candidate);
-                }
-                _ => {}
+            let (existing_present, existing_auto_generated) = candidates
+                .get(candidate.4.reference.as_str())
+                .and_then(|by_pin| by_pin.get(candidate.4.pin.as_str()))
+                .and_then(|by_occurrence| by_occurrence.get(&occurrence_key))
+                .map(|existing| (true, is_auto_generated_net_name(&existing.1)))
+                .unwrap_or((false, false));
+            if !existing_present
+                || (existing_auto_generated && !is_auto_generated_net_name(&candidate.1))
+            {
+                candidates
+                    .entry(candidate.4.reference.clone())
+                    .or_default()
+                    .entry(candidate.4.pin.clone())
+                    .or_default()
+                    .insert(occurrence_key, candidate);
             }
         }
 
@@ -15273,7 +15286,14 @@ fn collect_reduced_project_net_map_from_subgraphs(
         }
     }
 
-    for (code, name, class, has_no_connect, node, base_pin_key) in candidates.into_values() {
+    for (code, name, class, has_no_connect, node, base_pin_key) in candidates
+        .into_values()
+        .flat_map(|by_pin| {
+            by_pin
+                .into_values()
+                .flat_map(|by_occurrence| by_occurrence.into_values())
+        })
+    {
         let group_key = (code, name.clone());
         let entry = grouped
             .entry(group_key.clone())
@@ -15458,17 +15478,15 @@ fn live_reduced_subgraph_exports_nodes(subgraph: &LiveReducedSubgraph, name: &st
         }))
 }
 
-fn reduced_export_node_key(
-    node: &ReducedNetNode,
+fn reduced_export_node_occurrence_key(
     owner: Option<&ReducedProjectBasePin>,
-) -> (String, String, Option<(String, String)>) {
-    let occurrence = owner.and_then(|pin| {
+) -> Option<(String, String)> {
+    owner.and_then(|pin| {
         pin.key
             .symbol_uuid
             .as_ref()
             .map(|uuid| (pin.key.sheet_instance_path.clone(), uuid.clone()))
-    });
-    (node.reference.clone(), node.pin.clone(), occurrence)
+    })
 }
 
 // upstream: CONNECTION_GRAPH::GetNetMap or none
@@ -15500,16 +15518,25 @@ fn live_reduced_project_net_map_entries(
     // snapshots are only projected for pins actually inserted.
     let mut grouped_base_pin_keys =
         BTreeMap::<(usize, String), BTreeSet<ReducedNetBasePinKey>>::new();
+    // Nested by reference, pin number, then occurrence key: same
+    // lexicographic order as the former tuple key, with borrowed
+    // probe lookups instead of per-node key clones.
     let mut candidates = BTreeMap::<
-        (String, String, Option<(String, String)>),
-        (
-            usize,
+        String,
+        BTreeMap<
             String,
-            String,
-            bool,
-            ReducedNetNode,
-            Option<ReducedProjectBasePin>,
-        ),
+            BTreeMap<
+                Option<(String, String)>,
+                (
+                    usize,
+                    String,
+                    String,
+                    bool,
+                    ReducedNetNode,
+                    Option<ReducedProjectBasePin>,
+                ),
+            >,
+        >,
     >::new();
 
     // GetNetMap() is rebuilt from every driver subgraph, so a net with a strong driver but no
@@ -15619,7 +15646,7 @@ fn live_reduced_project_net_map_entries(
                 Vec::new()
             };
         for (node, owner) in node_records.into_iter().filter(|_| export_nodes) {
-            let key = reduced_export_node_key(&node, owner.as_ref());
+            let occurrence_key = reduced_export_node_occurrence_key(owner.as_ref());
             let candidate = (
                 net_identity.code,
                 net_identity.name.clone(),
@@ -15629,17 +15656,21 @@ fn live_reduced_project_net_map_entries(
                 owner,
             );
 
-            match candidates.get(&key) {
-                Some(existing)
-                    if is_auto_generated_net_name(&existing.1)
-                        && !is_auto_generated_net_name(&candidate.1) =>
-                {
-                    candidates.insert(key, candidate);
-                }
-                None => {
-                    candidates.insert(key, candidate);
-                }
-                _ => {}
+            let (existing_present, existing_auto_generated) = candidates
+                .get(candidate.4.reference.as_str())
+                .and_then(|by_pin| by_pin.get(candidate.4.pin.as_str()))
+                .and_then(|by_occurrence| by_occurrence.get(&occurrence_key))
+                .map(|existing| (true, is_auto_generated_net_name(&existing.1)))
+                .unwrap_or((false, false));
+            if !existing_present
+                || (existing_auto_generated && !is_auto_generated_net_name(&candidate.1))
+            {
+                candidates
+                    .entry(candidate.4.reference.clone())
+                    .or_default()
+                    .entry(candidate.4.pin.clone())
+                    .or_default()
+                    .insert(occurrence_key, candidate);
             }
         }
 
@@ -15664,7 +15695,14 @@ fn live_reduced_project_net_map_entries(
         }
     }
 
-    for (code, name, class, has_no_connect, node, base_pin_key) in candidates.into_values() {
+    for (code, name, class, has_no_connect, node, base_pin_key) in candidates
+        .into_values()
+        .flat_map(|by_pin| {
+            by_pin
+                .into_values()
+                .flat_map(|by_occurrence| by_occurrence.into_values())
+        })
+    {
         let group_key = (code, name.clone());
         let entry = grouped
             .entry(group_key.clone())
