@@ -520,12 +520,14 @@ impl ScreenRTree {
 #[derive(Debug)]
 pub(crate) struct ScreenItemIndex {
     tree: ScreenRTree,
+    cached_item_order: std::cell::RefCell<Option<std::rc::Rc<Vec<usize>>>>,
 }
 
 impl ScreenItemIndex {
     pub(crate) fn new(screen: &Screen) -> Self {
         Self {
             tree: build_screen_rtree(screen),
+            cached_item_order: std::cell::RefCell::new(None),
         }
     }
 
@@ -540,8 +542,15 @@ impl ScreenItemIndex {
     }
 
     /// Return the full traversal order used by the schematic screen's indexed item collection.
-    pub(crate) fn item_order(&self) -> Vec<usize> {
-        self.tree.iter()
+    /// Memoized: the tree is immutable after construction, so the walk is
+    /// computed once and shared.
+    pub(crate) fn item_order(&self) -> std::rc::Rc<Vec<usize>> {
+        if let Some(order) = self.cached_item_order.borrow().as_ref() {
+            return order.clone();
+        }
+        let order = std::rc::Rc::new(self.tree.iter());
+        *self.cached_item_order.borrow_mut() = Some(order.clone());
+        order
     }
 
     /// Clone the index tree, insert additional items in the given order, and

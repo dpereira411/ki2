@@ -11449,7 +11449,7 @@ fn update_item_connectivity(
     let mut cache = ConnectedItemsForOccurrence::default();
     // Recalculate() supplies connectable items in SCH_SCREEN::Items() order. The screen index
     // traversal carries that order; symbols contribute their child pins in GetPins() order.
-    for screen_item_index in screen_index.item_order() {
+    for screen_item_index in screen_index.item_order().iter().copied() {
         let Some(item) = schematic.screen.items.get(screen_item_index) else {
             continue;
         };
@@ -11782,7 +11782,7 @@ fn update_item_connectivity(
         let point_iu = to_iu(label.at);
         let mut connected_line: Option<ConnectionItemIdentity> = None;
         for want_bus in [true, false] {
-            for line_index in screen_index.item_order() {
+            for line_index in screen_index.item_order().iter().copied() {
                 let Some(line_item) = schematic.screen.items.get(line_index) else {
                     continue;
                 };
@@ -41051,13 +41051,14 @@ mod tests {
         let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
         let indexed_items = screen_index.item_order();
         assert_ne!(
-            indexed_items,
-            (0..schematic.screen.items.len()).collect::<Vec<_>>()
+            indexed_items.as_slice(),
+            (0..schematic.screen.items.len()).collect::<Vec<_>>().as_slice()
         );
         let cache =
             super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index, None);
         let screen_item_ranks = indexed_items
-            .into_iter()
+            .iter()
+            .copied()
             .enumerate()
             .map(|(rank, screen_item_index)| (screen_item_index, rank))
             .collect::<BTreeMap<_, _>>();
@@ -41388,13 +41389,14 @@ mod tests {
         let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
         let indexed_order = screen_index.item_order();
         assert_ne!(
-            indexed_order,
-            (0..schematic.screen.items.len()).collect::<Vec<_>>()
+            indexed_order.as_slice(),
+            (0..schematic.screen.items.len()).collect::<Vec<_>>().as_slice()
         );
         let connected =
             super::update_item_connectivity(&graph_inputs, &schematic, &sheet_path, &screen_index, None);
         let expected_item_order = indexed_order
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|index| {
                 matches!(
                     schematic.screen.items[*index],
