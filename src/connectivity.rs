@@ -8813,20 +8813,8 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
     reduced_subgraphs: &mut [ReducedProjectSubgraphEntry],
     inputs: &ReducedProjectGraphInputs<'_>,
 ) {
-    // Components/segments/junctions are schematic facts; compute once
-    // per schematic instead of per point (connection_component_at and
-    // segment collection previously ran per subgraph point).
-    let mut schematic_cache: BTreeMap<
-        (std::path::PathBuf, String),
-        (
-            Vec<ConnectionComponent>,
-            Vec<[[f64; 2]; 2]>,
-            Vec<[f64; 2]>,
-            Vec<usize>,
-            Vec<usize>,
-            bool,
-        ),
-    > = BTreeMap::new();
+    // Components/segments/junctions are schematic facts; reuse the
+    // shared cached point inputs instead of a private per-call cache.
     for subgraph in reduced_subgraphs {
         let Some(sheet_path) = inputs
             .sheet_paths
@@ -8843,32 +8831,13 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
             continue;
         };
 
-        let (
-            components,
-            wire_segments,
-            junctions,
-            directive_label_indices,
-            rule_area_indices,
-            has_netclass_fields,
-        ) = schematic_cache
-            .entry((schematic.path.clone(), sheet_path.instance_path.clone()))
-            .or_insert_with(|| {
-                (
-                    collect_connection_components_with_options(
-                        schematic,
-                        true,
-                        Some(sheet_path),
-                        None,
-                        None,
-                    )
-                    .0,
-                    collect_wire_segments(schematic),
-                    collect_reduced_junction_points(schematic),
-                    collect_reduced_directive_label_indices(schematic),
-                    collect_reduced_rule_area_indices(schematic),
-                    schematic_has_netclass_fields(schematic),
-                )
-            });
+        let cached_inputs = cached_point_inputs(schematic, Some(sheet_path));
+        let components = &cached_inputs.components;
+        let wire_segments = &cached_inputs.wire_segments;
+        let junctions = &cached_inputs.junctions;
+        let directive_label_indices = &cached_inputs.directive_label_indices;
+        let rule_area_indices = &cached_inputs.rule_area_indices;
+        let has_netclass_fields = &cached_inputs.has_netclass_fields;
 
         let mut netclasses = BTreeSet::new();
         let mut unique_points: Vec<PointKey> = subgraph.points.iter().copied().collect();
@@ -8879,7 +8848,7 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
             netclasses.extend(collect_reduced_netclasses_on_component(
                 schematic,
                 at,
-                connection_component_in(components, at),
+                connection_component_in_inputs(&cached_inputs, at),
                 wire_segments,
                 junctions,
                 directive_label_indices,
@@ -8920,7 +8889,7 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
                     schematic,
                     at,
                     Some(sheet_path),
-                    connection_component_in(components, at),
+                    connection_component_in_inputs(&cached_inputs, at),
                     wire_segments,
                     junctions,
                     directive_label_indices,
