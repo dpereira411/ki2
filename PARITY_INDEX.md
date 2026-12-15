@@ -129,7 +129,10 @@ Allowed `local_kind` values:
     lifecycle. The exporter-facing live net-map path now makes driver eligibility, implicit bus
     member classification, unannotated-node filtering, and emitted node iteration from live
     driver/pin owners. Node records are seeded on pin owners from reduced graph input; net-class
-    assignments and final map storage still use reduced projections.
+    assignments and final map storage still use reduced projections. Live subgraphs now also own
+    net code/class (synced back after the reduced assignment passes), net-map identity reads
+    them from the live owner, and the finished net map is cached on `SchematicProject` per
+    for_board variant alongside the graph cache.
 
 - upstream: CONNECTION_SUBGRAPH::GetNetName / CONNECTION_GRAPH::generateBusAliasMembers
   local: `src/connectivity.rs::reduced_subgraph_net_map_name`
