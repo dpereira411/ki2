@@ -1546,7 +1546,10 @@ struct LiveSymbolPinIdentities {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct LiveBusEntryIdentities {
-    wire_owner: BTreeMap<(String, std::path::PathBuf, PointKey, PointKey, bool), (usize, usize)>,
+    wire_owner: BTreeMap<
+        (String, std::path::PathBuf, PointKey, PointKey, bool),
+        (usize, usize, usize),
+    >,
     bus_connection_owner: BTreeMap<(String, usize), (usize, usize)>,
 }
 
@@ -14522,7 +14525,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 })
                 .or_insert(subgraph.source_index);
         }
-        for wire_item in &subgraph.wire_items {
+        for (item_index, wire_item) in subgraph.wire_items.iter().enumerate() {
             let wire_item = wire_item.borrow();
             if wire_item.is_bus_entry {
                 live_bus_entry_identities
@@ -14534,7 +14537,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                         wire_item.end,
                         wire_item.start_is_wire_side,
                     ))
-                    .or_insert((position, subgraph.source_index));
+                    .or_insert((position, subgraph.source_index, item_index));
             }
         }
         if !subgraph.bus_items.is_empty() {
@@ -18114,7 +18117,7 @@ fn live_reduced_connected_bus_subgraph_index_for_wire_item(
         return None;
     }
 
-    let live_owner = graph
+    let indexed_owner_item = graph
         .live_bus_entry_identities
         .wire_owner
         .get(&(
@@ -18124,44 +18127,56 @@ fn live_reduced_connected_bus_subgraph_index_for_wire_item(
             wire_item.end,
             wire_item.start_is_wire_side,
         ))
-        .and_then(|(position, _)| graph.live_subgraphs.get(*position))
-        .or_else(|| {
-            // The wire-owner index is populated per bus-entry wire
-            // item at graph construction with exactly the scan's key
-            // fields (this fn only runs for bus-entry items), so a
-            // miss on a built index is final; hand-built graphs with
-            // an empty index keep the scan.
-            if !graph.live_bus_entry_identities.wire_owner.is_empty() {
-                return None;
-            }
-            graph.live_subgraphs.iter().find(|handle| {
-                let subgraph = handle.borrow();
-                subgraph.sheet_instance_path == owner_subgraph.sheet_instance_path
-                    && subgraph.wire_items.iter().any(|candidate| {
-                        let candidate = candidate.borrow();
-                        candidate.schematic_path == wire_item.schematic_path
-                            && candidate.start == wire_item.start
-                            && candidate.end == wire_item.end
-                            && candidate.is_bus_entry == wire_item.is_bus_entry
-                            && candidate.start_is_wire_side == wire_item.start_is_wire_side
-                    })
+        .and_then(|(position, _source_index, item_index)| {
+            graph.live_subgraphs.get(*position).and_then(|owner| {
+                owner
+                    .borrow()
+                    .wire_items
+                    .get(*item_index)
+                    .cloned()
+                    .map(|item| (owner.clone(), item))
             })
+        });
+    let live_wire_item = if let Some((_owner, item)) = indexed_owner_item {
+        item
+    } else if !graph.live_bus_entry_identities.wire_owner.is_empty() {
+        // The wire-owner index is populated per bus-entry wire item
+        // at graph construction with exactly the scan's key fields
+        // (this fn only runs for bus-entry items), so a miss on a
+        // built index is final; hand-built graphs with an empty
+        // index keep the scan below.
+        return None;
+    } else {
+        let live_owner = graph.live_subgraphs.iter().find(|handle| {
+            let subgraph = handle.borrow();
+            subgraph.sheet_instance_path == owner_subgraph.sheet_instance_path
+                && subgraph.wire_items.iter().any(|candidate| {
+                    let candidate = candidate.borrow();
+                    candidate.schematic_path == wire_item.schematic_path
+                        && candidate.start == wire_item.start
+                        && candidate.end == wire_item.end
+                        && candidate.is_bus_entry == wire_item.is_bus_entry
+                        && candidate.start_is_wire_side == wire_item.start_is_wire_side
+                })
         })?;
-    let connected_bus_connection = {
-        let live_owner = live_owner.borrow();
-        let live_wire_item = live_owner.wire_items.iter().find(|candidate| {
-            let candidate = candidate.borrow();
-            candidate.schematic_path == wire_item.schematic_path
-                && candidate.start == wire_item.start
-                && candidate.end == wire_item.end
-                && candidate.is_bus_entry == wire_item.is_bus_entry
-                && candidate.start_is_wire_side == wire_item.start_is_wire_side
-        })?;
-        live_wire_item
+        live_owner
             .borrow()
-            .connected_bus_connection_handle
+            .wire_items
+            .iter()
+            .find(|candidate| {
+                let candidate = candidate.borrow();
+                candidate.schematic_path == wire_item.schematic_path
+                    && candidate.start == wire_item.start
+                    && candidate.end == wire_item.end
+                    && candidate.is_bus_entry == wire_item.is_bus_entry
+                    && candidate.start_is_wire_side == wire_item.start_is_wire_side
+            })?
             .clone()
-    }?;
+    };
+    let connected_bus_connection = live_wire_item
+        .borrow()
+        .connected_bus_connection_handle
+        .clone()?;
 
     if let Some((_, source_index)) =
         graph.live_bus_entry_identities.bus_connection_owner.get(&(
