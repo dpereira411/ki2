@@ -2550,7 +2550,9 @@ pub fn check_no_connect_pins(project: &SchematicProject) -> Vec<Diagnostic> {
         .flat_map(|inventory| inventory.pins.into_iter())
     {
         if pin.electrical_type.as_deref() != Some("no_connect")
-            || !qualified_points.contains(&(pin.sheet_instance_path.clone(), pin.at))
+            || !qualified_points
+                .get(pin.sheet_instance_path.as_str())
+                .is_some_and(|points| points.contains(&pin.at))
             || !seen.insert((pin.sheet_instance_path.clone(), pin.at))
         {
             continue;

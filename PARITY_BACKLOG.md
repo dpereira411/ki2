@@ -716,7 +716,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     Reduced pin-by-location identities likewise nested; identical measured. Symbol-pin
     inventories likewise nested by symbol; identical measured. Pin-subgraph
     identities likewise nested by base-pin key; identical measured. Live base-pin
-    points likewise nested by path; identical measured.
+    points likewise nested by path; identical measured. NC connected points
+    likewise nested by path; identical measured.
     Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
