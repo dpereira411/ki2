@@ -668,7 +668,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     Bus-parent refresh likewise compares parent sheet in place; identical
     measured. Neighbor sheet/name checks likewise in place; identical
     measured. Bus-link refresh likewise memoizes parent connections;
-    identical measured. Sheet
+    identical measured. Neighbor-link lookup likewise finds in place without
+    vec clone; identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

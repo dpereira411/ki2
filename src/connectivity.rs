@@ -7472,16 +7472,18 @@ impl LiveReducedSubgraph {
                 else {
                     continue;
                 };
-                let existing_neighbor_links = neighbor_handle.borrow().bus_neighbor_links.clone();
                 let child_weak = Rc::downgrade(child_handle);
-                let existing_link = existing_neighbor_links
+                let existing_link = neighbor_handle
+                    .borrow()
+                    .bus_neighbor_links
                     .iter()
-                    .find(|candidate| candidate.borrow().subgraph_handle.ptr_eq(&child_weak));
+                    .find(|candidate| candidate.borrow().subgraph_handle.ptr_eq(&child_weak))
+                    .cloned();
                 refreshed_neighbor_links
                     .entry(live_subgraph_handle_id(&neighbor_handle))
                     .or_default()
                     .push(update_live_subgraph_link_handle(
-                        existing_link,
+                        existing_link.as_ref(),
                         link.borrow().member.clone(),
                         child_handle,
                     ));
