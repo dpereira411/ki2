@@ -1346,9 +1346,7 @@ fn wildcard_contains(haystack: &str, pattern: &str) -> bool {
         return haystack.contains(pattern);
     }
 
-    fn glob_match(text: &str, pattern: &str) -> bool {
-        let text: Vec<char> = text.chars().collect();
-        let pattern: Vec<char> = pattern.chars().collect();
+    fn glob_match(text: &[char], pattern: &[char]) -> bool {
         let (mut t, mut p) = (0usize, 0usize);
         let (mut star, mut retry) = (usize::MAX, 0usize);
         while t < text.len() {
@@ -1375,10 +1373,8 @@ fn wildcard_contains(haystack: &str, pattern: &str) -> bool {
 
     // Substring search: try the glob at every offset.
     let chars: Vec<char> = haystack.chars().collect();
-    (0..=chars.len()).any(|start| {
-        let slice: String = chars[start..].iter().collect();
-        glob_match(&slice, pattern)
-    })
+    let pattern: Vec<char> = pattern.chars().collect();
+    (0..=chars.len()).any(|start| glob_match(&chars[start..], &pattern))
 }
 
 // upstream: EESCHEMA_JOBS_HANDLER::JobExportBom() preset construction (no-preset branch)
