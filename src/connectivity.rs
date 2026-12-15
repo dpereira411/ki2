@@ -14740,20 +14740,31 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     }
     let live_run_erc_handles = build_live_reduced_project_run_erc_handles(&live_subgraphs);
     let mut live_creation_ranks = BTreeMap::new();
+    // Per-occurrence first-rank map over item_order screen indexes:
+    // a subgraph's creation rank is the minimum first-occurrence
+    // rank among its source items, matching the former per-subgraph
+    // position scan's first-match index.
+    let mut creation_rank_maps: BTreeMap<String, BTreeMap<usize, usize>> = BTreeMap::new();
     for handle in &live_subgraphs {
         let subgraph = handle.borrow();
         if let Some(cache) = connected_items
             .by_occurrence
             .get(&subgraph.sheet_instance_path)
         {
-            let rank = cache
-                .item_order
-                .iter()
-                .position(|identity| {
-                    subgraph
-                        .source_items
-                        .contains_key(&identity.screen_item_index())
-                })
+            let rank_map = creation_rank_maps
+                .entry(subgraph.sheet_instance_path.clone())
+                .or_insert_with(|| {
+                    let mut rank_map = BTreeMap::new();
+                    for (rank, identity) in cache.item_order.iter().enumerate() {
+                        rank_map.entry(identity.screen_item_index()).or_insert(rank);
+                    }
+                    rank_map
+                });
+            let rank = subgraph
+                .source_items
+                .keys()
+                .filter_map(|item_index| rank_map.get(item_index).copied())
+                .min()
                 .unwrap_or(usize::MAX);
             live_creation_ranks.insert(subgraph.source_index, rank);
         }
