@@ -391,11 +391,15 @@ impl LibSymbol {
 
             for base_pin in pin_list {
                 let number = base_pin.number.clone().unwrap_or_default();
-                let (expanded_numbers, stacked_valid) =
-                    crate::string_utils::expand_stacked_pin_notation(&number);
+                let stacked_valid = crate::string_utils::stacked_pin_notation_valid(&number);
 
-                if stacked_valid && !expanded_numbers.is_empty() {
-                    for number in expanded_numbers {
+                // The former expansion was never empty when valid
+                // (the plain fallback yields the pin text itself),
+                // so the validity check alone selects this branch.
+                if stacked_valid {
+                    for expanded_number in crate::string_utils::stacked_pin_notation_values(&number)
+                    {
+                        let number = expanded_number.into_owned();
                         if seen_numbers.insert(number.clone()) {
                             pin_numbers.push(number);
                         }

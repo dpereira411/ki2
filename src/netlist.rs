@@ -1622,11 +1622,14 @@ fn lib_symbol_to_xml_libpart(lib_id: &str, lib_symbol: &crate::model::LibSymbol)
                 continue;
             };
             let name = pin.name.clone().unwrap_or_else(|| number.clone());
-            let (expanded_numbers, stacked_valid) =
-                crate::string_utils::expand_stacked_pin_notation(&number);
+            let stacked_valid = crate::string_utils::stacked_pin_notation_valid(&number);
 
             if stacked_valid {
-                for expanded_number in expanded_numbers {
+                for expanded_number in
+                    crate::string_utils::stacked_pin_notation_values(&number).map(|value| {
+                        value.into_owned()
+                    })
+                {
                     pins.entry(expanded_number.clone())
                         .or_insert_with(|| NetlistLibPartPin {
                             number: expanded_number,

@@ -382,6 +382,86 @@ pub(crate) fn stacked_pin_notation_first(pin_name: &str) -> std::borrow::Cow<'_,
     }
 }
 
+/// Lazy iterator over `expand_stacked_pin_notation(pin_name).0`:
+/// the same values in the same order, produced on demand
+/// instead of as one allocating `Vec<String>`. Validity is
+/// established up front (the full notation must validate,
+/// since an invalid later range discards earlier values);
+/// plain and invalid names yield the single fallback value
+/// `pin_name`, exactly as the expansion does. Literal values
+/// borrow from `pin_name`; range values format per item.
+pub(crate) fn stacked_pin_notation_values(
+    pin_name: &str,
+) -> StackedPinNotationValues<'_> {
+    if !pin_name.starts_with('[')
+        || !pin_name.ends_with(']')
+        || !stacked_pin_notation_valid(pin_name)
+    {
+        return StackedPinNotationValues {
+            fallback: Some(pin_name),
+            parts: "".split(','),
+            current_range: None,
+        };
+    }
+
+    let inner = &pin_name[1..pin_name.len() - 1];
+    StackedPinNotationValues {
+        fallback: None,
+        parts: inner.split(','),
+        current_range: None,
+    }
+}
+
+pub(crate) struct StackedPinNotationValues<'a> {
+    fallback: Option<&'a str>,
+    parts: std::str::Split<'a, char>,
+    current_range: Option<(&'a str, i64, i64)>,
+}
+
+impl<'a> Iterator for StackedPinNotationValues<'a> {
+    type Item = std::borrow::Cow<'a, str>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(pin_name) = self.fallback.take() {
+            return Some(std::borrow::Cow::Borrowed(pin_name));
+        }
+
+        loop {
+            if let Some((prefix, value, end)) = self.current_range {
+                if value == end {
+                    self.current_range = None;
+                } else {
+                    // value < end <= i64::MAX, so value + 1 cannot overflow.
+                    self.current_range = Some((prefix, value + 1, end));
+                }
+                return Some(std::borrow::Cow::Owned(format!("{prefix}{value}")));
+            }
+
+            let part = self.parts.next()?.trim();
+            if part.is_empty() {
+                continue;
+            }
+
+            if let Some(dash_pos) = part.find('-') {
+                let start_txt = part[..dash_pos].trim();
+                let end_txt = part[dash_pos + 1..].trim();
+
+                let (start_prefix, start_val) = parse_alpha_numeric_pin(start_txt);
+                let (_end_prefix, end_val) = parse_alpha_numeric_pin(end_txt);
+
+                // Validity was established by the constructor, so
+                // both values are present and start <= end.
+                if let (Some(start_val), Some(end_val)) = (start_val, end_val) {
+                    self.current_range = Some((start_prefix, start_val, end_val));
+                    continue;
+                }
+            } else {
+                return Some(std::borrow::Cow::Borrowed(part));
+            }
+        }
+    }
+}
+
 // upstream: NUMERIC_EVALUATOR::IsOldSchoolDecimalSeparator( wxUniChar, double* )
 // parity_status: same
 // local_kind: upstream-native
@@ -723,6 +803,23 @@ mod tests {
                 expected_first,
                 "pin={pin:?}"
             );
+        }
+    }
+
+    #[test]
+    fn stacked_values_match_expansion() {
+        let pins = [
+            "1", " A1 ", "", "[1-3,7]", "[A1-A3]", "[ 1 , ,2 ]", "[A1B2-A1B4]",
+            "[A1B2-A2B4]", "[]", "[,]", "[1-", "[-3]", "[A-3]", "[1-2-3]",
+            "[3-1,2]", "[2,3-1]", "[A01-A03]", "[µ1-µ3]", "[10-12]", "[[1]",
+            "[1]]", "[0-2]", "[7,1-3]", "[,5]", "[ 9 ]", "[5,5]", "[B2-B2]",
+        ];
+        for pin in pins {
+            let expected = expand(pin).0;
+            let actual: Vec<String> = stacked_pin_notation_values(pin)
+                .map(|value| value.into_owned())
+                .collect();
+            assert_eq!(actual, expected, "pin={pin:?}");
         }
     }
 
