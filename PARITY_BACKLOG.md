@@ -746,7 +746,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     measured. Child-sheet-by-UUID lookups likewise use the children index;
     identical measured. Core symbol-path sheet lookup likewise indexed;
     identical measured. BOM wildcard matching likewise allocation-free per
-    offset; identical measured. Schematic lookup likewise exact-hits before canonicalizing; identical
+    offset; identical measured. Footprint wildcard matching likewise case-folds
+    in place; identical measured. Schematic lookup likewise exact-hits before canonicalizing; identical
     measured. Netlist BOM-exclusion checks likewise use indexed sheet lookup
     and cached sheet state; identical measured. Symbol-by-UUID lookups likewise
     indexed per schematic; identical measured.

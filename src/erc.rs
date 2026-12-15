@@ -1753,7 +1753,11 @@ fn wildcard_matches(pattern: &str, text: &str) -> bool {
                 inner(rest, text) || (!text.is_empty() && inner(pattern, &text[1..]))
             }
             Some((b'?', rest)) => !text.is_empty() && inner(rest, &text[1..]),
-            Some((head, rest)) => !text.is_empty() && *head == text[0] && inner(rest, &text[1..]),
+            Some((head, rest)) => {
+                !text.is_empty()
+                    && head.to_ascii_lowercase() == text[0].to_ascii_lowercase()
+                    && inner(rest, &text[1..])
+            }
         }
     }
 
@@ -4189,11 +4193,10 @@ pub fn check_footprint_filters(project: &SchematicProject) -> Vec<Diagnostic> {
             };
 
             let found = lib_symbol.fp_filters.iter().any(|filter| {
-                let filter = filter.to_ascii_lowercase();
                 if filter.contains(':') {
-                    wildcard_matches(&filter, &lower_id)
+                    wildcard_matches(filter, &lower_id)
                 } else {
-                    wildcard_matches(&filter, item_name)
+                    wildcard_matches(filter, item_name)
                 }
             });
 
