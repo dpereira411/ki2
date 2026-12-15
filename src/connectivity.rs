@@ -1496,19 +1496,6 @@ struct ReducedProjectLabelIdentityKey {
     kind: u8,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct ReducedProjectNoConnectIdentityKey {
-    sheet_instance_path: String,
-    at: PointKey,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct ReducedProjectSheetPinIdentityKey {
-    sheet_instance_path: String,
-    at: PointKey,
-    child_sheet_uuid: Option<String>,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReducedSubgraphWireItem {
     pub(crate) schematic_path: std::path::PathBuf,
@@ -1598,8 +1585,9 @@ pub(crate) struct ReducedProjectNetGraph {
     pin_subgraph_identities_by_location: BTreeMap<ReducedProjectPinIdentityKey, usize>,
     point_subgraph_identities: BTreeMap<String, BTreeMap<PointKey, usize>>,
     label_subgraph_identities: BTreeMap<ReducedProjectLabelIdentityKey, usize>,
-    no_connect_subgraph_identities: BTreeMap<ReducedProjectNoConnectIdentityKey, usize>,
-    sheet_pin_subgraph_identities: BTreeMap<ReducedProjectSheetPinIdentityKey, usize>,
+    no_connect_subgraph_identities: BTreeMap<String, BTreeMap<PointKey, usize>>,
+    sheet_pin_subgraph_identities:
+        BTreeMap<String, BTreeMap<PointKey, BTreeMap<Option<String>, usize>>>,
     connected_items: ConnectedItemsCache,
 }
 
@@ -9074,16 +9062,20 @@ fn rebuild_reduced_project_identity_caches(
     BTreeMap<ReducedProjectPinIdentityKey, usize>,
     BTreeMap<String, BTreeMap<PointKey, usize>>,
     BTreeMap<ReducedProjectLabelIdentityKey, usize>,
-    BTreeMap<ReducedProjectNoConnectIdentityKey, usize>,
-    BTreeMap<ReducedProjectSheetPinIdentityKey, usize>,
+    BTreeMap<String, BTreeMap<PointKey, usize>>,
+    BTreeMap<String, BTreeMap<PointKey, BTreeMap<Option<String>, usize>>>,
 ) {
     let mut pin_subgraph_identities = BTreeMap::new();
     let mut pin_subgraph_identities_by_location = BTreeMap::new();
     let mut point_subgraph_identities: BTreeMap<String, BTreeMap<PointKey, usize>> =
         BTreeMap::new();
     let mut label_subgraph_identities = BTreeMap::new();
-    let mut no_connect_subgraph_identities = BTreeMap::new();
-    let mut sheet_pin_subgraph_identities = BTreeMap::new();
+    let mut no_connect_subgraph_identities: BTreeMap<String, BTreeMap<PointKey, usize>> =
+        BTreeMap::new();
+    let mut sheet_pin_subgraph_identities: BTreeMap<
+        String,
+        BTreeMap<PointKey, BTreeMap<Option<String>, usize>>,
+    > = BTreeMap::new();
 
     for (index, subgraph) in reduced_subgraphs.iter().enumerate() {
         for base_pin in &subgraph.base_pins {
@@ -9118,24 +9110,19 @@ fn rebuild_reduced_project_identity_caches(
         }
 
         for point in &subgraph.no_connect_points {
-            no_connect_subgraph_identities.insert(
-                ReducedProjectNoConnectIdentityKey {
-                    sheet_instance_path: subgraph.sheet_instance_path.clone(),
-                    at: point.at,
-                },
-                index,
-            );
+            no_connect_subgraph_identities
+                .entry(subgraph.sheet_instance_path.clone())
+                .or_default()
+                .insert(point.at, index);
         }
 
         for pin in &subgraph.hier_sheet_pins {
-            sheet_pin_subgraph_identities.insert(
-                ReducedProjectSheetPinIdentityKey {
-                    sheet_instance_path: subgraph.sheet_instance_path.clone(),
-                    at: pin.at,
-                    child_sheet_uuid: pin.child_sheet_uuid.clone(),
-                },
-                index,
-            );
+            sheet_pin_subgraph_identities
+                .entry(subgraph.sheet_instance_path.clone())
+                .or_default()
+                .entry(pin.at)
+                .or_default()
+                .insert(pin.child_sheet_uuid.clone(), index);
         }
     }
 
@@ -14290,8 +14277,12 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     let mut point_subgraph_identities: BTreeMap<String, BTreeMap<PointKey, usize>> =
         BTreeMap::new();
     let mut label_subgraph_identities = BTreeMap::new();
-    let mut no_connect_subgraph_identities = BTreeMap::new();
-    let mut sheet_pin_subgraph_identities = BTreeMap::new();
+    let mut no_connect_subgraph_identities: BTreeMap<String, BTreeMap<PointKey, usize>> =
+        BTreeMap::new();
+    let mut sheet_pin_subgraph_identities: BTreeMap<
+        String,
+        BTreeMap<PointKey, BTreeMap<Option<String>, usize>>,
+    > = BTreeMap::new();
     let mut net_identities_by_name = BTreeMap::<String, ReducedProjectNetIdentity>::new();
 
     for (subgraph_index, pending) in pending_subgraphs.into_iter().enumerate() {
@@ -14410,23 +14401,18 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             );
         }
         for point in &subgraph.no_connect_points {
-            no_connect_subgraph_identities.insert(
-                ReducedProjectNoConnectIdentityKey {
-                    sheet_instance_path: subgraph.sheet_instance_path.clone(),
-                    at: point.at,
-                },
-                index,
-            );
+            no_connect_subgraph_identities
+                .entry(subgraph.sheet_instance_path.clone())
+                .or_default()
+                .insert(point.at, index);
         }
         for pin in &subgraph.hier_sheet_pins {
-            sheet_pin_subgraph_identities.insert(
-                ReducedProjectSheetPinIdentityKey {
-                    sheet_instance_path: subgraph.sheet_instance_path.clone(),
-                    at: pin.at,
-                    child_sheet_uuid: pin.child_sheet_uuid.clone(),
-                },
-                index,
-            );
+            sheet_pin_subgraph_identities
+                .entry(subgraph.sheet_instance_path.clone())
+                .or_default()
+                .entry(pin.at)
+                .or_default()
+                .insert(pin.child_sheet_uuid.clone(), index);
         }
         reduced_subgraphs.push(subgraph);
     }
@@ -16245,11 +16231,14 @@ fn resolve_reduced_project_subgraph_index_for_sheet_pin(
         .or_else(|| {
             graph
                 .sheet_pin_subgraph_identities
-                .get(&reduced_project_sheet_pin_identity_key(
-                    sheet_path,
-                    point_key(at),
-                    child_sheet_uuid,
-                ))
+                .get(sheet_path.instance_path.as_str())
+                .and_then(|by_point| by_point.get(&point_key(at)))
+                .and_then(|by_uuid| {
+                    by_uuid
+                        .iter()
+                        .find(|(uuid, _)| uuid.as_deref() == child_sheet_uuid)
+                        .map(|(_uuid, index)| index)
+                })
                 .copied()
         })
         .or_else(|| {
@@ -16257,21 +16246,15 @@ fn resolve_reduced_project_subgraph_index_for_sheet_pin(
                 // Per-instance range of the reduced sheet-pin index:
                 // the same BTreeMap-order subset the former full scan
                 // filtered, without visiting other instances' keys.
-                let start = ReducedProjectSheetPinIdentityKey {
-                    sheet_instance_path: sheet_path.instance_path.clone(),
-                    at: PointKey(0, 0),
-                    child_sheet_uuid: None,
-                };
                 graph
                     .sheet_pin_subgraph_identities
-                    .range(start..)
-                    .take_while(|(key, _index)| {
-                        key.sheet_instance_path == sheet_path.instance_path
-                    })
-                    .find_map(|(key, index)| {
-                        (key.child_sheet_uuid.as_deref() == child_sheet_uuid
-                            && point_key_matches(key.at, at))
-                        .then_some(*index)
+                    .get(sheet_path.instance_path.as_str())
+                    .into_iter()
+                    .flat_map(|by_point| by_point.range(PointKey(0, 0)..))
+                    .filter(|(point, _by_uuid)| point_key_matches(**point, at))
+                    .flat_map(|(_point, by_uuid)| by_uuid.iter())
+                    .find_map(|(uuid, index)| {
+                        (uuid.as_deref() == child_sheet_uuid).then_some(*index)
                     })
             })
             .flatten()
@@ -16844,18 +16827,6 @@ fn reduced_project_label_identity_key(
         sheet_instance_path: sheet_path.instance_path.clone(),
         at: point_key(label.at),
         kind: reduced_label_kind_sort_key(label.kind),
-    }
-}
-
-fn reduced_project_sheet_pin_identity_key(
-    sheet_path: &LoadedSheetPath,
-    at: PointKey,
-    child_sheet_uuid: Option<&str>,
-) -> ReducedProjectSheetPinIdentityKey {
-    ReducedProjectSheetPinIdentityKey {
-        sheet_instance_path: sheet_path.instance_path.clone(),
-        at,
-        child_sheet_uuid: child_sheet_uuid.map(str::to_string),
     }
 }
 
@@ -25049,16 +25020,12 @@ mod tests {
         sheet_path: &crate::loader::LoadedSheetPath,
         at: [f64; 2],
     ) -> Option<ReducedProjectSubgraphEntry> {
-        let identity_key = super::ReducedProjectNoConnectIdentityKey {
-            sheet_instance_path: sheet_path.instance_path.clone(),
-            at: super::point_key(at),
-        };
-
         super::live_reduced_project_subgraph_index_for_no_connect(graph, sheet_path, at)
             .or_else(|| {
                 graph
                     .no_connect_subgraph_identities
-                    .get(&identity_key)
+                    .get(sheet_path.instance_path.as_str())
+                    .and_then(|by_point| by_point.get(&super::point_key(at)))
                     .copied()
             })
             .or_else(|| {
@@ -25068,11 +25035,15 @@ mod tests {
                     .then(|| {
                         graph
                             .no_connect_subgraph_identities
-                            .iter()
-                            .find_map(|(key, index)| {
-                                (key.sheet_instance_path == sheet_path.instance_path
-                                    && super::point_key_matches(key.at, at))
-                                .then_some(*index)
+                            .get(sheet_path.instance_path.as_str())
+                            .into_iter()
+                            .flat_map(|by_point| {
+                                by_point.range(
+                                    super::PointKey(0, 0)..=super::PointKey(u64::MAX, u64::MAX),
+                                )
+                            })
+                            .find_map(|(point, index)| {
+                                super::point_key_matches(*point, at).then_some(*index)
                             })
                     })
                     .flatten()
@@ -26430,14 +26401,17 @@ mod tests {
             point_subgraph_identities: BTreeMap::new(),
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
-            sheet_pin_subgraph_identities: BTreeMap::from([(
-                super::ReducedProjectSheetPinIdentityKey {
-                    sheet_instance_path: String::new(),
-                    at: point,
-                    child_sheet_uuid: Some("sheet".to_string()),
-                },
-                0,
-            )]),
+            sheet_pin_subgraph_identities: BTreeMap::from([
+                (
+                    String::new(),
+                    BTreeMap::from([(
+                        point,
+                        BTreeMap::from([
+                            (Some("sheet".to_string()), 0),
+                        ]),
+                    )]),
+                ),
+            ]),
             connected_items: ConnectedItemsCache::default(),
         };
 
@@ -26498,14 +26472,13 @@ mod tests {
             hier_child_indexes: Vec::new(),
         };
         let mut graph = test_graph_with_live_subgraphs(vec![subgraph.clone()]);
-        graph.sheet_pin_subgraph_identities.insert(
-            super::ReducedProjectSheetPinIdentityKey {
-                sheet_instance_path: String::new(),
-                at: point,
-                child_sheet_uuid: Some("sheet".to_string()),
-            },
-            0,
-        );
+        graph
+            .sheet_pin_subgraph_identities
+            .entry(String::new())
+            .or_default()
+            .entry(point)
+            .or_default()
+            .insert(Some("sheet".to_string()), 0);
         subgraph.label_links.push(ReducedLabelLink {
             schematic_path: std::path::PathBuf::from("root.kicad_sch"),
             source_item_index: 0,
@@ -26597,14 +26570,13 @@ mod tests {
             hier_child_indexes: Vec::new(),
         };
         let mut graph = test_graph_with_live_subgraphs(vec![reduced_subgraph.clone()]);
-        graph.sheet_pin_subgraph_identities.insert(
-            super::ReducedProjectSheetPinIdentityKey {
-                sheet_instance_path: String::new(),
-                at: point,
-                child_sheet_uuid: Some("sheet".to_string()),
-            },
-            0,
-        );
+        graph
+            .sheet_pin_subgraph_identities
+            .entry(String::new())
+            .or_default()
+            .entry(point)
+            .or_default()
+            .insert(Some("sheet".to_string()), 0);
         graph.live_subgraphs[0]
             .borrow_mut()
             .label_links
@@ -26720,14 +26692,17 @@ mod tests {
             point_subgraph_identities: BTreeMap::new(),
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
-            sheet_pin_subgraph_identities: BTreeMap::from([(
-                super::ReducedProjectSheetPinIdentityKey {
-                    sheet_instance_path: String::new(),
-                    at: point,
-                    child_sheet_uuid: Some("sheet".to_string()),
-                },
-                0,
-            )]),
+            sheet_pin_subgraph_identities: BTreeMap::from([
+                (
+                    String::new(),
+                    BTreeMap::from([(
+                        point,
+                        BTreeMap::from([
+                            (Some("sheet".to_string()), 0),
+                        ]),
+                    )]),
+                ),
+            ]),
             connected_items: ConnectedItemsCache::default(),
         };
 
@@ -26789,14 +26764,13 @@ mod tests {
             hier_child_indexes: Vec::new(),
         };
         let mut graph = test_graph_with_live_subgraphs(vec![reduced_subgraph]);
-        graph.sheet_pin_subgraph_identities.insert(
-            super::ReducedProjectSheetPinIdentityKey {
-                sheet_instance_path: String::new(),
-                at: point,
-                child_sheet_uuid: Some("sheet".to_string()),
-            },
-            0,
-        );
+        graph
+            .sheet_pin_subgraph_identities
+            .entry(String::new())
+            .or_default()
+            .entry(point)
+            .or_default()
+            .insert(Some("sheet".to_string()), 0);
         graph.live_subgraphs[0]
             .borrow_mut()
             .hier_ports
@@ -30602,20 +30576,14 @@ mod tests {
             no_connect_subgraph_identities: BTreeMap::new(),
             sheet_pin_subgraph_identities: BTreeMap::from([
                 (
-                    super::ReducedProjectSheetPinIdentityKey {
-                        sheet_instance_path: String::new(),
-                        at: PointKey(0, 0),
-                        child_sheet_uuid: Some("sheet-a".to_string()),
-                    },
-                    0,
-                ),
-                (
-                    super::ReducedProjectSheetPinIdentityKey {
-                        sheet_instance_path: String::new(),
-                        at: PointKey(0, 0),
-                        child_sheet_uuid: Some("sheet-b".to_string()),
-                    },
-                    1,
+                    String::new(),
+                    BTreeMap::from([(
+                        PointKey(0, 0),
+                        BTreeMap::from([
+                            (Some("sheet-a".to_string()), 0),
+                            (Some("sheet-b".to_string()), 1),
+                        ]),
+                    )]),
                 ),
             ]),
             connected_items: ConnectedItemsCache::default(),
@@ -30724,14 +30692,17 @@ mod tests {
                 0,
             )]),
             no_connect_subgraph_identities: BTreeMap::new(),
-            sheet_pin_subgraph_identities: BTreeMap::from([(
-                super::ReducedProjectSheetPinIdentityKey {
-                    sheet_instance_path: String::new(),
-                    at: PointKey(0, 0),
-                    child_sheet_uuid: Some("child-sheet".to_string()),
-                },
-                0,
-            )]),
+            sheet_pin_subgraph_identities: BTreeMap::from([
+                (
+                    String::new(),
+                    BTreeMap::from([(
+                        PointKey(0, 0),
+                        BTreeMap::from([
+                            (Some("child-sheet".to_string()), 0),
+                        ]),
+                    )]),
+                ),
+            ]),
             connected_items: ConnectedItemsCache::default(),
         };
         let sheet_path = crate::loader::LoadedSheetPath {
@@ -30924,14 +30895,17 @@ mod tests {
             )]),
             label_subgraph_identities: BTreeMap::new(),
             no_connect_subgraph_identities: BTreeMap::new(),
-            sheet_pin_subgraph_identities: BTreeMap::from([(
-                super::ReducedProjectSheetPinIdentityKey {
-                    sheet_instance_path: String::new(),
-                    at: PointKey(0, 0),
-                    child_sheet_uuid: Some("child-sheet".to_string()),
-                },
-                0,
-            )]),
+            sheet_pin_subgraph_identities: BTreeMap::from([
+                (
+                    String::new(),
+                    BTreeMap::from([(
+                        PointKey(0, 0),
+                        BTreeMap::from([
+                            (Some("child-sheet".to_string()), 0),
+                        ]),
+                    )]),
+                ),
+            ]),
             connected_items: ConnectedItemsCache::default(),
         };
         let parent_sheet_path = crate::loader::LoadedSheetPath {
@@ -30990,14 +30964,13 @@ mod tests {
         });
 
         let mut graph = test_graph_with_live_subgraphs(vec![subgraph]);
-        graph.sheet_pin_subgraph_identities.insert(
-            super::ReducedProjectSheetPinIdentityKey {
-                sheet_instance_path: String::new(),
-                at: PointKey(0, 0),
-                child_sheet_uuid: Some("child-sheet".to_string()),
-            },
-            0,
-        );
+        graph
+            .sheet_pin_subgraph_identities
+            .entry(String::new())
+            .or_default()
+            .entry(PointKey(0, 0))
+            .or_default()
+            .insert(Some("child-sheet".to_string()), 0);
         clone_reduced_connection_into_live_connection_owner(
             &mut graph.live_subgraphs[0]
                 .borrow()
@@ -37305,13 +37278,11 @@ mod tests {
             sheet_number: 1,
             sheet_count: 1,
         };
-        graph.no_connect_subgraph_identities.insert(
-            super::ReducedProjectNoConnectIdentityKey {
-                sheet_instance_path: String::new(),
-                at: PointKey(0, 0),
-            },
-            1,
-        );
+        graph
+            .no_connect_subgraph_identities
+            .entry(String::new())
+            .or_default()
+            .insert(PointKey(0, 0), 1);
         graph.live_subgraphs[0]
             .borrow_mut()
             .no_connect_points
@@ -37386,13 +37357,11 @@ mod tests {
             sheet_number: 1,
             sheet_count: 1,
         };
-        graph.no_connect_subgraph_identities.insert(
-            super::ReducedProjectNoConnectIdentityKey {
-                sheet_instance_path: String::new(),
-                at: PointKey((1e-10f64).to_bits(), 0),
-            },
-            0,
-        );
+        graph
+            .no_connect_subgraph_identities
+            .entry(String::new())
+            .or_default()
+            .insert(PointKey((1e-10f64).to_bits(), 0), 0);
 
         assert!(test_projected_subgraph_for_no_connect(&graph, &sheet_path, [0.0, 0.0]).is_none());
     }
@@ -37424,14 +37393,13 @@ mod tests {
             sheet_number: 1,
             sheet_count: 1,
         };
-        graph.sheet_pin_subgraph_identities.insert(
-            super::ReducedProjectSheetPinIdentityKey {
-                sheet_instance_path: String::new(),
-                at: PointKey(0, 0),
-                child_sheet_uuid: Some("child".to_string()),
-            },
-            1,
-        );
+        graph
+            .sheet_pin_subgraph_identities
+            .entry(String::new())
+            .or_default()
+            .entry(PointKey(0, 0))
+            .or_default()
+            .insert(Some("child".to_string()), 1);
         graph.live_subgraphs[0]
             .borrow_mut()
             .hier_sheet_pins
@@ -37474,14 +37442,13 @@ mod tests {
             sheet_number: 1,
             sheet_count: 1,
         };
-        graph.sheet_pin_subgraph_identities.insert(
-            super::ReducedProjectSheetPinIdentityKey {
-                sheet_instance_path: String::new(),
-                at: PointKey((1e-10f64).to_bits(), 0),
-                child_sheet_uuid: Some("child".to_string()),
-            },
-            0,
-        );
+        graph
+            .sheet_pin_subgraph_identities
+            .entry(String::new())
+            .or_default()
+            .entry(PointKey((1e-10f64).to_bits(), 0))
+            .or_default()
+            .insert(Some("child".to_string()), 0);
 
         assert!(
             test_projected_subgraph_for_sheet_pin(&graph, &sheet_path, [0.0, 0.0], Some("child"),)
