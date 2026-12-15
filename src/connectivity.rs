@@ -17404,14 +17404,13 @@ pub(crate) fn resolve_reduced_project_net_for_symbol_pin(
         graph, sheet_path, symbol, at, pin_name, pin_number,
     )?;
     if let Some(handle) = live_subgraph_handle_by_projection_index(graph, index) {
-        let subgraph = graph.subgraphs.get(index)?;
         let live = handle.borrow();
         let driver_connection = live_reduced_subgraph_effective_driver_connection(&live);
         let driver_connection = driver_connection.borrow();
         return Some(ReducedProjectNetIdentity {
-            code: subgraph.code,
+            code: live.code,
             name: driver_connection.name.clone(),
-            class: subgraph.class.clone(),
+            class: live.class.clone(),
             has_no_connect: live.has_no_connect,
         });
     }
@@ -18069,14 +18068,13 @@ fn reduced_project_net_identity_by_index(
     index: usize,
 ) -> Option<ReducedProjectNetIdentity> {
     if let Some(handle) = live_subgraph_handle_by_projection_index(graph, index) {
-        let subgraph = graph.subgraphs.get(index)?;
         let live = handle.borrow();
         let driver_connection = live_reduced_subgraph_effective_driver_connection(&live);
         let driver_connection = driver_connection.borrow();
         return Some(ReducedProjectNetIdentity {
-            code: subgraph.code,
+            code: live.code,
             name: driver_connection.name.clone(),
-            class: subgraph.class.clone(),
+            class: live.class.clone(),
             has_no_connect: live.has_no_connect,
         });
     }
@@ -24976,14 +24974,13 @@ mod tests {
         if let Some(handle) =
             super::live_subgraph_handle_by_projection_index(graph, index)
         {
-            let subgraph = graph.subgraphs.get(index)?;
             let live = handle.borrow();
             let driver_connection = super::live_reduced_subgraph_effective_driver_connection(&live);
             let driver_connection = driver_connection.borrow();
             return Some(ReducedProjectNetIdentity {
-                code: subgraph.code,
+                code: live.code,
                 name: driver_connection.name.clone(),
-                class: subgraph.class.clone(),
+                class: live.class.clone(),
                 has_no_connect: live.has_no_connect,
             });
         }
