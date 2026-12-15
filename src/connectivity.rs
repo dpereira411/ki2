@@ -1782,11 +1782,10 @@ impl MergeSubgraph {
         is_driver: &dyn Fn(&ConnectionItemIdentity) -> bool,
     ) {
         let other = others.get_mut(&other_code).expect("absorb target exists");
-        let other_items: Vec<ConnectionItemIdentity> = other.items.iter().copied().collect();
-        for item in other_items {
-            self.items.insert(item);
-            if is_driver(&item) && !self.drivers.contains(&item) {
-                self.drivers.push(item);
+        for item in &other.items {
+            self.items.insert(*item);
+            if is_driver(item) && !self.drivers.contains(item) {
+                self.drivers.push(*item);
             }
         }
         self.absorbed_codes.insert(other_code);
@@ -1796,7 +1795,6 @@ impl MergeSubgraph {
         self.bus_parents
             .extend(other.bus_parents.iter().map(|(k, v)| (k.clone(), v.clone())));
         self.multiple_drivers |= other.multiple_drivers;
-        let absorbed_descendants: Vec<i32> = other.absorbed_codes.iter().copied().collect();
         other.absorbed = true;
         other.chosen_driver = None;
         // set_absorbed_by(other), recursively over its absorbed set
@@ -1807,7 +1805,6 @@ impl MergeSubgraph {
                 stack.extend(child.absorbed_codes.iter().copied());
             }
         }
-        let _ = absorbed_descendants;
     }
 }
 
