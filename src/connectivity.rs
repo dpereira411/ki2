@@ -7068,19 +7068,20 @@ impl LiveReducedSubgraph {
                     continue;
                 };
 
-                let (neighbor_name, neighbor_connection_sheet, promoted_connection) = {
+                let (name_matches_parent, promoted_connection, sheet_differs_from_neighbor) = {
                     let neighbor_connection =
                         live_reduced_subgraph_effective_driver_connection_from_handle(
                             &neighbor_handle,
                         );
                     let neighbor_connection = neighbor_connection.borrow();
                     (
-                        neighbor_connection.name.clone(),
-                        neighbor_connection.sheet_instance_path.clone(),
+                        neighbor_connection.name == parent_member.borrow().name,
                         neighbor_connection.clone(),
+                        neighbor_connection.sheet_instance_path
+                            != neighbor_handle.borrow().sheet_instance_path,
                     )
                 };
-                if neighbor_name == parent_member.borrow().name {
+                if name_matches_parent {
                     continue;
                 }
 
@@ -7088,19 +7089,16 @@ impl LiveReducedSubgraph {
                     continue;
                 }
 
-                let neighbor_sheet_instance_path =
-                    neighbor_handle.borrow().sheet_instance_path.clone();
-
-                if neighbor_connection_sheet != neighbor_sheet_instance_path {
-                    if neighbor_connection_sheet != parent_sheet_instance_path {
+                if sheet_differs_from_neighbor {
+                    if promoted_connection.sheet_instance_path != parent_sheet_instance_path {
                         continue;
                     }
 
                     let parent_has_search = {
                         let parent_connection = parent_connection.borrow();
                         let search = reduced_live_net_connection_from_label_name(
-                            &neighbor_name,
-                            &neighbor_sheet_instance_path,
+                            &promoted_connection.name,
+                            &neighbor_handle.borrow().sheet_instance_path,
                         );
                         parent_connection
                             .find_member_for_connection(&search)

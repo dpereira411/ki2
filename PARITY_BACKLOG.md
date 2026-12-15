@@ -666,6 +666,7 @@ This file is the authoritative execution backlog for parity work in this reposit
     DSU oracle likewise reuses shared cached components; identical measured.
     Bus-parent refresh likewise hoists child sheet clone; identical measured.
     Bus-parent refresh likewise compares parent sheet in place; identical
+    measured. Neighbor sheet/name checks likewise in place; identical
     measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
