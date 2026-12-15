@@ -6880,7 +6880,7 @@ impl LiveReducedSubgraph {
         Self::replay_stale_bus_members(live_subgraphs, &active, stale_members);
         Self::refresh_bus_parent_members(live_subgraphs, &dirty_active);
 
-        let recurse_targets = live_subgraphs
+        let recurse_targets: Vec<&LiveReducedSubgraphHandle> = live_subgraphs
             .iter()
             .filter(|handle| {
                 !Rc::ptr_eq(handle, start)
@@ -6889,8 +6889,7 @@ impl LiveReducedSubgraph {
                     && (force
                         || !live_subgraph_has_both_hierarchy_ports_and_pins_from_handle(handle))
             })
-            .cloned()
-            .collect::<Vec<_>>();
+            .collect();
 
         visiting.remove(&start_id);
         for handle in recurse_targets {
