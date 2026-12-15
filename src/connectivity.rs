@@ -24351,7 +24351,7 @@ fn schematic_has_netclass_fields(schematic: &Schematic) -> bool {
                     .iter()
                     .any(|key| property.key.eq_ignore_ascii_case(key))
             } else {
-                crate::loader::canonical_text_var_name(property) == "NETCLASS"
+                crate::loader::property_matches_upper_name(property, "NETCLASS")
             }
         }),
         _ => false,

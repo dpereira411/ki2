@@ -4812,6 +4812,14 @@ fn compare_page_numbers(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
+pub(crate) fn property_matches_upper_name(property: &Property, upper: &str) -> bool {
+    if property.kind.is_mandatory() {
+        property.kind.canonical_key().eq_ignore_ascii_case(upper)
+    } else {
+        property.key.eq_ignore_ascii_case(upper)
+    }
+}
+
 pub(crate) fn canonical_text_var_name(property: &Property) -> String {
     if property.kind.is_mandatory() {
         property.kind.canonical_key().to_ascii_uppercase()
@@ -5049,7 +5057,7 @@ fn upsert_symbol_state_property(properties: &mut Vec<Property>, kind: PropertyKi
 
     if let Some(property) = properties
         .iter_mut()
-        .find(|property| canonical_text_var_name(property) == canonical)
+        .find(|property| property_matches_upper_name(property, &canonical))
     {
         property.value = value;
         return;
@@ -5121,10 +5129,11 @@ pub(crate) fn resolved_symbol_text_state(
     };
 
     for (name, value) in &variant.fields {
+        let name_upper = name.to_ascii_uppercase();
         if let Some(existing) = state
             .properties
             .iter_mut()
-            .find(|property| canonical_text_var_name(property) == name.to_ascii_uppercase())
+            .find(|property| property_matches_upper_name(property, &name_upper))
         {
             existing.value = value.clone();
             continue;
@@ -5204,7 +5213,7 @@ pub(crate) fn resolved_label_text_property_value_without_connectivity(
     let property = label
         .properties
         .iter()
-        .find(|property| canonical_text_var_name(property) == token_upper)?;
+        .find(|property| property_matches_upper_name(property, &token_upper))?;
 
     Some(resolve_text_variables(
         &property.value,
@@ -5227,7 +5236,7 @@ fn resolved_text_property_value(properties: &[Property], field_name: &str) -> Op
     let canonical = field_name.to_ascii_uppercase();
     properties
         .iter()
-        .find(|property| canonical_text_var_name(property) == canonical)
+        .find(|property| property_matches_upper_name(property, &canonical))
         .map(|property| property.value.clone())
 }
 
@@ -6061,7 +6070,7 @@ pub(crate) fn resolve_label_text_token_without_connectivity(
     if let Some(property) = label
         .properties
         .iter()
-        .find(|property| canonical_text_var_name(property) == token_upper)
+        .find(|property| property_matches_upper_name(property, &token_upper))
     {
         return Some(resolve_text_variables(
             &property.value,
@@ -6922,7 +6931,7 @@ fn resolve_sheet_text_var_with_context(
     if let Some(property) = state
         .properties
         .iter()
-        .find(|property| canonical_text_var_name(property) == token_upper)
+        .find(|property| property_matches_upper_name(property, &token_upper))
     {
         return Some(resolve_text_variables(
             &property.value,
@@ -7180,7 +7189,7 @@ fn shown_global_label_text_with_graph(
             if let Some(property) = label
                 .properties
                 .iter()
-                .find(|property| canonical_text_var_name(property) == token_upper)
+                .find(|property| property_matches_upper_name(property, &token_upper))
             {
                 return Some(resolve_text_variables(
                     &property.value,

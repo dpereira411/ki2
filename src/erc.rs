@@ -1024,12 +1024,11 @@ fn resolved_property_value(properties: &[Property], token: &str) -> Option<Strin
     properties
         .iter()
         .find(|property| {
-            let property_key = if property.kind.is_mandatory() {
-                property.kind.canonical_key().to_ascii_uppercase()
+            if property.kind.is_mandatory() {
+                property.kind.canonical_key().eq_ignore_ascii_case(&canonical)
             } else {
-                property.key.to_ascii_uppercase()
-            };
-            property_key == canonical
+                property.key.eq_ignore_ascii_case(&canonical)
+            }
         })
         .map(|property| property.value.clone())
 }

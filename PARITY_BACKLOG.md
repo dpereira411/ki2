@@ -650,7 +650,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     positions; identical measured. ERC marker dedup likewise pre-serializes
     per group; identical measured. Builder nets base-pin dedup likewise
     key-set seeded; identical measured. Reduced net-map dedup likewise
-    key-set; identical measured. Sheet
+    key-set; identical measured. Property-name matching likewise compares
+    case-insensitively without uppercase allocations; identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
