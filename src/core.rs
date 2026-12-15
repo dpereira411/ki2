@@ -174,13 +174,13 @@ impl SchematicProject {
         symbol: &Symbol,
         field_name: &str,
     ) -> Option<String> {
-        crate::loader::resolved_symbol_text_property_value(
+        crate::loader::resolved_symbol_text_property_value_with_state(
             &self.schematics,
             &self.sheet_paths,
             sheet_path,
             self.project.as_ref(),
             self.current_variant(),
-            symbol,
+            &self.cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path),
             field_name,
         )
     }
