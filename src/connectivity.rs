@@ -10397,6 +10397,21 @@ pub(crate) fn schematic_subreference(
     project: Option<&crate::loader::LoadedProjectSettings>,
     unit_number: i32,
 ) -> String {
+    schematic_subreference_with_separator(project, unit_number, true)
+}
+
+// upstream: SCHEMATIC_SETTINGS::SubReference( aUnit, aAddSeparator )
+// parity_status: partial
+// local_kind: local-only-transitional
+// divergence: reads the typed project settings slice rather than the live SCHEMATIC_SETTINGS
+// local_only_reason: supplies the configured per-unit token while the loader remains a parsed tree
+// replaced_by: live schematic settings owner when pin connections become native objects
+// remove_when: graph pin naming reads GetRef(aPath, true) from the occurrence-owned symbol
+pub(crate) fn schematic_subreference_with_separator(
+    project: Option<&crate::loader::LoadedProjectSettings>,
+    unit_number: i32,
+    add_separator: bool,
+) -> String {
     if unit_number < 1 {
         return String::new();
     }
@@ -10405,7 +10420,7 @@ pub(crate) fn schematic_subreference(
     let separator = settings.map_or(0, |settings| settings.subpart_id_separator);
     let first_id = settings.map_or(i32::from(b'A'), |settings| settings.subpart_first_id);
     let mut suffix = String::new();
-    if separator != 0 {
+    if add_separator && separator != 0 {
         if let Some(separator) = char::from_u32(separator as u32) {
             suffix.push(separator);
         }
@@ -17747,6 +17762,93 @@ pub(crate) fn resolve_reduced_project_net_for_symbol_pin(
             has_no_connect: subgraph.has_no_connect,
         }
     })
+}
+
+// upstream: SCH_CONNECTION::Name() / LocalName() as read through a pin's
+//   connection for SCH_SYMBOL::ResolveTextVar pin functions — recacheName
+//   prepends the sheet path except for global-label, normal-pin, and
+//   global-power-pin drivers; driverless connections cache "<NO NET>"
+//   with an empty local name (callers prepend the sheet path for Name())
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: local-power pin drivers also return the local name (the
+//   prepend distinction needs lib-symbol power flavor the reduced driver
+//   identity does not separate here)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn resolve_reduced_project_net_connection_name_for_symbol_pin(
+    graph: &ReducedProjectNetGraph,
+    sheet_path: &LoadedSheetPath,
+    symbol: &Symbol,
+    at: [f64; 2],
+    pin_name: Option<&str>,
+    pin_number: Option<&str>,
+) -> Option<(String, String, bool)> {
+    let index = resolve_reduced_project_subgraph_index_for_symbol_pin(
+        graph, sheet_path, symbol, at, pin_name, pin_number,
+    )?;
+    if let Some(handle) = live_subgraph_handle_by_projection_index(graph, index) {
+        let live = handle.borrow();
+        let Some(primary) = live_reduced_subgraph_primary_driver(&live) else {
+            return Some(("<NO NET>".to_string(), String::new(), false));
+        };
+        let conn = live_reduced_subgraph_effective_driver_connection(&live);
+        let conn = conn.borrow();
+        let primary = primary.borrow();
+        let is_global_label = matches!(
+            primary.identity(),
+            Some(
+                ReducedProjectDriverIdentity::Label { kind: 1, .. }
+                    | ReducedProjectDriverIdentity::LabelOccurrence { kind: 1, .. }
+            )
+        );
+        let prepend = !is_global_label
+            && !matches!(
+                primary.kind(),
+                ReducedProjectDriverKind::Pin | ReducedProjectDriverKind::PowerPin
+            );
+        return Some((
+            if prepend {
+                conn.name.clone()
+            } else {
+                conn.local_name.clone()
+            },
+            conn.local_name.clone(),
+            true,
+        ));
+    }
+
+    let subgraph = graph.subgraphs.get(index)?;
+    let Some(driver) = subgraph
+        .chosen_driver_index
+        .and_then(|driver_index| subgraph.drivers.get(driver_index))
+        .or_else(|| subgraph.drivers.first())
+    else {
+        return Some(("<NO NET>".to_string(), String::new(), false));
+    };
+    let conn = reduced_project_effective_driver_connection(subgraph);
+    let is_global_label = matches!(
+        driver.identity.as_ref(),
+        Some(
+            ReducedProjectDriverIdentity::Label { kind: 1, .. }
+                | ReducedProjectDriverIdentity::LabelOccurrence { kind: 1, .. }
+        )
+    );
+    let prepend = !is_global_label
+        && !matches!(
+            driver.kind,
+            ReducedProjectDriverKind::Pin | ReducedProjectDriverKind::PowerPin
+        );
+    Some((
+        if prepend {
+            conn.name.clone()
+        } else {
+            conn.local_name.clone()
+        },
+        conn.local_name.clone(),
+        true,
+    ))
 }
 
 #[cfg_attr(not(test), allow(dead_code))]

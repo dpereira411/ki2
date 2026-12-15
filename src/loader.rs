@@ -5355,6 +5355,33 @@ pub(crate) fn resolved_symbol_text_state(
     state
 }
 
+// upstream: SCH_SYMBOL::GetRef( aPath, false ) — instance reference from
+//   the occurrence text state, falling back to UTIL::GetRefDesUnannotated
+//   (prefix with trailing digits/question marks stripped, plus "?")
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: state properties already carry instance/variant resolution;
+//   the live m_instances lookup of upstream is projected through them
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn symbol_short_reference(symbol: &crate::model::Symbol, state: &ResolvedSymbolTextState) -> String {
+    let reference =
+        resolved_text_property_value(&state.properties, "Reference").unwrap_or_default();
+    if !reference.is_empty() {
+        return reference;
+    }
+    let mut prefix = symbol.prefix.as_str();
+    while let Some(last) = prefix.chars().last() {
+        if last.is_ascii_digit() || last == '?' {
+            prefix = &prefix[..prefix.len() - last.len_utf8()];
+        } else {
+            break;
+        }
+    }
+    format!("{prefix}?")
+}
+
 // upstream: SCH_SYMBOL::ResolveTextVar() branches after the field loop
 //   (sch_symbol.cpp) — SIM.* tokens resolve empty, unset template field
 //   names resolve empty, then FOOTPRINT_LIBRARY / FOOTPRINT_NAME split
@@ -5453,24 +5480,7 @@ pub(crate) fn resolve_symbol_special_text_var(
                 .unwrap_or(0);
             Some(crate::connectivity::schematic_subreference(project, unit))
         }
-        "SHORT_REFERENCE" => {
-            let reference =
-                resolved_text_property_value(&state.properties, "Reference").unwrap_or_default();
-            if !reference.is_empty() {
-                return Some(reference);
-            }
-            // upstream: UTIL::GetRefDesUnannotated(m_prefix) — prefix with
-            //   trailing digits/question marks stripped, plus "?"
-            let mut prefix = symbol.prefix.as_str();
-            while let Some(last) = prefix.chars().last() {
-                if last.is_ascii_digit() || last == '?' {
-                    prefix = &prefix[..prefix.len() - last.len_utf8()];
-                } else {
-                    break;
-                }
-            }
-            Some(format!("{prefix}?"))
-        }
+        "SHORT_REFERENCE" => Some(symbol_short_reference(symbol, state)),
         "SYMBOL_LIBRARY" | "SYMBOL_NAME" => {
             let lib_id = if !symbol.lib_id.is_empty() {
                 symbol.lib_id.as_str()
@@ -5577,6 +5587,253 @@ pub(crate) fn resolve_symbol_special_text_var(
     }
 }
 
+// upstream: SCH_SYMBOL::ResolveTextVar() pin-function branch
+//   (NET_NAME(pin)/SHORT_NET_NAME(pin)/NET_CLASS(pin)/PIN_NAME(pin)/
+//   PIN_BASE_NAME(pin)/PIN_ALT_LIST(pin)/REFERENCE(pin)/
+//   SHORT_REFERENCE(pin)/UNIT(pin)) — REFERENCE-family searches all lib
+//   pins and appends SubReference(unit, no separator); the rest search
+//   current-unit placed pins first, then all lib pins with a hierarchy
+//   search for the placed instance of the pin's unit; a pin number found
+//   nowhere resolves to "<Unresolved: pin N>" (still a resolution).
+//   Prefix matching is case-sensitive (StartsWith).
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: current-unit search uses the placed symbol's file unit for
+//   the delegated NET_*/PIN_NAME kinds (existing cross-reference helper
+//   behavior) while BASE/ALT_LIST use the instance unit selection; lib-pin
+//   iteration is file order instead of SCH_PIN::compare order; the
+//   delegated "<Unit N not placed>" form uses the raw unit number (see
+//   resolve_symbol_pin_text_var); local-power pin drivers return the
+//   local name from NET_NAME(pin) (see the connectivity helper)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn is_symbol_pin_function_token(token: &str) -> bool {
+    [
+        "SHORT_REFERENCE(",
+        "REFERENCE(",
+        "PIN_BASE_NAME(",
+        "PIN_ALT_LIST(",
+        "SHORT_NET_NAME(",
+        "PIN_NAME(",
+        "NET_NAME(",
+        "NET_CLASS(",
+        "UNIT(",
+    ]
+    .iter()
+    .any(|prefix| token.starts_with(prefix))
+}
+
+pub(crate) fn resolve_symbol_pin_function_text_var(
+    schematics: &[Schematic],
+    sheet_paths: &[LoadedSheetPath],
+    loaded_path: &LoadedSheetPath,
+    project: Option<&LoadedProjectSettings>,
+    current_variant: Option<&str>,
+    reduced_graph: Option<&ReducedProjectNetGraph>,
+    symbol: &Symbol,
+    state: &ResolvedSymbolTextState,
+    token: &str,
+) -> Option<String> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum PinFunction {
+        Reference,
+        ShortReference,
+        Unit,
+        PinName,
+        PinBaseName,
+        PinAltList,
+        NetName,
+        ShortNetName,
+        NetClass,
+    }
+
+    let (kind, pin_number) = [
+        ("SHORT_REFERENCE(", PinFunction::ShortReference),
+        ("REFERENCE(", PinFunction::Reference),
+        ("PIN_BASE_NAME(", PinFunction::PinBaseName),
+        ("PIN_ALT_LIST(", PinFunction::PinAltList),
+        ("SHORT_NET_NAME(", PinFunction::ShortNetName),
+        ("PIN_NAME(", PinFunction::PinName),
+        ("NET_NAME(", PinFunction::NetName),
+        ("NET_CLASS(", PinFunction::NetClass),
+        ("UNIT(", PinFunction::Unit),
+    ]
+    .iter()
+    .find_map(|(prefix, kind)| {
+        token
+            .strip_prefix(prefix)
+            .map(|rest| (*kind, rest.rsplit_once(')').map_or(rest, |(number, _)| number)))
+    })?;
+
+    let unresolved = || format!("<Unresolved: pin {pin_number}>");
+    let lib_symbol = symbol.lib_symbol.as_ref();
+
+    let find_lib_pin = |unit_filter: Option<i32>| -> Option<(i32, &crate::model::LibDrawItem)> {
+        let lib_symbol = lib_symbol?;
+        for unit in &lib_symbol.units {
+            if unit_filter.is_some_and(|wanted| unit.unit_number != wanted) {
+                continue;
+            }
+            for item in &unit.draw_items {
+                if item.kind == "pin" && item.number.as_deref() == Some(pin_number) {
+                    return Some((unit.unit_number, item));
+                }
+            }
+        }
+        None
+    };
+
+    let unit_selection = symbol
+        .instances
+        .iter()
+        .find(|instance| instance.path == loaded_path.instance_path)
+        .and_then(|instance| instance.unit)
+        .or(symbol.unit)
+        .unwrap_or(1);
+    let current_unit_filter = (unit_selection != 0).then_some(unit_selection);
+
+    match kind {
+        PinFunction::Reference
+        | PinFunction::ShortReference
+        | PinFunction::Unit => {
+            let Some((pin_unit, _)) = find_lib_pin(None) else {
+                return Some(unresolved());
+            };
+            let short_reference = symbol_short_reference(symbol, state);
+            let result = match kind {
+                PinFunction::ShortReference => short_reference,
+                PinFunction::Unit => {
+                    if pin_unit > 0 {
+                        crate::connectivity::schematic_subreference_with_separator(
+                            project,
+                            pin_unit,
+                            false,
+                        )
+                    } else {
+                        String::new()
+                    }
+                }
+                _ => {
+                    if pin_unit > 0 {
+                        format!(
+                            "{}{}",
+                            short_reference,
+                            crate::connectivity::schematic_subreference_with_separator(
+                                project,
+                                pin_unit,
+                                false,
+                            )
+                        )
+                    } else {
+                        short_reference
+                    }
+                }
+            };
+            Some(result)
+        }
+        PinFunction::PinBaseName | PinFunction::PinAltList => {
+            let found = find_lib_pin(current_unit_filter).or_else(|| find_lib_pin(None));
+            let Some((_, lib_pin)) = found else {
+                return Some(unresolved());
+            };
+            if kind == PinFunction::PinBaseName {
+                Some(lib_pin.name.clone().unwrap_or_default())
+            } else {
+                Some(
+                    lib_pin
+                        .alternates
+                        .keys()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )
+            }
+        }
+        PinFunction::NetName | PinFunction::ShortNetName => {
+            if let Some(graph) = reduced_graph {
+                if let Some((_, lib_pin)) = find_lib_pin(current_unit_filter) {
+                    let pin_at = project_symbol_pin_at(symbol, lib_pin.at.unwrap_or([0.0, 0.0]));
+                    if let Some((conn_name, local_name, has_driver)) =
+                        crate::connectivity::resolve_reduced_project_net_connection_name_for_symbol_pin(
+                            graph,
+                            loaded_path,
+                            symbol,
+                            pin_at,
+                            lib_pin.name.as_deref(),
+                            lib_pin.number.as_deref(),
+                        )
+                    {
+                        return Some(if kind == PinFunction::NetName {
+                            if has_driver {
+                                conn_name
+                            } else {
+                                conn_name_prefix(
+                                    schematics,
+                                    sheet_paths,
+                                    loaded_path,
+                                    project,
+                                    current_variant,
+                                )
+                            }
+                        } else if !has_driver {
+                            String::new()
+                        } else if local_name.to_ascii_lowercase().starts_with("unconnected") {
+                            "NC".to_string()
+                        } else {
+                            local_name
+                        });
+                    }
+                }
+            }
+            resolve_symbol_pin_text_var(
+                schematics,
+                sheet_paths,
+                loaded_path,
+                project,
+                current_variant,
+                reduced_graph,
+                &symbol_short_reference(symbol, state),
+                token,
+                symbol,
+                loaded_path,
+            )
+        }
+        PinFunction::PinName | PinFunction::NetClass => resolve_symbol_pin_text_var(
+            schematics,
+            sheet_paths,
+            loaded_path,
+            project,
+            current_variant,
+            reduced_graph,
+            &symbol_short_reference(symbol, state),
+            token,
+            symbol,
+            loaded_path,
+        ),
+    }
+}
+
+// upstream: SCH_CONNECTION::Name() for a driverless connection —
+//   recacheName caches "<NO NET>" and prepends the sheet path
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: sheet prefix uses the reduced human-readable path prefix
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn conn_name_prefix(
+    schematics: &[Schematic],
+    sheet_paths: &[LoadedSheetPath],
+    loaded_path: &LoadedSheetPath,
+    project: Option<&LoadedProjectSettings>,
+    current_variant: Option<&str>,
+) -> String {
+    let prefix =
+        reduced_net_name_sheet_path_prefix(schematics, sheet_paths, loaded_path, project, current_variant);
+    format!("{prefix}<NO NET>")
+}
+
 // Upstream parity: reduced local analogue for the shown-text read taken from symbol fields by
 // `SCH_FIELD::GetShownText()` on the exporter/loader path. This is not a 1:1 symbol resolver
 // because the Rust tree still resolves from loaded occurrence snapshots instead of KiCad's live
@@ -5630,6 +5887,19 @@ pub(crate) fn resolved_symbol_text_property_value_with_state(
                     loaded_path,
                     project,
                     current_variant,
+                    symbol,
+                    state,
+                    nested,
+                )
+            })
+            .or_else(|| {
+                resolve_symbol_pin_function_text_var(
+                    schematics,
+                    sheet_paths,
+                    loaded_path,
+                    project,
+                    current_variant,
+                    None,
                     symbol,
                     state,
                     nested,

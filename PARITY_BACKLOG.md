@@ -2103,9 +2103,16 @@ Loader / hierarchy:
   EXCLUDE_FROM_BOM/BOARD/SIM + DNP sheet-or-symbol flags), wired into the ERC TestTextVars
   symbol-field/lib-text chains and resolved_symbol_text_property_value_with_state;
   verified per-token against kicad-cli 10.0.0 (special tokens resolve; lowercase ${unit}
-  and unknown tokens stay unresolved in both). Remaining in this family: OP(...)
-  operating-point tokens (SPICE subsystem, out of scope), pin-function tokens in
-  symbol-field context, rule-area directive flag contribution to ResolveExcluded*
+  and unknown tokens stay unresolved in both). Pin-function branch ported 2026-12-15
+  (loader::resolve_symbol_pin_function_text_var: REFERENCE/SHORT_REFERENCE/UNIT(pin)
+  over all lib pins with no-separator SubReference, PIN_NAME/BASE/ALT_LIST, and
+  NET_NAME/SHORT_NET_NAME/NET_CLASS(pin) through pin connections incl. the
+  "/<NO NET>" driverless form and "<Unresolved: pin N>" miss form; verified against
+  kicad-cli ERC + netlist values). Remaining in this family: OP(...) operating-point
+  tokens (SPICE subsystem, out of scope), rule-area directive flag contribution to
+  ResolveExcluded*, instance unit-selection in delegated NET_*/PIN_NAME search,
+  SCH_PIN::compare lib-pin ordering, netlist component field texts still reading raw
+  state values instead of shown text (pre-existing, all token types)
 
 Connection graph:
 - this is the primary active subsystem

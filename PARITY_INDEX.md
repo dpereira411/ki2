@@ -412,20 +412,26 @@ Allowed `local_kind` values:
   notes: this ownership boundary is critical for future graph/ERC/export correctness and should
     stay loader-owned rather than leaking into downstream consumers
 
-- upstream: `SCH_SYMBOL::ResolveTextVar()` special-token branches
-  local: `src/loader.rs::resolve_symbol_special_text_var`, wired into
+- upstream: `SCH_SYMBOL::ResolveTextVar()` special-token and pin-function branches
+  local: `src/loader.rs::resolve_symbol_special_text_var` and
+    `resolve_symbol_pin_function_text_var`, wired into
     `src/erc.rs::shown_symbol_property_text_with_state` /
     `shown_lib_draw_text_with_state` and
-    `resolved_symbol_text_property_value_with_state`
+    `resolved_symbol_text_property_value_with_state`;
+    `src/connectivity.rs::resolve_reduced_project_net_connection_name_for_symbol_pin`
+    carries the `recacheName` prepend rule for NET_NAME(pin)
   status: partial
   local_kind: upstream-native
   evidence:
     - `tests/validate.rs::erc_symbol_special_text_vars_resolve_like_upstream`
+    - `tests/validate.rs::erc_symbol_pin_function_text_vars_resolve_like_upstream`
     - per-token kicad-cli 10.0.0 ERC differential (special tokens resolve in
-      both; unknown and lowercase `${unit}` unresolved in both)
+      both; unknown and lowercase `${unit}` unresolved in both) and netlist
+      value differential for pin functions
   blocker: OP(...) operating-point tokens (SPICE subsystem out of scope),
-    pin-function tokens in symbol-field context, rule-area directive flag
-    contribution to ResolveExcluded* remain unported
+    rule-area directive flag contribution to ResolveExcluded*, instance
+    unit-selection in delegated NET_*/PIN_NAME search, SCH_PIN::compare
+    lib-pin ordering, netlist component field texts still raw (not shown text)
   notes: token matching is case-sensitive (IsSameAs) after the
     case-insensitive field loop, matching upstream branch order
 

@@ -1597,8 +1597,8 @@ fn shown_symbol_property_text(
 //   cross-reference, field loop, special tokens, sheet fallback
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: OP(...) and pin-function tokens stay unresolved here
-//   (see resolve_symbol_special_text_var); field values return raw
+// divergence: OP(...) operating-point tokens stay unresolved here
+//   (SPICE subsystem out of scope); field values return raw
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -1638,6 +1638,24 @@ fn shown_symbol_property_text_with_state(
                         state,
                         token,
                     )
+                })
+                .or_else(|| {
+                    if crate::loader::is_symbol_pin_function_token(token) {
+                        let graph = project.reduced_project_net_graph(false);
+                        crate::loader::resolve_symbol_pin_function_text_var(
+                            &project.schematics,
+                            &project.sheet_paths,
+                            sheet_path,
+                            project.project.as_ref(),
+                            project.current_variant(),
+                            Some(&graph),
+                            symbol,
+                            state,
+                            token,
+                        )
+                    } else {
+                        None
+                    }
                 })
                 .or_else(|| {
                     resolve_sheet_text_var(
@@ -1691,6 +1709,24 @@ fn shown_lib_draw_text_with_state(
                         state,
                         token,
                     )
+                })
+                .or_else(|| {
+                    if crate::loader::is_symbol_pin_function_token(token) {
+                        let graph = project.reduced_project_net_graph(false);
+                        crate::loader::resolve_symbol_pin_function_text_var(
+                            &project.schematics,
+                            &project.sheet_paths,
+                            sheet_path,
+                            project.project.as_ref(),
+                            project.current_variant(),
+                            Some(&graph),
+                            symbol,
+                            state,
+                            token,
+                        )
+                    } else {
+                        None
+                    }
                 })
                 .or_else(|| {
                     resolve_sheet_text_var(

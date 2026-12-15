@@ -5486,6 +5486,74 @@ fn erc_symbol_special_text_vars_resolve_like_upstream() {
     let _ = fs::remove_file(path);
 }
 
+// upstream: SCH_SYMBOL::ResolveTextVar() pin-function branch —
+//   PIN_NAME/PIN_BASE_NAME/PIN_ALT_LIST from lib pins, NET_NAME/
+//   SHORT_NET_NAME/NET_CLASS(pin) through pin connections (unconnected
+//   pin -> "/<NO NET>" / ""), REFERENCE(pin)/UNIT(pin) from the lib
+//   pin's unit, missing pin -> "<Unresolved: pin N>" (still resolved).
+//   Verified against kicad-cli 10.0.0: ERC reports no unresolved
+//   variables and the netlist value resolves every token.
+#[test]
+fn erc_symbol_pin_function_text_vars_resolve_like_upstream() {
+    let path = temp_schematic(
+        "erc_symbol_pin_function_text_vars",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "73710000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "A" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1))))
+          (alternate "ALT1" passive line))
+        (pin passive line (at 10 0 0) (length 2.54)
+          (name "B" (effects (font (size 1 1))))
+          (number "2" (effects (font (size 1 1))))))))
+  (wire (pts (xy 0 0) (xy 5 0)))
+  (global_label "SIG1" (shape bidirectional) (at 0 0 0))
+  (symbol
+    (lib_id "Device:R")
+    (at 5 0 0)
+    (uuid "73710000-0000-0000-0000-000000000002")
+    (property "Reference" "U1" (at 5 -2 0) (effects (font (size 1 1))))
+    (property "Value" "${PIN_NAME(1)}|${PIN_BASE_NAME(1)}|${PIN_ALT_LIST(1)}|${NET_NAME(1)}|${SHORT_NET_NAME(1)}|${NET_CLASS(1)}|${NET_NAME(2)}|${SHORT_NET_NAME(2)}|${REFERENCE(2)}|${UNIT(2)}|${PIN_NAME(9)}" (at 5 2 0) (effects (font (size 1 1))))
+    (property "Custom" "${PIN_NAME(1)}|${PIN_BASE_NAME(1)}|${PIN_ALT_LIST(1)}|${REFERENCE(2)}|${SHORT_REFERENCE(2)}|${UNIT(2)}|${PIN_NAME(9)}" (at 5 4 0) (effects (font (size 1 1))))))
+"#,
+    );
+
+    let load = load_schematic_tree(&path).expect("load tree");
+    let project = SchematicProject::from_load_result(load);
+    let diagnostics = erc::run(&project)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "erc-unresolved-variable")
+        .collect::<Vec<_>>();
+    assert_eq!(diagnostics.len(), 0, "{diagnostics:?}");
+
+    let sheet_path = &project.sheet_paths[0];
+    let symbol = project.schematics[0]
+        .screen
+        .items
+        .iter()
+        .find_map(|item| match item {
+            SchItem::Symbol(symbol) => Some(symbol),
+            _ => None,
+        })
+        .expect("placed symbol");
+    assert_eq!(
+        project
+            .resolved_symbol_property_value(sheet_path, symbol, "Custom")
+            .as_deref(),
+        Some("A|A|ALT1|U1A|U1|A|<Unresolved: pin 9>")
+    );
+
+    let _ = fs::remove_file(path);
+}
+
 #[test]
 fn erc_reports_unresolved_text_variables_in_linked_library_items() {
     let path = temp_schematic(
