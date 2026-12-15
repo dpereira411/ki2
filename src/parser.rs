@@ -5894,8 +5894,7 @@ impl KiCadSchematicParser {
 
                     instance.path = if instance.path.is_empty() {
                         prefix
-                    } else if instance.path == prefix
-                        || instance.path.starts_with(&(prefix.clone() + "/"))
+                    } else if crate::loader::path_is_self_or_descendant(&instance.path, &prefix)
                     {
                         instance.path
                     } else if instance.path.starts_with('/') {
@@ -5987,8 +5986,7 @@ impl KiCadSchematicParser {
 
                 if normalized_path.is_empty() {
                     prefix
-                } else if normalized_path == prefix
-                    || normalized_path.starts_with(&(prefix.clone() + "/"))
+                } else if crate::loader::path_is_self_or_descendant(&normalized_path, &prefix)
                 {
                     normalized_path
                 } else if normalized_path.starts_with('/') {

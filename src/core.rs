@@ -375,8 +375,10 @@ impl SchematicProject {
         self.sheet_paths
             .iter()
             .filter(|sheet_path| {
-                symbol_path == sheet_path.symbol_path
-                    || symbol_path.starts_with(&(sheet_path.symbol_path.clone() + "/"))
+                crate::loader::path_is_self_or_descendant(
+                    symbol_path,
+                    &sheet_path.symbol_path,
+                )
             })
             .max_by_key(|sheet_path| sheet_path.symbol_path.len())
     }
