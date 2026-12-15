@@ -837,7 +837,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     likewise probe before cloning; identical measured. Net-code assignment likewise
     probe before cloning; identical measured. Strong-codes/bus-endpoint/export-node
     buckets likewise probe before cloning; identical measured. Merge bus-neighbor
-    buckets likewise probe before cloning; identical measured.
+    buckets likewise probe before cloning; identical measured. Identity-cache
+    sheet buckets likewise ensured once per subgraph; identical measured.
     Ordered sheet paths likewise iterate without
     collecting; identical measured. Connected-bus owners likewise indexed by
     connection pointer; identical measured. Live wire/bus items likewise indexed by

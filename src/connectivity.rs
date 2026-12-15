@@ -9138,54 +9138,121 @@ fn rebuild_reduced_project_identity_caches(
     > = BTreeMap::new();
 
     for (index, subgraph) in reduced_subgraphs.iter().enumerate() {
+        // Sheet buckets are ensured once per subgraph (probed with
+        // borrowed keys) instead of cloning the sheet path into an
+        // entry key per pin/point/label; pin outer levels (sheet,
+        // then symbol uuid) are likewise probed per pin, with
+        // clones only on bucket creation. Innermost inserts keep
+        // their former overwrite semantics.
         for base_pin in &subgraph.base_pins {
-            pin_subgraph_identities
-                .entry(base_pin.key.sheet_instance_path.clone())
-                .or_default()
-                .entry(base_pin.key.symbol_uuid.clone())
-                .or_default()
+            if !pin_subgraph_identities
+                .contains_key(base_pin.key.sheet_instance_path.as_str())
+            {
+                pin_subgraph_identities.insert(
+                    base_pin.key.sheet_instance_path.clone(),
+                    BTreeMap::new(),
+                );
+            }
+            let by_uuid = pin_subgraph_identities
+                .get_mut(base_pin.key.sheet_instance_path.as_str())
+                .expect("pin identity sheet bucket just ensured");
+            if !by_uuid.contains_key(&base_pin.key.symbol_uuid) {
+                by_uuid.insert(base_pin.key.symbol_uuid.clone(), BTreeMap::new());
+            }
+            let by_at = by_uuid
+                .get_mut(&base_pin.key.symbol_uuid)
+                .expect("pin identity uuid bucket just ensured");
+            by_at
                 .entry(base_pin.key.at)
                 .or_default()
                 .entry(base_pin.key.name.clone())
                 .or_default()
                 .insert(base_pin.key.number.clone(), index);
-            pin_subgraph_identities_by_location
-                .entry(base_pin.key.sheet_instance_path.clone())
-                .or_default()
-                .entry(base_pin.key.symbol_uuid.clone())
-                .or_default()
+
+            if !pin_subgraph_identities_by_location
+                .contains_key(base_pin.key.sheet_instance_path.as_str())
+            {
+                pin_subgraph_identities_by_location.insert(
+                    base_pin.key.sheet_instance_path.clone(),
+                    BTreeMap::new(),
+                );
+            }
+            let by_uuid = pin_subgraph_identities_by_location
+                .get_mut(base_pin.key.sheet_instance_path.as_str())
+                .expect("pin-by-location sheet bucket just ensured");
+            if !by_uuid.contains_key(&base_pin.key.symbol_uuid) {
+                by_uuid.insert(base_pin.key.symbol_uuid.clone(), BTreeMap::new());
+            }
+            let by_at = by_uuid
+                .get_mut(&base_pin.key.symbol_uuid)
+                .expect("pin-by-location uuid bucket just ensured");
+            by_at
                 .entry(base_pin.key.at)
                 .or_default()
                 .insert(base_pin.key.number.clone(), index);
         }
 
+        if !point_subgraph_identities
+            .contains_key(subgraph.sheet_instance_path.as_str())
+        {
+            point_subgraph_identities.insert(
+                subgraph.sheet_instance_path.clone(),
+                BTreeMap::new(),
+            );
+        }
+        let point_map = point_subgraph_identities
+            .get_mut(subgraph.sheet_instance_path.as_str())
+            .expect("point sheet bucket just ensured");
         for point in &subgraph.points {
-            point_subgraph_identities
-                .entry(subgraph.sheet_instance_path.clone())
-                .or_default()
-                .insert(*point, index);
+            point_map.insert(*point, index);
         }
 
+        if !label_subgraph_identities
+            .contains_key(subgraph.sheet_instance_path.as_str())
+        {
+            label_subgraph_identities.insert(
+                subgraph.sheet_instance_path.clone(),
+                BTreeMap::new(),
+            );
+        }
+        let label_map = label_subgraph_identities
+            .get_mut(subgraph.sheet_instance_path.as_str())
+            .expect("label sheet bucket just ensured");
         for label in &subgraph.label_links {
-            label_subgraph_identities
-                .entry(subgraph.sheet_instance_path.clone())
-                .or_default()
+            label_map
                 .entry(label.at)
                 .or_default()
                 .insert(reduced_label_kind_sort_key(label.kind), index);
         }
 
+        if !no_connect_subgraph_identities
+            .contains_key(subgraph.sheet_instance_path.as_str())
+        {
+            no_connect_subgraph_identities.insert(
+                subgraph.sheet_instance_path.clone(),
+                BTreeMap::new(),
+            );
+        }
+        let no_connect_map = no_connect_subgraph_identities
+            .get_mut(subgraph.sheet_instance_path.as_str())
+            .expect("no-connect sheet bucket just ensured");
         for point in &subgraph.no_connect_points {
-            no_connect_subgraph_identities
-                .entry(subgraph.sheet_instance_path.clone())
-                .or_default()
-                .insert(point.at, index);
+            no_connect_map.insert(point.at, index);
         }
 
+        if !sheet_pin_subgraph_identities
+            .contains_key(subgraph.sheet_instance_path.as_str())
+        {
+            sheet_pin_subgraph_identities.insert(
+                subgraph.sheet_instance_path.clone(),
+                BTreeMap::new(),
+            );
+        }
+        let sheet_pin_map = sheet_pin_subgraph_identities
+            .get_mut(subgraph.sheet_instance_path.as_str())
+            .expect("sheet-pin sheet bucket just ensured");
         for pin in &subgraph.hier_sheet_pins {
-            sheet_pin_subgraph_identities
-                .entry(subgraph.sheet_instance_path.clone())
-                .or_default()
+            sheet_pin_map
                 .entry(pin.at)
                 .or_default()
                 .insert(pin.child_sheet_uuid.clone(), index);
