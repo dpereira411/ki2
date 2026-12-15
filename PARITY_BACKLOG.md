@@ -613,7 +613,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     Live multiple-drivers check likewise early-exits on the second
     qualifying driver; identical measured. Strong-driver count likewise
     early-exits as existence (all callers tested zero); identical.
-    Sheet
+    Reduced hierarchy driver gate likewise reuses the early-exit
+    predicate; identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.

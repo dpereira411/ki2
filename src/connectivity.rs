@@ -14401,13 +14401,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             } else if !child_driver_connection.name.is_empty() {
                 child_names.push(child_driver_connection.name.clone());
             }
-            if child
-                .drivers
-                .iter()
-                .filter(|driver| driver.priority >= reduced_hierarchical_label_driver_priority())
-                .count()
-                > 1
-            {
+            if reduced_project_subgraph_has_multiple_drivers(child) {
                 for driver in &child.drivers {
                     if !matches!(
                         driver.kind,
