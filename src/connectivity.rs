@@ -1577,12 +1577,13 @@ pub(crate) struct ReducedProjectNetGraph {
     junction_endpoints: Vec<ReducedJunctionEndpoint>,
     nc_pin_connected_points: BTreeSet<(String, PointKey)>,
     live_point_subgraph_identities: BTreeMap<String, BTreeMap<PointKey, usize>>,
-    live_sheet_pin_subgraph_identities: BTreeMap<ReducedProjectSheetPinIdentityKey, usize>,
+    live_sheet_pin_subgraph_identities:
+        BTreeMap<String, BTreeMap<PointKey, BTreeMap<Option<String>, usize>>>,
     live_item_subgraph_identities: BTreeMap<String, BTreeMap<usize, usize>>,
     live_handle_positions: BTreeMap<usize, usize>,
     live_label_subgraph_identities:
         BTreeMap<String, BTreeMap<String, Vec<(usize, u8, PointKey)>>>,
-    live_no_connect_subgraph_identities: BTreeMap<ReducedProjectNoConnectIdentityKey, usize>,
+    live_no_connect_subgraph_identities: BTreeMap<String, BTreeMap<PointKey, usize>>,
     live_symbol_pin_identities: LiveSymbolPinIdentities,
     live_bus_entry_identities: LiveBusEntryIdentities,
     live_base_pin_points: std::collections::BTreeSet<(std::path::PathBuf, PointKey)>,
@@ -14677,7 +14678,10 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     // back to the epsilon scan on exact-key miss.
     let mut live_point_subgraph_identities: BTreeMap<String, BTreeMap<PointKey, usize>> =
         BTreeMap::new();
-    let mut live_sheet_pin_subgraph_identities = BTreeMap::new();
+    let mut live_sheet_pin_subgraph_identities: BTreeMap<
+        String,
+        BTreeMap<PointKey, BTreeMap<Option<String>, usize>>,
+    > = BTreeMap::new();
     let mut live_item_subgraph_identities: BTreeMap<String, BTreeMap<usize, usize>> =
         BTreeMap::new();
     let mut live_handle_positions = BTreeMap::new();
@@ -14685,7 +14689,8 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         String,
         BTreeMap<String, Vec<(usize, u8, PointKey)>>,
     > = BTreeMap::new();
-    let mut live_no_connect_subgraph_identities = BTreeMap::new();
+    let mut live_no_connect_subgraph_identities: BTreeMap<String, BTreeMap<PointKey, usize>> =
+        BTreeMap::new();
     let mut live_symbol_pin_identities = LiveSymbolPinIdentities::default();
     let mut live_bus_entry_identities = LiveBusEntryIdentities::default();
     let mut live_base_pin_points = std::collections::BTreeSet::new();
@@ -14785,10 +14790,9 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         }
         for point in &subgraph.no_connect_points {
             live_no_connect_subgraph_identities
-                .entry(ReducedProjectNoConnectIdentityKey {
-                    sheet_instance_path: subgraph.sheet_instance_path.clone(),
-                    at: point.at,
-                })
+                .entry(subgraph.sheet_instance_path.clone())
+                .or_default()
+                .entry(point.at)
                 .or_insert(subgraph.source_index);
         }
         for link in &subgraph.label_links {
@@ -14816,11 +14820,11 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         for pin in &subgraph.hier_sheet_pins {
             let pin = pin.borrow();
             live_sheet_pin_subgraph_identities
-                .entry(ReducedProjectSheetPinIdentityKey {
-                    sheet_instance_path: subgraph.sheet_instance_path.clone(),
-                    at: pin.at,
-                    child_sheet_uuid: pin.child_sheet_uuid.clone(),
-                })
+                .entry(subgraph.sheet_instance_path.clone())
+                .or_default()
+                .entry(pin.at)
+                .or_default()
+                .entry(pin.child_sheet_uuid.clone())
                 .or_insert(subgraph.source_index);
         }
     }
@@ -16043,12 +16047,11 @@ fn live_reduced_project_subgraph_index_for_no_connect(
     sheet_path: &LoadedSheetPath,
     at: [f64; 2],
 ) -> Option<usize> {
-    if let Some(index) = graph.live_no_connect_subgraph_identities.get(
-        &ReducedProjectNoConnectIdentityKey {
-            sheet_instance_path: sheet_path.instance_path.clone(),
-            at: point_key(at),
-        },
-    ) {
+    if let Some(index) = graph
+        .live_no_connect_subgraph_identities
+        .get(sheet_path.instance_path.as_str())
+        .and_then(|by_point| by_point.get(&point_key(at)))
+    {
         return Some(*index);
     }
     if graph.live_handle_positions.is_empty() {
@@ -16066,18 +16069,12 @@ fn live_reduced_project_subgraph_index_for_no_connect(
     // The no-connect index holds every live no-connect point by
     // (instance, point); among epsilon matches in this instance's
     // range, the scan's winner is the earliest handle position.
-    let start = ReducedProjectNoConnectIdentityKey {
-        sheet_instance_path: sheet_path.instance_path.clone(),
-        at: PointKey(0, 0),
-    };
-    let end = ReducedProjectNoConnectIdentityKey {
-        sheet_instance_path: sheet_path.instance_path.clone(),
-        at: PointKey(u64::MAX, u64::MAX),
-    };
     graph
         .live_no_connect_subgraph_identities
-        .range(start..=end)
-        .filter(|(key, _index)| point_key_matches(key.at, at))
+        .get(sheet_path.instance_path.as_str())
+        .into_iter()
+        .flat_map(|by_point| by_point.range(PointKey(0, 0)..=PointKey(u64::MAX, u64::MAX)))
+        .filter(|(point, _index)| point_key_matches(**point, at))
         .filter_map(|(_key, index)| {
             graph
                 .live_handle_positions
@@ -16192,9 +16189,17 @@ fn live_reduced_project_subgraph_index_for_sheet_pin(
     at: [f64; 2],
     child_sheet_uuid: Option<&str>,
 ) -> Option<usize> {
-    if let Some(index) = graph.live_sheet_pin_subgraph_identities.get(
-        &reduced_project_sheet_pin_identity_key(sheet_path, point_key(at), child_sheet_uuid),
-    ) {
+    if let Some(index) = graph
+        .live_sheet_pin_subgraph_identities
+        .get(sheet_path.instance_path.as_str())
+        .and_then(|by_point| by_point.get(&point_key(at)))
+        .and_then(|by_uuid| {
+            by_uuid
+                .iter()
+                .find(|(uuid, _)| uuid.as_deref() == child_sheet_uuid)
+                .map(|(_uuid, index)| index)
+        })
+    {
         return Some(*index);
     }
     if graph.live_handle_positions.is_empty() {
@@ -16214,19 +16219,14 @@ fn live_reduced_project_subgraph_index_for_sheet_pin(
     // (instance, point, child uuid); among epsilon matches for this
     // child in the instance's range, the scan's winner is the
     // earliest handle position.
-    let start = ReducedProjectSheetPinIdentityKey {
-        sheet_instance_path: sheet_path.instance_path.clone(),
-        at: PointKey(0, 0),
-        child_sheet_uuid: None,
-    };
     graph
         .live_sheet_pin_subgraph_identities
-        .range(start..)
-        .take_while(|(key, _index)| key.sheet_instance_path == sheet_path.instance_path)
-        .filter(|(key, _index)| {
-            key.child_sheet_uuid.as_deref() == child_sheet_uuid
-                && point_key_matches(key.at, at)
-        })
+        .get(sheet_path.instance_path.as_str())
+        .into_iter()
+        .flat_map(|by_point| by_point.range(PointKey(0, 0)..))
+        .filter(|(point, _by_uuid)| point_key_matches(**point, at))
+        .flat_map(|(_point, by_uuid)| by_uuid.iter())
+        .filter(|(uuid, _index)| uuid.as_deref() == child_sheet_uuid)
         .filter_map(|(_key, index)| {
             graph
                 .live_handle_positions
