@@ -13158,9 +13158,19 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     }
 
     let mut pending_subgraphs = Vec::<PendingProjectSubgraph>::new();
+    // Nested by sheet instance path, reference, then pin number
+    // (same lexicographic order as the former tuple key), so
+    // candidate lookups borrow &str keys instead of cloning a
+    // three-string tuple key per node.
     let mut candidates = BTreeMap::<
-        (String, String, String),
-        (String, String, bool, ReducedNetNode, ReducedNetBasePinKey),
+        String,
+        BTreeMap<
+            String,
+            BTreeMap<
+                String,
+                (String, String, bool, ReducedNetNode, ReducedNetBasePinKey),
+            >,
+        >,
     >::new();
     let mut dangling_directive_label_links = Vec::new();
     let mut four_way_junction_points = Vec::new();
@@ -14013,11 +14023,6 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     .expect("pending subgraph just pushed")
                     .base_pins;
                 for node in nodes {
-                    let key = (
-                        sheet_path.instance_path.clone(),
-                        node.reference.clone(),
-                        node.pin.clone(),
-                    );
                     let base_pin_key = pushed_base_pins
                         .iter()
                         .find(|base_pin| {
@@ -14046,17 +14051,26 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                         base_pin_key,
                     );
 
-                    match candidates.get(&key) {
-                        Some(existing)
-                            if is_auto_generated_net_name(&existing.0)
-                                && !is_auto_generated_net_name(&candidate.0) =>
-                        {
-                            candidates.insert(key, candidate);
-                        }
-                        None => {
-                            candidates.insert(key, candidate);
-                        }
-                        _ => {}
+                    let (existing_present, existing_auto_generated) = candidates
+                        .get(sheet_path.instance_path.as_str())
+                        .and_then(|by_reference| {
+                            by_reference.get(candidate.3.reference.as_str())
+                        })
+                        .and_then(|by_pin| by_pin.get(candidate.3.pin.as_str()))
+                        .map(|existing| {
+                            (true, is_auto_generated_net_name(&existing.0))
+                        })
+                        .unwrap_or((false, false));
+                    if !existing_present
+                        || (existing_auto_generated
+                            && !is_auto_generated_net_name(&candidate.0))
+                    {
+                        candidates
+                            .entry(sheet_path.instance_path.clone())
+                            .or_default()
+                            .entry(candidate.3.reference.clone())
+                            .or_default()
+                            .insert(candidate.3.pin.clone(), candidate);
                     }
                 }
             }
@@ -14296,18 +14310,22 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     }
     pending_subgraphs.extend(implicit_members);
 
-    for (
-        (_sheet_instance_path, _reference, _pin_number),
-        (net_name, net_class, has_no_connect, _node, _base_pin_key),
-    ) in candidates
-    {
-        let net_nodes = nets
-            .entry(net_name.clone())
-            .or_insert_with(|| (net_class.clone(), false));
-        if net_nodes.0.is_empty() && !net_class.is_empty() {
-            net_nodes.0 = net_class.clone();
+    for (_sheet_instance_path, by_reference) in candidates {
+        for (_reference, by_pin) in by_reference {
+            for (
+                _pin_number,
+                (net_name, net_class, has_no_connect, _node, _base_pin_key),
+            ) in by_pin
+            {
+                let net_nodes = nets
+                    .entry(net_name.clone())
+                    .or_insert_with(|| (net_class.clone(), false));
+                if net_nodes.0.is_empty() && !net_class.is_empty() {
+                    net_nodes.0 = net_class.clone();
+                }
+                net_nodes.1 |= has_no_connect;
+            }
         }
-        net_nodes.1 |= has_no_connect;
     }
 
     let mut reduced_subgraphs = Vec::new();
