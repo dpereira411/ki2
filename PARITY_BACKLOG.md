@@ -706,6 +706,7 @@ This file is the authoritative execution backlog for parity work in this reposit
     likewise own net code/class for net-map identity; identical measured. Net
     identity queries likewise read code/class from live owners; identical measured.
     Bus-entry candidates likewise read connected bus from live owner; identical measured.
+    Connected-bus candidate check likewise reads live owner; identical measured.
     Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live

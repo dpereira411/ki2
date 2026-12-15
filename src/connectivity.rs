@@ -18403,7 +18403,14 @@ pub(crate) fn reduced_project_connected_bus_subgraph_index_for_wire_item(
     if let Some(index) =
         live_reduced_connected_bus_subgraph_index_for_wire_item(graph, subgraph, wire_item)
     {
-        if let Some(candidate) = graph.subgraphs.get(index) {
+        if let Some(candidate_handle) = live_subgraph_handle_by_projection_index(graph, index) {
+            let candidate = candidate_handle.borrow();
+            if candidate.sheet_instance_path == subgraph.sheet_instance_path
+                && !candidate.bus_items.is_empty()
+            {
+                return Some(index);
+            }
+        } else if let Some(candidate) = graph.subgraphs.get(index) {
             if candidate.sheet_instance_path == subgraph.sheet_instance_path
                 && !candidate.bus_items.is_empty()
             {
