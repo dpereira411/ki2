@@ -14782,17 +14782,15 @@ pub(crate) fn collect_reduced_project_net_map(
 fn reduced_project_netclass_label_assignments(
     subgraphs: &[ReducedProjectSubgraphEntry],
 ) -> BTreeMap<String, BTreeSet<String>> {
-    let mut by_net_name = BTreeMap::<String, Vec<&ReducedProjectSubgraphEntry>>::new();
+    let mut by_net_name =
+        BTreeMap::<String, Vec<(&ReducedProjectSubgraphEntry, &ReducedProjectConnection)>>::new();
 
     for subgraph in subgraphs {
+        let driver_connection = reduced_project_effective_driver_connection(subgraph);
         by_net_name
-            .entry(
-                reduced_project_effective_driver_connection(subgraph)
-                    .name
-                    .clone(),
-            )
+            .entry(driver_connection.name.clone())
             .or_default()
-            .push(subgraph);
+            .push((subgraph, driver_connection));
     }
 
     let mut assignments = BTreeMap::<String, BTreeSet<String>>::new();
@@ -14800,16 +14798,14 @@ fn reduced_project_netclass_label_assignments(
     for (net_name, subgraphs) in by_net_name {
         let netclasses = subgraphs
             .iter()
-            .flat_map(|subgraph| subgraph.netclasses.iter().cloned())
+            .flat_map(|(subgraph, _driver_connection)| subgraph.netclasses.iter().cloned())
             .collect::<BTreeSet<_>>();
 
         if netclasses.is_empty() {
             continue;
         }
 
-        for subgraph in &subgraphs {
-            let driver_connection = reduced_project_effective_driver_connection(subgraph);
-
+        for (_subgraph, driver_connection) in &subgraphs {
             if !reduced_connection_is_bus(driver_connection.connection_type) {
                 continue;
             }
