@@ -715,8 +715,60 @@ fn symbol_probe(path: &Path, row_type: &str) -> bool {
     result
 }
 
-fn footprint_probe(path: &Path, _row_type: &str) -> bool {
-    footprint_library_opens(path)
+fn footprint_probe(path: &Path, row_type: &str) -> bool {
+    if row_type.eq_ignore_ascii_case("KiCad-Legacy") {
+        legacy_footprint_modules(path).is_some()
+    } else {
+        footprint_library_opens(path)
+    }
+}
+
+// upstream: PCB_IO_KICAD_LEGACY LP_CACHE::Load() — ReadAndVerifyHeader
+//   (first line TESTLINE "PCBNEW-LibModule-V1"), SkipIndex, LoadModules
+//   ($MODULE <name> ... $EndMODULE blocks, EOF inside a module throws)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: module bodies are not token-parsed (upstream loadFOOTPRINT
+//   throws on malformed shape/text lines inside a module); names are the
+//   raw $MODULE rest-of-line strings (upstream also applies
+//   ReplaceIllegalFileNameChars to '/' and ':' before caching)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn legacy_footprint_modules(path: &Path) -> Option<Vec<String>> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let mut lines = raw.lines();
+    let first = lines.next()?;
+    let header = "PCBNEW-LibModule-V1";
+    if first.len() < header.len() || !first[..header.len()].eq_ignore_ascii_case(header) {
+        return None;
+    }
+    if first.len() > header.len()
+        && !first[header.len()..].starts_with(|c: char| c.is_whitespace())
+    {
+        return None;
+    }
+    let mut modules = Vec::new();
+    let mut in_module = false;
+    for line in lines {
+        let trimmed = line.trim_start();
+        if !in_module {
+            if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("$MODULE") {
+                let rest = &trimmed[7..];
+                if !rest.is_empty() && !rest.starts_with(|c: char| c.is_whitespace()) {
+                    continue;
+                }
+                modules.push(rest.trim().to_string());
+                in_module = true;
+            }
+        } else if trimmed.len() >= 10 && trimmed[..10].eq_ignore_ascii_case("$EndMODULE") {
+            in_module = false;
+        }
+    }
+    if in_module {
+        return None;
+    }
+    Some(modules)
 }
 
 // upstream: LIBRARY_MANAGER (symbol table type) with PROJECT_SCH::SymbolLibAdapter
@@ -2118,7 +2170,9 @@ impl FootprintLibraryManager {
             } else {
                 &self.global_rows[nickname]
             };
-            if !row.row_type.eq_ignore_ascii_case("KiCad") {
+            if !row.row_type.eq_ignore_ascii_case("KiCad")
+                && !row.row_type.eq_ignore_ascii_case("KiCad-Legacy")
+            {
                 continue;
             }
             if matches!(
@@ -2292,7 +2346,7 @@ impl FootprintLibraryManager {
             }
             let row = &scope_rows[nickname];
             let library_path = self.candidate_path(row);
-            let status = if footprint_library_opens(&library_path) {
+            let status = if footprint_probe(&library_path, &row.row_type) {
                 LibLoadStatus::Loaded
             } else {
                 LibLoadStatus::LoadError
@@ -2309,11 +2363,11 @@ impl FootprintLibraryManager {
     //   HasLibrary(true) (enabled) -> FootprintExists
     // parity_status: partial
     // local_kind: upstream-native
-    // divergence: only the KiCad sexpr plugin is implemented — known
-    //   non-KiCad plugin types (Legacy/Eagle/...) and unknown types both
-    //   report MissingLibrary here, where upstream dispatches to the
-    //   registered plugin; enumeration failure from corrupt sibling
-    //   .kicad_mod files (LOAD_ERROR upstream) is not probed
+    // divergence: KiCad and KiCad-Legacy plugins are implemented — other
+    //   registered plugin types (Eagle/GEDA/...) and unknown types report
+    //   MissingLibrary here, where upstream dispatches to the registered
+    //   plugin; legacy module bodies are header/balance-probed only
+    //   (upstream loadFOOTPRINT token-parses each module)
     // local_only_reason: none
     // replaced_by: none
     // remove_when: none
@@ -2336,8 +2390,10 @@ impl FootprintLibraryManager {
         // upstream: FOOTPRINT_LIBRARY_ADAPTER::createPlugin() —
         //   EnumFromStr(row->Type()) case-insensitive plugin dispatch;
         //   PCB_FILE_UNKNOWN fails before any LIB_DATA exists, so the
-        //   tester sees NO_LIBRARY. Only the KiCad plugin is ported.
-        if !row.row_type.eq_ignore_ascii_case("KiCad") {
+        //   tester sees NO_LIBRARY. KiCad and KiCad-Legacy plugins are
+        //   ported; other registered plugins are not.
+        let is_legacy = row.row_type.eq_ignore_ascii_case("KiCad-Legacy");
+        if !is_legacy && !row.row_type.eq_ignore_ascii_case("KiCad") {
             return Err(FootprintLinkError::MissingLibrary(library.to_string()));
         }
 
@@ -2361,10 +2417,19 @@ impl FootprintLibraryManager {
             return Err(FootprintLinkError::DisabledLibrary(library.to_string()));
         }
 
-        // upstream: PCB_IO_KICAD_SEXPR::FootprintExists() — native
-        //   filesystem existence of <name>.kicad_mod in the library dir
-        let footprint_path = library_path.join(format!("{footprint}.kicad_mod"));
-        if footprint_path.is_file() {
+        // upstream: KiCad plugin FootprintExists() probes the filesystem
+        //   for <name>.kicad_mod; Legacy plugin FootprintExists() is the
+        //   default PCB_IO impl — FootprintLoad() against the LP_CACHE
+        //   module map (exact module-name match).
+        let exists = if is_legacy {
+            legacy_footprint_modules(&library_path)
+                .is_some_and(|names| names.iter().any(|name| name == footprint))
+        } else {
+            library_path
+                .join(format!("{footprint}.kicad_mod"))
+                .is_file()
+        };
+        if exists {
             Ok(())
         } else {
             Err(FootprintLinkError::MissingFootprint {
@@ -2723,6 +2788,8 @@ mod tests {
             manager.check("Bogus:R_0805"),
             Err(FootprintLinkError::MissingLibrary(_))
         ));
+        // Legacy type name is "KiCad-Legacy" upstream; bare "Legacy" is an
+        //   unknown PCB plugin spelling -> dispatch failure.
         assert!(matches!(
             manager.check("Legacy:R_0805"),
             Err(FootprintLinkError::MissingLibrary(_))
@@ -3159,6 +3226,68 @@ mod tests {
             std::fs::remove_file(fp_dir.join(format!("{name}.kicad_mod"))).expect("cleanup");
         }
         assert_eq!(check(), Ok(()));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: PCB_IO_KICAD_LEGACY dispatch (EnumFromStr "KiCad-Legacy",
+    //   case-insensitive) — FootprintEnumerate via LP_CACHE::Load
+    //   (PCBNEW-LibModule-V1 header + $MODULE blocks; EOF inside a module
+    //   throws -> LOAD_ERROR), FootprintExists via the module map.
+    #[test]
+    fn footprint_check_dispatches_kicad_legacy_plugin() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("legacydispatch");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        write(
+            &project.join("legacy.mod"),
+            "PCBNEW-LibModule-V1\n#encoding utf-8\n$INDEX\nR_0805\n$EndINDEX\n$MODULE R_0805\nCd RA\nPo 0 0 0 15 0 0\n$EndMODULE\n$MODULE SOT-23\n$EndMODULE\n",
+        );
+        write(
+            &project.join("truncated.mod"),
+            "PCBNEW-LibModule-V1\n$MODULE R_0805\nPo 0 0 0 15 0 0\n",
+        );
+        write(&project.join("badheader.mod"), "NOPE-LibModule-V1\n$MODULE R_0805\n$EndMODULE\n");
+        write(
+            &project.join("fp-lib-table"),
+            &format!(
+                "(fp_lib_table (lib (name \"Old\")(type \"KiCad-Legacy\")(uri \"{}\")) \
+                 (lib (name \"Trunc\")(type \"KiCad-Legacy\")(uri \"{}\")) \
+                 (lib (name \"Bad\")(type \"kicad-legacy\")(uri \"{}\")) \
+                 (lib (name \"OffOld\")(type \"KiCad-Legacy\")(uri \"{}\")(disabled)))",
+                project.join("legacy.mod").display(),
+                project.join("truncated.mod").display(),
+                project.join("badheader.mod").display(),
+                project.join("legacy.mod").display(),
+            ),
+        );
+        let manager = FootprintLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+
+        assert_eq!(manager.check("Old:R_0805"), Ok(()));
+        assert_eq!(manager.check("Old:SOT-23"), Ok(()));
+        assert!(matches!(
+            manager.check("Old:NOPE"),
+            Err(FootprintLinkError::MissingFootprint { .. })
+        ));
+        // Truncated module (EOF inside $MODULE) and bad header both fail
+        // the enumerate probe -> NO_LIBRARY. Type spelling is
+        // case-insensitive (EnumFromStr CmpNoCase).
+        assert!(matches!(
+            manager.check("Trunc:R_0805"),
+            Err(FootprintLinkError::MissingLibrary(_))
+        ));
+        assert!(matches!(
+            manager.check("Bad:R_0805"),
+            Err(FootprintLinkError::MissingLibrary(_))
+        ));
+        assert!(matches!(
+            manager.check("OffOld:R_0805"),
+            Err(FootprintLinkError::DisabledLibrary(_))
+        ));
 
         let _ = std::fs::remove_dir_all(dir);
     }
