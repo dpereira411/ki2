@@ -15272,11 +15272,20 @@ fn collect_reduced_project_net_map_from_subgraphs(
         }
 
         {
+            if grouped_base_pin_keys
+                .get(&subgraph.code)
+                .and_then(|by_name| by_name.get(net_map_name.as_str()))
+                .is_none()
+            {
+                grouped_base_pin_keys
+                    .entry(subgraph.code)
+                    .or_default()
+                    .insert(net_map_name.clone(), BTreeSet::new());
+            }
             let seen_keys = grouped_base_pin_keys
-                .entry(subgraph.code)
-                .or_default()
-                .entry(net_map_name.clone())
-                .or_default();
+                .get_mut(&subgraph.code)
+                .and_then(|by_name| by_name.get_mut(net_map_name.as_str()))
+                .expect("grouped base-pin key set just ensured");
             for base_pin in &subgraph.base_pins {
                 if seen_keys.insert(base_pin.key.clone()) {
                     entry.3.push(base_pin.clone());
@@ -15707,11 +15716,20 @@ fn live_reduced_project_net_map_entries(
         }
 
         {
+            if grouped_base_pin_keys
+                .get(&net_identity.code)
+                .and_then(|by_name| by_name.get(net_identity.name.as_str()))
+                .is_none()
+            {
+                grouped_base_pin_keys
+                    .entry(net_identity.code)
+                    .or_default()
+                    .insert(net_identity.name.clone(), BTreeSet::new());
+            }
             let seen_keys = grouped_base_pin_keys
-                .entry(net_identity.code)
-                .or_default()
-                .entry(net_identity.name.clone())
-                .or_default();
+                .get_mut(&net_identity.code)
+                .and_then(|by_name| by_name.get_mut(net_identity.name.as_str()))
+                .expect("grouped base-pin key set just ensured");
             if let Some(live) = live_subgraph.as_ref() {
                 for handle in &live.base_pins {
                     let key = handle.borrow().pin.key.clone();
