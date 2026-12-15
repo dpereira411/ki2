@@ -14,6 +14,23 @@ pub(crate) enum SymbolLibraryLocation {
     Available(PathBuf),
 }
 
+// upstream: LIBRARY_MANAGER_ADAPTER LIB_DATA::status::load_status
+//   (LOAD_STATUS) — LOADING is transient in this synchronous port: entries
+//   are inserted as LOADING before the enumerate probe and immediately
+//   settle to LOADED or LOAD_ERROR, mirroring LoadOne().
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: no async loading/futures; LOADING never observable externally
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LibLoadStatus {
+    Loading,
+    Loaded,
+    LoadError,
+}
+
 // upstream: LIBRARY_TABLE_ROW_IR / LIBRARY_TABLE_ROW
 // parity_status: partial
 // local_kind: upstream-native
@@ -243,20 +260,21 @@ fn expand_env_var_substitutions(text: &str, project_dir: &Path) -> String {
     )
 }
 
-// upstream: LIBRARY_MANAGER (symbol table type) with PROJECT_SCH::SymbolLibAdapter file lookup
+// upstream: LIBRARY_MANAGER (symbol table type) with PROJECT_SCH::SymbolLibAdapter
 // parity_status: partial
-// local_kind: local-only-transitional
-// divergence: loads the global and project symbol tables and their nested tables, but has no
-//   plugin layer, library cache or background loading; a library counts as loaded when its URI
-//   names an existing file
-// local_only_reason: the adapter stack and plugin system are unported
-// replaced_by: the full LIBRARY_MANAGER / SYMBOL_LIBRARY_ADAPTER stack
-// remove_when: library rows resolve to loaded libraries through that stack
+// local_kind: upstream-native
+// divergence: rows are flattened into the row cache at load (upstream caches
+//   LIBRARY_TABLE_ROW pointers per scope in m_rowCache and re-flattens on
+//   Rows()); load lifecycle is synchronous (no async futures); only
+//   KiCad/Legacy plugins dispatch (see resolve())
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 pub(crate) struct SymbolLibraryManager {
     project_dir: PathBuf,
-    global: Option<LibraryTable>,
-    project: Option<LibraryTable>,
-    child_tables: BTreeMap<String, LibraryTable>,
+    rows: BTreeMap<String, LibraryTableRow>,
+    row_order: Vec<String>,
+    lib_data: std::cell::RefCell<BTreeMap<String, LibLoadStatus>>,
 }
 
 impl SymbolLibraryManager {
@@ -281,27 +299,23 @@ impl SymbolLibraryManager {
             .parent()
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf();
-        let mut manager = Self {
-            global: global_table_path.and_then(LibraryTable::load),
-            project: LibraryTable::load(&project_dir.join("sym-lib-table")),
-            child_tables: BTreeMap::new(),
-            project_dir,
-        };
+        let global = global_table_path.and_then(LibraryTable::load);
+        let project = LibraryTable::load(&project_dir.join("sym-lib-table"));
 
-        let mut pending = manager
-            .global
+        let mut child_tables: BTreeMap<String, LibraryTable> = BTreeMap::new();
+        let mut pending = global
             .iter()
-            .chain(manager.project.iter())
+            .chain(project.iter())
             .flat_map(|table| table.rows.iter())
             .filter(|row| row.row_type == TABLE_TYPE_NAME)
             .map(|row| row.uri.clone())
             .collect::<Vec<_>>();
 
         while let Some(uri) = pending.pop() {
-            if manager.child_tables.contains_key(&uri) {
+            if child_tables.contains_key(&uri) {
                 continue;
             }
-            let path = PathBuf::from(expand_env_var_substitutions(&uri, &manager.project_dir));
+            let path = PathBuf::from(expand_env_var_substitutions(&uri, &project_dir));
             let Some(child) = LibraryTable::load(&path) else {
                 continue;
             };
@@ -312,10 +326,50 @@ impl SymbolLibraryManager {
                     .filter(|row| row.row_type == TABLE_TYPE_NAME)
                     .map(|row| row.uri.clone()),
             );
-            manager.child_tables.insert(uri, child);
+            child_tables.insert(uri, child);
         }
 
-        manager
+        // upstream: LIBRARY_MANAGER::Rows() flattening, cached at load the
+        //   way m_rowCache caches GetRow results (global first, project
+        //   replaces same-nickname rows keeping first-seen order, nested
+        //   disabled/hidden tables skipped).
+        fn process_table(
+            table: &LibraryTable,
+            child_tables: &BTreeMap<String, LibraryTable>,
+            rows: &mut BTreeMap<String, LibraryTableRow>,
+            row_order: &mut Vec<String>,
+            depth: usize,
+        ) {
+            for row in &table.rows {
+                if row.row_type == TABLE_TYPE_NAME {
+                    let Some(child) = child_tables.get(&row.uri) else {
+                        continue;
+                    };
+                    if row.disabled || row.hidden || depth > 16 {
+                        continue;
+                    }
+                    process_table(child, child_tables, rows, row_order, depth + 1);
+                } else {
+                    if !rows.contains_key(row.nickname.as_str()) {
+                        row_order.push(row.nickname.clone());
+                    }
+                    rows.insert(row.nickname.clone(), row.clone());
+                }
+            }
+        }
+
+        let mut rows: BTreeMap<String, LibraryTableRow> = BTreeMap::new();
+        let mut row_order: Vec<String> = Vec::new();
+        for table in global.iter().chain(project.iter()) {
+            process_table(table, &child_tables, &mut rows, &mut row_order, 0);
+        }
+
+        Self {
+            project_dir,
+            rows,
+            row_order,
+            lib_data: std::cell::RefCell::new(BTreeMap::new()),
+        }
     }
 
     // upstream: LIBRARY_MANAGER::Rows( SYMBOL, BOTH, aIncludeInvalid = true )
@@ -328,56 +382,84 @@ impl SymbolLibraryManager {
     // replaced_by: none
     // remove_when: none
     pub(crate) fn rows(&self) -> Vec<&LibraryTableRow> {
-        fn process_table<'a>(
-            manager: &'a SymbolLibraryManager,
-            table: &'a LibraryTable,
-            rows: &mut BTreeMap<&'a str, &'a LibraryTableRow>,
-            row_order: &mut Vec<&'a str>,
-            depth: usize,
-        ) {
-            for row in &table.rows {
-                if row.row_type == TABLE_TYPE_NAME {
-                    let Some(child) = manager.child_tables.get(&row.uri) else {
-                        continue;
-                    };
-
-                    if row.disabled || row.hidden || depth > 16 {
-                        continue;
-                    }
-
-                    process_table(manager, child, rows, row_order, depth + 1);
-                } else {
-                    if !rows.contains_key(row.nickname.as_str()) {
-                        row_order.push(&row.nickname);
-                    }
-
-                    rows.insert(&row.nickname, row);
-                }
-            }
-        }
-
-        let mut rows = BTreeMap::new();
-        let mut row_order = Vec::new();
-
-        for table in self.global.iter().chain(self.project.iter()) {
-            process_table(self, table, &mut rows, &mut row_order, 0);
-        }
-
-        row_order
-            .into_iter()
-            .map(|nickname| rows[nickname])
+        self.row_order
+            .iter()
+            .map(|nickname| &self.rows[nickname])
             .collect()
     }
 
-    // upstream: LIBRARY_MANAGER::GetRow
+    // upstream: LIBRARY_MANAGER::GetRow (m_rowCache)
     // parity_status: same
     // local_kind: upstream-native
-    // divergence: none (no row cache)
+    // divergence: none; rows are flattened into the cache at load instead
+    //   of per-scope cache entries rebuilt on table reload (ki2 tables are
+    //   immutable per manager lifetime)
     // local_only_reason: none
     // replaced_by: none
     // remove_when: none
     pub(crate) fn get_row(&self, nickname: &str) -> Option<&LibraryTableRow> {
-        self.rows().into_iter().find(|row| row.nickname == nickname)
+        self.rows.get(nickname)
+    }
+
+    // upstream: LIBRARY_MANAGER_ADAPTER::loadIfNeeded + LoadOne (merged-row
+    //   form: project row wins over global, matching Rows(BOTH) order and
+    //   loadFromScope PROJECT-then-GLOBAL)
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: synchronous probe instead of plugin EnumerateSymbolLib;
+    //   LOADING settles immediately (no async futures)
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    fn load_if_needed(&self, nickname: &str) -> Option<LibLoadStatus> {
+        if let Some(status) = self.lib_data.borrow().get(nickname) {
+            return Some(*status);
+        }
+        let row = self.rows.get(nickname)?;
+        // upstream: createPlugin failure (unknown type) inserts nothing.
+        if !matches!(row.row_type.as_str(), "KiCad" | "Legacy") {
+            return None;
+        }
+        self.lib_data
+            .borrow_mut()
+            .insert(nickname.to_string(), LibLoadStatus::Loading);
+        let candidate = self.candidate_path(row);
+        let status = if candidate.is_file() && symbol_library_file_opens(&candidate, &row.row_type)
+        {
+            LibLoadStatus::Loaded
+        } else {
+            LibLoadStatus::LoadError
+        };
+        self.lib_data
+            .borrow_mut()
+            .insert(nickname.to_string(), status);
+        Some(status)
+    }
+
+    // upstream: LIBRARY_MANAGER_ADAPTER::fetchIfLoaded (LOADED entries only)
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: single merged cache instead of project/global maps; a
+    //   cached LOAD_ERROR shadows identically because the merged row is
+    //   the project row whenever one exists
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    fn fetch_if_loaded(&self, nickname: &str) -> bool {
+        self.lib_data
+            .borrow()
+            .get(nickname)
+            .is_some_and(|status| *status == LibLoadStatus::Loaded)
+    }
+
+    fn candidate_path(&self, row: &LibraryTableRow) -> PathBuf {
+        let candidate =
+            PathBuf::from(expand_env_var_substitutions(&row.uri, &self.project_dir));
+        if candidate.is_absolute() {
+            candidate
+        } else {
+            self.project_dir.join(candidate)
+        }
     }
 
     // upstream: LIBRARY_MANAGER::GetFullURI
@@ -417,23 +499,14 @@ impl SymbolLibraryManager {
         let Some(row) = self.get_row(nickname).filter(|row| !row.disabled) else {
             return SymbolLibraryLocation::Unconfigured;
         };
+        let candidate = self.candidate_path(row);
 
-        let candidate = PathBuf::from(expand_env_var_substitutions(&row.uri, &self.project_dir));
-        let candidate = if candidate.is_absolute() {
-            candidate
-        } else {
-            self.project_dir.join(candidate)
-        };
-
-        // upstream: SYMBOL_LIBRARY_ADAPTER::createPlugin() —
-        //   SCH_IO_MGR::EnumFromStr exact spellings; SCH_FILE_UNKNOWN (and
-        //   known-but-unimplemented plugins here) never produce a loaded
-        //   LIB_DATA, so IsLibraryLoaded is false.
-        if !matches!(row.row_type.as_str(), "KiCad" | "Legacy") {
-            return SymbolLibraryLocation::Missing(candidate);
-        }
-
-        if candidate.is_file() && symbol_library_file_opens(&candidate, &row.row_type) {
+        // upstream: LoadOne-on-first-use (CLI lazy load) settles a cached
+        //   LIB_DATA status; createPlugin dispatch failures insert nothing.
+        //   IsLibraryLoaded then reads the cached status only — later
+        //   resolves do not re-probe the filesystem.
+        let _ = self.load_if_needed(nickname);
+        if self.fetch_if_loaded(nickname) {
             SymbolLibraryLocation::Available(candidate)
         } else {
             SymbolLibraryLocation::Missing(candidate)
@@ -496,6 +569,7 @@ pub(crate) enum FootprintLinkError {
 pub(crate) struct FootprintLibraryManager {
     project_dir: PathBuf,
     rows: BTreeMap<String, LibraryTableRow>,
+    lib_data: std::cell::RefCell<BTreeMap<String, LibLoadStatus>>,
 }
 
 impl FootprintLibraryManager {
@@ -585,7 +659,39 @@ impl FootprintLibraryManager {
             visit_table(table, &child_tables, &mut rows, 0);
         }
 
-        Self { project_dir, rows }
+        Self {
+            project_dir,
+            rows,
+            lib_data: std::cell::RefCell::new(BTreeMap::new()),
+        }
+    }
+
+    // upstream: LIBRARY_MANAGER_ADAPTER::loadIfNeeded + LoadOne +
+    //   fetchIfLoaded for the FOOTPRINT type: first use inserts LIB_DATA
+    //   (LOADING), FootprintEnumerate settles LOADED/LOAD_ERROR, and the
+    //   cached status gates every later HasLibrary() — a LOAD_ERROR entry
+    //   is never retried within this manager's lifetime.
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: synchronous is_dir probe instead of plugin enumeration;
+    //   LOADING settles immediately
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    fn library_loaded(&self, nickname: &str, library_path: &Path) -> bool {
+        if let Some(status) = self.lib_data.borrow().get(nickname) {
+            return *status == LibLoadStatus::Loaded;
+        }
+        self.lib_data
+            .borrow_mut()
+            .insert(nickname.to_string(), LibLoadStatus::Loading);
+        let status = if library_path.is_dir() {
+            LibLoadStatus::Loaded
+        } else {
+            LibLoadStatus::LoadError
+        };
+        self.lib_data.borrow_mut().insert(nickname.to_string(), status);
+        status == LibLoadStatus::Loaded
     }
 
     // upstream: CV::testFootprintLink() (cvpcb.cpp) over
@@ -629,13 +735,15 @@ impl FootprintLibraryManager {
         // upstream: LoadOne() FootprintEnumerate(uri, bestEfforts=false)
         //   throws on an unopenable library -> LOAD_ERROR -> fetchIfLoaded
         //   is empty -> HasLibrary(false) false -> NO_LIBRARY. This check
-        //   precedes the enabled check.
+        //   precedes the enabled check. The settled status is cached in
+        //   LIB_DATA: later calls neither re-enumerate nor retry, while
+        //   FootprintExists below still probes the filesystem each time.
         let uri = expand_env_var_substitutions(&row.uri, &self.project_dir);
         let mut library_path = PathBuf::from(uri);
         if library_path.is_relative() {
             library_path = self.project_dir.join(library_path);
         }
-        if !library_path.is_dir() {
+        if !self.library_loaded(library, &library_path) {
             return Err(FootprintLinkError::MissingLibrary(library.to_string()));
         }
 
@@ -799,8 +907,18 @@ mod tests {
         ));
 
         write(&project.join("local.kicad_sym"), "(kicad_symbol_lib)");
+        // upstream: LOAD_ERROR is cached in LIB_DATA — the same manager
+        //   does not retry; only a reload (fresh manager) sees the file.
         assert!(matches!(
             manager.resolve("Shared"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+        let reloaded = SymbolLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            Some(&global),
+        );
+        assert!(matches!(
+            reloaded.resolve("Shared"),
             SymbolLibraryLocation::Available(_)
         ));
 
@@ -1052,6 +1170,93 @@ mod tests {
         assert!(matches!(
             manager.resolve("Off"),
             SymbolLibraryLocation::Unconfigured
+        ));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: LIB_DATA status lifecycle — LoadOne settles LOADED/
+    //   LOAD_ERROR once; fetchIfLoaded/IsLibraryLoaded read only the
+    //   cache afterwards (no re-probe, no retry), for both managers.
+    #[test]
+    fn lib_data_status_is_cached_without_reprobe() {
+        let dir = temp_dir("libcache");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        let sym_file = project.join("good.kicad_sym");
+        write(
+            &sym_file,
+            "(kicad_symbol_lib (version 20220920) (symbol \"R\"))",
+        );
+        let fp_dir = project.join("Lib.pretty");
+        std::fs::create_dir_all(&fp_dir).expect("mkdir fp");
+        write(&fp_dir.join("R_0805.kicad_mod"), "(footprint \"R_0805\")");
+        write(
+            &project.join("sym-lib-table"),
+            "(sym_lib_table (lib (name \"Good\")(type \"KiCad\")(uri \"good.kicad_sym\")) \
+             (lib (name \"Late\")(type \"KiCad\")(uri \"late.kicad_sym\")))",
+        );
+        write(
+            &project.join("fp-lib-table"),
+            &format!(
+                "(fp_lib_table (lib (name \"Good\")(type \"KiCad\")(uri \"{}\")) \
+                 (lib (name \"Late\")(type \"KiCad\")(uri \"{}\")))",
+                fp_dir.display(),
+                project.join("Late.pretty").display()
+            ),
+        );
+
+        let symbols = SymbolLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+        assert!(matches!(
+            symbols.resolve("Good"),
+            SymbolLibraryLocation::Available(_)
+        ));
+        assert!(matches!(
+            symbols.resolve("Late"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+        // Filesystem changes after settling do not change cached status.
+        std::fs::remove_file(&sym_file).expect("remove sym");
+        write(
+            &project.join("late.kicad_sym"),
+            "(kicad_symbol_lib (version 20220920) (symbol \"R\"))",
+        );
+        assert!(matches!(
+            symbols.resolve("Good"),
+            SymbolLibraryLocation::Available(_)
+        ));
+        assert!(matches!(
+            symbols.resolve("Late"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+
+        let footprints = FootprintLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+        assert_eq!(footprints.check("Good:R_0805"), Ok(()));
+        assert!(matches!(
+            footprints.check("Late:R_0805"),
+            Err(FootprintLinkError::MissingLibrary(_))
+        ));
+        // FootprintExists is re-probed per call (upstream hits the FS),
+        // while LOAD_ERROR stays cached even after the library appears.
+        std::fs::remove_file(fp_dir.join("R_0805.kicad_mod")).expect("remove mod");
+        assert!(matches!(
+            footprints.check("Good:R_0805"),
+            Err(FootprintLinkError::MissingFootprint { .. })
+        ));
+        std::fs::create_dir_all(project.join("Late.pretty")).expect("mkdir late");
+        write(
+            &project.join("Late.pretty").join("R_0805.kicad_mod"),
+            "(footprint \"R_0805\")",
+        );
+        assert!(matches!(
+            footprints.check("Late:R_0805"),
+            Err(FootprintLinkError::MissingLibrary(_))
         ));
 
         let _ = std::fs::remove_dir_all(dir);

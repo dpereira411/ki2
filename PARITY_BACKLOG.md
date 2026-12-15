@@ -2608,8 +2608,12 @@ Library-symbol ERC issues:
   2. route library reads through the adapter and cache as their exercised paths are ported
      (progress 2026-12-15: SYMBOL_LIBRARY_ADAPTER dispatch + enumerate probe ported into
      SymbolLibraryManager::resolve — exact KiCad/Legacy type spellings, openable-format
-     probe, disabled-first branch order; non-KiCad SCH_IO plugins and LIB_DATA cache
-     lifecycle remain open)
+     probe, disabled-first branch order; LIB_DATA load-status cache ported for both
+     managers (LOADING->LOADED/LOAD_ERROR settled once, dispatch failures uncached,
+     fetchIfLoaded/IsLibraryLoaded read cache only, rows flattened into the row cache
+     at load). Remaining: non-KiCad SCH_IO/PCB_IO plugins, async load/futures,
+     per-scope LIB_DATA maps (merged-row cache is observably equivalent here),
+     enumerate-time corrupt-body errors, PCM auto-add, table reload invalidation)
 
 Footprint-link ERC issues:
 - blocker:
@@ -2618,9 +2622,10 @@ Footprint-link ERC issues:
     FOOTPRINT_LIBRARY_ADAPTER/CV::testFootprintLink ordering — row-type plugin
     dispatch (only KiCad implemented; known non-KiCad types report NO_LIBRARY
     instead of dispatching), opened-library probe before the enabled check,
-    then FootprintExists. Remaining: non-KiCad plugin implementations,
-    corrupt-sibling enumeration errors (LOAD_ERROR), LIB_DATA/plugin cache
-    lifecycle (async load, timestamps, preload)
+    then FootprintExists; LIB_DATA load-status cache ported (settled
+    LOADED/LOAD_ERROR never re-probed, FootprintExists still hits the FS).
+    Remaining: non-KiCad plugin implementations, corrupt-sibling enumeration
+    errors (LOAD_ERROR), async load/timestamps/preload
 - unblock path:
   1. [x] add reduced footprint-library table / project source layer
   2. [x] add reduced footprint-link resolution for symbols with assigned footprints
