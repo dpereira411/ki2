@@ -15293,9 +15293,10 @@ pub(crate) fn reduced_export_node_owner<'a>(
             && pin.number.as_deref().is_some_and(|number| {
                 number == node.pin
                     || (number.starts_with('[')
-                        && crate::string_utils::expand_stacked_pin_notation(number)
-                            .0
-                            .contains(&node.pin))
+                        && crate::string_utils::stacked_pin_notation_contains(
+                            number,
+                            &node.pin,
+                        ))
             })
     })
 }

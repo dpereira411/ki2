@@ -195,6 +195,76 @@ pub fn expand_stacked_pin_notation(pin_name: &str) -> (Vec<String>, bool) {
     (expanded, true)
 }
 
+/// Allocation-free equivalent of
+/// `expand_stacked_pin_notation(pin_name).0.contains(needle)`.
+///
+/// Mirrors every branch of the expanding version, including the
+/// early returns that discard already-expanded values (invalid
+/// range parts, empty expansion) by falling back to `[pin_name]`.
+/// Range membership checks the needle against the canonical
+/// decimal formatting `format!("{prefix}{ii}")` would produce,
+/// without building the expansion.
+pub(crate) fn stacked_pin_notation_contains(pin_name: &str, needle: &str) -> bool {
+    if !pin_name.starts_with('[') || !pin_name.ends_with(']') {
+        return pin_name == needle;
+    }
+
+    let inner = &pin_name[1..pin_name.len() - 1];
+    let mut matched = false;
+    let mut expanded_any = false;
+
+    for part in inner.split(',') {
+        let part = part.trim();
+
+        if part.is_empty() {
+            continue;
+        }
+
+        if let Some(dash_pos) = part.find('-') {
+            let start_txt = part[..dash_pos].trim();
+            let end_txt = part[dash_pos + 1..].trim();
+
+            let (start_prefix, start_val) = parse_alpha_numeric_pin(start_txt);
+            let (end_prefix, end_val) = parse_alpha_numeric_pin(end_txt);
+
+            let (Some(start_val), Some(end_val)) = (start_val, end_val) else {
+                return pin_name == needle;
+            };
+
+            if start_prefix != end_prefix || start_val > end_val {
+                return pin_name == needle;
+            }
+
+            expanded_any = true;
+            if !matched {
+                if let Some(rest) = needle.strip_prefix(start_prefix) {
+                    if !rest.is_empty()
+                        && rest.bytes().all(|byte| byte.is_ascii_digit())
+                        && (rest.len() == 1 || !rest.starts_with('0'))
+                    {
+                        if let Ok(value) = rest.parse::<i64>() {
+                            if (start_val..=end_val).contains(&value) {
+                                matched = true;
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            expanded_any = true;
+            if part == needle {
+                matched = true;
+            }
+        }
+    }
+
+    if !expanded_any {
+        return pin_name == needle;
+    }
+
+    matched
+}
+
 // upstream: NUMERIC_EVALUATOR::IsOldSchoolDecimalSeparator( wxUniChar, double* )
 // parity_status: same
 // local_kind: upstream-native
@@ -471,6 +541,48 @@ mod tests {
         assert_eq!(expand("[1-3,7]").0, ["1", "2", "3", "7"]);
         assert_eq!(expand("[A1-A3]").0, ["A1", "A2", "A3"]);
         assert_eq!(expand("[ 1 , ,2 ]"), (vec!["1".into(), "2".into()], true));
+    }
+
+    #[test]
+    fn stacked_contains_matches_expansion_membership() {
+        let pins = [
+            "1",
+            " A1 ",
+            "",
+            "[1-3,7]",
+            "[A1-A3]",
+            "[ 1 , ,2 ]",
+            "[A1B2-A1B4]",
+            "[A1B2-A2B4]",
+            "[]",
+            "[,]",
+            "[1-",
+            "[-3]",
+            "[A-3]",
+            "[1-2-3]",
+            "[3-1,2]",
+            "[2,3-1]",
+            "[A01-A03]",
+            "[µ1-µ3]",
+            "[10-12]",
+            "[[1]",
+            "[1]]",
+            "[0-2]",
+        ];
+        let needles = [
+            "0", "1", "01", "2", "3", "7", "10", "11", "12", "A1", "A01", "A2", "A3",
+            "A1B2", "A1B3", "A1B4", "", " ", "[1-3,7]", "[]", "[1]", "µ2", "A",
+        ];
+        for pin in pins {
+            let expanded = expand(pin).0;
+            for needle in needles {
+                assert_eq!(
+                    stacked_pin_notation_contains(pin, needle),
+                    expanded.contains(&needle.to_string()),
+                    "pin={pin:?} needle={needle:?}"
+                );
+            }
+        }
     }
 
     #[test]

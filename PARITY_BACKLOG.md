@@ -752,7 +752,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     project; identical measured. Label traversal ranks likewise cached on the
     project; identical measured. Screen full-traversal order likewise memoized
     in the screen index; identical measured. Connected-bus candidates likewise
-    grouped by sheet path; identical measured. Ordered sheet paths likewise iterate without
+    grouped by sheet path; identical measured. Stacked-pin membership likewise
+    allocation-free (differential-tested against expansion); identical measured.
+    Ordered sheet paths likewise iterate without
     collecting; identical measured. Connected-bus owners likewise indexed by
     connection pointer; identical measured. Live wire/bus items likewise indexed by
     path for dangling checks; identical measured. Loader text-resolution schematic loops
