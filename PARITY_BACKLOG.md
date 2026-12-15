@@ -695,7 +695,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     Ancestor path checks likewise share the allocation-free helper; identical measured.
     Core/parser path checks likewise use the helper; identical measured. ERC/netlist
     uppercase checks likewise avoid repeat allocation; identical measured. Property
-    token lookups likewise match allocation-free; identical measured.
+    token lookups likewise match allocation-free; identical measured. BOM field
+    lookup likewise reuses built symbol state; identical measured.
     Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live

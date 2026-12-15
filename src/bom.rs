@@ -477,7 +477,15 @@ fn field_present_and_value(
         return None;
     }
 
-    project.resolved_symbol_property_value(bom_ref.sheet_path, bom_ref.symbol, field_name)
+    crate::loader::resolved_symbol_text_property_value_with_state(
+        &project.schematics,
+        &project.sheet_paths,
+        bom_ref.sheet_path,
+        project.project.as_ref(),
+        project.current_variant(),
+        &state,
+        field_name,
+    )
 }
 
 // upstream: FIELDS_EDITOR_GRID_DATA_MODEL::GetValue( group, col, ..., resolveVars, listMixedValues )

@@ -5167,6 +5167,26 @@ pub(crate) fn resolved_symbol_text_property_value(
     field_name: &str,
 ) -> Option<String> {
     let state = resolved_symbol_text_state(symbol, &loaded_path.instance_path, current_variant);
+    resolved_symbol_text_property_value_with_state(
+        schematics,
+        sheet_paths,
+        loaded_path,
+        project,
+        current_variant,
+        &state,
+        field_name,
+    )
+}
+
+pub(crate) fn resolved_symbol_text_property_value_with_state(
+    schematics: &[Schematic],
+    sheet_paths: &[LoadedSheetPath],
+    loaded_path: &LoadedSheetPath,
+    project: Option<&LoadedProjectSettings>,
+    current_variant: Option<&str>,
+    state: &ResolvedSymbolTextState,
+    field_name: &str,
+) -> Option<String> {
     let value = resolved_text_property_value(&state.properties, field_name)?;
 
     Some(resolve_text_variables(
