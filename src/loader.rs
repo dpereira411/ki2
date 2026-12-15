@@ -1496,9 +1496,12 @@ pub fn load_schematic_tree(root: &Path) -> Result<LoadResult, Error> {
     let mut sheet_children_by_parent: HashMap<String, Vec<usize>> = HashMap::new();
     for (index, sheet_path) in sheet_paths.iter().enumerate() {
         sheet_paths_by_instance.insert(sheet_path.instance_path.clone(), index);
+        if !sheet_paths_by_symbol_path.contains_key(sheet_path.symbol_path.as_str()) {
+            sheet_paths_by_symbol_path.insert(sheet_path.symbol_path.clone(), Vec::new());
+        }
         sheet_paths_by_symbol_path
-            .entry(sheet_path.symbol_path.clone())
-            .or_default()
+            .get_mut(sheet_path.symbol_path.as_str())
+            .expect("symbol-path bucket just ensured")
             .push(index);
     }
     for (index, sheet_path) in sheet_paths.iter().enumerate() {
@@ -1521,9 +1524,12 @@ pub fn load_schematic_tree(root: &Path) -> Result<LoadResult, Error> {
                 sheet_path.instance_path.clone(),
                 parent.instance_path.clone(),
             );
+            if !sheet_children_by_parent.contains_key(parent.instance_path.as_str()) {
+                sheet_children_by_parent.insert(parent.instance_path.clone(), Vec::new());
+            }
             sheet_children_by_parent
-                .entry(parent.instance_path.clone())
-                .or_default()
+                .get_mut(parent.instance_path.as_str())
+                .expect("child-sheet bucket just ensured")
                 .push(index);
         }
     }
@@ -2242,7 +2248,15 @@ impl SchematicLoader {
                     continue;
                 }
 
-                let duplicate_index = seen_refs.entry(reference.clone()).or_insert(0);
+                let duplicate_index = match seen_refs.get_mut(reference.as_str()) {
+                    Some(count) => count,
+                    None => {
+                        seen_refs.insert(reference.clone(), 0);
+                        seen_refs
+                            .get_mut(reference.as_str())
+                            .expect("seen-ref bucket just ensured")
+                    }
+                };
                 let mut normalized = reference;
 
                 if *duplicate_index > 0 {

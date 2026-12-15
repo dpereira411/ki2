@@ -854,6 +854,7 @@ This file is the authoritative execution backlog for parity work in this reposit
     ERC grouping/dedup and loader occurrence counts likewise probe; identical measured.
     Builder occurrence caches likewise probe before cloning; identical measured.
     ERC dedup/grouping buckets likewise probe before cloning; identical measured.
+    Loader/core sheet-index buckets likewise probe before cloning; identical measured.
     Ordered sheet paths likewise iterate without
     collecting; identical measured. Connected-bus owners likewise indexed by
     connection pointer; identical measured. Live wire/bus items likewise indexed by

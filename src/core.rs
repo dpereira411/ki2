@@ -87,9 +87,15 @@ impl SchematicProject {
         let mut sheet_children_by_parent: HashMap<String, Vec<usize>> = HashMap::new();
         let mut sheet_paths_by_symbol_path: HashMap<String, Vec<usize>> = HashMap::new();
         for (index, sheet_path) in load.sheet_paths.iter().enumerate() {
+            if !sheet_paths_by_symbol_path
+                .contains_key(sheet_path.symbol_path.as_str())
+            {
+                sheet_paths_by_symbol_path
+                    .insert(sheet_path.symbol_path.clone(), Vec::new());
+            }
             sheet_paths_by_symbol_path
-                .entry(sheet_path.symbol_path.clone())
-                .or_default()
+                .get_mut(sheet_path.symbol_path.as_str())
+                .expect("symbol-path bucket just ensured")
                 .push(index);
         }
         for (index, sheet_path) in load.sheet_paths.iter().enumerate() {
@@ -116,9 +122,13 @@ impl SchematicProject {
                     sheet_path.instance_path.clone(),
                     parent.instance_path.clone(),
                 );
+                if !sheet_children_by_parent.contains_key(parent.instance_path.as_str()) {
+                    sheet_children_by_parent
+                        .insert(parent.instance_path.clone(), Vec::new());
+                }
                 sheet_children_by_parent
-                    .entry(parent.instance_path.clone())
-                    .or_default()
+                    .get_mut(parent.instance_path.as_str())
+                    .expect("child-sheet bucket just ensured")
                     .push(index);
             }
         }
@@ -747,7 +757,9 @@ impl SchematicProject {
             for (index, item) in schematic.screen.items.iter().enumerate() {
                 if let crate::model::SchItem::Symbol(symbol) = item {
                     if let Some(uuid) = symbol.uuid.as_ref() {
-                        by_uuid.entry(uuid.clone()).or_insert(index);
+                        if !by_uuid.contains_key(uuid.as_str()) {
+                            by_uuid.insert(uuid.clone(), index);
+                        }
                     }
                 }
             }
