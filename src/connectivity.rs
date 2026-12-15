@@ -14112,6 +14112,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     }
     pending_subgraphs.extend(implicit_members);
 
+    let mut net_base_pin_keys = BTreeMap::<String, BTreeSet<ReducedNetBasePinKey>>::new();
     for (
         (_sheet_instance_path, reference, pin_number),
         (net_name, net_class, has_no_connect, node, base_pin_key),
@@ -14130,7 +14131,12 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         }
         net_nodes.1 |= has_no_connect;
         net_nodes.2.insert((reference, pin_number), node);
-        if !net_nodes.3.contains(&base_pin_key) {
+        let seen_keys = net_base_pin_keys.entry(net_name.clone()).or_default();
+        if seen_keys.is_empty() {
+            // Seed from any pins the entry was created with.
+            seen_keys.extend(net_nodes.3.iter().cloned());
+        }
+        if seen_keys.insert(base_pin_key.clone()) {
             net_nodes.3.push(base_pin_key);
         }
     }
