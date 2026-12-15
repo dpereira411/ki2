@@ -66,11 +66,18 @@ This file is the authoritative execution backlog for parity work in this reposit
   output; ki2 matches). SYSRST- has no length collision with any
   other visible marker or file item position, and its exact-position
   isolated_pin_label pair serializes differently (settings key), so
-  set equivalence alone cannot drop it; the earlier LLDB-era
-  'dropped in visitMarkers' attribution is not reproduced by source
-  reading — the drop sits in layout-dependent upstream
-  creation/filtering around it. Gate 1 pointer-order class; do not
-  fit.
+  set equivalence alone cannot drop it: for the same-position pair
+  plus any same-length third marker, every insertion order yields
+  both SYSRST markers present in the set or both absent (the first
+  same-length insertion blocks the rest; the same-position pair
+  then survives or falls together) — yet native output always has
+  isolated_pin_label present and pin_not_connected absent
+  (12/12 normal runs). Therefore the pnc SYSRST- marker is absent
+  from the screen at visitMarkers time in normal runs:
+  creation-side layout dependence (consistent with LLDB captures
+  seeing it created), not a visitMarkers drop. The earlier
+  LLDB-era attribution to visitMarkers is superseded by this
+  analysis. Gate 1 pointer-order class; do not fit.
   Partial progress 2026-12-14: live_subgraph_creation_rank was changed
   to exact member-identity positions (pin members resolve to their own
   SymbolPin cache entry instead of collapsing to their symbol's first
