@@ -13207,7 +13207,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         (
             String,
             bool,
-            BTreeMap<(String, String), ReducedNetNode>,
+            BTreeMap<String, BTreeMap<String, ReducedNetNode>>,
             Vec<ReducedNetBasePinKey>,
         ),
     >::new();
@@ -14332,7 +14332,11 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             net_nodes.0 = net_class.clone();
         }
         net_nodes.1 |= has_no_connect;
-        net_nodes.2.insert((reference, pin_number), node);
+        net_nodes
+            .2
+            .entry(reference)
+            .or_default()
+            .insert(pin_number, node);
         let seen_keys = net_base_pin_keys.entry(net_name.clone()).or_default();
         if seen_keys.is_empty() {
             // Seed from any pins the entry was created with.
@@ -15200,7 +15204,7 @@ fn collect_reduced_project_net_map_from_subgraphs(
         (
             String,
             bool,
-            BTreeMap<(String, String), ReducedNetNode>,
+            BTreeMap<String, BTreeMap<String, ReducedNetNode>>,
             Vec<ReducedProjectBasePin>,
         ),
     >::new();
@@ -15301,7 +15305,9 @@ fn collect_reduced_project_net_map_from_subgraphs(
         entry.1 |= has_no_connect;
         entry
             .2
-            .insert((node.reference.clone(), node.pin.clone()), node);
+            .entry(node.reference.clone())
+            .or_default()
+            .insert(node.pin.clone(), node);
         if let Some(base_pin) = base_pin_key {
             let seen_keys = grouped_base_pin_keys
                 .entry(group_key)
@@ -15316,7 +15322,10 @@ fn collect_reduced_project_net_map_from_subgraphs(
         .into_iter()
         .filter_map(
             |((code, name), (class, has_no_connect, nodes, base_pins))| {
-                let nodes = nodes.into_values().collect::<Vec<_>>();
+                let nodes = nodes
+                    .into_values()
+                    .flat_map(|by_pin| by_pin.into_values())
+                    .collect::<Vec<_>>();
                 ((!nodes.is_empty())
                     || !base_pins.is_empty()
                     || driven.contains(&(code, name.clone())))
@@ -15502,7 +15511,7 @@ fn live_reduced_project_net_map_entries(
         (
             String,
             bool,
-            BTreeMap<(String, String), ReducedNetNode>,
+            BTreeMap<String, BTreeMap<String, ReducedNetNode>>,
             Vec<ReducedProjectBasePin>,
         ),
     >::new();
@@ -15687,7 +15696,9 @@ fn live_reduced_project_net_map_entries(
         entry.1 |= has_no_connect;
         entry
             .2
-            .insert((node.reference.clone(), node.pin.clone()), node);
+            .entry(node.reference.clone())
+            .or_default()
+            .insert(node.pin.clone(), node);
         if let Some(base_pin) = base_pin_key {
             let seen_keys = grouped_base_pin_keys
                 .entry(group_key)
@@ -15702,7 +15713,10 @@ fn live_reduced_project_net_map_entries(
         .into_iter()
         .filter_map(
             |((code, name), (class, has_no_connect, nodes, base_pins))| {
-                let nodes = nodes.into_values().collect::<Vec<_>>();
+                let nodes = nodes
+                    .into_values()
+                    .flat_map(|by_pin| by_pin.into_values())
+                    .collect::<Vec<_>>();
                 ((!nodes.is_empty())
                     || !base_pins.is_empty()
                     || driven.contains(&(code, name.clone())))
