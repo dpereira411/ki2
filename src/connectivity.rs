@@ -13779,7 +13779,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     points,
                     source_items: connected_component.source_items.clone(),
                     nodes: nodes.clone(),
-                    base_pins: base_pins.clone(),
+                    base_pins,
                     label_links,
                     no_connect_points,
                     hier_sheet_pins,
@@ -13801,10 +13801,14 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     )
                 });
 
+                let pushed_base_pins = &pending_subgraphs
+                    .last()
+                    .expect("pending subgraph just pushed")
+                    .base_pins;
                 all_base_pins_by_net
                     .entry(pending_name.clone())
                     .or_default()
-                    .extend(base_pins.iter().map(|base_pin| base_pin.key.clone()));
+                    .extend(pushed_base_pins.iter().map(|base_pin| base_pin.key.clone()));
 
                 for node in nodes {
                     let key = (
@@ -13812,7 +13816,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                         node.reference.clone(),
                         node.pin.clone(),
                     );
-                    let base_pin_key = base_pins
+                    let base_pin_key = pushed_base_pins
                         .iter()
                         .find(|base_pin| {
                             base_pin.key.symbol_uuid.is_some()
@@ -13829,7 +13833,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                                     .unwrap_or(base_pin.key.name.is_none())
                         })
                         .map(|base_pin| base_pin.key.clone())
-                        .or_else(|| base_pins.first().map(|base_pin| base_pin.key.clone()))
+                        .or_else(|| pushed_base_pins.first().map(|base_pin| base_pin.key.clone()))
                         .expect("shared reduced net map must keep base pin identity");
 
                     let candidate = (

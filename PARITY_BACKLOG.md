@@ -622,7 +622,9 @@ This file is the authoritative execution backlog for parity work in this reposit
     likewise reuses its cloned effective connection; identical measured.
     Pending-to-reduced conversion likewise moves fields instead of
     cloning them; identical measured. Pending drivers/points likewise
-    move at construction; identical measured. Sheet
+    move at construction; identical measured. Pending base pins likewise
+    move and are read back from the pushed pending; identical measured.
+    Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
