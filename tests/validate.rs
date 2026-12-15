@@ -5399,6 +5399,93 @@ fn erc_reports_text_assertions_on_exercised_items() {
     let _ = fs::remove_file(path);
 }
 
+// upstream: SCH_SYMBOL::ResolveTextVar() special-token branches
+//   (SIM.* empty, FOOTPRINT_LIBRARY/NAME split, UNIT sub-reference,
+//   SHORT_REFERENCE, SYMBOL_LIBRARY/NAME/DESCRIPTION/KEYWORDS,
+//   EXCLUDE_FROM_*/DNP) — verified against kicad-cli 10.0.0 ERC: every
+//   special token resolves, ${UNKNOWN_THING} and lowercase ${unit}
+//   (case-sensitive IsSameAs) stay unresolved.
+#[test]
+fn erc_symbol_special_text_vars_resolve_like_upstream() {
+    let path = temp_schematic(
+        "erc_symbol_special_text_vars",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "73510000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (symbol
+    (lib_id "Device:R")
+    (at 10 0 0)
+    (unit 2)
+    (uuid "73510000-0000-0000-0000-000000000002")
+    (property "Reference" "U1")
+    (property "Value" "${UNIT}-${SYMBOL_NAME}-${SIM.DEVICE}")
+    (property "Footprint" "MyLib:MyFp")
+    (property "Custom" "${FOOTPRINT_LIBRARY}/${FOOTPRINT_NAME}/${SHORT_REFERENCE}/${SYMBOL_LIBRARY}")
+    (property "Custom2" "${EXCLUDE_FROM_BOM}")
+    (property "Custom3" "${UNKNOWN_THING}")
+    (property "Custom4" "${unit}")
+    (property "Custom5" "${SYMBOL_DESCRIPTION}/${SYMBOL_KEYWORDS}/${EXCLUDE_FROM_SIM}/${DNP}")
+    (instances
+      (project "probe"
+        (path "/73510000-0000-0000-0000-000000000002" (reference "U1") (unit 2)))))
+)"#,
+    );
+
+    let load = load_schematic_tree(&path).expect("load tree");
+    let project = SchematicProject::from_load_result(load);
+    let diagnostics = erc::run(&project)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "erc-unresolved-variable")
+        .collect::<Vec<_>>();
+
+    assert_eq!(diagnostics.len(), 2);
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.message == "Unresolved text variable in symbol field 'Custom3'"
+    }));
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.message == "Unresolved text variable in symbol field 'Custom4'"
+    }));
+
+    let sheet_path = &project.sheet_paths[0];
+    let symbol = project.schematics[0]
+        .screen
+        .items
+        .iter()
+        .find_map(|item| match item {
+            SchItem::Symbol(symbol) => Some(symbol),
+            _ => None,
+        })
+        .expect("placed symbol");
+    assert_eq!(
+        project
+            .resolved_symbol_property_value(sheet_path, symbol, "Value")
+            .as_deref(),
+        Some("B-R-")
+    );
+    assert_eq!(
+        project
+            .resolved_symbol_property_value(sheet_path, symbol, "Custom")
+            .as_deref(),
+        Some("MyLib/MyFp/U1/Device")
+    );
+    assert_eq!(
+        project
+            .resolved_symbol_property_value(sheet_path, symbol, "Custom2")
+            .as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        project
+            .resolved_symbol_property_value(sheet_path, symbol, "Custom5")
+            .as_deref(),
+        Some("///")
+    );
+
+    let _ = fs::remove_file(path);
+}
+
 #[test]
 fn erc_reports_unresolved_text_variables_in_linked_library_items() {
     let path = temp_schematic(

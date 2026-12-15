@@ -2097,6 +2097,15 @@ Loader / hierarchy:
 - operational and broadly close to upstream
 - remaining sign-off gaps are connection-backed shown text, fuller hatch/cache behavior, and any
   richer occurrence-owned state later needed by ERC
+- progress 2026-12-15: SCH_SYMBOL::ResolveTextVar special-token branches ported
+  (loader::resolve_symbol_special_text_var: SIM.* empty, unset template fields empty,
+  FOOTPRINT_LIBRARY/NAME, UNIT, SHORT_REFERENCE, SYMBOL_LIBRARY/NAME/DESCRIPTION/KEYWORDS,
+  EXCLUDE_FROM_BOM/BOARD/SIM + DNP sheet-or-symbol flags), wired into the ERC TestTextVars
+  symbol-field/lib-text chains and resolved_symbol_text_property_value_with_state;
+  verified per-token against kicad-cli 10.0.0 (special tokens resolve; lowercase ${unit}
+  and unknown tokens stay unresolved in both). Remaining in this family: OP(...)
+  operating-point tokens (SPICE subsystem, out of scope), pin-function tokens in
+  symbol-field context, rule-area directive flag contribution to ResolveExcluded*
 
 Connection graph:
 - this is the primary active subsystem

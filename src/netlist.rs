@@ -312,6 +312,7 @@ fn collect_component_class_names_for_all_symbol_units(
                         candidate_path,
                         project.project.as_ref(),
                         project.current_variant(),
+                        candidate_symbol,
                         &project.cached_resolved_symbol_text_state(
                             candidate_symbol,
                             &candidate_path.instance_path,
@@ -698,6 +699,7 @@ fn collect_ordered_netlist_symbols<'a>(
                 sheet_path,
                 project.project.as_ref(),
                 project.current_variant(),
+                symbol,
                 &project.cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path),
                 "Reference",
             ) else {
@@ -1216,6 +1218,7 @@ fn symbol_to_xml_component(
                         candidate_path,
                         project.project.as_ref(),
                         project.current_variant(),
+                        candidate_symbol,
                         &project.cached_resolved_symbol_text_state(
                             candidate_symbol,
                             &candidate_path.instance_path,

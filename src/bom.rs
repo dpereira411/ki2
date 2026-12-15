@@ -470,6 +470,7 @@ fn field_present_and_value(
         bom_ref.sheet_path,
         project.project.as_ref(),
         project.current_variant(),
+        bom_ref.symbol,
         &state,
         field_name,
     )

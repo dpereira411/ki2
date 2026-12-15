@@ -5338,6 +5338,228 @@ pub(crate) fn resolved_symbol_text_state(
     state
 }
 
+// upstream: SCH_SYMBOL::ResolveTextVar() branches after the field loop
+//   (sch_symbol.cpp) — SIM.* tokens resolve empty, unset template field
+//   names resolve empty, then FOOTPRINT_LIBRARY / FOOTPRINT_NAME split
+//   the footprint field on ':', UNIT is SubReference(GetUnitSelection()),
+//   SHORT_REFERENCE is GetRef(path, false) with the unannotated
+//   prefix+"?" fallback, SYMBOL_LIBRARY/SYMBOL_NAME split the lib id,
+//   SYMBOL_DESCRIPTION/SYMBOL_KEYWORDS read the library symbol, and
+//   EXCLUDE_FROM_BOM/BOARD/SIM + DNP fire when the sheet path or the
+//   symbol itself is excluded. Token matching is case-sensitive
+//   (IsSameAs), unlike the case-insensitive field loop before it.
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: OP(...) operating-point tokens stay unresolved (the SPICE
+//   model subsystem is out of scope); pin-function tokens
+//   (NET_NAME(pin), REFERENCE(pin), ...) stay unresolved in symbol-field
+//   context (graph-backed pin resolution exists only on cross-reference
+//   paths); rule-area directive flags do not contribute to the
+//   ResolveExcluded* side (sheet-state flags only, matching the existing
+//   sheet resolver limitation); footprint/description/keyword texts
+//   resolve nested tokens through the sheet/schematic chain only, and
+//   field-loop values are returned raw (single-pass expansion)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn resolve_symbol_special_text_var(
+    schematics: &[Schematic],
+    sheet_paths: &[LoadedSheetPath],
+    loaded_path: &LoadedSheetPath,
+    project: Option<&LoadedProjectSettings>,
+    current_variant: Option<&str>,
+    symbol: &crate::model::Symbol,
+    state: &ResolvedSymbolTextState,
+    token: &str,
+) -> Option<String> {
+    if matches!(
+        token,
+        "SIM.DEVICE" | "SIM.TYPE" | "SIM.PINS" | "SIM.PARAMS" | "SIM.LIBRARY" | "SIM.NAME"
+    ) {
+        return Some(String::new());
+    }
+
+    if let Some(settings) = project {
+        for name in &settings.schematic.template_field_names {
+            if token == name || token == name.to_ascii_uppercase() {
+                return Some(String::new());
+            }
+        }
+    }
+
+    let resolve_nested = |text: &str| {
+        resolve_text_variables(
+            text,
+            &|nested| {
+                resolve_sheet_text_var(
+                    schematics,
+                    sheet_paths,
+                    loaded_path,
+                    project,
+                    current_variant,
+                    nested,
+                    0,
+                )
+                .or_else(|| {
+                    resolve_schematic_text_var(
+                        schematics,
+                        loaded_path,
+                        project,
+                        current_variant,
+                        nested,
+                    )
+                })
+            },
+            0,
+        )
+    };
+
+    match token {
+        "FOOTPRINT_LIBRARY" | "FOOTPRINT_NAME" => {
+            let footprint =
+                resolved_text_property_value(&state.properties, "Footprint").unwrap_or_default();
+            let footprint = resolve_nested(&footprint);
+            let mut parts = footprint.split(':');
+            if token == "FOOTPRINT_LIBRARY" {
+                Some(parts.next().unwrap_or_default().to_string())
+            } else {
+                Some(parts.nth(1).unwrap_or_default().to_string())
+            }
+        }
+        "UNIT" => {
+            let unit = symbol
+                .instances
+                .iter()
+                .find(|instance| instance.path == loaded_path.instance_path)
+                .and_then(|instance| instance.unit)
+                .or(symbol.unit)
+                .unwrap_or(0);
+            Some(crate::connectivity::schematic_subreference(project, unit))
+        }
+        "SHORT_REFERENCE" => {
+            let reference =
+                resolved_text_property_value(&state.properties, "Reference").unwrap_or_default();
+            if !reference.is_empty() {
+                return Some(reference);
+            }
+            // upstream: UTIL::GetRefDesUnannotated(m_prefix) — prefix with
+            //   trailing digits/question marks stripped, plus "?"
+            let mut prefix = symbol.prefix.as_str();
+            while let Some(last) = prefix.chars().last() {
+                if last.is_ascii_digit() || last == '?' {
+                    prefix = &prefix[..prefix.len() - last.len_utf8()];
+                } else {
+                    break;
+                }
+            }
+            Some(format!("{prefix}?"))
+        }
+        "SYMBOL_LIBRARY" | "SYMBOL_NAME" => {
+            let lib_id = if !symbol.lib_id.is_empty() {
+                symbol.lib_id.as_str()
+            } else {
+                symbol
+                    .lib_symbol
+                    .as_ref()
+                    .map(|lib_symbol| lib_symbol.lib_id.as_str())
+                    .unwrap_or_default()
+            };
+            match lib_id.split_once(':') {
+                Some((nickname, _)) if token == "SYMBOL_LIBRARY" => {
+                    Some(nickname.to_string())
+                }
+                Some((_, item_name)) if token == "SYMBOL_NAME" => Some(item_name.to_string()),
+                _ if token == "SYMBOL_NAME" => Some(lib_id.to_string()),
+                _ => Some(String::new()),
+            }
+        }
+        "SYMBOL_DESCRIPTION" => {
+            let raw = symbol
+                .lib_symbol
+                .as_ref()
+                .and_then(|lib_symbol| {
+                    lib_symbol
+                        .properties
+                        .iter()
+                        .find(|property| {
+                            property.kind == crate::model::PropertyKind::SymbolDescription
+                        })
+                        .map(|property| property.value.clone())
+                        .filter(|value| !value.is_empty())
+                        .or_else(|| lib_symbol.description.clone())
+                })
+                .unwrap_or_default();
+            Some(resolve_nested(&raw))
+        }
+        "SYMBOL_KEYWORDS" => {
+            let raw = symbol
+                .lib_symbol
+                .as_ref()
+                .and_then(|lib_symbol| lib_symbol.keywords.clone())
+                .unwrap_or_default();
+            Some(resolve_nested(&raw))
+        }
+        "EXCLUDE_FROM_BOM" | "EXCLUDE_FROM_BOARD" | "EXCLUDE_FROM_SIM" | "DNP" => {
+            // upstream: aPath->GetExcluded*(variant) (sheet chain, via the
+            //   sheet resolver) OR this->ResolveExcluded*(path, variant);
+            //   the symbol side reads the variant override, then the
+            //   occurrence base, then the placed symbol flags
+            let own_excluded = {
+                let variant_flags = current_variant.and_then(|variant_name| {
+                    symbol
+                        .instances
+                        .iter()
+                        .find(|instance| instance.path == loaded_path.instance_path)
+                        .and_then(|instance| instance.variants.get(variant_name))
+                });
+                let base = symbol.occurrence_base.as_deref();
+                match token {
+                    "EXCLUDE_FROM_BOM" => !variant_flags.map_or(
+                        base.map_or(symbol.in_bom, |base| base.in_bom),
+                        |variant| variant.in_bom,
+                    ),
+                    "EXCLUDE_FROM_BOARD" => !variant_flags.map_or(
+                        base.map_or(symbol.on_board, |base| base.on_board),
+                        |variant| variant.on_board,
+                    ),
+                    "EXCLUDE_FROM_SIM" => variant_flags.map_or(
+                        base.map_or(symbol.excluded_from_sim, |base| base.excluded_from_sim),
+                        |variant| variant.excluded_from_sim,
+                    ),
+                    _ => variant_flags.map_or(
+                        base.map_or(symbol.dnp, |base| base.dnp),
+                        |variant| variant.dnp,
+                    ),
+                }
+            };
+            let excluded_text = match token {
+                "EXCLUDE_FROM_BOM" => "Excluded from BOM",
+                "EXCLUDE_FROM_BOARD" => "Excluded from board",
+                "EXCLUDE_FROM_SIM" => "Excluded from simulation",
+                _ => "DNP",
+            };
+            if own_excluded {
+                return Some(excluded_text.to_string());
+            }
+            let sheet_excluded = resolve_sheet_text_var(
+                schematics,
+                sheet_paths,
+                loaded_path,
+                project,
+                current_variant,
+                token,
+                0,
+            );
+            Some(
+                sheet_excluded
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or_default(),
+            )
+        }
+        _ => None,
+    }
+}
+
 // Upstream parity: reduced local analogue for the shown-text read taken from symbol fields by
 // `SCH_FIELD::GetShownText()` on the exporter/loader path. This is not a 1:1 symbol resolver
 // because the Rust tree still resolves from loaded occurrence snapshots instead of KiCad's live
@@ -5360,6 +5582,7 @@ pub(crate) fn resolved_symbol_text_property_value(
         loaded_path,
         project,
         current_variant,
+        symbol,
         &state,
         field_name,
     )
@@ -5371,23 +5594,41 @@ pub(crate) fn resolved_symbol_text_property_value_with_state(
     loaded_path: &LoadedSheetPath,
     project: Option<&LoadedProjectSettings>,
     current_variant: Option<&str>,
+    symbol: &crate::model::Symbol,
     state: &ResolvedSymbolTextState,
     field_name: &str,
 ) -> Option<String> {
     let value = resolved_text_property_value(&state.properties, field_name)?;
 
+    // upstream: SCH_SYMBOL::ResolveTextVar order for nested tokens —
+    //   field loop, then the special-token branches, then the
+    //   SCHEMATIC::ResolveTextVar sheet/schematic fallback
     Some(resolve_text_variables(
         &value,
         &|nested| {
-            resolve_sheet_text_var(
-                schematics,
-                sheet_paths,
-                loaded_path,
-                project,
-                current_variant,
-                nested,
-                0,
-            )
+            resolved_text_property_value(&state.properties, nested).or_else(|| {
+                resolve_symbol_special_text_var(
+                    schematics,
+                    sheet_paths,
+                    loaded_path,
+                    project,
+                    current_variant,
+                    symbol,
+                    state,
+                    nested,
+                )
+            })
+            .or_else(|| {
+                resolve_sheet_text_var(
+                    schematics,
+                    sheet_paths,
+                    loaded_path,
+                    project,
+                    current_variant,
+                    nested,
+                    0,
+                )
+            })
             .or_else(|| {
                 resolve_schematic_text_var(
                     schematics,

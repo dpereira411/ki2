@@ -10393,7 +10393,7 @@ fn projected_pin_default_net_name(
 // local_only_reason: supplies the configured per-unit token while the loader remains a parsed tree
 // replaced_by: live schematic settings owner when pin connections become native objects
 // remove_when: graph pin naming reads GetRef(aPath, true) from the occurrence-owned symbol
-fn schematic_subreference(
+pub(crate) fn schematic_subreference(
     project: Option<&crate::loader::LoadedProjectSettings>,
     unit_number: i32,
 ) -> String {

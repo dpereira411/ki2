@@ -1589,12 +1589,23 @@ fn shown_symbol_property_text(
     property: &Property,
 ) -> String {
     let state = project.cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path);
-    shown_symbol_property_text_with_state(project, sheet_path, &state, property)
+    shown_symbol_property_text_with_state(project, sheet_path, symbol, &state, property)
 }
 
+// upstream: SCH_SYMBOL::ResolveTextVar() chain as consulted by
+//   SCH_FIELD::GetShownText() during ERC_TESTER::TestTextVars —
+//   cross-reference, field loop, special tokens, sheet fallback
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: OP(...) and pin-function tokens stay unresolved here
+//   (see resolve_symbol_special_text_var); field values return raw
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 fn shown_symbol_property_text_with_state(
     project: &SchematicProject,
     sheet_path: &crate::loader::LoadedSheetPath,
+    symbol: &crate::model::Symbol,
     state: &crate::loader::ResolvedSymbolTextState,
     property: &Property,
 ) -> String {
@@ -1615,17 +1626,30 @@ fn shown_symbol_property_text_with_state(
                 }
             }
 
-            resolved_property_value(&state.properties, token).or_else(|| {
-                resolve_sheet_text_var(
-                    &project.schematics,
-                    &project.sheet_paths,
-                    sheet_path,
-                    project.project.as_ref(),
-                    project.current_variant(),
-                    token,
-                    1,
-                )
-            })
+            resolved_property_value(&state.properties, token)
+                .or_else(|| {
+                    crate::loader::resolve_symbol_special_text_var(
+                        &project.schematics,
+                        &project.sheet_paths,
+                        sheet_path,
+                        project.project.as_ref(),
+                        project.current_variant(),
+                        symbol,
+                        state,
+                        token,
+                    )
+                })
+                .or_else(|| {
+                    resolve_sheet_text_var(
+                        &project.schematics,
+                        &project.sheet_paths,
+                        sheet_path,
+                        project.project.as_ref(),
+                        project.current_variant(),
+                        token,
+                        1,
+                    )
+                })
         },
         0,
     )
@@ -1634,6 +1658,7 @@ fn shown_symbol_property_text_with_state(
 fn shown_lib_draw_text_with_state(
     project: &SchematicProject,
     sheet_path: &crate::loader::LoadedSheetPath,
+    symbol: &crate::model::Symbol,
     state: &crate::loader::ResolvedSymbolTextState,
     text: &str,
 ) -> String {
@@ -1654,17 +1679,30 @@ fn shown_lib_draw_text_with_state(
                 }
             }
 
-            resolved_property_value(&state.properties, token).or_else(|| {
-                resolve_sheet_text_var(
-                    &project.schematics,
-                    &project.sheet_paths,
-                    sheet_path,
-                    project.project.as_ref(),
-                    project.current_variant(),
-                    token,
-                    1,
-                )
-            })
+            resolved_property_value(&state.properties, token)
+                .or_else(|| {
+                    crate::loader::resolve_symbol_special_text_var(
+                        &project.schematics,
+                        &project.sheet_paths,
+                        sheet_path,
+                        project.project.as_ref(),
+                        project.current_variant(),
+                        symbol,
+                        state,
+                        token,
+                    )
+                })
+                .or_else(|| {
+                    resolve_sheet_text_var(
+                        &project.schematics,
+                        &project.sheet_paths,
+                        sheet_path,
+                        project.project.as_ref(),
+                        project.current_variant(),
+                        token,
+                        1,
+                    )
+                })
         },
         0,
     )
@@ -1828,7 +1866,7 @@ pub fn check_unresolved_text_variables(project: &SchematicProject) -> Vec<Diagno
                         .cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path);
                     for property in &symbol.properties {
                         let shown =
-                            shown_symbol_property_text_with_state(project, sheet_path, &state, property);
+                            shown_symbol_property_text_with_state(project, sheet_path, symbol, &state, property);
 
                         if shown.contains("${") {
                             diagnostics.push(unresolved_variable_diagnostic(
@@ -1854,7 +1892,7 @@ pub fn check_unresolved_text_variables(project: &SchematicProject) -> Vec<Diagno
                                 continue;
                             };
                             let shown =
-                                shown_lib_draw_text_with_state(project, sheet_path, &state, text);
+                                shown_lib_draw_text_with_state(project, sheet_path, symbol, &state, text);
 
                             if shown.contains("${") {
                                 diagnostics.push(unresolved_variable_diagnostic(

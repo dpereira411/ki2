@@ -228,6 +228,7 @@ impl SchematicProject {
             sheet_path,
             self.project.as_ref(),
             self.current_variant(),
+            symbol,
             &self.cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path),
             field_name,
         )
