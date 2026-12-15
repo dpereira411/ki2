@@ -9,8 +9,7 @@ use crate::loader::{
     points_equal, reduced_net_name_sheet_path_prefix, reduced_shown_sheet_pin_text,
     resolve_point_connectivity_text_var, resolve_schematic_text_var, resolve_sheet_field_text,
     resolve_sheet_text_var, resolve_text_variables,
-    resolved_label_text_property_values_without_connectivity, resolved_symbol_text_state,
-    resolved_symbol_text_property_value, resolved_symbol_text_property_values_with_state,
+    resolved_label_text_property_values_without_connectivity, resolved_symbol_text_property_value,
     shown_label_text_without_connectivity, shown_sheet_pin_text,
 };
 use crate::model::{
@@ -9016,22 +9015,13 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
                             );
                         }
                     }
-                    Some(SchItem::Symbol(symbol)) => {
-                        let state = resolved_symbol_text_state(
-                            symbol,
-                            &sheet_path.instance_path,
-                            inputs.current_variant,
-                        );
-                        netclasses.extend(resolved_symbol_text_property_values_with_state(
-                            inputs.schematics,
-                            inputs.sheet_paths,
-                            sheet_path,
-                            inputs.project,
-                            inputs.current_variant,
-                            &state,
-                            "Netclass",
-                        ));
-                    }
+                    // upstream: SCH_SYMBOL itself never enters
+                    //   CONNECTION_GRAPH::m_items (updateSymbolConnectivity
+                    //   emplaces only its SCH_PIN children), so a symbol's
+                    //   own Netclass field is never read by
+                    //   GetNetclassesForDriver. Verified against kicad-cli:
+                    //   a symbol Netclass field leaves the net class Default.
+                    Some(SchItem::Symbol(_)) => {}
                     Some(SchItem::Sheet(sheet)) => {
                         for property in &sheet.properties {
                             if property.canonical_name(false) != "Netclass" {
@@ -24964,17 +24954,31 @@ where
         })
 }
 
+// upstream: gate for the Recalculate netclass sweep — upstream always runs
+//   GetNetclassesForDriver over every m_items item; this reduced gate only
+//   skips schematics that cannot produce a canonical "Netclass" field on
+//   any label or sheet child field (label-parent "Net Class" mapped).
+//   Symbol fields are excluded: SCH_SYMBOL never enters m_items upstream.
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: broader than upstream need (case-insensitive label keys also
+//   open the gate); the sweep itself filters by exact canonical name
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 fn schematic_has_netclass_fields(schematic: &Schematic) -> bool {
     schematic.screen.items.iter().any(|item| match item {
         SchItem::Label(label) => label.properties.iter().any(|property| {
-            if label.kind == LabelKind::Directive {
-                ["NETCLASS", "NET CLASS", "NET_CLASS"]
-                    .iter()
-                    .any(|key| property.key.eq_ignore_ascii_case(key))
-            } else {
-                crate::loader::property_matches_upper_name(property, "NETCLASS")
-            }
+            property.canonical_name(true) == "Netclass"
+                || (label.kind == LabelKind::Directive
+                    && ["NETCLASS", "NET CLASS", "NET_CLASS"]
+                        .iter()
+                        .any(|key| property.key.eq_ignore_ascii_case(key)))
         }),
+        SchItem::Sheet(sheet) => sheet
+            .properties
+            .iter()
+            .any(|property| property.canonical_name(false) == "Netclass"),
         _ => false,
     })
 }

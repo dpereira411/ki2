@@ -2616,6 +2616,66 @@ fn cli_netlist_exports_component_classes() {
 }
 
 #[test]
+fn cli_netlist_ignores_symbol_child_netclass_field() {
+    // upstream: CONNECTION_GRAPH::updateSymbolConnectivity() emplaces only
+    //   SCH_PIN children into m_items, never the SCH_SYMBOL itself, so the
+    //   Recalculate sweep's GetNetclassesForDriver() never reads a symbol's
+    //   own Netclass field. Verified against kicad-cli 10.0.0: the SIG net
+    //   exports class="Default" despite the symbol field.
+    let path = temp_schematic(
+        "cli_netlist_symbol_netclass",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "ki2")
+  (uuid "73000000-0000-0000-0000-000000000101")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:U"
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "U" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "U_1_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "~" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1))))))))
+  (symbol
+    (lib_id "Device:U")
+    (uuid "73000000-0000-0000-0000-000000000110")
+    (at 2 2 0)
+    (property "Reference" "U1" (at 2 2 0) (effects (font (size 1 1))))
+    (property "Value" "IC" (at 2 2 0) (effects (font (size 1 1))))
+    (property "Netclass" "SymbolClass" (at 2 2 0) (effects (font (size 1 1)))))
+  (wire (pts (xy 2 2) (xy 5 2)))
+  (global_label "SIG" (shape input) (at 5 2 0) (effects (font (size 1 1)))))"#,
+    );
+
+    let report_path = path.with_extension("xml");
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            path.to_str().expect("path string"),
+            "--format",
+            "xml",
+        ])
+        .output()
+        .expect("run ki2 netlist");
+
+    assert!(
+        output.status.success(),
+        "netlist must succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let report = fs::read_to_string(&report_path).expect("read netlist");
+    assert!(
+        report.contains("name=\"SIG\" class=\"Default\""),
+        "symbol child Netclass field must not reach the exported net class:\n{report}"
+    );
+
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(report_path);
+}
+
+#[test]
 fn cli_kicad_netlist_filters_excluded_board_symbols() {
     let dir = env::temp_dir().join(format!(
         "ki2_netlist_kicad_board_filter_{}",
