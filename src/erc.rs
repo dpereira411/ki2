@@ -4356,6 +4356,15 @@ pub fn check_stacked_pin_notation(project: &SchematicProject) -> Vec<Diagnostic>
 // re-projecting lib pins at report time. It preserves the exercised rule: once a symbol has a
 // real ground net, any `GND`-named power pin on a different net is an ERC error. Remaining
 // divergence is fuller connection-graph ownership and richer pin metadata.
+fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    let (haystack, needle) = (haystack.as_bytes(), needle.as_bytes());
+    needle.is_empty()
+        || (haystack.len() >= needle.len()
+            && haystack
+                .windows(needle.len())
+                .any(|window| window.eq_ignore_ascii_case(needle)))
+}
+
 pub fn check_ground_pins(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let graph = project.reduced_project_net_graph(false);
@@ -4374,7 +4383,7 @@ pub fn check_ground_pins(project: &SchematicProject) -> Vec<Diagnostic> {
             }
 
             let net_name = reduced_project_symbol_pin_net_name(&graph, pin);
-            let net_is_ground = net_name.to_ascii_uppercase().contains("GND");
+            let net_is_ground = contains_ascii_case_insensitive(&net_name, "GND");
 
             if net_is_ground {
                 has_ground_net = true;
@@ -4383,7 +4392,7 @@ pub fn check_ground_pins(project: &SchematicProject) -> Vec<Diagnostic> {
             if pin
                 .name
                 .as_deref()
-                .is_some_and(|name| name.to_ascii_uppercase().contains("GND"))
+                .is_some_and(|name| contains_ascii_case_insensitive(name, "GND"))
                 && !net_is_ground
             {
                 mismatched_pins.push((

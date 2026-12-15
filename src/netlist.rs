@@ -905,13 +905,12 @@ fn collect_ordered_netlist_symbols<'a>(
                 .map(|lib_symbol| lib_symbol.unit_count())
                 .unwrap_or(0);
 
-            if unit_count > 1 && seen_multi_unit_refs.contains_key(&reference.to_ascii_uppercase())
-            {
-                continue;
-            }
-
             if unit_count > 1 {
-                seen_multi_unit_refs.insert(reference.to_ascii_uppercase(), ());
+                let reference_key = reference.to_ascii_uppercase();
+                if seen_multi_unit_refs.contains_key(&reference_key) {
+                    continue;
+                }
+                seen_multi_unit_refs.insert(reference_key, ());
             }
 
             ordered.push(OrderedNetlistSymbol {

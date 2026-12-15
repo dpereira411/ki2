@@ -693,7 +693,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     conflicts likewise index candidate lookups; identical measured. Sheet
     parent lookup likewise avoids per-candidate allocation; identical measured.
     Ancestor path checks likewise share the allocation-free helper; identical measured.
-    Core/parser path checks likewise use the helper; identical measured.
+    Core/parser path checks likewise use the helper; identical measured. ERC/netlist
+    uppercase checks likewise avoid repeat allocation; identical measured.
     Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
