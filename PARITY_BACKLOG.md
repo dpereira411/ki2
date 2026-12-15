@@ -724,7 +724,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     cached on the project; identical measured. BOM symbol states likewise cached
     on the project; identical measured. ERC symbol states likewise cached on the
     project; identical measured. Netlist symbol states likewise cached on the
-    project; identical measured.
+    project; identical measured. Sheet parent/child lookups likewise indexed at
+    construction; identical measured.
     Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live

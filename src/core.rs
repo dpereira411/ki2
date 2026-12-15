@@ -44,6 +44,8 @@ pub struct SchematicProject {
     resolved_symbol_text_state_cache: RefCell<
         HashMap<(usize, String), std::rc::Rc<crate::loader::ResolvedSymbolTextState>>,
     >,
+    sheet_parent_by_instance: HashMap<String, String>,
+    sheet_children_by_parent: HashMap<String, Vec<usize>>,
 }
 
 impl SchematicProject {
@@ -60,6 +62,41 @@ impl SchematicProject {
             .enumerate()
             .map(|(index, sheet_path)| (sheet_path.instance_path.clone(), index))
             .collect();
+        // Parent/children sheet indexes built once with the same
+        // descendant-plus-longest-match selection the former
+        // per-call scans used (sheet_paths are immutable here).
+        let mut sheet_parent_by_instance: HashMap<String, String> = HashMap::new();
+        let mut sheet_children_by_parent: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, sheet_path) in load.sheet_paths.iter().enumerate() {
+            if sheet_path.instance_path.is_empty() {
+                continue;
+            }
+            let parent_symbol_path = sheet_path
+                .symbol_path
+                .rsplit_once('/')
+                .map(|(parent, _)| parent)
+                .unwrap_or_default();
+            if let Some(parent) = load
+                .sheet_paths
+                .iter()
+                .filter(|candidate| {
+                    crate::loader::path_is_self_or_descendant(
+                        parent_symbol_path,
+                        &candidate.symbol_path,
+                    )
+                })
+                .max_by_key(|candidate| candidate.symbol_path.len())
+            {
+                sheet_parent_by_instance.insert(
+                    sheet_path.instance_path.clone(),
+                    parent.instance_path.clone(),
+                );
+                sheet_children_by_parent
+                    .entry(parent.instance_path.clone())
+                    .or_default()
+                    .push(index);
+            }
+        }
 
         Self {
             root_path: load.root_path,
@@ -80,6 +117,8 @@ impl SchematicProject {
             reduced_project_net_map_cache: RefCell::new(None),
             reduced_project_net_map_cache_for_board: RefCell::new(None),
             resolved_symbol_text_state_cache: RefCell::new(HashMap::new()),
+            sheet_parent_by_instance,
+            sheet_children_by_parent,
         }
     }
 
@@ -398,14 +437,10 @@ impl SchematicProject {
             return None;
         }
 
-        let current = self.sheet_path(instance_path)?;
-        let parent_symbol_path = current
-            .symbol_path
-            .rsplit_once('/')
-            .map(|(parent, _)| parent)
-            .unwrap_or_default();
-
-        self.sheet_path_for_symbol_path(parent_symbol_path)
+        let _current = self.sheet_path(instance_path)?;
+        self.sheet_parent_by_instance
+            .get(instance_path)
+            .and_then(|parent_instance| self.sheet_path(parent_instance))
     }
 
     pub fn ancestor_sheet_paths<'a>(&'a self, instance_path: &str) -> Vec<&'a LoadedSheetPath> {
@@ -421,13 +456,15 @@ impl SchematicProject {
     }
 
     pub fn child_sheet_paths<'a>(&'a self, instance_path: &str) -> Vec<&'a LoadedSheetPath> {
-        self.sheet_paths
-            .iter()
-            .filter(|sheet_path| {
-                self.parent_sheet_path(&sheet_path.instance_path)
-                    .is_some_and(|parent| parent.instance_path == instance_path)
+        self.sheet_children_by_parent
+            .get(instance_path)
+            .map(|indexes| {
+                indexes
+                    .iter()
+                    .filter_map(|index| self.sheet_paths.get(*index))
+                    .collect()
             })
-            .collect()
+            .unwrap_or_default()
     }
 
     // Upstream parity: reduced local analogue for the project-owned
