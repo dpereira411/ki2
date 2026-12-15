@@ -7748,8 +7748,11 @@ fn live_subgraph_export_nodes(
 ) -> Vec<(ReducedNetNode, Option<ReducedProjectBasePin>)> {
     let mut nodes = Vec::new();
     for base_pin in &subgraph.base_pins {
-        let snapshot = live_base_pin_handle_snapshot(base_pin);
         let export_nodes = base_pin.borrow().export_nodes.clone();
+        if export_nodes.is_empty() {
+            continue;
+        }
+        let snapshot = live_base_pin_handle_snapshot(base_pin);
         nodes.extend(
             export_nodes
                 .into_iter()
