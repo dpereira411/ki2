@@ -44,6 +44,8 @@ pub(crate) struct LibraryTableRow {
     pub(crate) nickname: String,
     pub(crate) row_type: String,
     pub(crate) uri: String,
+    pub(crate) options: String,
+    pub(crate) description: String,
     pub(crate) disabled: bool,
     pub(crate) hidden: bool,
 }
@@ -98,6 +100,8 @@ impl LibraryTable {
                 nickname: String::new(),
                 row_type: String::new(),
                 uri: String::new(),
+                options: String::new(),
+                description: String::new(),
                 disabled: false,
                 hidden: false,
             };
@@ -106,6 +110,12 @@ impl LibraryTable {
                     Some("name") => parsed.nickname = atom(field.get(1)).unwrap_or("").to_owned(),
                     Some("type") => parsed.row_type = atom(field.get(1)).unwrap_or("").to_owned(),
                     Some("uri") => parsed.uri = atom(field.get(1)).unwrap_or("").to_owned(),
+                    Some("options") => {
+                        parsed.options = atom(field.get(1)).unwrap_or("").to_owned()
+                    }
+                    Some("descr") => {
+                        parsed.description = atom(field.get(1)).unwrap_or("").to_owned()
+                    }
                     Some("disabled") => parsed.disabled = true,
                     Some("hidden") => parsed.hidden = true,
                     _ => {}
@@ -258,6 +268,265 @@ fn expand_env_var_substitutions(text: &str, project_dir: &Path) -> String {
         },
         0,
     )
+}
+
+// upstream: KICAD_SETTINGS pcm.lib_auto_add/lib_auto_remove/lib_prefix
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: settings file is read directly each load instead of through
+//   COMMON_SETTINGS; unknown/malformed values fall back to defaults
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+struct PcmSettings {
+    auto_add: bool,
+    auto_remove: bool,
+    prefix: String,
+}
+
+fn pcm_settings() -> PcmSettings {
+    let mut settings = PcmSettings {
+        auto_add: true,
+        auto_remove: true,
+        prefix: "PCM_".to_string(),
+    };
+    let Some(path) = user_settings_path().map(|path| path.join("kicad.json")) else {
+        return settings;
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return settings;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return settings;
+    };
+    if let Some(pcm) = value.get("pcm") {
+        if let Some(v) = pcm.get("lib_auto_add").and_then(|v| v.as_bool()) {
+            settings.auto_add = v;
+        }
+        if let Some(v) = pcm.get("lib_auto_remove").and_then(|v| v.as_bool()) {
+            settings.auto_remove = v;
+        }
+        if let Some(v) = pcm.get("lib_prefix").and_then(|v| v.as_str()) {
+            settings.prefix = v.to_string();
+        }
+    }
+    settings
+}
+
+// upstream: ENV_VAR::GetVersionedEnvVarValue( vars, "3RD_PARTY" ) —
+//   process env KICAD10_3RD_PARTY else PATHS::GetDefault3rdPartyPath()
+//   (user documents dir + "3rdparty")
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: documents dir approximated as $HOME/Documents
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn pcm_packages_path() -> Option<PathBuf> {
+    if let Ok(value) = std::env::var("KICAD10_3RD_PARTY") {
+        if !value.is_empty() {
+            return Some(PathBuf::from(value));
+        }
+    }
+    std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(|home| PathBuf::from(home).join("Documents").join("3rdparty"))
+}
+
+// upstream: LIBRARY_TABLE::Format() + Save() via
+//   PRETTIFIED_FILE_OUTPUTFORMATTER (KICAD_FORMAT::LIBRARY_TABLE)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: options/descr are stored verbatim strings (upstream stores a
+//   typed options map and re-formats it); missing table file is created
+//   with no generator header tokens (upstream XNODE carries version only)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn save_library_table(path: &Path, root_name: &str, rows: &[&LibraryTableRow]) {
+    fn quoted(value: &str) -> String {
+        let mut out = String::with_capacity(value.len() + 2);
+        out.push('"');
+        for ch in value.chars() {
+            if ch == '"' || ch == '\\' {
+                out.push('\\');
+            }
+            out.push(ch);
+        }
+        out.push('"');
+        out
+    }
+    let mut text = format!("({root_name} (version 7)");
+    for row in rows {
+        text.push_str(&format!(
+            "\n(lib (name {}) (type {}) (uri {}) (options {}) (descr {}){} {})",
+            quoted(&row.nickname),
+            quoted(&row.row_type),
+            quoted(&row.uri.replace('\\', "/")),
+            quoted(&row.options),
+            quoted(&row.description),
+            if row.disabled { "\n(disabled)" } else { "" },
+            if row.hidden { "\n(hidden)" } else { "" },
+        ));
+    }
+    text.push_str(")\n");
+    let formatted = crate::kicad_format::prettify(&text, crate::kicad_format::FormatMode::LibraryTable);
+    let _ = std::fs::write(path, formatted);
+}
+
+// upstream: PCM_LIB_TRAVERSER::addRowIfNecessary + ensureUnique (global
+//   symbol/footprint tables only; design-block traversal unported)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: traversal is sorted for determinism (wxDir order is
+//   unspecified upstream); save failures are silent (upstream logs trace)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn pcm_apply_global(
+    root_name: &str,
+    global_table_path: Option<&Path>,
+    global_rows: &mut BTreeMap<String, LibraryTableRow>,
+    global_order: &mut Vec<String>,
+    project_dir: &Path,
+    kind: PcmKind,
+) {
+    let settings = pcm_settings();
+    let Some(packages_path) = pcm_packages_path() else {
+        return;
+    };
+    let mut modified = false;
+
+    if settings.auto_add && packages_path.is_dir() {
+        let versioned = format!("${{KICAD{KICAD_MAJOR_VERSION}_3RD_PARTY}}");
+        let mut candidates: Vec<(String, String)> = Vec::new(); // (lib URI, base name)
+        collect_pcm_candidates(&packages_path, &packages_path, &versioned, kind, &mut candidates);
+        candidates.sort();
+        for (lib_path, base_name) in candidates {
+            if global_rows.values().any(|row| row.uri == lib_path) {
+                continue;
+            }
+            let nickname = {
+                let mut nickname = format!("{}{base_name}", settings.prefix);
+                let mut increment = 1;
+                while global_rows.contains_key(&nickname) {
+                    nickname = format!("{}{base_name}_{increment}", settings.prefix);
+                    increment += 1;
+                }
+                nickname
+            };
+            global_order.push(nickname.clone());
+            global_rows.insert(
+                nickname.clone(),
+                LibraryTableRow {
+                    nickname,
+                    row_type: "KiCad".to_string(),
+                    uri: lib_path,
+                    options: String::new(),
+                    description: "Added by Plugin and Content Manager".to_string(),
+                    disabled: false,
+                    hidden: false,
+                },
+            );
+            modified = true;
+        }
+        if modified {
+            if let Some(path) = global_table_path {
+                let ordered: Vec<&LibraryTableRow> =
+                    global_order.iter().map(|n| &global_rows[n]).collect();
+                save_library_table(path, root_name, &ordered);
+            }
+        }
+    }
+
+    if settings.auto_remove {
+        let prefix = packages_path.to_string_lossy().into_owned();
+        let before = global_rows.len();
+        global_rows.retain(|_, row| {
+            let expanded = expand_env_var_substitutions(&row.uri, project_dir);
+            let expanded_path = {
+                let p = PathBuf::from(&expanded);
+                if p.is_absolute() {
+                    p
+                } else {
+                    project_dir.join(p)
+                }
+            };
+            !(expanded.starts_with(&prefix) && !expanded_path.exists())
+        });
+        if global_rows.len() != before {
+            global_order.retain(|nickname| global_rows.contains_key(nickname));
+            modified = true;
+            if let Some(path) = global_table_path {
+                let ordered: Vec<&LibraryTableRow> =
+                    global_order.iter().map(|n| &global_rows[n]).collect();
+                save_library_table(path, root_name, &ordered);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PcmKind {
+    Symbol,
+    Footprint,
+}
+
+fn collect_pcm_candidates(
+    root: &Path,
+    dir: &Path,
+    versioned_prefix: &str,
+    kind: PcmKind,
+    out: &mut Vec<(String, String)>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries = entries.flatten().collect::<Vec<_>>();
+    entries.sort_by_key(|entry| entry.path());
+    for entry in entries {
+        let path = entry.path();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let relative = path.strip_prefix(root).unwrap_or(&path);
+        let parts: Vec<String> = relative
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        if file_type.is_dir() {
+            let is_pretty = path
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().ends_with(".pretty"));
+            if kind == PcmKind::Footprint
+                && is_pretty
+                && parts.len() >= 3
+                && parts[0] == "footprints"
+            {
+                let base = parts.last().expect("nonempty relative path");
+                let base_name = base.strip_suffix(".pretty").unwrap_or(base).to_string();
+                let mut uri_parts = vec![versioned_prefix.to_string()];
+                uri_parts.extend(parts.iter().cloned());
+                out.push((uri_parts.join("/"), base_name));
+                continue;
+            }
+            collect_pcm_candidates(root, &path, versioned_prefix, kind, out);
+        } else if kind == PcmKind::Symbol
+            && file_type.is_file()
+            && path.extension().is_some_and(|ext| ext == "kicad_sym")
+            && parts.len() >= 3
+            && parts[0] == "symbols"
+        {
+            let base = parts.last().expect("nonempty relative path");
+            let base_name = base
+                .strip_suffix(".kicad_sym")
+                .unwrap_or(base)
+                .to_string();
+            let mut uri_parts = vec![versioned_prefix.to_string()];
+            uri_parts.extend(parts.iter().cloned());
+            out.push((uri_parts.join("/"), base_name));
+        }
+    }
 }
 
 // upstream: LIBRARY_MANAGER (symbol table type) with PROJECT_SCH::SymbolLibAdapter
@@ -414,6 +683,16 @@ impl SymbolLibraryManager {
         if let Some(table) = &global {
             process_table(table, &child_tables, &mut global_rows, &mut global_order, 0);
         }
+        // upstream: LoadGlobalTables PCM auto-add/auto-remove on the
+        //   global symbol table before project tables load.
+        pcm_apply_global(
+            "sym_lib_table",
+            global_table_path,
+            &mut global_rows,
+            &mut global_order,
+            project_dir,
+            PcmKind::Symbol,
+        );
         let mut project_rows: BTreeMap<String, LibraryTableRow> = BTreeMap::new();
         let mut project_order: Vec<String> = Vec::new();
         if let Some(table) = &project {
@@ -841,6 +1120,18 @@ impl FootprintLibraryManager {
         if let Some(table) = &global {
             visit_table(table, &child_tables, &mut global_rows, 0);
         }
+        // upstream: LoadGlobalTables PCM auto-add/auto-remove (footprint
+        //   table; save order here is nickname-sorted — footprint rows
+        //   are lookup-only in ki2, so order is unobservable)
+        let mut global_order: Vec<String> = global_rows.keys().cloned().collect();
+        pcm_apply_global(
+            "fp_lib_table",
+            global_table_path,
+            &mut global_rows,
+            &mut global_order,
+            project_dir,
+            PcmKind::Footprint,
+        );
         let mut project_rows = BTreeMap::new();
         if let Some(table) = &project {
             visit_table(table, &child_tables, &mut project_rows, 0);
@@ -1627,6 +1918,104 @@ mod tests {
             footprints.check("Lib:R_0805"),
             Err(FootprintLinkError::MissingLibrary(_))
         ));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: LIBRARY_MANAGER::LoadGlobalTables PCM pass —
+    //   PCM_LIB_TRAVERSER adds rows for $3RD_PARTY/symbols/<pkgid>/*.kicad_sym
+    //   and footprints/<pkgid>/*.pretty (nicknames PCM_-prefixed and
+    //   uniquified), cleanup removes rows under the packages path whose
+    //   files vanished, and modified global tables are saved.
+    #[test]
+    fn pcm_auto_add_and_remove_global_libraries() {
+        struct EnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
+        impl EnvGuard {
+            fn set(vars: &[(&'static str, Option<&str>)]) -> Self {
+                let saved = vars
+                    .iter()
+                    .map(|(name, _)| (*name, std::env::var_os(name)))
+                    .collect::<Vec<_>>();
+                for (name, value) in vars {
+                    match value {
+                        Some(value) => unsafe { std::env::set_var(name, value) },
+                        None => unsafe { std::env::remove_var(name) },
+                    }
+                }
+                Self(saved)
+            }
+        }
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                for (name, value) in &self.0 {
+                    match value {
+                        Some(value) => unsafe { std::env::set_var(name, value) },
+                        None => unsafe { std::env::remove_var(name) },
+                    }
+                }
+            }
+        }
+
+        let dir = temp_dir("pcmautoadd");
+        let project = dir.join("project");
+        let config_home = dir.join("config");
+        let packages = dir.join("packages");
+        std::fs::create_dir_all(&project).expect("mkdir project");
+        std::fs::create_dir_all(config_home.join(KICAD_MAJOR_MINOR_VERSION)).expect("mkdir cfg");
+
+        // PCM package contents.
+        let sym_pkg = packages.join("symbols").join("pkgA");
+        std::fs::create_dir_all(&sym_pkg).expect("mkdir sym pkg");
+        write(
+            &sym_pkg.join("MyLib.kicad_sym"),
+            "(kicad_symbol_lib (version 20220920) (symbol \"R\"))",
+        );
+        let fp_pkg = packages.join("footprints").join("pkgB").join("Fancy.pretty");
+        std::fs::create_dir_all(&fp_pkg).expect("mkdir fp pkg");
+        write(&fp_pkg.join("R_0805.kicad_mod"), "(footprint \"R_0805\")");
+
+        let _guard = EnvGuard::set(&[
+            ("KICAD_CONFIG_HOME", Some(config_home.to_string_lossy().as_ref())),
+            (
+                "KICAD10_3RD_PARTY",
+                Some(packages.to_string_lossy().as_ref()),
+            ),
+        ]);
+
+        // Pre-existing global rows: nickname collision + stale PCM row.
+        let global_sym = config_home
+            .join(KICAD_MAJOR_MINOR_VERSION)
+            .join("sym-lib-table");
+        write(
+            &global_sym,
+            "(sym_lib_table (lib (name \"PCM_MyLib\")(type \"KiCad\")(uri \"existing.kicad_sym\")) \
+             (lib (name \"PCM_Gone\")(type \"KiCad\")(uri \"${KICAD10_3RD_PARTY}/symbols/gone/Gone.kicad_sym\")))",
+        );
+        let global_fp = config_home
+            .join(KICAD_MAJOR_MINOR_VERSION)
+            .join("fp-lib-table");
+        write(&global_fp, "(fp_lib_table)");
+
+        let symbols = SymbolLibraryManager::load(&project.join("root.kicad_sch"));
+        // Uniquified nickname for the colliding PCM symbol library.
+        assert!(matches!(
+            symbols.resolve("PCM_MyLib_1"),
+            SymbolLibraryLocation::Available(_)
+        ));
+        // Stale PCM row under the packages path was auto-removed.
+        assert!(matches!(
+            symbols.resolve("PCM_Gone"),
+            SymbolLibraryLocation::Unconfigured
+        ));
+        // Modified global table was saved back.
+        let saved_sym = std::fs::read_to_string(&global_sym).expect("saved sym table");
+        assert!(saved_sym.contains("PCM_MyLib_1"), "{saved_sym}");
+        assert!(!saved_sym.contains("PCM_Gone"), "{saved_sym}");
+
+        let footprints = FootprintLibraryManager::load(&project.join("root.kicad_sch"));
+        assert_eq!(footprints.check("PCM_Fancy:R_0805"), Ok(()));
+        let saved_fp = std::fs::read_to_string(&global_fp).expect("saved fp table");
+        assert!(saved_fp.contains("PCM_Fancy"), "{saved_fp}");
 
         let _ = std::fs::remove_dir_all(dir);
     }

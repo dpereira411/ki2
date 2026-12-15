@@ -2612,9 +2612,11 @@ Library-symbol ERC issues:
      managers (LOADING->LOADED/LOAD_ERROR settled once, dispatch failures uncached,
      fetchIfLoaded/IsLibraryLoaded read cache only, rows flattened into the row cache
      at load); per-scope project/global LIB_DATA maps with loadFromScope PROJECT-first
-     shadowing and reload() invalidation (loadTables clearing LIB_DATA + row cache).
+     shadowing and reload() invalidation (loadTables clearing LIB_DATA + row cache);
+     PCM auto-add/auto-remove ported (settings-gated package scan, PCM_ nickname
+     uniquification, global table save via LIBRARY_TABLE format).
      Remaining: non-KiCad SCH_IO/PCB_IO plugins, async load/futures,
-     PCM auto-add, change-notification reload; enumerate probing is
+     change-notification reload; enumerate probing is
      whole-file parse for KiCad symbols, header+DEF-balance for Legacy,
      structural (lex/root/name) per .kicad_mod file for footprints)
 
