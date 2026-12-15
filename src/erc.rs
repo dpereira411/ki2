@@ -652,7 +652,7 @@ fn apply_marker_equivalence_filter(
                                 }
                             })
                             .collect();
-                    insert_order.sort_by_key(|diag_index| {
+                    insert_order.sort_by_cached_key(|diag_index| {
                         let diag = &diagnostics[*diag_index];
                         let phase = marker_creation_phase(diag.code);
                         // Within the RunERC phase upstream interleaves
@@ -2920,7 +2920,7 @@ pub fn check_hierarchical_sheets(project: &SchematicProject) -> Vec<Diagnostic> 
                 .iter()
                 .map(|&index| diagnostics[index].clone())
                 .collect();
-            ordered.sort_by_key(|diag| {
+            ordered.sort_by_cached_key(|diag| {
                 diag.marker_position_iu
                     .and_then(|pos| {
                         diag.path
