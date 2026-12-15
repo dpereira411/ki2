@@ -640,7 +640,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     Bus-neighbor current-link lookup likewise reuses decorated parent-order
     indexes; identical measured. Hierarchy name matching likewise precomputes
     child port names; identical measured. Hierarchy walks likewise hoist
-    handle connection type per node; identical measured. Sheet
+    handle connection type per node; identical measured. Sheet-pin promotion
+    likewise precomputes child port names; identical measured. Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
     base-pin endpoint presence likewise indexed by (path, point); identical.
