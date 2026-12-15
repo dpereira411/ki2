@@ -14892,6 +14892,9 @@ fn collect_reduced_project_net_map_from_subgraphs(
         ),
     >::new();
 
+    let mut grouped_base_pin_keys =
+        BTreeMap::<(usize, String), BTreeSet<ReducedNetBasePinKey>>::new();
+
     // GetNetMap() is rebuilt from every driver subgraph, so a net with a strong driver but no
     // pins (a bus or a label-only net) still owns an entry.
     let mut driven = std::collections::BTreeSet::<(usize, String)>::new();
@@ -14949,20 +14952,22 @@ fn collect_reduced_project_net_map_from_subgraphs(
             }
         }
 
-        for base_pin in &subgraph.base_pins {
-            if !entry
-                .3
-                .iter()
-                .any(|candidate| candidate.key == base_pin.key)
-            {
-                entry.3.push(base_pin.clone());
+        {
+            let seen_keys = grouped_base_pin_keys
+                .entry((subgraph.code, net_map_name.clone()))
+                .or_default();
+            for base_pin in &subgraph.base_pins {
+                if seen_keys.insert(base_pin.key.clone()) {
+                    entry.3.push(base_pin.clone());
+                }
             }
         }
     }
 
     for (code, name, class, has_no_connect, node, base_pin_key) in candidates.into_values() {
+        let group_key = (code, name.clone());
         let entry = grouped
-            .entry((code, name))
+            .entry(group_key.clone())
             .or_insert_with(|| (class.clone(), has_no_connect, BTreeMap::new(), Vec::new()));
 
         if entry.0.is_empty() && !class.is_empty() {
@@ -14974,11 +14979,10 @@ fn collect_reduced_project_net_map_from_subgraphs(
             .2
             .insert((node.reference.clone(), node.pin.clone()), node);
         if let Some(base_pin) = base_pin_key {
-            if !entry
-                .3
-                .iter()
-                .any(|candidate| candidate.key == base_pin.key)
-            {
+            let seen_keys = grouped_base_pin_keys
+                .entry(group_key)
+                .or_default();
+            if seen_keys.insert(base_pin.key.clone()) {
                 entry.3.push(base_pin);
             }
         }
