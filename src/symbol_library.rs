@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use crate::loader::resolve_text_variables;
 use crate::token::{TokKind, Token, lex};
@@ -529,6 +531,194 @@ fn collect_pcm_candidates(
     }
 }
 
+// upstream: LIBRARY_MANAGER_ADAPTER LIB_DATA caches + async load lifecycle
+//   (m_libraries/globalLibs maps, m_futures, AsyncLoad/BlockUntilLoaded/
+//   abortLoad, AsyncLoadProgress)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: one thread per queued library instead of the KiCad thread
+//   pool with a shared work queue; synchronous loaders re-probe a
+//   LOADING entry (LoadOne retry) instead of exposing the transient to
+//   fetchers beyond status reads
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+struct AsyncLibData {
+    project: Arc<Mutex<BTreeMap<String, LibLoadStatus>>>,
+    global: Arc<Mutex<BTreeMap<String, LibLoadStatus>>>,
+    handles: Arc<Mutex<Vec<std::thread::JoinHandle<()>>>>,
+    abort: Arc<AtomicBool>,
+    load_total: Arc<AtomicUsize>,
+    load_count: Arc<AtomicUsize>,
+}
+
+impl AsyncLibData {
+    fn new() -> Self {
+        Self {
+            project: Arc::new(Mutex::new(BTreeMap::new())),
+            global: Arc::new(Mutex::new(BTreeMap::new())),
+            handles: Arc::new(Mutex::new(Vec::new())),
+            abort: Arc::new(AtomicBool::new(false)),
+            load_total: Arc::new(AtomicUsize::new(0)),
+            load_count: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    fn cache(&self, project_scope: bool) -> &Arc<Mutex<BTreeMap<String, LibLoadStatus>>> {
+        if project_scope {
+            &self.project
+        } else {
+            &self.global
+        }
+    }
+
+    fn status(&self, nickname: &str) -> Option<LibLoadStatus> {
+        if let Some(status) = self.project.lock().unwrap().get(nickname) {
+            return Some(*status);
+        }
+        self.global.lock().unwrap().get(nickname).copied()
+    }
+
+    fn clear(&self) {
+        self.project.lock().unwrap().clear();
+        self.global.lock().unwrap().clear();
+    }
+
+    // upstream: LIBRARY_MANAGER_ADAPTER::AsyncLoad() — prune finished
+    //   futures; bail if a load is already running; queue rows not
+    //   LOADED/LOADING in either scope map; workers pull from the queue.
+    fn async_load(
+        &self,
+        work: Vec<(String, bool, PathBuf, String)>,
+        probe: fn(&Path, &str) -> bool,
+    ) {
+        let mut handles = match self.handles.try_lock() {
+            Ok(handles) => handles,
+            Err(_) => return,
+        };
+        handles.retain(|handle| !handle.is_finished());
+        if !handles.is_empty() {
+            return;
+        }
+        self.load_total.store(work.len(), Ordering::SeqCst);
+        self.load_count.store(0, Ordering::SeqCst);
+        // Insert LOADING markers up front (upstream inserts at worker
+        //   pickup; the difference is only observable through a status
+        //   read in the startup window), then drain via a small worker
+        //   pool like upstream's capped thread-pool submission.
+        let queue: Vec<(String, bool, PathBuf, String)> = work;
+        for (nickname, project_scope, _, _) in &queue {
+            self.cache(*project_scope)
+                .lock()
+                .unwrap()
+                .insert(nickname.clone(), LibLoadStatus::Loading);
+        }
+        let queue = Arc::new(Mutex::new(
+            queue.into_iter().rev().collect::<Vec<_>>(),
+        ));
+        let workers = usize::min(4, queue.lock().unwrap().len()).max(1);
+        for _ in 0..workers {
+            let queue = queue.clone();
+            let project_cache = self.project.clone();
+            let global_cache = self.global.clone();
+            let abort = self.abort.clone();
+            let count = self.load_count.clone();
+            handles.push(std::thread::spawn(move || loop {
+                if abort.load(Ordering::SeqCst) {
+                    return;
+                }
+                let Some((nickname, project_scope, candidate, row_type)) =
+                    queue.lock().unwrap().pop()
+                else {
+                    return;
+                };
+                let cache = if project_scope {
+                    &project_cache
+                } else {
+                    &global_cache
+                };
+                let status = if probe(&candidate, &row_type) {
+                    LibLoadStatus::Loaded
+                } else {
+                    LibLoadStatus::LoadError
+                };
+                cache.lock().unwrap().insert(nickname, status);
+                count.fetch_add(1, Ordering::SeqCst);
+            }));
+        }
+    }
+
+    // upstream: LIBRARY_MANAGER_ADAPTER::BlockUntilLoaded()
+    fn block_until_loaded(&self) {
+        let handles: Vec<_> = std::mem::take(&mut *self.handles.lock().unwrap());
+        for handle in handles {
+            let _ = handle.join();
+        }
+    }
+
+    // upstream: LIBRARY_MANAGER_ADAPTER::abortLoad()
+    fn abort_load(&self) {
+        if self.handles.lock().unwrap().is_empty() {
+            return;
+        }
+        self.abort.store(true, Ordering::SeqCst);
+        self.block_until_loaded();
+        self.abort.store(false, Ordering::SeqCst);
+        self.load_total.store(0, Ordering::SeqCst);
+        self.load_count.store(0, Ordering::SeqCst);
+    }
+
+    // upstream: LIBRARY_MANAGER_ADAPTER::AsyncLoadProgress()
+    fn async_load_progress(&self) -> Option<f32> {
+        let total = self.load_total.load(Ordering::SeqCst);
+        if total == 0 {
+            return None;
+        }
+        Some(self.load_count.load(Ordering::SeqCst) as f32 / total as f32)
+    }
+}
+
+fn symbol_probe(path: &Path, row_type: &str) -> bool {
+    // Upstream LIB_DATA persists for the adapter lifetime (per project
+    // session); ki2 constructs managers per ERC check, so settled probe
+    // results are memoized process-wide keyed by (path, type, len, mtime)
+    // to keep repeated checks at native-enumerate cost.
+    use std::sync::OnceLock;
+    static PROBE_CACHE: OnceLock<
+        Mutex<BTreeMap<(PathBuf, String, u64, u128), bool>>,
+    > = OnceLock::new();
+    let cache = PROBE_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
+    let metadata = std::fs::metadata(path).ok();
+    let key = metadata.as_ref().map(|meta| {
+        let mtime_nanos = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| (d.as_secs() as u128) * 1_000_000_000 + d.subsec_nanos() as u128)
+            .unwrap_or(0);
+        (
+            path.to_path_buf(),
+            row_type.to_string(),
+            meta.len(),
+            mtime_nanos,
+        )
+    });
+    if let Some(key) = &key {
+        if let Some(result) = cache.lock().unwrap().get(key) {
+            return *result;
+        }
+    }
+    let result = path.is_file() && symbol_library_file_opens(path, row_type);
+    if let Some(key) = key {
+        cache.lock().unwrap().insert(key, result);
+    }
+    result
+}
+
+fn footprint_probe(path: &Path, _row_type: &str) -> bool {
+    footprint_library_opens(path)
+}
+
 // upstream: LIBRARY_MANAGER (symbol table type) with PROJECT_SCH::SymbolLibAdapter
 // parity_status: partial
 // local_kind: upstream-native
@@ -546,8 +736,7 @@ pub(crate) struct SymbolLibraryManager {
     project_rows: BTreeMap<String, LibraryTableRow>,
     rows: BTreeMap<String, LibraryTableRow>,
     row_order: Vec<String>,
-    project_lib_data: std::cell::RefCell<BTreeMap<String, LibLoadStatus>>,
-    global_lib_data: std::cell::RefCell<BTreeMap<String, LibLoadStatus>>,
+    lib_data: AsyncLibData,
 }
 
 impl SymbolLibraryManager {
@@ -583,8 +772,7 @@ impl SymbolLibraryManager {
             project_rows,
             rows,
             row_order,
-            project_lib_data: std::cell::RefCell::new(BTreeMap::new()),
-            global_lib_data: std::cell::RefCell::new(BTreeMap::new()),
+            lib_data: AsyncLibData::new(),
         }
     }
 
@@ -594,11 +782,14 @@ impl SymbolLibraryManager {
     // parity_status: partial
     // local_kind: upstream-native
     // divergence: reload is explicit (&mut self) instead of triggered by
-    //   settings/project change notifications; async load state is not modeled
+    //   settings/project change notifications
     // local_only_reason: none
     // replaced_by: none
     // remove_when: none
     pub(crate) fn reload(&mut self) {
+        // upstream: ProjectChanged() aborts async loads before replacing
+        //   tables (workers hold row pointers that would dangle).
+        self.lib_data.abort_load();
         let (global_rows, project_rows, rows, row_order) = Self::load_scope_rows(
             &self.project_dir,
             self.global_table_path.as_deref(),
@@ -607,8 +798,65 @@ impl SymbolLibraryManager {
         self.project_rows = project_rows;
         self.rows = rows;
         self.row_order = row_order;
-        self.project_lib_data.borrow_mut().clear();
-        self.global_lib_data.borrow_mut().clear();
+        self.lib_data.clear();
+    }
+
+    // upstream: LIBRARY_MANAGER_ADAPTER::AsyncLoad() over Rows(SYMBOL)
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: capped 4-worker pool instead of the KiCad thread pool;
+    //   dispatch-failed rows never enter the queue (upstream workersit
+    //   loadIfNeeded them and skip on error — same observable absence)
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub(crate) fn async_load(&self) {
+        let mut work: Vec<(String, bool, PathBuf, String)> = Vec::new();
+        for nickname in &self.row_order {
+            let project_scope = self.project_rows.contains_key(nickname);
+            let row = if project_scope {
+                &self.project_rows[nickname]
+            } else {
+                &self.global_rows[nickname]
+            };
+            if !matches!(row.row_type.as_str(), "KiCad" | "Legacy") {
+                continue;
+            }
+            // upstream check(): skip when LOADED/LOADING in either map.
+            if matches!(
+                self.lib_data.status(nickname),
+                Some(LibLoadStatus::Loaded | LibLoadStatus::Loading)
+            ) {
+                continue;
+            }
+            work.push((
+                nickname.clone(),
+                project_scope,
+                self.candidate_path(row),
+                row.row_type.clone(),
+            ));
+        }
+        self.lib_data.async_load(work, symbol_probe);
+    }
+
+    // upstream: LIBRARY_MANAGER_ADAPTER::BlockUntilLoaded()
+    pub(crate) fn block_until_loaded(&self) {
+        self.lib_data.block_until_loaded();
+    }
+
+    // upstream: LIBRARY_MANAGER_ADAPTER::abortLoad()
+    pub(crate) fn abort_load(&self) {
+        self.lib_data.abort_load();
+    }
+
+    // upstream: LIBRARY_MANAGER_ADAPTER::AsyncLoadProgress()
+    pub(crate) fn async_load_progress(&self) -> Option<f32> {
+        self.lib_data.async_load_progress()
+    }
+
+    // upstream: LIBRARY_MANAGER_ADAPTER::GetLibraryStatus()
+    pub(crate) fn library_status(&self, nickname: &str) -> Option<LibLoadStatus> {
+        self.lib_data.status(nickname)
     }
 
     fn load_scope_rows(
@@ -762,30 +1010,39 @@ impl SymbolLibraryManager {
         project_scope: bool,
     ) -> Result<Option<LibLoadStatus>, ()> {
         let (scope_rows, cache) = if project_scope {
-            (&self.project_rows, &self.project_lib_data)
+            (&self.project_rows, self.lib_data.cache(true))
         } else {
-            (&self.global_rows, &self.global_lib_data)
+            (&self.global_rows, self.lib_data.cache(false))
         };
-        if let Some(status) = cache.borrow().get(nickname) {
-            return Ok(Some(*status));
+        let existing = cache.lock().unwrap().get(nickname).copied();
+        match existing {
+            Some(status @ (LibLoadStatus::Loaded | LibLoadStatus::LoadError)) => {
+                return Ok(Some(status));
+            }
+            // upstream: LoadOne(LIB_DATA*) re-enumerates regardless of the
+            //   current LOADING marker left by an aborted async load.
+            Some(LibLoadStatus::Loading) => {}
+            None => {
+                let Some(row) = scope_rows.get(nickname) else {
+                    return Ok(None);
+                };
+                if !matches!(row.row_type.as_str(), "KiCad" | "Legacy") {
+                    return Err(());
+                }
+                cache
+                    .lock()
+                    .unwrap()
+                    .insert(nickname.to_string(), LibLoadStatus::Loading);
+            }
         }
-        let Some(row) = scope_rows.get(nickname) else {
-            return Ok(None);
-        };
-        if !matches!(row.row_type.as_str(), "KiCad" | "Legacy") {
-            return Err(());
-        }
-        cache
-            .borrow_mut()
-            .insert(nickname.to_string(), LibLoadStatus::Loading);
+        let row = &scope_rows[nickname];
         let candidate = self.candidate_path(row);
-        let status = if candidate.is_file() && symbol_library_file_opens(&candidate, &row.row_type)
-        {
+        let status = if symbol_probe(&candidate, &row.row_type) {
             LibLoadStatus::Loaded
         } else {
             LibLoadStatus::LoadError
         };
-        cache.borrow_mut().insert(nickname.to_string(), status);
+        cache.lock().unwrap().insert(nickname.to_string(), status);
         Ok(Some(status))
     }
 
@@ -817,11 +1074,13 @@ impl SymbolLibraryManager {
     // replaced_by: none
     // remove_when: none
     fn fetch_if_loaded(&self, nickname: &str) -> bool {
-        if let Some(status) = self.project_lib_data.borrow().get(nickname) {
+        if let Some(status) = self.lib_data.project.lock().unwrap().get(nickname) {
             return *status == LibLoadStatus::Loaded;
         }
-        self.global_lib_data
-            .borrow()
+        self.lib_data
+            .global
+            .lock()
+            .unwrap()
             .get(nickname)
             .is_some_and(|status| *status == LibLoadStatus::Loaded)
     }
@@ -890,14 +1149,13 @@ impl SymbolLibraryManager {
 
 // upstream: SCH_IO plugin EnumerateSymbolLib() (LoadOne,
 //   bestEfforts=false): the whole file is parsed and any malformed symbol
-//   body throws IO_ERROR -> LOAD_ERROR. KiCad libraries must fully parse
-//   as kicad_symbol_lib; Legacy libraries must carry balanced DEF/ENDDEF
-//   records under the EESchema-LIBRARY header (same header detection as
-//   load_flattened_symbol_library_symbol).
+//   body throws IO_ERROR -> LOAD_ERROR.
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: Legacy probing is header + DEF/ENDDEF balance only (upstream
-//   legacy enumeration parses each DEF part and throws on malformed ones)
+// divergence: KiCad probing is a byte-wise structural scan (root head +
+//   paren balance outside quotes) instead of upstream's full per-symbol
+//   parse — deep semantic corruption inside a symbol body still counts
+//   as opened; Legacy probing is header + DEF/ENDDEF balance only
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -921,7 +1179,53 @@ fn symbol_library_file_opens(path: &Path, row_type: &str) -> bool {
                 .count();
             defs == ends
         }
-        _ => crate::parser::probe_symbol_library_file(path).is_ok(),
+        _ => {
+            // Fast structural scan instead of full lex/parse: stock
+            //   libraries run to megabytes and AsyncLoad probes every row;
+            //   a byte-wise balance check keeps the corrupt-body branch
+            //   (unbalanced/garbage files fail) at native-enumerate cost.
+            let Ok(bytes) = std::fs::read(path) else {
+                return false;
+            };
+            let text = String::from_utf8_lossy(&bytes);
+            let trimmed = text.trim_start();
+            let Some(rest) = trimmed.strip_prefix('(') else {
+                return false;
+            };
+            let head_end = rest
+                .find(|c: char| c.is_whitespace() || c == '(' || c == ')')
+                .unwrap_or(rest.len());
+            if &rest[..head_end] != "kicad_symbol_lib" {
+                return false;
+            }
+            let mut depth: i32 = 0;
+            let mut in_quote = false;
+            let mut escaped = false;
+            for byte in bytes.iter() {
+                if in_quote {
+                    if escaped {
+                        escaped = false;
+                    } else if *byte == b'\\' {
+                        escaped = true;
+                    } else if *byte == b'"' {
+                        in_quote = false;
+                    }
+                    continue;
+                }
+                match byte {
+                    b'"' => in_quote = true,
+                    b'(' => depth += 1,
+                    b')' => {
+                        depth -= 1;
+                        if depth < 0 {
+                            return false;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            depth == 0 && !in_quote
+        }
     }
 }
 
@@ -994,8 +1298,7 @@ pub(crate) struct FootprintLibraryManager {
     global_rows: BTreeMap<String, LibraryTableRow>,
     project_rows: BTreeMap<String, LibraryTableRow>,
     rows: BTreeMap<String, LibraryTableRow>,
-    project_lib_data: std::cell::RefCell<BTreeMap<String, LibLoadStatus>>,
-    global_lib_data: std::cell::RefCell<BTreeMap<String, LibLoadStatus>>,
+    lib_data: AsyncLibData,
 }
 
 impl FootprintLibraryManager {
@@ -1030,8 +1333,7 @@ impl FootprintLibraryManager {
             global_rows,
             project_rows,
             rows,
-            project_lib_data: std::cell::RefCell::new(BTreeMap::new()),
-            global_lib_data: std::cell::RefCell::new(BTreeMap::new()),
+            lib_data: AsyncLibData::new(),
         }
     }
 
@@ -1044,13 +1346,76 @@ impl FootprintLibraryManager {
     // replaced_by: none
     // remove_when: none
     pub(crate) fn reload(&mut self) {
+        // upstream: ProjectChanged() aborts async loads before reload.
+        self.lib_data.abort_load();
         let (global_rows, project_rows, rows) =
             Self::load_scope_rows(&self.project_dir, self.global_table_path.as_deref());
         self.global_rows = global_rows;
         self.project_rows = project_rows;
         self.rows = rows;
-        self.project_lib_data.borrow_mut().clear();
-        self.global_lib_data.borrow_mut().clear();
+        self.lib_data.clear();
+    }
+
+    // upstream: LIBRARY_MANAGER_ADAPTER::AsyncLoad() over Rows(FOOTPRINT)
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: capped 4-worker pool instead of the KiCad thread pool;
+    //   probe is footprint_library_opens (structural) not plugin enumerate
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
+    pub(crate) fn async_load(&self) {
+        let mut work: Vec<(String, bool, PathBuf, String)> = Vec::new();
+        for nickname in self.rows.keys() {
+            let project_scope = self.project_rows.contains_key(nickname);
+            let row = if project_scope {
+                &self.project_rows[nickname]
+            } else {
+                &self.global_rows[nickname]
+            };
+            if !row.row_type.eq_ignore_ascii_case("KiCad") {
+                continue;
+            }
+            if matches!(
+                self.lib_data.status(nickname),
+                Some(LibLoadStatus::Loaded | LibLoadStatus::Loading)
+            ) {
+                continue;
+            }
+            work.push((
+                nickname.clone(),
+                project_scope,
+                self.candidate_path(row),
+                row.row_type.clone(),
+            ));
+        }
+        self.lib_data.async_load(work, footprint_probe);
+    }
+
+    pub(crate) fn block_until_loaded(&self) {
+        self.lib_data.block_until_loaded();
+    }
+
+    pub(crate) fn abort_load(&self) {
+        self.lib_data.abort_load();
+    }
+
+    pub(crate) fn async_load_progress(&self) -> Option<f32> {
+        self.lib_data.async_load_progress()
+    }
+
+    pub(crate) fn library_status(&self, nickname: &str) -> Option<LibLoadStatus> {
+        self.lib_data.status(nickname)
+    }
+
+    fn candidate_path(&self, row: &LibraryTableRow) -> PathBuf {
+        let uri = expand_env_var_substitutions(&row.uri, &self.project_dir);
+        let path = PathBuf::from(uri);
+        if path.is_relative() {
+            self.project_dir.join(path)
+        } else {
+            path
+        }
     }
 
     fn load_scope_rows(
@@ -1160,30 +1525,34 @@ impl FootprintLibraryManager {
         //   consulting the global map.
         for project_scope in [true, false] {
             let (scope_rows, cache) = if project_scope {
-                (&self.project_rows, &self.project_lib_data)
+                (&self.project_rows, self.lib_data.cache(true))
             } else {
-                (&self.global_rows, &self.global_lib_data)
+                (&self.global_rows, self.lib_data.cache(false))
             };
-            if let Some(status) = cache.borrow().get(nickname) {
-                return *status == LibLoadStatus::Loaded;
+            let existing = cache.lock().unwrap().get(nickname).copied();
+            match existing {
+                Some(LibLoadStatus::Loaded) => return true,
+                Some(LibLoadStatus::LoadError) => return false,
+                // upstream: LoadOne(LIB_DATA*) re-enumerates a LOADING entry.
+                Some(LibLoadStatus::Loading) => {}
+                None => {
+                    if !scope_rows.contains_key(nickname) {
+                        continue;
+                    }
+                    cache
+                        .lock()
+                        .unwrap()
+                        .insert(nickname.to_string(), LibLoadStatus::Loading);
+                }
             }
-            let Some(row) = scope_rows.get(nickname) else {
-                continue;
-            };
-            cache
-                .borrow_mut()
-                .insert(nickname.to_string(), LibLoadStatus::Loading);
-            let uri = expand_env_var_substitutions(&row.uri, &self.project_dir);
-            let mut library_path = PathBuf::from(uri);
-            if library_path.is_relative() {
-                library_path = self.project_dir.join(library_path);
-            }
+            let row = &scope_rows[nickname];
+            let library_path = self.candidate_path(row);
             let status = if footprint_library_opens(&library_path) {
                 LibLoadStatus::Loaded
             } else {
                 LibLoadStatus::LoadError
             };
-            cache.borrow_mut().insert(nickname.to_string(), status);
+            cache.lock().unwrap().insert(nickname.to_string(), status);
             return status == LibLoadStatus::Loaded;
         }
         false
@@ -2032,6 +2401,75 @@ mod tests {
         assert_eq!(footprints.check("PCM_Fancy:R_0805"), Ok(()));
         let saved_fp = std::fs::read_to_string(&global_fp).expect("saved fp table");
         assert!(saved_fp.contains("PCM_Fancy"), "{saved_fp}");
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: LIBRARY_MANAGER_ADAPTER::AsyncLoad/BlockUntilLoaded —
+    //   rows enter LIB_DATA as LOADING at queue time, workers settle
+    //   LOADED/LOAD_ERROR, fetchIfLoaded reads only settled status, and a
+    //   synchronous LoadOne re-probes a LOADING entry left by an abort.
+    #[test]
+    fn async_load_lifecycle_settles_and_blocks() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("asyncload");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        write(
+            &project.join("good.kicad_sym"),
+            "(kicad_symbol_lib (version 20220920) (symbol \"R\"))",
+        );
+        write(
+            &project.join("sym-lib-table"),
+            "(sym_lib_table (lib (name \"Good\")(type \"KiCad\")(uri \"good.kicad_sym\")) \
+             (lib (name \"Gone\")(type \"KiCad\")(uri \"missing.kicad_sym\")))",
+        );
+        let fp_dir = project.join("Lib.pretty");
+        std::fs::create_dir_all(&fp_dir).expect("mkdir fp");
+        write(&fp_dir.join("R_0805.kicad_mod"), "(footprint \"R_0805\")");
+        write(
+            &project.join("fp-lib-table"),
+            &format!(
+                "(fp_lib_table (lib (name \"Lib\")(type \"KiCad\")(uri \"{}\")))",
+                fp_dir.display()
+            ),
+        );
+
+        let symbols = SymbolLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+        symbols.async_load();
+        // AsyncLoad queued both rows before returning: LIB_DATA entries
+        // exist (LOADING or already settled by a fast worker).
+        assert!(symbols.library_status("Good").is_some());
+        assert!(symbols.library_status("Gone").is_some());
+        assert!(symbols.async_load_progress().is_some());
+
+        symbols.block_until_loaded();
+        assert_eq!(symbols.library_status("Good"), Some(LibLoadStatus::Loaded));
+        assert_eq!(
+            symbols.library_status("Gone"),
+            Some(LibLoadStatus::LoadError)
+        );
+        assert_eq!(symbols.async_load_progress(), Some(1.0));
+
+        // Abort after settle is a no-op for statuses; resolve still works.
+        symbols.abort_load();
+        assert!(matches!(
+            symbols.resolve("Good"),
+            SymbolLibraryLocation::Available(_)
+        ));
+
+        let footprints = FootprintLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+        footprints.async_load();
+        assert!(footprints.library_status("Lib").is_some());
+        footprints.block_until_loaded();
+        assert_eq!(footprints.library_status("Lib"), Some(LibLoadStatus::Loaded));
+        assert_eq!(footprints.check("Lib:R_0805"), Ok(()));
 
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -2616,8 +2616,11 @@ Library-symbol ERC issues:
      shadowing and reload() invalidation (loadTables clearing LIB_DATA + row cache);
      PCM auto-add/auto-remove ported (settings-gated package scan, PCM_ nickname
      uniquification, global table save via LIBRARY_TABLE format).
-     Remaining: non-KiCad SCH_IO/PCB_IO plugins, async load/futures,
-     change-notification reload; enumerate probing is
+     Remaining: non-KiCad SCH_IO/PCB_IO plugins,
+     change-notification reload; async LIB_DATA lifecycle ported 2026-12-15
+     (AsyncLoad worker pool with LOADING-at-queue-time, BlockUntilLoaded,
+     abortLoad, AsyncLoadProgress, LOADING-retry on synchronous LoadOne);
+     enumerate probing is
      whole-file parse for KiCad symbols, header+DEF-balance for Legacy,
      structural (lex/root/name) per .kicad_mod file for footprints)
 

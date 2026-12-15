@@ -1369,6 +1369,10 @@ fn erc_lib_symbols_match(lhs: &LibSymbol, rhs: &LibSymbol) -> bool {
 // Library lookup and symbol comparison still cover a subset of KiCad's library stack.
 pub fn check_lib_symbol_mismatches(project: &SchematicProject) -> Vec<Diagnostic> {
     let libraries = SymbolLibraryManager::load(&project.root_path);
+    // upstream: EESCHEMA_JOBS_HANDLER ERC job runs
+    //   adapter->AsyncLoad(); adapter->BlockUntilLoaded(); before RunTests.
+    libraries.async_load();
+    libraries.block_until_loaded();
     let mut diagnostics = Vec::new();
     let mut library_cache =
         BTreeMap::<std::path::PathBuf, BTreeMap<String, Option<LibSymbol>>>::new();
@@ -1459,6 +1463,8 @@ pub fn check_lib_symbol_mismatches(project: &SchematicProject) -> Vec<Diagnostic
 // remove_when: library resolution and URI-backed symbol loading move onto the upstream-shaped owner
 pub fn check_lib_symbol_issues(project: &SchematicProject) -> Vec<Diagnostic> {
     let libraries = SymbolLibraryManager::load(&project.root_path);
+    libraries.async_load();
+    libraries.block_until_loaded();
     let mut diagnostics = Vec::new();
     let mut library_cache =
         BTreeMap::<std::path::PathBuf, BTreeMap<String, Option<LibSymbol>>>::new();
