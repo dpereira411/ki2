@@ -11567,12 +11567,17 @@ fn update_item_connectivity(
     }
 
     let mut ordered_points = point_members.into_iter().collect::<Vec<_>>();
-    ordered_points.sort_by(|(left_key, _), (right_key, _)| {
-        let left = [f64::from_bits(left_key.0), f64::from_bits(left_key.1)];
-        let right = [f64::from_bits(right_key.0), f64::from_bits(right_key.1)];
-        left[0]
-            .total_cmp(&right[0])
-            .then_with(|| left[1].total_cmp(&right[1]))
+    ordered_points.sort_by_cached_key(|(key, _)| {
+        // Bit transform preserving f64::total_cmp order on the
+        // decoded point coordinates (including -0.0/NaNs).
+        let ordered_bits = |bits: u64| {
+            if bits >> 63 == 1 {
+                !bits
+            } else {
+                bits | (1u64 << 63)
+            }
+        };
+        (ordered_bits(key.0), ordered_bits(key.1))
     });
 
     for (key, mut members) in ordered_points {
