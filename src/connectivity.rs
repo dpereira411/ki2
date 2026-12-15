@@ -13166,10 +13166,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         String,
         BTreeMap<
             String,
-            BTreeMap<
-                String,
-                (String, String, bool, ReducedNetNode, ReducedNetBasePinKey),
-            >,
+            BTreeMap<String, (String, String, bool)>,
         >,
     >::new();
     let mut dangling_directive_label_links = Vec::new();
@@ -14023,40 +14020,27 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     .expect("pending subgraph just pushed")
                     .base_pins;
                 for node in nodes {
-                    let base_pin_key = pushed_base_pins
-                        .iter()
-                        .find(|base_pin| {
-                            base_pin.key.symbol_uuid.is_some()
-                                && node
-                                    .pinfunction
-                                    .as_ref()
-                                    .map(|pinfunction| {
-                                        base_pin
-                                            .key
-                                            .name
-                                            .as_ref()
-                                            .is_some_and(|name| pinfunction.starts_with(name))
-                                    })
-                                    .unwrap_or(base_pin.key.name.is_none())
-                        })
-                        .map(|base_pin| base_pin.key.clone())
-                        .or_else(|| pushed_base_pins.first().map(|base_pin| base_pin.key.clone()))
-                        .expect("shared reduced net map must keep base pin identity");
+                    // The former per-node base-pin-key find fed only
+                    // the write-only nets cluster removed in ddccf84;
+                    // its fallback panicked iff no pushed pin existed,
+                    // which this assertion preserves exactly.
+                    assert!(
+                        !pushed_base_pins.is_empty(),
+                        "shared reduced net map must keep base pin identity"
+                    );
 
                     let candidate = (
                         pending_name.clone(),
                         class.clone(),
                         has_no_connect,
-                        node,
-                        base_pin_key,
                     );
 
                     let (existing_present, existing_auto_generated) = candidates
                         .get(sheet_path.instance_path.as_str())
                         .and_then(|by_reference| {
-                            by_reference.get(candidate.3.reference.as_str())
+                            by_reference.get(node.reference.as_str())
                         })
-                        .and_then(|by_pin| by_pin.get(candidate.3.pin.as_str()))
+                        .and_then(|by_pin| by_pin.get(node.pin.as_str()))
                         .map(|existing| {
                             (true, is_auto_generated_net_name(&existing.0))
                         })
@@ -14068,9 +14052,9 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                         candidates
                             .entry(sheet_path.instance_path.clone())
                             .or_default()
-                            .entry(candidate.3.reference.clone())
+                            .entry(node.reference.clone())
                             .or_default()
-                            .insert(candidate.3.pin.clone(), candidate);
+                            .insert(node.pin.clone(), candidate);
                     }
                 }
             }
@@ -14312,10 +14296,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
 
     for (_sheet_instance_path, by_reference) in candidates {
         for (_reference, by_pin) in by_reference {
-            for (
-                _pin_number,
-                (net_name, net_class, has_no_connect, _node, _base_pin_key),
-            ) in by_pin
+            for (_pin_number, (net_name, net_class, has_no_connect)) in by_pin
             {
                 let net_nodes = nets
                     .entry(net_name.clone())
