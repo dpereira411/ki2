@@ -457,8 +457,11 @@ Allowed `local_kind` values:
     - `src/loader.rs::sheet_path_human_readable_tests::sheet_name_shown_text_uses_exporters_current_sheet_context`
     - native KiCad CLI comparison for `Page-${#}`: design header `/Page-2/`, component path and
       sheet property `/Page-/`; local output matches both
-  blocker: reduced loaded paths remain in use; complete sheet-field token/variant behavior and the
-    long root-name form are not ported
+    - long root-name form (`aUseShortRootName = false`): root screen file stem prefixes the
+      path (`hierarchical/Page-2/`), asserted in
+      `sheet_name_shown_text_uses_exporters_current_sheet_context`
+  blocker: reduced loaded paths remain in use; complete sheet-field token/variant behavior is
+    not ported
   notes: `escape_sheet_names` delegates to shared `EscapeString(..., CTX_NETNAME)`; shown sheet
     names use an explicit caller context and a transitional resolver. This closes only the tested
     token/context slice, not general `SCH_FIELD::GetShownText()` parity.

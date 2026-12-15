@@ -37342,6 +37342,7 @@ mod tests {
             Some(&child_sheet),
             project.project.as_ref(),
             project.current_variant(),
+            true,
             false,
             false,
         );

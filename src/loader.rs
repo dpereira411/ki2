@@ -58,8 +58,9 @@ pub struct LoadedSheetPath {
 // upstream: SCH_SHEET_PATH::PathHumanReadable( aUseShortRootName = true, ... )
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: reads reduced loaded sheet paths instead of live `SCH_SHEET_PATH` nodes; the
-//   long root-name form is not ported, and sheet names are not passed through GetShownText()
+// divergence: reads reduced loaded sheet paths instead of live
+//   `SCH_SHEET_PATH` nodes; sheet names resolve through the reduced
+//   sheet-field shown-text chain instead of live SCH_FIELD objects
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -70,6 +71,7 @@ pub(crate) fn sheet_path_human_readable(
     current_sheet_context: Option<&LoadedSheetPath>,
     project: Option<&LoadedProjectSettings>,
     current_variant: Option<&str>,
+    use_short_root_name: bool,
     strip_trailing_separator: bool,
     escape_sheet_names: bool,
 ) -> String {
@@ -80,6 +82,7 @@ pub(crate) fn sheet_path_human_readable(
         current_sheet_context,
         project,
         current_variant,
+        use_short_root_name,
         strip_trailing_separator,
         escape_sheet_names,
         0,
@@ -101,6 +104,7 @@ fn sheet_path_human_readable_at_depth(
     current_sheet_context: Option<&LoadedSheetPath>,
     project: Option<&LoadedProjectSettings>,
     current_variant: Option<&str>,
+    use_short_root_name: bool,
     strip_trailing_separator: bool,
     escape_sheet_names: bool,
     depth: usize,
@@ -109,7 +113,26 @@ fn sheet_path_human_readable_at_depth(
         return String::from("/");
     }
 
-    let mut s = String::from("/");
+    // upstream: short root name is just "/"; the long form prefixes the
+    //   root screen's file name stem (wxFileName::GetName())
+    let mut s = if use_short_root_name {
+        String::from("/")
+    } else {
+        let root_name = sheet_paths
+            .iter()
+            .find(|path| {
+                path.instance_path
+                    .trim_start_matches('/')
+                    .split('/')
+                    .filter(|segment| !segment.is_empty())
+                    .count()
+                    == 1
+            })
+            .and_then(|path| path.schematic_path.file_stem())
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        format!("{root_name}/")
+    };
     let mut cumulative = String::new();
 
     // The loaded instance path keeps the root sheet's UUID as its first segment, which
@@ -212,6 +235,7 @@ pub(crate) fn reduced_net_name_sheet_path_prefix(
         Some(loaded_path),
         project,
         current_variant,
+        true,
         false,
         true,
     )
@@ -8193,6 +8217,7 @@ fn resolve_sheet_text_var_with_context(
                         Some(context),
                         project,
                         current_variant,
+                        true,
                         false,
                         false,
                         depth + 1,
@@ -8553,6 +8578,7 @@ mod sheet_path_human_readable_tests {
                 Some(&child_path),
                 None,
                 None,
+                true,
                 false,
                 true,
             ),
@@ -8566,6 +8592,7 @@ mod sheet_path_human_readable_tests {
                 Some(&child_path),
                 None,
                 None,
+                true,
                 false,
                 false,
             ),
@@ -8579,6 +8606,7 @@ mod sheet_path_human_readable_tests {
                 Some(&child_path),
                 None,
                 None,
+                true,
                 true,
                 true,
             ),
@@ -8640,6 +8668,7 @@ mod sheet_path_human_readable_tests {
                 None,
                 None,
                 None,
+                true,
                 false,
                 false,
             ),
@@ -8669,10 +8698,41 @@ mod sheet_path_human_readable_tests {
                 Some(&child_path),
                 None,
                 None,
+                true,
                 false,
                 false,
             ),
             "/Page-2/"
+        );
+        // Long root-name form: root screen file stem replaces the "/" prefix
+        // (upstream SCH_SHEET_PATH::PathHumanReadable(false, ...)).
+        assert_eq!(
+            sheet_path_human_readable(
+                &schematics,
+                &paths,
+                &child_path,
+                Some(&child_path),
+                None,
+                None,
+                false,
+                false,
+                false,
+            ),
+            "hierarchical/Page-2/"
+        );
+        assert_eq!(
+            sheet_path_human_readable(
+                &schematics,
+                &paths,
+                &child_path,
+                Some(&child_path),
+                None,
+                None,
+                false,
+                true,
+                false,
+            ),
+            "hierarchical/Page-2"
         );
         assert_eq!(
             super::resolve_sheet_field_text(

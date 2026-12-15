@@ -2189,8 +2189,12 @@ Simulation:
      that page instance, the design header emits `/Page-/`. The resolver regression captures the
      no-page and explicit-page cases, and the graph driver's expected local name now uses the
      human-readable path. This closes only the observed sheet-name resolver slice: broader token,
-     variant, long-root-name, and live hierarchy ownership parity remain open. Keep the fixture
+     variant, and live hierarchy ownership parity remain open. Keep the fixture
      evidence scoped to these calls; do not infer general `GetShownText()` parity from it.
+     Long root-name form (`aUseShortRootName = false`) ported 2026-12-15: ki2 now
+     prefixes the root screen's file stem (`hierarchical/Page-2/`), matching upstream
+     `SCH_SHEET_PATH::PathHumanReadable(false, ...)`; the short form remains the
+     default for netlist/export callers.
 
 3. Loader / hierarchy 1:1 sign-off gaps
    - finish only the remaining ownership-visible gaps
