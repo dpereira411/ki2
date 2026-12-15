@@ -5740,6 +5740,33 @@ pub(crate) fn resolve_symbol_op_text_var(
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
+// upstream: SCH_LABEL_BASE::ResolveTextVar operating-point regex
+//   ^OP(.([0-9])?([a-zA-Z]*))?$ (case-sensitive; the suffix is one any
+//   char, an optional digit, then letters)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: none for the grammar itself
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn is_label_op_token(token: &str) -> bool {
+    let Some(suffix) = token.strip_prefix("OP") else {
+        return false;
+    };
+    if suffix.is_empty() {
+        return true;
+    }
+    let chars: Vec<char> = suffix.chars().collect();
+    let mut index = 1usize;
+    if index < chars.len() && chars[index].is_ascii_digit() {
+        index += 1;
+    }
+    while index < chars.len() && chars[index].is_ascii_alphabetic() {
+        index += 1;
+    }
+    index == chars.len()
+}
+
 pub(crate) fn is_symbol_pin_function_token(token: &str) -> bool {
     [
         "SHORT_REFERENCE(",
@@ -7146,6 +7173,24 @@ pub(crate) fn resolve_label_text_token_without_connectivity(
         );
     }
 
+    if is_label_op_token(token) {
+        // upstream: SCH_LABEL_BASE::ResolveTextVar operating-point branch
+        //   (^OP(.([0-9])?([a-zA-Z]*))?$) — Connection() with no sheet
+        //   argument misses on child sheets during CLI load (token "?");
+        //   on the root sheet the just-Reset connection resolves through
+        //   GetOperatingPoint("") whose empty-map result is "--"
+        //   (post-graph display contexts take the with-graph resolver,
+        //   which reads the final connection local name for the
+        //   "gnd"/"0" empty-signal case)
+        return Some(
+            if loaded_path.instance_path.is_empty() {
+                "--".to_string()
+            } else {
+                "?".to_string()
+            },
+        );
+    }
+
     if matches!(
         token_upper.as_str(),
         "NET_NAME" | "SHORT_NET_NAME" | "NET_CLASS"
@@ -7368,7 +7413,8 @@ fn resolve_label_connectivity_text_var_with_graph(
     if !matches!(
         token_upper.as_str(),
         "NET_NAME" | "SHORT_NET_NAME" | "NET_CLASS"
-    ) {
+    ) && !is_label_op_token(token)
+    {
         return None;
     }
 
@@ -7454,6 +7500,44 @@ fn resolve_label_connectivity_text_var_with_graph(
                     label.at,
                 )
             }),
+        _ if is_label_op_token(token) => {
+            // upstream: SCH_LABEL_BASE::ResolveTextVar operating-point
+            //   branch — Connection() with no sheet argument misses on
+            //   child sheets ("?"); on the root sheet the signal is the
+            //   connection local name through GetOperatingPoint ("gnd"/"0"
+            //   -> "", empty operating-points map -> "--")
+            if !loaded_path.instance_path.is_empty() {
+                Some("?".to_string())
+            } else {
+                let local_name = reduced_graph
+                    .and_then(|graph| {
+                        resolve_reduced_project_driver_name_for_label(
+                            graph,
+                            loaded_path,
+                            label,
+                        )
+                    })
+                    .unwrap_or_else(|| short_net_name(&net_name));
+                let signal: String = local_name
+                    .chars()
+                    .map(|ch| {
+                        let lower = ch.to_ascii_lowercase();
+                        if lower.is_ascii_alphanumeric() || lower == '_' {
+                            lower
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect();
+                Some(
+                    if signal == "gnd" || signal == "0" {
+                        String::new()
+                    } else {
+                        "--".to_string()
+                    },
+                )
+            }
+        }
         _ => None,
     }
 }

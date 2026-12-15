@@ -5947,6 +5947,75 @@ fn netlist_op_tokens_resolve_to_no_data_placeholders() {
     let _ = fs::remove_dir_all(dir);
 }
 
+// upstream: SCH_LABEL_BASE::ResolveTextVar operating-point branch —
+//   Connection() with no sheet argument finds the label connection only
+//   on the current (root) sheet during CLI load, so a root ${OP} driver
+//   label names its net "--" (empty operating-points map) while a child
+//   sheet ${OP} driver label names its net "?". Verified against
+//   kicad-cli 10.0.0 netlist export (nets "--", "?", OTHER).
+#[test]
+fn netlist_label_op_tokens_resolve_by_current_sheet_lookup() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_label_op_tokens_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("root.kicad_sch");
+    let child_path = dir.join("child.kicad_sch");
+    let project_path = dir.join("root.kicad_pro");
+    let report_path = dir.join("root.xml");
+
+    fs::write(&child_path, r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73d00000-0000-0000-0000-000000000009") (paper "A4")
+  (lib_symbols (symbol "Device:R" (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1)))) (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1)))) (symbol "R_1_1" (pin passive line (at 0 0 180) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))) (pin passive line (at 10 0 0) (length 2.54) (name "2" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1))))))))
+  (wire (pts (xy 0 0) (xy 5 0)))
+  (global_label "${OP}" (shape bidirectional) (at 0 0 0))
+  (wire (pts (xy 15 0) (xy 20 0)))
+  (global_label "OTHER" (shape bidirectional) (at 20 0 0))
+  (symbol (lib_id "Device:R") (at 5 0 0) (uuid "73d00000-0000-0000-0000-000000000004") (property "Reference" "U1" (at 5 -2 0) (effects (font (size 1 1)))) (property "Value" "10k" (at 5 2 0) (effects (font (size 1 1)))) (instances (project "probe" (path "/73d00000-0000-0000-0000-000000000002/73d00000-0000-0000-0000-000000000004" (reference "U1") (unit 1)))))
+)"##).expect("write child");
+    fs::write(&root_path, r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73d00000-0000-0000-0000-000000000001") (paper "A4")
+  (lib_symbols (symbol "Device:R" (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1)))) (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1)))) (symbol "R_1_1" (pin passive line (at 0 0 180) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))) (pin passive line (at 10 0 0) (length 2.54) (name "2" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1))))))))
+  (wire (pts (xy 0 0) (xy 5 0)))
+  (global_label "${OP}" (shape bidirectional) (at 0 0 0))
+  (wire (pts (xy 15 0) (xy 20 0)))
+  (global_label "OTHER" (shape bidirectional) (at 20 0 0))
+  (symbol (lib_id "Device:R") (at 5 0 0) (uuid "73d00000-0000-0000-0000-000000000005") (property "Reference" "R1" (at 5 -2 0) (effects (font (size 1 1)))) (property "Value" "10k" (at 5 2 0) (effects (font (size 1 1)))) (instances (project "probe" (path "/73d00000-0000-0000-0000-000000000005" (reference "R1") (unit 1)))))
+  (sheet (at 0 10) (size 10 10) (uuid "73d00000-0000-0000-0000-000000000002") (property "Sheetname" "A") (property "Sheetfile" "child.kicad_sch"))
+  (sheet_instances (path "" (page "1")) (path "/73d00000-0000-0000-0000-000000000002" (page "2"))))"##).expect("write root");
+    fs::write(&project_path, r##"{ "meta": { "filename": "root.kicad_pro", "version": 1 }, "net_settings": { "classes": [{ "name": "Default", "priority": 2147483647 }], "meta": { "version": 3 }, "netclass_assignments": {}, "netclass_patterns": [] }, "sheets": [["73d00000-0000-0000-0000-000000000001", "root"]] }"##).expect("write project");
+
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "xml",
+            "--output",
+            report_path.to_str().expect("path string"),
+            root_path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "netlist must succeed");
+    let xml = fs::read_to_string(&report_path).expect("read netlist");
+    assert!(
+        xml.contains(r#"<net code="1" name="--" class="Default">"#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"<net code="2" name="?" class="Default">"#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"<net code="3" name="OTHER" class="Default">"#),
+        "{xml}"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
 #[test]
 fn erc_reports_unresolved_text_variables_in_linked_library_items() {
     let path = temp_schematic(

@@ -2115,8 +2115,11 @@ Loader / hierarchy:
   selected-unit lib pins, misses resolve "?", found signals resolve "--"
   via the empty operating-points map, "gnd"/"0" spice signals resolve "";
   verified token-for-token against kicad-cli netlist value + ERC counts;
-  label-side OP branch remains unported, as does any real operating-point
-  data); rule-area flag contribution to
+  label-side OP branch ported 2026-12-15 (root-sheet Connection() lookup
+  resolves through the final local name — "gnd"/"0" -> "", else "--" — while
+  child sheets miss the lookup and resolve "?"; verified against kicad-cli
+  driver-naming probes: root net "--", child net "?"); any real
+  operating-point data remains out of scope); rule-area flag contribution to
   ResolveExcluded* ported 2026-12-15 (SCH_ITEM::ResolveExcluded* rule-area half:
   connectivity::reduced_symbol_in_excluded_rule_area over the cached rule-area
   containment, flags read from the area item itself — verified against kicad-cli
