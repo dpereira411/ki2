@@ -806,7 +806,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     candidate payload likewise stripped (dead since nets reduction); identical measured.
     Net-map driven sets likewise nested borrowed lookup; identical measured. Net-map
     grouped maps likewise nested; identical measured. Netlist primary-symbol
-    uuid selection likewise borrowed; identical measured.
+    uuid selection likewise borrowed; identical measured. BOM ref-number access
+    likewise borrowed; identical measured.
     Ordered sheet paths likewise iterate without
     collecting; identical measured. Connected-bus owners likewise indexed by
     connection pointer; identical measured. Live wire/bus items likewise indexed by

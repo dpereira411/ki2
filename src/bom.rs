@@ -243,11 +243,11 @@ struct BomRef<'a> {
 }
 
 impl BomRef<'_> {
-    fn ref_number(&self) -> String {
+    fn ref_number(&self) -> &str {
         if self.num_ref < 0 {
-            "?".to_string()
+            "?"
         } else {
-            self.num_ref_str.clone()
+            &self.num_ref_str
         }
     }
 
@@ -537,7 +537,7 @@ fn group_field_value(
         if list_mixed {
             mixed.insert(value);
         } else if index == 0 {
-            field_value = value.clone();
+            field_value = value;
         } else if field_value != value {
             return INDETERMINATE_STATE.to_string();
         }
