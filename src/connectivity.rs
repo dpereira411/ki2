@@ -9730,10 +9730,10 @@ fn projected_symbol_pin_info_with_unit(
             .push_back(symbol_pin_index);
     }
     let mut assigned_symbol_pins = vec![None; library_pins.len()];
-    let mut unassigned_symbol_pins = BTreeSet::new();
-    for pin_index in 0..symbol.pins.len() {
-        unassigned_symbol_pins.insert(pin_index);
-    }
+    // pop_first() on the former set of ALL symbol pin indexes minus
+    // assigned ones yields remaining indexes in ascending order,
+    // which this bool array + ascending scan reproduces exactly.
+    let mut symbol_pin_assigned = vec![false; symbol.pins.len()];
     let mut unassigned_library_pins = Vec::new();
     for (library_pin_index, library_pin) in library_pins.iter().enumerate() {
         let assigned = library_pin
@@ -9743,13 +9743,15 @@ fn projected_symbol_pin_info_with_unit(
             .and_then(VecDeque::pop_front);
         if let Some(symbol_pin_index) = assigned {
             assigned_symbol_pins[library_pin_index] = Some(symbol_pin_index);
-            unassigned_symbol_pins.remove(&symbol_pin_index);
+            symbol_pin_assigned[symbol_pin_index] = true;
         } else {
             unassigned_library_pins.push(library_pin_index);
         }
     }
+    let mut remaining_symbol_pins =
+        (0..symbol.pins.len()).filter(|index| !symbol_pin_assigned[*index]);
     for library_pin_index in unassigned_library_pins {
-        if let Some(symbol_pin_index) = unassigned_symbol_pins.pop_first() {
+        if let Some(symbol_pin_index) = remaining_symbol_pins.next() {
             assigned_symbol_pins[library_pin_index] = Some(symbol_pin_index);
         }
     }
