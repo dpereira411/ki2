@@ -707,6 +707,7 @@ This file is the authoritative execution backlog for parity work in this reposit
     identity queries likewise read code/class from live owners; identical measured.
     Bus-entry candidates likewise read connected bus from live owner; identical measured.
     Connected-bus candidate check likewise reads live owner; identical measured.
+    Bus-entry identity indexes likewise nested; identical measured.
     Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live

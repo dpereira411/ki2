@@ -1550,10 +1550,13 @@ struct LiveSymbolPinIdentities {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct LiveBusEntryIdentities {
     wire_owner: BTreeMap<
-        (String, std::path::PathBuf, PointKey, PointKey, bool),
-        (usize, usize, usize),
+        String,
+        BTreeMap<
+            std::path::PathBuf,
+            BTreeMap<(PointKey, PointKey, bool), (usize, usize, usize)>,
+        >,
     >,
-    bus_connection_owner: BTreeMap<(String, usize), (usize, usize)>,
+    bus_connection_owner: BTreeMap<String, BTreeMap<usize, (usize, usize)>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14694,9 +14697,11 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             if wire_item.is_bus_entry {
                 live_bus_entry_identities
                     .wire_owner
+                    .entry(subgraph.sheet_instance_path.clone())
+                    .or_default()
+                    .entry(wire_item.schematic_path.clone())
+                    .or_default()
                     .entry((
-                        subgraph.sheet_instance_path.clone(),
-                        wire_item.schematic_path.clone(),
                         wire_item.start,
                         wire_item.end,
                         wire_item.start_is_wire_side,
@@ -14708,10 +14713,9 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             let connection = live_reduced_subgraph_effective_driver_connection(&subgraph);
             live_bus_entry_identities
                 .bus_connection_owner
-                .entry((
-                    subgraph.sheet_instance_path.clone(),
-                    Rc::as_ptr(&connection) as usize,
-                ))
+                .entry(subgraph.sheet_instance_path.clone())
+                .or_default()
+                .entry(Rc::as_ptr(&connection) as usize)
                 .or_insert((position, subgraph.source_index));
         }
         for base_pin in &subgraph.base_pins {
@@ -18306,13 +18310,15 @@ fn live_reduced_connected_bus_subgraph_index_for_wire_item(
     let indexed_owner_item = graph
         .live_bus_entry_identities
         .wire_owner
-        .get(&(
-            owner_subgraph.sheet_instance_path.clone(),
-            wire_item.schematic_path.clone(),
-            wire_item.start,
-            wire_item.end,
-            wire_item.start_is_wire_side,
-        ))
+        .get(owner_subgraph.sheet_instance_path.as_str())
+        .and_then(|by_path| by_path.get(wire_item.schematic_path.as_path()))
+        .and_then(|by_point| {
+            by_point.get(&(
+                wire_item.start,
+                wire_item.end,
+                wire_item.start_is_wire_side,
+            ))
+        })
         .and_then(|(position, _source_index, item_index)| {
             graph.live_subgraphs.get(*position).and_then(|owner| {
                 owner
@@ -18365,10 +18371,11 @@ fn live_reduced_connected_bus_subgraph_index_for_wire_item(
         .clone()?;
 
     if let Some((_, source_index)) =
-        graph.live_bus_entry_identities.bus_connection_owner.get(&(
-            owner_subgraph.sheet_instance_path.clone(),
-            Rc::as_ptr(&connected_bus_connection) as usize,
-        ))
+        graph
+            .live_bus_entry_identities
+            .bus_connection_owner
+            .get(owner_subgraph.sheet_instance_path.as_str())
+            .and_then(|by_ptr| by_ptr.get(&(Rc::as_ptr(&connected_bus_connection) as usize)))
     {
         return Some(*source_index);
     }
