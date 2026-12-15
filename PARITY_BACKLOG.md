@@ -2257,7 +2257,15 @@ child screens every cache/DSU disagreement is a DSU-only merge inside a
 bus-entry-containing component (a.kicad_sch 100 pairs, a2 12, b 140), never a
 cache-only merge and never outside bus-entry components, so the cache is a
 strict refinement of the DSU oracle exactly where upstream bus propagation
-takes over. The parked `tstamps` screen-rectangle unit is
+takes over. Native adjacency membership re-verified 2026-12-15 by recreating
+the re-signed kicad-cli LLDB capture (AddConnectionTo hook, KIID at object
+offset 40): on the focused bus fixture (`tests/fixtures/gate1_bus_adjacency.kicad_sch`)
+native undirected membership matches ki2's cache exactly (7/7 pairs,
+`gate1_bus_fixture_adjacency_matches_native_capture`), including no
+bus↔bus-entry ConnectedItems edge on either side (upstream links via
+`m_connected_bus_item`); vector ordering remains pointer/ASLR-ordered
+upstream vs ki2's deterministic placeholder order, established
+non-load-bearing for membership outcomes. The parked `tstamps` screen-rectangle unit is
 recorded under Blockers; Gate 1/2 production cutover remains the active queue item.
 
 Current cache boundary: `ReducedProjectNetGraph` stores the first per-occurrence adjacency pass,

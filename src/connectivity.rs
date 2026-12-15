@@ -34378,6 +34378,151 @@ mod tests {
     }
 
 
+    // upstream: SCH_ITEM::AddConnectionTo adjacency captured natively via
+    //   re-signed kicad-cli LLDB hook (2026-12-15, 44 calls / 8 unique
+    //   objects on this fixture; KIID at object offset 40, KICAD_T at +56):
+    //   undirected membership is exactly the seven pairs asserted below.
+    //   The bus line itself has NO ConnectedItems edge to the bus entry —
+    //   upstream links them via m_connected_bus_item instead, mirrored by
+    //   ki2's connected_bus_items map — and vector ordering is
+    //   pointer/ASLR-ordered upstream (established non-load-bearing for
+    //   membership outcomes; ki2 keeps its deterministic placeholder order).
+    #[test]
+    fn gate1_bus_fixture_adjacency_matches_native_capture() {
+        use std::collections::BTreeSet;
+
+        let fixture = "tests/fixtures/gate1_bus_adjacency.kicad_sch";
+        let path = std::path::Path::new(fixture);
+        let loaded = crate::loader::load_schematic_tree(path).expect("load gate1 fixture");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let inputs = super::ReducedProjectGraphInputs {
+            schematics: &project.schematics,
+            sheet_paths: &project.sheet_paths,
+            project: project.project.as_ref(),
+            current_variant: None,
+        };
+        let sch = &project.schematics[0];
+        let sheet_path = &project.sheet_paths[0];
+        let screen_index = crate::screen_rtree::ScreenItemIndex::new(&sch.screen);
+        let occurrence =
+            super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index, None);
+
+        let describe = |id: &super::ConnectionItemIdentity| -> String {
+            match id {
+                super::ConnectionItemIdentity::ScreenItem { screen_item_index } => {
+                    match &sch.screen.items[*screen_item_index] {
+                        crate::model::SchItem::BusEntry(item) => {
+                            format!("bus_entry:{}", item.uuid.clone().unwrap_or_default())
+                        }
+                        crate::model::SchItem::Wire(item) => {
+                            format!("wire:{}", item.uuid.clone().unwrap_or_default())
+                        }
+                        crate::model::SchItem::Bus(item) => {
+                            format!("bus:{}", item.uuid.clone().unwrap_or_default())
+                        }
+                        crate::model::SchItem::Junction(item) => {
+                            format!("junction:{}", item.uuid.clone().unwrap_or_default())
+                        }
+                        crate::model::SchItem::Label(item) => {
+                            format!("label:{}", item.uuid.clone().unwrap_or_default())
+                        }
+                        crate::model::SchItem::Symbol(item) => {
+                            format!("symbol:{}", item.uuid.clone().unwrap_or_default())
+                        }
+                        other => format!("other@{screen_item_index}:{other:?}"),
+                    }
+                }
+                super::ConnectionItemIdentity::SymbolPin {
+                    screen_item_index,
+                    pin_index,
+                } => {
+                    let symbol = match &sch.screen.items[*screen_item_index] {
+                        crate::model::SchItem::Symbol(symbol) => symbol,
+                        _ => panic!("symbol pin parent is not a symbol"),
+                    };
+                    let unit_selection = crate::rule_area::symbol_unit_selection(
+                        symbol,
+                        Some(&sheet_path.instance_path),
+                    );
+                    let body_style = symbol.body_style.unwrap_or(1);
+                    let mut pins: Vec<&crate::model::LibDrawItem> = symbol
+                        .lib_symbol
+                        .as_ref()
+                        .map(|lib_symbol| {
+                            lib_symbol
+                                .units
+                                .iter()
+                                .filter(|unit| {
+                                    unit.unit_number == unit_selection
+                                        && unit.body_style == body_style
+                                })
+                                .flat_map(|unit| unit.draw_items.iter())
+                                .filter(|item| item.kind == "pin")
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    pins.sort_by(|a, b| a.cmp_kicad_draw_order(b));
+                    format!(
+                        "pin:{}:{}",
+                        symbol.uuid.clone().unwrap_or_default(),
+                        pins[*pin_index].number.as_deref().unwrap_or_default()
+                    )
+                }
+                super::ConnectionItemIdentity::SheetPin { .. } => "sheetpin".to_string(),
+            }
+        };
+
+        let mut pairs = BTreeSet::new();
+        for (a, neighbors) in &occurrence.by_item {
+            for b in neighbors {
+                let da = describe(a);
+                let db = describe(b);
+                pairs.insert(if da < db { (da, db) } else { (db, da) });
+            }
+        }
+
+        let expected: BTreeSet<(String, String)> = [
+            (
+                "bus_entry:73a10000-0000-0000-0000-000000000011",
+                "wire:73a10000-0000-0000-0000-000000000012",
+            ),
+            (
+                "junction:73a10000-0000-0000-0000-000000000013",
+                "label:73a10000-0000-0000-0000-000000000014",
+            ),
+            (
+                "junction:73a10000-0000-0000-0000-000000000013",
+                "wire:73a10000-0000-0000-0000-000000000012",
+            ),
+            (
+                "label:73a10000-0000-0000-0000-000000000014",
+                "wire:73a10000-0000-0000-0000-000000000012",
+            ),
+            (
+                "label:73a10000-0000-0000-0000-000000000016",
+                "wire:73a10000-0000-0000-0000-000000000015",
+            ),
+            (
+                "pin:73a10000-0000-0000-0000-000000000002:1",
+                "wire:73a10000-0000-0000-0000-000000000012",
+            ),
+            (
+                "pin:73a10000-0000-0000-0000-000000000002:2",
+                "wire:73a10000-0000-0000-0000-000000000015",
+            ),
+        ]
+        .iter()
+        .map(|(a, b)| {
+            if a < b {
+                (a.to_string(), b.to_string())
+            } else {
+                (b.to_string(), a.to_string())
+            }
+        })
+        .collect();
+        assert_eq!(pairs, expected);
+    }
+
     // upstream: CONNECTION_GRAPH::buildConnectionGraph() =
     //   buildItemSubGraphs() + resolveAllDrivers() + processSubGraphs()
     //   (absorption), segmented here against the production reduced graph:

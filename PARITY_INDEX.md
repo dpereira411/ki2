@@ -107,6 +107,10 @@ Allowed `local_kind` values:
     - `connectivity::tests::bus_connection_child_cache_refines_dsu_only_at_bus_entries`
       (child-sheet cache/DSU disagreements are exactly DSU-only merges inside
       bus-entry components: a=100, a2=12, b=140 pairs)
+    - `connectivity::tests::gate1_bus_fixture_adjacency_matches_native_capture`
+      (re-signed kicad-cli LLDB AddConnectionTo capture on the focused bus
+      fixture: native undirected membership matches ki2's cache 7/7 pairs;
+      bus↔bus-entry link is via m_connected_bus_item on both sides)
   blocker: pre-merge cache build is wired into production component construction behind exact-partition fallbacks (level A vs reduced DSU; level C layered synthesis from cache snapshot members vs split DSU on bus screens, adopted on bus_entries/bus_connection); ResolveDrivers() ranking is ported but annotation/excluded-from-netlist checks use reduced symbol carriers, bus-neighbor/parent links come from the cache map rather than live state, unioned post-merge regrouping is reverted (downstream name absorption remains authoritative), and native pointer-ordered ConnectedItems vectors remain a placeholder ordering
   notes: segmented differential shows pre-merge build partitions equal DSU components on bundled fixtures and post-merge survivors are unions of build groups with name-consistent absorptions; production keeps same-name subgraphs separate by name, so post-merge partition equality against production entries is not the oracle. Graph identity/point indexes and project-level caches (net map, projected symbol inventories, symbol/sheet text states, symbol occurrences, screen traversal indexes, sheet parent/children/symbol-path indexes) are nested/borrowed-lookup structures built once at assembly or load; they change cost, not behavior, and every conversion was verified count-identical on the ERC/netlist corpora.
 
