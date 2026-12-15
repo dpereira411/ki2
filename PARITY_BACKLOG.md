@@ -710,7 +710,8 @@ This file is the authoritative execution backlog for parity work in this reposit
     Bus-entry identity indexes likewise nested; identical measured. Symbol-pin
     identity indexes likewise nested; identical measured. Live point identities
     likewise nested; identical measured. Live sheet-pin/no-connect identities
-    likewise nested; identical measured.
+    likewise nested; identical measured. Reduced point identities likewise nested;
+    identical measured.
     Sheet
     path prefix now computed once per occurrence and threaded into
     membership/hierarchy builders; identical measured. Live
