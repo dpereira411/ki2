@@ -4730,9 +4730,9 @@ fn netlist_component_unit_pins_follow_libcpp_position_sort() {
         .expect("run ki2 netlist");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let report = fs::read_to_string(&output_path).expect("read netlist");
-    let units_at = report.find("(units").expect("units section");
-    let units = &report[units_at..];
-    let first_pins: Vec<String> = units
+    let comp_at = report.find("(ref \"U1\")").expect("U1 comp");
+    let units_at = report[comp_at..].find("(units").expect("units section") + comp_at;
+    let first_pins: Vec<String> = report[units_at..]
         .lines()
         .filter_map(|line| {
             let line = line.trim();
@@ -4743,7 +4743,7 @@ fn netlist_component_unit_pins_follow_libcpp_position_sort() {
         .collect();
     assert_eq!(
         first_pins,
-        ["43", "44", "45", "46", "4", "3", "2", "56", "52", "14", "12", "89", "17", "37"]
+        ["47", "48", "54", "49", "55", "5", "6", "7", "8", "10", "11", "13", "15", "16"]
     );
     let _ = fs::remove_file(&output_path);
 }
