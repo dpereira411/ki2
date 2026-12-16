@@ -2627,6 +2627,35 @@ those routes.
   legacy_laser_driver, and issue13112 export byte-identical.
   Remaining sim gaps: non-BJT .model pin templates, full
   CreateModel reporter branches, operating-point data.
+  SPICE/spicemodel netlist exporters ported 2026-12-16
+  (NETLIST_EXPORTER_SPICE/_MODEL, SPICE_GENERATOR{,_SOURCE,_IDEAL,
+  _RAW_SPICE,_SUBCKT,_SWITCH,_R_POT,_TLINE} branches over
+  loader-synced SimModel snapshots): model-pin sequences via
+  createPins zip + Sim.Pins overrides with NGSPICE pin templates
+  (BJT C/B/E/<S>, VBIC/HICUM2 level variants, diode A/K, MOS
+  D/G/S/B), source param autofill (SIM_MODEL_SOURCE::
+  doSetParamValue) with TRNOISE/TRRANDOM function names, raw-spice
+  fallback when InferSimModel-generated Sim.Params is malformed
+  (embedded quotes), explicit Sim.Params winning over the Value
+  field (ParseParams/ParseValue), .model lines for potentiometer/
+  SW/CSW/LTRA and required NGSPICE overrides, instance params
+  gated on Sim.Pins grammar success (bare-token Sim.Pins aborts
+  ReadDataFields before ParseParams upstream). Byte-identical to
+  kicad-cli 10.0.0 on 15 of 20 spice_netlists fixture projects;
+  fliege_filter, instance_params, legacy_pot, legacy_sources, and
+  potentiometers differ only in item order (sets equal) from
+  remaining EE_RTREE rect fidelity gaps (non-symbol item rects
+  and/or symbol rects for specific field shapes; insert-time
+  shown-text field boxes ported this unit fixed rlc/directives).
+  SW_I item lines and generic NGSPICE .model lines have no
+  enabled-fixture evidence yet (SW_I ported from source;
+  NGSPICE model-line param order follows Sim.Params order, not
+  ModelInfo definition order). Spicemodel shares the body with
+  sim-command directives suppressed (no OPTION_SIM_COMMAND),
+  companion-.kicad_pro project name (empty without one), and
+  model-less symbols emitted as `Ref __Ref` placeholders;
+  verified byte-identical on the same 15 fixtures (5 order-only)
+  plus complex_hierarchy. Next exporter: allegro.
 - Defer unrelated CLI/report schema work only when it would depend on unfinished graph ownership;
   independent parser, library, and formatting tasks remain available in parallel.
 - Do not defer discovery of upstream branches, identity semantics, or fixtures. Those are needed

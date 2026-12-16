@@ -392,7 +392,14 @@ Allowed `local_kind` values:
   blocker: fuller exporter base and schema fidelity remain missing;
     non-XML formats cadstar, pads, and orcadpcb2 ported 2026-12-16
     (byte-identical to kicad-cli modulo date/version on corpus
-    fixtures); spice, spicemodel, and allegro formats remain unported
+    fixtures); spice and spicemodel ported 2026-12-16
+    (NETLIST_EXPORTER_SPICE/_MODEL over loader-synced SimModel
+    snapshots: model-pin sequences (createPins zip + Sim.Pins
+    overrides), NGSPICE pin templates, source/ideal/raw item lines,
+    .model lines for R_POT/SWITCH/TLINE and required NGSPICE
+    overrides; byte-identical on 15 of 20 spice_netlists fixtures,
+    remaining 5 order-only from R-tree rect fidelity); allegro
+    remains unported
   notes: top export boundaries are documented, but helper coverage is still uneven and should be
     tightened when touched
 

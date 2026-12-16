@@ -3835,6 +3835,7 @@ fn infer_symbol_sim_model(symbol: &mut Symbol) -> bool {
     let mut model_type = explicit_type.clone();
     let mut params = explicit_params.clone();
 
+    let mut primary_value: Option<String> = None;
     if matches!(device.as_str(), "R" | "L" | "C") && model_type.is_empty() {
         if params.is_empty() {
             let key = device.to_ascii_lowercase();
@@ -3844,7 +3845,8 @@ fn infer_symbol_sim_model(symbol: &mut Symbol) -> bool {
                 model_type = "=".to_string();
             }
 
-            params = format!("{key}=\"{}\"", normalized.as_deref().unwrap_or(&value));
+            primary_value = Some(normalized.as_deref().unwrap_or(&value).to_string());
+            params = format!("{key}=\"{}\"", primary_value.as_deref().unwrap_or(&value));
         }
     } else if device.is_empty()
         && model_type.is_empty()
@@ -3858,13 +3860,18 @@ fn infer_symbol_sim_model(symbol: &mut Symbol) -> bool {
             model_type = "=".to_string();
         }
 
-        params = format!("{key}=\"{}\"", normalized.as_deref().unwrap_or(&value));
+        primary_value = Some(normalized.as_deref().unwrap_or(&value).to_string());
+        params = format!("{key}=\"{}\"", primary_value.as_deref().unwrap_or(&value));
     } else if matches!(device.as_str(), "V" | "I") && (model_type.is_empty() || model_type == "DC")
     {
         if params.is_empty() {
             let (param_name, param_value) = split_inferred_source_value(&value);
             model_type = "DC".to_string();
-            params = format!("{param_name}=\"{param_value}\"");
+            primary_value = Some(param_value.clone());
+            // upstream: InferSimModel V/I branch printf appends the
+            //   prior Sim.Params text after a space, leaving a
+            //   trailing space when it was empty
+            params = format!("{param_name}=\"{param_value}\" ");
         }
     } else if device.is_empty()
         && model_type.is_empty()
@@ -3873,9 +3880,57 @@ fn infer_symbol_sim_model(symbol: &mut Symbol) -> bool {
         device = prefix.chars().next().unwrap().to_string();
         let (param_name, param_value) = split_inferred_source_value(&value);
         model_type = "DC".to_string();
-        params = format!("{param_name}=\"{param_value}\"");
+        primary_value = Some(param_value.clone());
+        // upstream: InferSimModel V/I branch printf appends the
+        //   prior Sim.Params text after a space, leaving a trailing
+        //   space when it was empty
+        params = format!("{param_name}=\"{param_value}\" ");
     } else {
         return false;
+    }
+
+    // upstream: SIM_MODEL::Create(fields) catches the IO_ERROR from
+    //   ParseParams when the InferSimModel-generated Sim.Params text
+    //   is malformed (a primary value containing '"' terminates the
+    //   generated quoted string early) and falls back to a
+    //   SIM_MODEL_RAW_SPICE whose model text is that generated text
+    if primary_value.as_deref().is_some_and(|text| text.contains('"')) {
+        let pin_pairs =
+            parse_loader_sim_pin_pairs(&format!("{}=+ {}=-", source_pins[0], source_pins[1]));
+        let param_pairs = vec![
+            ("type".to_string(), String::new()),
+            ("model".to_string(), params.clone()),
+            ("lib".to_string(), String::new()),
+        ];
+        let param_values = param_pairs.iter().cloned().collect::<BTreeMap<_, _>>();
+        let pins = pin_pairs.iter().cloned().collect::<BTreeMap<_, _>>();
+        symbol.sim_model = Some(crate::model::SimModel {
+            device: Some("SPICE".to_string()),
+            model_type: None,
+            library: None,
+            name: None,
+            ibis_pin: None,
+            ibis_model: None,
+            ibis_diff: false,
+            params: Some(params),
+            param_pairs,
+            param_values,
+            pin_pairs,
+            pins,
+            value_binding: Some(crate::model::SimValueBinding::Value),
+            stored_value: Some(value),
+            enabled: !symbol.excluded_from_sim,
+            origin: Some(crate::model::SimModelOrigin::RawSpice),
+            resolved_library: None,
+            resolved_name: None,
+            resolved_kind: None,
+            resolved_model_type: None,
+            resolved_ibis_model_type: None,
+            resolved_ibis_diff_pin: None,
+            generated_pin_names: Vec::new(),
+            generated_param_pairs: Vec::new(),
+        });
+        return true;
     }
 
     let pin_pairs = if let Some(pin_field) = symbol
@@ -3944,6 +3999,18 @@ fn hydrate_current_value_backed_sim_model(symbol: &mut Symbol) -> bool {
     let Some(value) = value else {
         return defaulted_pins;
     };
+
+    // upstream: SIM_MODEL::ReadDataFields only falls back to the Value
+    //   field (ParseValue) when ParseParams(Sim.Params) does not
+    //   succeed; an explicit non-empty Sim.Params therefore wins over
+    //   the Value text and must not be overwritten from it
+    if sim_model
+        .params
+        .as_deref()
+        .is_some_and(|params| !params.trim().is_empty())
+    {
+        return defaulted_pins;
+    }
 
     let prefix_param = symbol
         .prefix
@@ -4294,6 +4361,69 @@ fn normalize_inferred_si_suffix(suffix: &str) -> Option<String> {
 
     if suffix.eq_ignore_ascii_case("Meg") {
         return Some("M".to_string());
+    }
+
+    // upstream: InferSimModel ideal/source regexes capture the
+    //   exponent prefix and the unit separately and only the prefix
+    //   reaches the generated Sim.Params ("4.7nF" -> "4.7n",
+    //   "5V" -> "5", "1kohm" -> "1k")
+    {
+        let chars: Vec<char> = suffix.chars().collect();
+        let is_prefix = |ch: char| {
+            matches!(
+                ch,
+                'f' | 'F'
+                    | 'p'
+                    | 'P'
+                    | 'n'
+                    | 'N'
+                    | 'u'
+                    | 'U'
+                    | 'm'
+                    | 'M'
+                    | 'k'
+                    | 'K'
+                    | 'g'
+                    | 'G'
+                    | 't'
+                    | 'T'
+                    | 'µ'
+                    | 'μ'
+            )
+        };
+        let is_unit = |ch: char| {
+            matches!(ch, 'f' | 'F' | 'h' | 'H' | 'r' | 'R' | 'Ω' | 'Ω')
+        };
+        if chars.len() == 1 {
+            let ch = chars[0];
+            if is_prefix(ch) {
+                return Some(if ch == 'µ' || ch == 'μ' {
+                    "u".to_string()
+                } else {
+                    ch.to_string()
+                });
+            }
+            if is_unit(ch) || matches!(ch, 'v' | 'V' | 'a' | 'A') {
+                return Some(String::new());
+            }
+            return Some(ch.to_string());
+        }
+        if suffix.eq_ignore_ascii_case("ohm") {
+            return Some(String::new());
+        }
+        if chars.len() >= 2 && is_prefix(chars[0]) {
+            let rest: String = chars[1..].iter().collect();
+            let rest_is_unit = (rest.chars().count() == 1 && rest.chars().next().is_some_and(is_unit))
+                || rest.eq_ignore_ascii_case("ohm");
+            if rest_is_unit {
+                let ch = chars[0];
+                return Some(if ch == 'µ' || ch == 'μ' {
+                    "u".to_string()
+                } else {
+                    ch.to_string()
+                });
+            }
+        }
     }
 
     if !suffix.chars().all(|ch| {
@@ -4934,7 +5064,7 @@ fn convert_spice_value_to_si(value: &str) -> String {
 }
 
 // upstream: fmt "{:g}" (default precision 6) approximation
-fn format_sim_g(value: f64) -> String {
+pub(crate) fn format_sim_g(value: f64) -> String {
     if value == 0.0 {
         return "0".to_string();
     }

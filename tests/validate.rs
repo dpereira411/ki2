@@ -5107,6 +5107,91 @@ fn cli_netlist_orcadpcb2_format_matches_upstream_layout() {
 }
 
 #[test]
+fn cli_netlist_spice_format_matches_upstream_layout() {
+    // upstream: NETLIST_EXPORTER_SPICE + SPICE_GENERATOR_SOURCE
+    //   (directives, PULSE autofill with "( {}) " spacing and
+    //   trailing-space model names); verified byte-identical
+    //   against kicad-cli 10.0.0 on this fixture
+    let path = temp_schematic(
+        "cli_netlist_spice",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "40000000-0000-0000-0000-00000000091d")
+  (paper "A4")
+  (lib_symbols
+    (symbol "TEST:R"
+      (symbol "R_1_1"
+        (pin passive line (at 0 2.54 0) (length 2.54)
+          (name "1" (effects (font (size 1.27 1.27))))
+          (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 0 -2.54 0) (length 2.54)
+          (name "2" (effects (font (size 1.27 1.27))))
+          (number "2" (effects (font (size 1.27 1.27)))))))
+    (symbol "TEST:V"
+      (symbol "V_1_1"
+        (pin passive line (at 0 2.54 0) (length 2.54)
+          (name "+" (effects (font (size 1.27 1.27))))
+          (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 0 -2.54 0) (length 2.54)
+          (name "-" (effects (font (size 1.27 1.27))))
+          (number "2" (effects (font (size 1.27 1.27))))))))
+  (text ".tran 1u 10m" (at 20 20 0) (effects (font (size 1.27 1.27)))
+    (uuid "40000000-0000-0000-0000-000000000a0d"))
+  (symbol
+    (lib_id "TEST:V")
+    (property "Reference" "V1")
+    (property "Value" "V1")
+    (property "Sim.Device" "V")
+    (property "Sim.Type" "PULSE")
+    (property "Sim.Params" "y2=1 tw=1u")
+    (at 50 50 0)
+    (uuid "40000000-0000-0000-0000-00000000092d")
+    (pin "1" (uuid "40000000-0000-0000-0000-00000000093d"))
+    (pin "2" (uuid "40000000-0000-0000-0000-00000000094d")))
+  (symbol
+    (lib_id "TEST:R")
+    (property "Reference" "R1")
+    (property "Value" "1k")
+    (property "Sim.Device" "R")
+    (at 80 50 0)
+    (uuid "40000000-0000-0000-0000-00000000192d")
+    (pin "1" (uuid "40000000-0000-0000-0000-00000000193d"))
+    (pin "2" (uuid "40000000-0000-0000-0000-00000000194d")))
+  (label "/in" (at 60 52.54 0) (fields_autoplaced) (effects (font (size 1.27 1.27)) (justify left bottom))
+    (uuid "40000000-0000-0000-0000-00000000095d")
+    (property "Intersheet References" "${INTERFACE}" (at 60 52.54 0)))
+  (label "GND" (at 60 47.46 0) (fields_autoplaced) (effects (font (size 1.27 1.27)) (justify left bottom))
+    (uuid "40000000-0000-0000-0000-00000000096d")
+    (property "Intersheet References" "${INTERFACE}" (at 60 47.46 0)))
+  (wire (pts (xy 50 52.54) (xy 80 52.54)) (stroke (width 0) (type default)) (uuid "40000000-0000-0000-0000-00000000097d"))
+  (wire (pts (xy 50 47.46) (xy 60 47.46)) (stroke (width 0) (type default)) (uuid "40000000-0000-0000-0000-00000000098d"))
+  (wire (pts (xy 50 47.46) (xy 80 47.46)) (stroke (width 0) (type default)) (uuid "40000000-0000-0000-0000-00000000099d"))
+)"#,
+    );
+    let output_path = Path::new(&path).with_extension("cir");
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "spice",
+            "--output",
+            output_path.to_str().expect("path string"),
+            path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report = fs::read_to_string(&output_path).expect("read netlist");
+    assert_eq!(
+        report,
+        ".title KiCad schematic\n.tran 1u 10m\nV1 /GND /root/in PULSE( 0 1 0 0 0 1u ) \nR1 /GND /root/in 1k\n.end\n"
+    );
+    let _ = fs::remove_file(&path);
+    let _ = fs::remove_file(&output_path);
+}
+
+#[test]
 fn erc_allows_bus_alias_member_entries() {
     let path = temp_schematic(
         "erc_bus_entry_alias_member",
@@ -23930,6 +24015,74 @@ fn load_tree_inferred_sim_model_preserves_exclude_from_sim_state() {
 }
 
 #[test]
+fn load_tree_infers_raw_spice_fallback_from_malformed_generated_params() {
+    // upstream: SIM_MODEL::Create(fields) falls back to
+    //   SIM_MODEL_RAW_SPICE with the InferSimModel-generated
+    //   Sim.Params text when ParseParams rejects it (the embedded
+    //   quotes in the value terminate the generated quoted string)
+    let src = r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "40000000-0000-0000-0000-000000000917")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:V"
+      (symbol "V_1_1"
+        (pin passive line (at 0 0 0) (length 2.54)
+          (name "+" (effects (font (size 1.27 1.27))))
+          (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 0 0 0) (length 2.54)
+          (name "-" (effects (font (size 1.27 1.27))))
+          (number "2" (effects (font (size 1.27 1.27))))))))
+  (symbol
+    (lib_id "Device:V")
+    (property "Reference" "V?")
+    (property "Value" "pwl=\"0 0 1m 1\"")
+    (at 1 2 0))
+)"#;
+    let path = temp_schematic("loader_infers_raw_fallback_malformed_params", src);
+    let loaded = load_schematic_tree(Path::new(&path)).expect("must load");
+    let schematic = loaded
+        .schematics
+        .iter()
+        .find(|schematic| schematic.path == path.canonicalize().unwrap_or(path.clone()))
+        .expect("loaded schematic");
+    let symbol = schematic
+        .screen
+        .items
+        .iter()
+        .find_map(|item| match item {
+            SchItem::Symbol(symbol) => Some(symbol),
+            _ => None,
+        })
+        .expect("symbol");
+
+    assert_eq!(
+        symbol
+            .sim_model
+            .as_ref()
+            .and_then(|sim_model| sim_model.origin),
+        Some(SimModelOrigin::RawSpice)
+    );
+    assert_eq!(
+        symbol
+            .sim_model
+            .as_ref()
+            .and_then(|sim_model| sim_model.device.as_deref()),
+        Some("SPICE")
+    );
+    assert_eq!(
+        symbol
+            .sim_model
+            .as_ref()
+            .and_then(|sim_model| sim_model.param_values.get("model").map(String::as_str)),
+        Some("dc=\"pwl=\"0 0 1m 1\"\" ")
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[test]
 fn load_tree_infers_source_structured_sim_model_from_ac_value() {
     let src = r#"(kicad_sch
   (version 20260306)
@@ -23994,7 +24147,9 @@ fn load_tree_infers_source_structured_sim_model_from_ac_value() {
             .sim_model
             .as_ref()
             .and_then(|sim_model| sim_model.params.as_deref()),
-        Some("ac=\"1\"")
+        // upstream: InferSimModel V/I printf leaves a trailing space
+        //   (prior Sim.Params appended after a space, empty here)
+        Some("ac=\"1\" ")
     );
     assert_eq!(
         symbol
@@ -24072,7 +24227,7 @@ fn load_tree_keeps_lowercase_inferred_source_prefix_as_raw_dc_value() {
             .sim_model
             .as_ref()
             .and_then(|sim_model| sim_model.params.as_deref()),
-        Some("dc=\"ac 1\"")
+        Some("dc=\"ac 1\" ")
     );
 
     let _ = fs::remove_file(path);
@@ -24655,7 +24810,7 @@ fn load_tree_defaults_current_pulse_source_sim_pins_from_fields() {
 }
 
 #[test]
-fn load_tree_hydrates_missing_current_primary_param_from_value() {
+fn load_tree_keeps_explicit_sim_params_over_value_primary() {
     let src = r#"(kicad_sch
   (version 20260306)
   (generator "eeschema")
@@ -24699,19 +24854,25 @@ fn load_tree_hydrates_missing_current_primary_param_from_value() {
         })
         .expect("symbol");
 
+    // upstream: SIM_MODEL::ReadDataFields calls ParseValue only when
+    //   ParseParams fails; for source models HasAutofill() is always
+    //   true, so an explicit Sim.Params wins and the Value text
+    //   ("1Meg") never fills the missing primary (y1 autofills to 0
+    //   at generation time). Verified against kicad-cli 10.0.0 spice
+    //   export of this shape: PULSE( 0 2 1n ).
     assert_eq!(
         symbol
             .sim_model
             .as_ref()
             .and_then(|sim_model| sim_model.value_binding),
-        Some(SimValueBinding::Value)
+        None
     );
     assert_eq!(
         symbol
             .sim_model
             .as_ref()
             .and_then(|sim_model| sim_model.stored_value.as_deref()),
-        Some("1Meg")
+        None
     );
     assert_eq!(
         symbol
@@ -24719,7 +24880,6 @@ fn load_tree_hydrates_missing_current_primary_param_from_value() {
             .as_ref()
             .map(|sim_model| sim_model.param_pairs.clone()),
         Some(vec![
-            ("y1".to_string(), "1M".to_string()),
             ("y2".to_string(), "2".to_string()),
             ("td".to_string(), "1n".to_string()),
         ])

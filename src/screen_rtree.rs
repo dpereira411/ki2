@@ -1970,7 +1970,8 @@ fn symbol_bounds_with(symbol: &Symbol, restore_file_values: bool) -> Option<Boun
 // parity_status: partial
 // local_kind: upstream-native
 // divergence: bounds are the reduced mm Bounds projection rounded to IU
-//   edges; field boxes use raw field values, not occurrence shown text
+//   edges; field boxes use insert-time shown texts (see
+//   symbol_bounds_from_body), so cross-reference tokens stay literal
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -2140,8 +2141,9 @@ fn symbol_with_insert_time_field_texts(symbol: &Symbol) -> Symbol {
 // parity_status: partial
 // local_kind: upstream-native
 // divergence: insert-time resolution is approximated from the loaded
-//   symbol state (see insert_time_token); the initial R-tree index
-//   bounds keep the raw-text projection (symbol_bounding_box_iu)
+//   symbol state (see insert_time_token); symbol_bounds_from_body
+//   re-applies the same resolution, which is idempotent for already
+//   resolved texts
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -2354,6 +2356,13 @@ fn symbol_with_file_field_values(symbol: &Symbol) -> Symbol {
 }
 
 fn symbol_bounds_from_body(symbol: &Symbol, mut bounds: Bounds) -> Option<Bounds> {
+    // upstream: SCH_FIELD::GetBoundingBox() -> EDA_TEXT::GetTextBox()
+    //   insert-time cache (see insert_time_field_text): the box is
+    //   measured with the shown text resolvable when the symbol is
+    //   appended during parsing and reused by later index passes, so
+    //   R-tree rects carry insert-time field texts, not raw values
+    let insert_time_symbol = symbol_with_insert_time_field_texts(symbol);
+    let symbol = &insert_time_symbol;
     bounds = transform_symbol_bounds(bounds, symbol);
     bounds.min_x += symbol.at[0];
     bounds.max_x += symbol.at[0];

@@ -49,6 +49,8 @@ enum NetlistOutputFormat {
     Cadstar,
     Pads,
     Orcadpcb2,
+    Spice,
+    SpiceModel,
 }
 
 #[derive(Debug)]
@@ -173,7 +175,7 @@ fn usage_text() -> String {
         "       ki2 erc <path> [--output <path>] [--format <report|json>] [--units <in|mm|mils>]\n",
         "               [--severity-all] [--severity-error] [--severity-warning] [--severity-exclusions]\n",
         "               [--exit-code-violations]\n",
-        "       ki2 netlist <path> [--output <path>] [--format <kicad|kicadsexpr|xml|kicadxml|cadstar|pads|orcadpcb2>] [--variant <name>]\n",
+        "       ki2 netlist <path> [--output <path>] [--format <kicad|kicadsexpr|xml|kicadxml|cadstar|pads|orcadpcb2|spice|spicemodel>] [--variant <name>]\n",
         "       ki2 bom <path> [--output <path>] [--variant <name>]... [--preset <name>] [--format-preset <name>]\n",
         "               [--fields <list>] [--labels <list>] [--group-by <list>] [--sort-field <name>]\n",
         "               [--sort-field <name>] [--sort-asc] [--filter <text>] [--exclude-dnp]\n",
@@ -585,6 +587,8 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
                 "cadstar" => NetlistOutputFormat::Cadstar,
                 "pads" => NetlistOutputFormat::Pads,
                 "orcadpcb2" => NetlistOutputFormat::Orcadpcb2,
+                "spice" => NetlistOutputFormat::Spice,
+                "spicemodel" => NetlistOutputFormat::SpiceModel,
                 _ => {
                     eprintln!("Invalid format");
                     return EXIT_ERR_ARGS;
@@ -613,6 +617,9 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
         NetlistOutputFormat::Cadstar => path.with_extension("frp"),
         NetlistOutputFormat::Pads => path.with_extension("asc"),
         NetlistOutputFormat::Orcadpcb2 => path.with_extension("net"),
+        NetlistOutputFormat::Spice | NetlistOutputFormat::SpiceModel => {
+            path.with_extension("cir")
+        }
     });
     let loaded = match load_schematic_tree(&path) {
         Ok(loaded) => loaded,
@@ -643,6 +650,10 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
         NetlistOutputFormat::Pads => ki2::netlist::render_reduced_pads_netlist(&project),
         NetlistOutputFormat::Orcadpcb2 => {
             ki2::netlist::render_reduced_orcadpcb2_netlist(&project)
+        }
+        NetlistOutputFormat::Spice => ki2::netlist::render_reduced_spice_netlist(&project),
+        NetlistOutputFormat::SpiceModel => {
+            ki2::netlist::render_reduced_spice_model_netlist(&project)
         }
         NetlistOutputFormat::Xml => render_reduced_xml_netlist(&project),
         NetlistOutputFormat::Kicad => match render_reduced_kicad_netlist(&project) {

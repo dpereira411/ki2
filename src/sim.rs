@@ -578,22 +578,38 @@ fn resolve_spice_model(text: &str, wanted_name: &str) -> Option<ResolvedSpiceMod
         }
 
         if tokens[0].eq_ignore_ascii_case(".model") && tokens[1].eq_ignore_ascii_case(wanted_name) {
+            // upstream: SPICE_MODEL_PARSER::ReadType parses the type
+            //   token separate from the parenthesized parameter list
+            //   (".model LASER D(Is=...)" has no space after the type)
+            let raw_type = tokens.get(2).copied().unwrap_or_default();
+            let (type_name, first_param) = match raw_type.split_once('(') {
+                Some((name, rest)) => (
+                    name.to_string(),
+                    Some(rest.trim_end_matches(')').to_string()),
+                ),
+                None => (raw_type.to_string(), None),
+            };
             // upstream: SIM_MODEL_NGSPICE device pin templates by model
             //   type (BJT: C B E <S>); optional substrate pin has no
             //   source counterpart in three-pin symbols, so the
             //   resolved pin list stops at the required pins
-            let pins = match tokens.get(2).map(|t| t.to_ascii_uppercase()) {
-                Some(kind) if kind == "NPN" || kind == "PNP" => {
+            let pins = match type_name.to_ascii_uppercase().as_str() {
+                "NPN" | "PNP" => {
                     vec!["C".to_string(), "B".to_string(), "E".to_string()]
                 }
                 _ => Vec::new(),
             };
+            let mut param_tokens: Vec<&str> = Vec::new();
+            if let Some(first) = first_param.as_deref().filter(|token| !token.is_empty()) {
+                param_tokens.push(first);
+            }
+            param_tokens.extend(tokens.iter().skip(3).map(|token| token.trim_end_matches(')')));
             return Some(ResolvedSpiceModel {
                 name: tokens[1].to_string(),
                 kind: ResolvedSimModelKind::SpiceModel,
-                model_type: tokens.get(2).map(|token| token.to_string()),
+                model_type: Some(type_name),
                 pins,
-                params: tokens[3..]
+                params: param_tokens
                     .iter()
                     .filter_map(|token| parse_spice_model_param_token(token))
                     .collect(),
