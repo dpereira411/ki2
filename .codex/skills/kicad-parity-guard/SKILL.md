@@ -89,13 +89,14 @@ Use this rule of thumb:
 
 ## Audit Helper
 
-Run `scripts/find_missing_parity_headers.py` on the active files before and after a documentation pass.
-
-Example:
+Run `scripts/find_missing_parity_headers.py` on the active files before and after a documentation pass. Arguments may be individual Rust files or directories (scanned recursively for `*.rs`):
 
 ```bash
 python3 .codex/skills/kicad-parity-guard/scripts/find_missing_parity_headers.py src/parser.rs src/loader.rs
+python3 .codex/skills/kicad-parity-guard/scripts/find_missing_parity_headers.py src/connectivity/reduced.rs src
 ```
+
+Scope follows the tightened Touched Function Rule: only `pub`/`pub(crate)` owning routines, any function in `src/connectivity/reduced.rs`, and functions marked `local-only-transitional` are flagged; `#[cfg(test)]`/`mod tests` code, `#[test]` functions, test files, and small private helpers elsewhere are ignored. Findings are tagged `[pub]`, `[reduced.rs]`, or `[transitional]`, with a `# total:` summary on stderr.
 
 The script is heuristic, not authoritative. Use it to find likely gaps, then verify against real ownership and upstream code before editing comments.
 
