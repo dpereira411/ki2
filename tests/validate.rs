@@ -4666,6 +4666,41 @@ fn netlist_xml_self_closes_empty_unit_pins() {
 }
 
 #[test]
+fn netlist_xml_self_closes_empty_sections() {
+    // upstream: wxXmlNode output self-closes empty elements
+    //   (<components/>, <libparts/>, <nets/>) — native-verified on an
+    //   empty schematic and on the corrupt-library probe210 fixture
+    let path = temp_schematic(
+        "empty_netlist_sections",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "74000000-0000-0000-0000-000000000001")
+  (paper "A4")
+)"#,
+    );
+    let output_path = Path::new(&path).with_extension("xml");
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "xml",
+            "--output",
+            output_path.to_str().expect("path string"),
+            path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let xml = fs::read_to_string(&output_path).expect("read netlist");
+    assert!(xml.contains("<components/>"), "{xml}");
+    assert!(xml.contains("<libparts/>"), "{xml}");
+    assert!(xml.contains("<nets/>"), "{xml}");
+    let _ = fs::remove_file(&path);
+    let _ = fs::remove_file(&output_path);
+}
+
+#[test]
 fn erc_allows_bus_alias_member_entries() {
     let path = temp_schematic(
         "erc_bus_entry_alias_member",

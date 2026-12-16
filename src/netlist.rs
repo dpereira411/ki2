@@ -2089,9 +2089,15 @@ fn render_reduced_netlist(
     }
 
     xml.push_str("  </design>\n");
-    xml.push_str("  <components>\n");
+    let components = collect_xml_components_for_bom(project, include_kicad_sections, for_bom);
+    let components_empty = components.is_empty();
+    if components_empty {
+        xml.push_str("  <components/>\n");
+    } else {
+        xml.push_str("  <components>\n");
+    }
 
-    for component in collect_xml_components_for_bom(project, include_kicad_sections, for_bom) {
+    for component in components {
         xml.push_str(&format!(
             "    <comp ref=\"{}\">\n",
             escape_xml(&component.reference)
@@ -2292,7 +2298,9 @@ fn render_reduced_netlist(
         xml.push_str("    </comp>\n");
     }
 
-    xml.push_str("  </components>\n");
+    if !components_empty {
+        xml.push_str("  </components>\n");
+    }
 
     if include_kicad_sections {
         xml.push_str("  <groups>\n");
@@ -2339,9 +2347,15 @@ fn render_reduced_netlist(
         xml.push_str("  </variants>\n");
     }
 
-    xml.push_str("  <libparts>\n");
+    let libparts = collect_xml_libparts(project);
+    let libparts_empty = libparts.is_empty();
+    if libparts_empty {
+        xml.push_str("  <libparts/>\n");
+    } else {
+        xml.push_str("  <libparts>\n");
+    }
 
-    for libpart in collect_xml_libparts(project) {
+    for libpart in libparts {
         xml.push_str(&format!(
             "    <libpart lib=\"{}\" part=\"{}\">\n",
             escape_xml(&libpart.lib),
@@ -2398,7 +2412,9 @@ fn render_reduced_netlist(
         xml.push_str("    </libpart>\n");
     }
 
-    xml.push_str("  </libparts>\n");
+    if !libparts_empty {
+        xml.push_str("  </libparts>\n");
+    }
     let libraries: Vec<_> = collect_xml_libraries(project)
         .into_iter()
         .filter_map(|library| library.uri.map(|uri| (library.logical, uri)))
