@@ -59221,6 +59221,69 @@ mod upstream_connectivity_algo_tests {
         );
     }
 
+    // Upstream: ERC_TESTER::TestFieldNameWhitespace() — placed
+    // symbol fields and sheet fields whose names carry leading or
+    // trailing whitespace warn with the field name in the message.
+    // Native-verified with kicad-cli 10.0.0 (symbol " Bad" and sheet
+    // "Trail " both fire).
+    #[test]
+    fn upstream_field_name_whitespace_warns_on_symbol_and_sheet() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let dir = env::temp_dir().join(format!(
+            "ki2_field_ws_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let root = dir.join("root.kicad_sch");
+        std::fs::write(
+            dir.join("child.kicad_sch"),
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-0000000000e1") (paper "A4"))"#,
+        )
+        .expect("write child");
+        std::fs::write(
+            &root,
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (lib_symbols
+    (symbol "TEST:one"
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "one" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "one_1_1"
+        (pin passive line (at 5.08 0 0) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))))))
+  (symbol (lib_id "TEST:one") (at 20 20 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a1")
+    (property "Reference" "U1" (id 0) (at 20 20 0) (effects (font (size 1 1))))
+    (property "Value" "one" (id 1) (at 20 20 0) (effects (font (size 1 1))))
+    (property " Bad" "x" (id 2) (at 21 22 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-0000000000a1" (reference "U1") (unit 1)))))
+  (sheet (at 40 10) (size 20 20)
+    (uuid "74000000-0000-0000-0000-0000000000e1")
+    (property "Sheetname" "Child" (id 0) (at 40 10 0) (effects (font (size 1 1))))
+    (property "Sheetfile" "child.kicad_sch" (id 1) (at 40 10 0) (effects (font (size 1 1))))
+    (property "Trail " "y" (id 2) (at 41 12 0) (effects (font (size 1 1)))))
+)"#,
+        )
+        .expect("write root");
+        let loaded = crate::loader::load_schematic_tree(&root).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let diagnostics = crate::erc::run(&project);
+        let _ = std::fs::remove_dir_all(&dir);
+        let messages: Vec<&str> = diagnostics
+            .iter()
+            .filter(|d| d.code == "erc-field-name-whitespace")
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(
+            messages,
+            vec![
+                "Field name has leading or trailing whitespace: ' Bad'",
+                "Field name has leading or trailing whitespace: 'Trail '",
+            ]
+        );
+    }
+
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp
     // (BUS1 through OUT_1 to GND via stale bus-member replay).
     #[test]

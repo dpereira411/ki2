@@ -4915,8 +4915,12 @@ pub fn check_field_name_whitespace(project: &SchematicProject) -> Vec<Diagnostic
                                 line: None,
                                 column: None,
                                 marker_subgraph_rank: None,
-                                marker_position_iu: None,
-                                marker_identity: None,
+                                marker_position_iu: property.at.map(marker_iu),
+                                marker_identity: Some(format!(
+                                    "{}#{}",
+                                    symbol.uuid.clone().unwrap_or_default(),
+                                    property.key
+                                )),
                             });
                         }
                     }
@@ -4939,8 +4943,12 @@ pub fn check_field_name_whitespace(project: &SchematicProject) -> Vec<Diagnostic
                                 line: None,
                                 column: None,
                                 marker_subgraph_rank: None,
-                                marker_position_iu: None,
-                                marker_identity: None,
+                                marker_position_iu: property.at.map(marker_iu),
+                                marker_identity: Some(format!(
+                                    "{}#{}",
+                                    sheet.uuid.clone().unwrap_or_default(),
+                                    property.key
+                                )),
                             });
                         }
                     }
