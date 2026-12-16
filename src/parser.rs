@@ -892,7 +892,9 @@ struct CfbEntry {
 // parity_status: partial
 // local_kind: upstream-native
 // divergence: bzip2/lzma/zstd/deflate64 entry methods are skipped
-//   (unreadable) instead of decompressed; zip64 EOCD unported
+//   (unreadable) instead of decompressed; entry sizes resolved
+//   through ZIP64 extras are truncated to u32 (multi-GiB entries
+//   unsupported)
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -928,20 +930,46 @@ fn zip_entries(data: &[u8]) -> Vec<ZipEntryData> {
     let Some(eocd) = eocd_found else {
         return Vec::new();
     };
-    let Some(entry_count) = u16_at(eocd + 10) else {
+    let u64_at = |off: usize| -> Option<u64> {
+        data.get(off..off + 8)
+            .map(|b| u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
+    };
+    let Some(mut entry_count) = u16_at(eocd + 10).map(|v| v as u64) else {
         return Vec::new();
     };
-    let Some(mut pos) = u32_at(eocd + 16).map(|v| v as usize) else {
+    let Some(mut cd_offset) = u32_at(eocd + 16).map(|v| v as u64) else {
         return Vec::new();
     };
+    // ZIP64: End of Central Directory locator (20 bytes immediately
+    //   before the EOCD) points at the ZIP64 EOCD record carrying the
+    //   real count/offset when the classic fields hold sentinels
+    if entry_count == 0xFFFF || cd_offset == 0xFFFF_FFFF {
+        if let Some(locator) = eocd.checked_sub(20) {
+            if u32_at(locator) == Some(0x0706_4b50) {
+                if let Some(rec_off) = u64_at(locator + 8).map(|v| v as usize) {
+                    if u32_at(rec_off) == Some(0x0606_4b50) {
+                        if entry_count == 0xFFFF {
+                            entry_count = u64_at(rec_off + 32).unwrap_or(0);
+                        }
+                        if cd_offset == 0xFFFF_FFFF {
+                            cd_offset = u64_at(rec_off + 48).unwrap_or(0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut pos = cd_offset as usize;
     let mut entries = Vec::new();
-    for _ in 0..entry_count {
+    while entry_count > 0 {
+        entry_count -= 1;
         if u32_at(pos) != Some(0x0201_4b50) {
             break;
         }
-        let (Some(method), Some(comp_size), Some(name_len), Some(extra_len), Some(comment_len), Some(local_off)) = (
+        let (Some(method), Some(mut comp_size), Some(mut uncomp_size), Some(name_len), Some(extra_len), Some(comment_len), Some(mut local_off)) = (
             u16_at(pos + 10),
             u32_at(pos + 20),
+            u32_at(pos + 24),
             u16_at(pos + 28),
             u16_at(pos + 30),
             u16_at(pos + 32),
@@ -954,6 +982,55 @@ fn zip_entries(data: &[u8]) -> Vec<ZipEntryData> {
             break;
         };
         let name = String::from_utf8_lossy(name_bytes).into_owned();
+        // ZIP64 extra field (0x0001): 8-byte values in order for each
+        //   classic field holding its sentinel (uncomp, comp, offset)
+        if uncomp_size == 0xFFFF_FFFF || comp_size == 0xFFFF_FFFF || local_off == 0xFFFF_FFFF {
+            let extra_start = name_start + name_len as usize;
+            let extra_end = extra_start + extra_len as usize;
+            let mut cursor = extra_start;
+            let mut resolved = true;
+            while cursor + 4 <= extra_end {
+                let (Some(tag), Some(size)) = (u16_at(cursor), u16_at(cursor + 2)) else {
+                    resolved = false;
+                    break;
+                };
+                let block_start = cursor + 4;
+                let block_end = block_start + size as usize;
+                if tag == 0x0001 {
+                    let mut p = block_start;
+                    let take64 = |p: &mut usize| -> Option<u64> {
+                        let v = u64_at(*p)?;
+                        *p += 8;
+                        Some(v)
+                    };
+                    if uncomp_size == 0xFFFF_FFFF {
+                        match take64(&mut p) {
+                            Some(v) => uncomp_size = v as u32,
+                            None => resolved = false,
+                        }
+                    }
+                    if resolved && comp_size == 0xFFFF_FFFF {
+                        match take64(&mut p) {
+                            Some(v) => comp_size = v as u32,
+                            None => resolved = false,
+                        }
+                    }
+                    if resolved && local_off == 0xFFFF_FFFF {
+                        match take64(&mut p) {
+                            Some(v) => local_off = v as u32,
+                            None => resolved = false,
+                        }
+                    }
+                    break;
+                }
+                cursor = block_end;
+            }
+            if !resolved {
+                pos = name_start + name_len as usize + extra_len as usize + comment_len as usize;
+                continue;
+            }
+            let _ = uncomp_size;
+        }
         pos = name_start + name_len as usize + extra_len as usize + comment_len as usize;
         // Local header: skip fixed part + name + extra to reach data.
         let lo = local_off as usize;

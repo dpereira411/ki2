@@ -3997,6 +3997,152 @@ mod tests {
         std::fs::write(path, out).expect("write zip");
     }
 
+    // ZIP64 variant of write_test_zip: sentinel classic size/offset
+    // fields with real values in the 0x0001 extra, plus ZIP64 EOCD
+    // locator + record carrying sentinel count/offset
+    fn write_test_zip64(path: &Path, entries: &[(&str, &[u8])]) {
+        fn u16le(v: u16) -> [u8; 2] {
+            v.to_le_bytes()
+        }
+        fn u32le(v: u32) -> [u8; 4] {
+            v.to_le_bytes()
+        }
+        fn u64le(v: u64) -> [u8; 8] {
+            v.to_le_bytes()
+        }
+        let mut out: Vec<u8> = Vec::new();
+        let mut central: Vec<u8> = Vec::new();
+        for (name, data) in entries {
+            let local_off = out.len() as u64;
+            let mut local_extra = Vec::new();
+            local_extra.extend_from_slice(&u16le(0x0001));
+            local_extra.extend_from_slice(&u16le(16));
+            local_extra.extend_from_slice(&u64le(data.len() as u64));
+            local_extra.extend_from_slice(&u64le(data.len() as u64));
+            out.extend_from_slice(&u32le(0x0403_4b50));
+            out.extend_from_slice(&u16le(45));
+            out.extend_from_slice(&u16le(0));
+            out.extend_from_slice(&u16le(0));
+            out.extend_from_slice(&u16le(0));
+            out.extend_from_slice(&u16le(0));
+            out.extend_from_slice(&u32le(0));
+            out.extend_from_slice(&u32le(0xFFFF_FFFF));
+            out.extend_from_slice(&u32le(0xFFFF_FFFF));
+            out.extend_from_slice(&u16le(name.len() as u16));
+            out.extend_from_slice(&u16le(local_extra.len() as u16));
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(&local_extra);
+            out.extend_from_slice(data);
+            let mut central_extra = Vec::new();
+            central_extra.extend_from_slice(&u16le(0x0001));
+            central_extra.extend_from_slice(&u16le(24));
+            central_extra.extend_from_slice(&u64le(data.len() as u64));
+            central_extra.extend_from_slice(&u64le(data.len() as u64));
+            central_extra.extend_from_slice(&u64le(local_off));
+            central.extend_from_slice(&u32le(0x0201_4b50));
+            central.extend_from_slice(&u16le(45));
+            central.extend_from_slice(&u16le(45));
+            central.extend_from_slice(&u16le(0));
+            central.extend_from_slice(&u16le(0));
+            central.extend_from_slice(&u16le(0));
+            central.extend_from_slice(&u16le(0));
+            central.extend_from_slice(&u32le(0));
+            central.extend_from_slice(&u32le(0xFFFF_FFFF));
+            central.extend_from_slice(&u32le(0xFFFF_FFFF));
+            central.extend_from_slice(&u16le(name.len() as u16));
+            central.extend_from_slice(&u16le(central_extra.len() as u16));
+            central.extend_from_slice(&u16le(0));
+            central.extend_from_slice(&u16le(0));
+            central.extend_from_slice(&u16le(0));
+            central.extend_from_slice(&u32le(0));
+            central.extend_from_slice(&u32le(0xFFFF_FFFF));
+            central.extend_from_slice(name.as_bytes());
+            central.extend_from_slice(&central_extra);
+        }
+        let cd_off = out.len() as u64;
+        out.extend_from_slice(&central);
+        let rec_off = out.len() as u64;
+        out.extend_from_slice(&u32le(0x0606_4b50));
+        out.extend_from_slice(&u64le(44));
+        out.extend_from_slice(&u16le(45));
+        out.extend_from_slice(&u16le(45));
+        out.extend_from_slice(&u32le(0));
+        out.extend_from_slice(&u32le(0));
+        out.extend_from_slice(&u64le(entries.len() as u64));
+        out.extend_from_slice(&u64le(entries.len() as u64));
+        out.extend_from_slice(&u64le(central.len() as u64));
+        out.extend_from_slice(&u64le(cd_off));
+        out.extend_from_slice(&u32le(0x0706_4b50));
+        out.extend_from_slice(&u32le(0));
+        out.extend_from_slice(&u64le(rec_off));
+        out.extend_from_slice(&u32le(1));
+        out.extend_from_slice(&u32le(0x0605_4b50));
+        out.extend_from_slice(&u16le(0));
+        out.extend_from_slice(&u16le(0));
+        out.extend_from_slice(&u16le(0xFFFF));
+        out.extend_from_slice(&u16le(0xFFFF));
+        out.extend_from_slice(&u32le(0xFFFF_FFFF));
+        out.extend_from_slice(&u32le(0xFFFF_FFFF));
+        out.extend_from_slice(&u16le(0));
+        std::fs::write(path, out).expect("write zip64");
+    }
+
+    // upstream: wxZipInputStream ZIP64 reading (EOCD64 locator/record +
+    //   0x0001 extras) behind the EasyEDA container recursion —
+    //   verified against kicad-cli with a hand-crafted ZIP64 archive
+    #[test]
+    fn footprint_check_dispatches_easyeda_std_zip64_containers() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("easyedastdzip64fp");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        let board = br#"{"docType":3,"head":{"docType":3},"shape":["LIB~1~2~package`FOO`y`z"]}"#;
+        write_test_zip64(&project.join("lib.zip"), &[("board.json", board)]);
+        let symdoc = br#"{"docType":2,"head":{"docType":2,"x":100,"y":200,"c_para":{"name":"R","pre":"R1","link":"http://example.com"}},"shape":["P~none~4~1~90~110~0^^90~110^^M90 110 h30^^1~90~100~7~A^^1~95~115~7~1"]}"#;
+        write_test_zip64(&project.join("sym.zip"), &[("sym.json", symdoc)]);
+        write(
+            &project.join("fp-lib-table"),
+            &format!(
+                "(fp_lib_table (lib (name \"Zipped64\")(type \"EasyEDA / JLCEDA Std\")(uri \"{}\")))",
+                project.join("lib.zip").display()
+            ),
+        );
+        write(
+            &project.join("sym-lib-table"),
+            &format!(
+                "(sym_lib_table (lib (name \"Zipped64\")(type \"EasyEDA (JLCEDA) Std\")(uri \"{}\")))",
+                project.join("sym.zip").display()
+            ),
+        );
+        let fp_manager = FootprintLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+        assert_eq!(fp_manager.check("Zipped64:FOO"), Ok(()));
+        assert!(matches!(
+            fp_manager.check("Zipped64:NOPE"),
+            Err(FootprintLinkError::MissingFootprint { .. })
+        ));
+        let sym_manager = SymbolLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+        assert!(matches!(
+            sym_manager.resolve("Zipped64"),
+            SymbolLibraryLocation::Available(_)
+        ));
+        let loaded = crate::parser::load_flattened_symbol_library_symbol(
+            &project.join("sym.zip"),
+            "Zipped64",
+            "R",
+        )
+        .expect("load zip64 symbol")
+        .expect("symbol present in zip64");
+        assert_eq!(loaded.lib_id, "Zipped64:R");
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     // upstream: PCB_IO_EASYEDA::FindBoardInStream() .zip recursion —
     //   entries are dispatched by name suffix (.json documents,
     //   nested .zip containers), first PCB-ish document wins
