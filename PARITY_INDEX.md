@@ -344,9 +344,12 @@ Allowed `local_kind` values:
     - `tests/validate.rs::erc_simulation_model_subckt_pin_names_match_before_index_fallback`
     - `tests/validate.rs::erc_simulation_model_reports_unknown_type_definition`
       (ReadTypeFromFields pair table, probe226)
-  blocker: `.subckt` body `spiceUnit` validation beyond `.ends` presence; per-include
-    catch semantics for parse errors from included files are approximated; IBIS library
-    reporter branches not ported
+    - `src/sim.rs::tests::spice_library_grammar_probe227_and_227b_match_native_reports`,
+      `spice_library_grammar_parses_body_units_and_controls`,
+      `spice_library_grammar_reports_exact_native_error_shapes`
+      (full spiceSourceGrammar via `src/spice_grammar.rs`, probe227/227b + edge cases)
+  blocker: per-include catch semantics for parse errors from included files are
+    approximated; IBIS library reporter branches not ported
 
 - upstream: assorted exercised `ERC_TESTER` leaf checks
   local: multiple public checks in `src/erc.rs`

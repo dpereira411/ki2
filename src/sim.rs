@@ -868,468 +868,17 @@ pub(crate) fn sim_type_resolves_from_fields(device: &str, model_type: &str) -> b
 }
 
 // upstream: SPICE_LIBRARY_PARSER::parseFile libraryGrammar
-//   validation for `.model` and `.subckt` statements (dotModel /
-//   dotSubckt + paramValuePairs with PEGTL backtracking to the
-//   trailing opt<sep> + newline expectation); a grammar failure
-//   discards the whole file's models upstream (parse_tree::parse
-//   throws before any node is delivered)
-// parity_status: partial
+//   validation (SPICE_GRAMMAR via PEGTL parse_tree::parse); a
+//   grammar failure discards the whole file's models upstream
+//   (parse_tree::parse throws before any node is delivered)
+// parity_status: same
 // local_kind: upstream-native
-// divergence: `.subckt` bodies are only scanned for their
-//   terminating `.ends` line (inner spiceUnit lines are not
-//   validated beyond the until<dotSubcktEnd> expectation);
-//   AKO/CPL model forms are skipped
+// divergence: none
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
 pub(crate) fn spice_library_grammar_error(text: &str) -> Option<(usize, usize, String)> {
-    // Flatten logical statements: join continuation lines ('+'
-    //   leaders and trailing '\\') with a sentinel separator
-    //   (U+0001, treated as garbage) while keeping original
-    //   (line, col) per char. Statement = (chars, first_line,
-    //   last_line) with 1-based physical line indices.
-    const JOIN: char = '\u{1}';
-    let physical_lines: Vec<&str> = text.lines().collect();
-    let mut statements: Vec<(Vec<(char, usize, usize)>, usize, usize)> = Vec::new();
-    let mut current: Vec<(char, usize, usize)> = Vec::new();
-    let mut stmt_first = 0usize;
-    let mut stmt_last = 0usize;
-    let mut continuing = false;
-    for (index, raw_line) in physical_lines.iter().enumerate() {
-        let line_no = index + 1;
-        let trimmed_start = raw_line.trim_start_matches([' ', '\t']);
-        let is_comment = trimmed_start.starts_with('*');
-        let is_continuation = trimmed_start.starts_with('+');
-        if !continuing {
-            if trimmed_start.is_empty() || is_comment {
-                continue;
-            }
-            current = Vec::new();
-            stmt_first = line_no;
-        } else if is_comment {
-            continue;
-        }
-        let mut chars: Vec<(char, usize, usize)> = raw_line
-            .char_indices()
-            .map(|(byte_index, ch)| {
-                (ch, line_no, raw_line[..byte_index].chars().count() + 1)
-            })
-            .collect();
-        let ends_backslash = {
-            let trimmed = raw_line.trim_end_matches([' ', '\t']);
-            trimmed.ends_with('\\') && !trimmed.ends_with("\\\\")
-        };
-        if continuing {
-            current.push((JOIN, line_no, 1));
-            if is_continuation {
-                if let Some(plus_pos) = chars.iter().position(|(ch, _, _)| *ch == '+') {
-                    chars.drain(..=plus_pos);
-                }
-            }
-        }
-        if ends_backslash {
-            if let Some(pos) = chars.iter().rposition(|(ch, _, _)| *ch == '\\') {
-                chars.remove(pos);
-            }
-        }
-        current.extend(chars);
-        stmt_last = line_no;
-        if ends_backslash || is_continuation {
-            continuing = true;
-        } else {
-            continuing = false;
-            statements.push((std::mem::take(&mut current), stmt_first, stmt_last));
-        }
-    }
-    if !current.is_empty() {
-        statements.push((current, stmt_first, stmt_last));
-    }
-
-    for (statement, _first, last_line) in &statements {
-        if let Some(error) = validate_dot_model_statement(statement) {
-            return Some(error);
-        }
-        if let Some(error) = validate_dot_subckt_header(statement) {
-            return Some(error);
-        }
-        if is_dot_subckt_header(statement) {
-            // until<dotSubcktEnd, spiceUnit>: a terminating .ends
-            //   line must exist before EOF
-            let has_ends = physical_lines[*last_line..].iter().any(|line| {
-                let trimmed = line.trim_start_matches([' ', '\t', '=', '(', ')', ',']);
-                trimmed.len() >= 5
-                    && trimmed[..5].eq_ignore_ascii_case(".ends")
-                    && trimmed[5..]
-                        .chars()
-                        .next()
-                        .is_none_or(|ch| spice_is_garbage(ch) || ch == JOIN)
-            });
-            if !has_ends {
-                let eof_line = text.matches('\n').count() + 1;
-                let eof_col = text.rsplit('\n').next().unwrap_or("").chars().count() + 1;
-                return Some((
-                    eof_line,
-                    eof_col,
-                    "expected (possibly empty) sequence of Spice lines followed by an .ends line"
-                        .to_string(),
-                ));
-            }
-        }
-    }
-    None
-}
-
-fn spice_is_garbage(ch: char) -> bool {
-    matches!(ch, ' ' | '\t' | '=' | '(' | ')' | ',' | '\u{1}')
-}
-
-fn spice_at(
-    chars: &[(char, usize, usize)],
-    pos: usize,
-) -> (usize, usize) {
-    if pos < chars.len() {
-        (chars[pos].1, chars[pos].2)
-    } else if let Some(last) = chars.last() {
-        (last.1, last.2 + 1)
-    } else {
-        (1, 1)
-    }
-}
-
-fn spice_starts_with_ci(chars: &[(char, usize, usize)], pos: usize, word: &str) -> bool {
-    let word_chars: Vec<char> = word.chars().collect();
-    pos + word_chars.len() <= chars.len()
-        && chars[pos..pos + word_chars.len()]
-            .iter()
-            .zip(word_chars.iter())
-            .all(|((ch, _, _), w)| ch.eq_ignore_ascii_case(w))
-}
-
-fn spice_skip_garbage(chars: &[(char, usize, usize)], pos: &mut usize) {
-    while *pos < chars.len() && spice_is_garbage(chars[*pos].0) {
-        *pos += 1;
-    }
-}
-
-fn spice_at_comment_start(chars: &[(char, usize, usize)], pos: usize) -> bool {
-    if pos >= chars.len() {
-        return false;
-    }
-    matches!(chars[pos].0, ';' | '$') || spice_starts_with_ci(chars, pos, "//")
-}
-
-fn spice_sep_error() -> String {
-    "expected token separator (one or more whitespace, parenthesis, '=', ',', or line continuation)"
-        .to_string()
-}
-
-// paramValue: bracedExpr | vectorExpr | token (token may be empty
-//   only at end/comment, handled by callers)
-fn spice_parse_param_value(
-    chars: &[(char, usize, usize)],
-    pos: &mut usize,
-) -> bool {
-    if *pos >= chars.len() {
-        return true;
-    }
-    match chars[*pos].0 {
-        '{' => match chars[*pos..].iter().position(|(ch, _, _)| *ch == '}') {
-            Some(end) => {
-                *pos += end + 1;
-                true
-            }
-            None => false,
-        },
-        '[' => match chars[*pos..].iter().position(|(ch, _, _)| *ch == ']') {
-            Some(end) => {
-                *pos += end + 1;
-                true
-            }
-            None => false,
-        },
-        _ => {
-            if matches!(chars[*pos].0, '+' | '-') {
-                *pos += 1;
-            }
-            while *pos < chars.len()
-                && (chars[*pos].0.is_ascii_digit() || chars[*pos].0 == '.')
-            {
-                *pos += 1;
-            }
-            if *pos < chars.len() && matches!(chars[*pos].0, 'e' | 'E') {
-                *pos += 1;
-                if *pos < chars.len() && matches!(chars[*pos].0, '+' | '-') {
-                    *pos += 1;
-                }
-            }
-            while *pos < chars.len()
-                && !matches!(chars[*pos].0, ' ' | '\t' | '=' | '(' | ')' | ',' | ';' | '\u{1}')
-            {
-                *pos += 1;
-            }
-            true
-        }
-    }
-}
-
-fn spice_parse_identifier(chars: &[(char, usize, usize)], pos: &mut usize) -> bool {
-    if *pos >= chars.len() {
-        return false;
-    }
-    let first = chars[*pos].0;
-    if !(first.is_ascii_alphabetic() || first == '_') {
-        return false;
-    }
-    while *pos < chars.len()
-        && (chars[*pos].0.is_ascii_alphanumeric()
-            || chars[*pos].0 == '_'
-            || chars[*pos].0 == '.')
-    {
-        *pos += 1;
-    }
-    true
-}
-
-fn validate_dot_model_statement(
-    chars: &[(char, usize, usize)],
-) -> Option<(usize, usize, String)> {
-    let mut pos = 0usize;
-    spice_skip_garbage(chars, &mut pos);
-    if !spice_starts_with_ci(chars, pos, ".model") {
-        return None;
-    }
-    pos += 6;
-    if pos < chars.len() && !spice_is_garbage(chars[pos].0) {
-        // ".modelx" is a dotLine, not a model unit
-        return None;
-    }
-    let sep_start = pos;
-    spice_skip_garbage(chars, &mut pos);
-    if pos == sep_start {
-        let (line, col) = spice_at(chars, pos);
-        return Some((line, col, spice_sep_error()));
-    }
-    // modelName
-    let name_start = pos;
-    while pos < chars.len() && !spice_is_garbage(chars[pos].0) {
-        pos += 1;
-    }
-    if pos == name_start {
-        let (line, col) = spice_at(chars, pos);
-        return Some((line, col, "expected model name".to_string()));
-    }
-    let sep_start = pos;
-    spice_skip_garbage(chars, &mut pos);
-    if pos == sep_start {
-        let (line, col) = spice_at(chars, pos);
-        return Some((line, col, spice_sep_error()));
-    }
-    // dotModelType (with the VDMOS special form)
-    let type_start = pos;
-    if spice_starts_with_ci(chars, pos, "vdmos")
-        && (pos + 5 >= chars.len() || spice_is_garbage(chars[pos + 5].0))
-    {
-        let mut probe = pos + 5;
-        let probe_sep_start = probe;
-        spice_skip_garbage(chars, &mut probe);
-        if probe > probe_sep_start
-            && (spice_starts_with_ci(chars, probe, "nchan")
-                || spice_starts_with_ci(chars, probe, "pchan"))
-        {
-            let end = probe + 5;
-            if end >= chars.len() || spice_is_garbage(chars[end].0) {
-                pos = end;
-            }
-        }
-    }
-    if pos == type_start {
-        while pos < chars.len() && !spice_is_garbage(chars[pos].0) {
-            pos += 1;
-        }
-    }
-    if pos == type_start {
-        let (line, col) = spice_at(chars, type_start);
-        return Some((line, col, "expected model type".to_string()));
-    }
-    let model_type: String = chars[type_start..pos].iter().map(|(ch, _, _)| *ch).collect();
-    if model_type.eq_ignore_ascii_case("cpl") || model_type.eq_ignore_ascii_case("ako") {
-        return None;
-    }
-
-    // opt<sep, paramValuePairs> then opt<sep> then newline: a pair
-    //   that fails to parse backtracks to before its separator run,
-    //   so the error lands on the first token that cannot start a
-    //   valid pair (or a valid identifier+separator+value).
-    loop {
-        spice_skip_garbage(chars, &mut pos);
-        if pos >= chars.len() || spice_at_comment_start(chars, pos) {
-            return None;
-        }
-        let (tok_line, tok_col) = (chars[pos].1, chars[pos].2);
-        if !spice_parse_identifier(chars, &mut pos) {
-            return Some((tok_line, tok_col, "expected newline".to_string()));
-        }
-        let sep_start = pos;
-        spice_skip_garbage(chars, &mut pos);
-        if pos == sep_start {
-            return Some((tok_line, tok_col, "expected newline".to_string()));
-        }
-        if pos >= chars.len() || spice_at_comment_start(chars, pos) {
-            return None;
-        }
-        if !spice_parse_param_value(chars, &mut pos) {
-            return Some((tok_line, tok_col, "expected newline".to_string()));
-        }
-    }
-}
-
-fn is_dot_subckt_header(chars: &[(char, usize, usize)]) -> bool {
-    let mut pos = 0usize;
-    spice_skip_garbage(chars, &mut pos);
-    spice_starts_with_ci(chars, pos, ".subckt")
-        && (pos + 7 >= chars.len() || spice_is_garbage(chars[pos + 7].0) || chars[pos + 7].0 == '\u{1}')
-}
-
-// Tries dotSubcktParams at pos; on success returns the end
-//   position (after the last complete pair, before any trailing
-//   separator the failed next pair backtracked over).
-fn spice_try_subckt_params(chars: &[(char, usize, usize)], mut pos: usize) -> Option<usize> {
-    if spice_starts_with_ci(chars, pos, "params:") {
-        pos += 7;
-    } else if pos < chars.len()
-        && chars[pos].0 == '\u{1}'
-        && spice_starts_with_ci(chars, pos + 1, ".param")
-        && (pos + 7 >= chars.len() || spice_is_garbage(chars[pos + 7].0))
-    {
-        pos += 7;
-    } else {
-        return None;
-    }
-    spice_skip_garbage(chars, &mut pos);
-    let mut pairs = 0usize;
-    let mut end = pos;
-    loop {
-        if spice_at_comment_start(chars, pos) || !spice_parse_identifier(chars, &mut pos) {
-            break;
-        }
-        while pos < chars.len() && matches!(chars[pos].0, ' ' | '\t') {
-            pos += 1;
-        }
-        if pos < chars.len() && chars[pos].0 == '\u{1}' {
-            pos += 1;
-            while pos < chars.len() && matches!(chars[pos].0, ' ' | '\t') {
-                pos += 1;
-            }
-        }
-        if pos >= chars.len() || chars[pos].0 != '=' {
-            break;
-        }
-        pos += 1;
-        if pos < chars.len() && chars[pos].0 == '\u{1}' {
-            pos += 1;
-        }
-        while pos < chars.len() && matches!(chars[pos].0, ' ' | '\t') {
-            pos += 1;
-        }
-        if pos >= chars.len() || spice_at_comment_start(chars, pos) {
-            pairs += 1;
-            end = pos;
-            break;
-        }
-        match chars[pos].0 {
-            '{' | '[' => {
-                let close = if chars[pos].0 == '{' { '}' } else { ']' };
-                match chars[pos..].iter().position(|(ch, _, _)| *ch == close) {
-                    Some(offset) => pos += offset + 1,
-                    None => break,
-                }
-            }
-            _ => {
-                if !spice_parse_param_value(chars, &mut pos) {
-                    break;
-                }
-            }
-        }
-        pairs += 1;
-        end = pos;
-        spice_skip_garbage(chars, &mut pos);
-        if pos >= chars.len() || spice_at_comment_start(chars, pos) {
-            break;
-        }
-        // next pair attempted at pos; on failure the loop breaks
-        //   with `end` still pointing after the last good pair
-    }
-    if pairs == 0 {
-        return None;
-    }
-    Some(end)
-}
-
-fn validate_dot_subckt_header(
-    chars: &[(char, usize, usize)],
-) -> Option<(usize, usize, String)> {
-    let mut pos = 0usize;
-    spice_skip_garbage(chars, &mut pos);
-    if !spice_starts_with_ci(chars, pos, ".subckt") {
-        return None;
-    }
-    pos += 7;
-    // if_must<".subckt", sep, modelName, ...>: committed once the
-    //   keyword matches, so separator/name failures are errors
-    let sep_start = pos;
-    spice_skip_garbage(chars, &mut pos);
-    if pos == sep_start {
-        let (line, col) = spice_at(chars, pos);
-        return Some((line, col, spice_sep_error()));
-    }
-    let name_start = pos;
-    while pos < chars.len() && !spice_is_garbage(chars[pos].0) {
-        pos += 1;
-    }
-    if pos == name_start {
-        let (line, col) = spice_at(chars, pos);
-        return Some((line, col, "expected model name".to_string()));
-    }
-
-    // opt<sep, dotSubcktPinSequence>: pin tokens run to `space`
-    //   (not garbage); a pin is refused when dotSubcktParams
-    //   parses at its position (not_at guard).
-    loop {
-        let before_sep = pos;
-        spice_skip_garbage(chars, &mut pos);
-        if pos >= chars.len() || spice_at_comment_start(chars, pos) {
-            pos = before_sep;
-            break;
-        }
-        if spice_try_subckt_params(chars, pos).is_some() {
-            pos = before_sep;
-            break;
-        }
-        // pin name: plus<not_at<space>, any>
-        let pin_start = pos;
-        while pos < chars.len() && !matches!(chars[pos].0, ' ' | '\t' | '\u{1}') {
-            pos += 1;
-        }
-        if pos == pin_start {
-            pos = before_sep;
-            break;
-        }
-    }
-
-    // opt<sep, dotSubcktParams>
-    let before_params_sep = pos;
-    spice_skip_garbage(chars, &mut pos);
-    match spice_try_subckt_params(chars, pos) {
-        Some(end) => pos = end,
-        None => pos = before_params_sep,
-    }
-    // opt<sep> then newline
-    spice_skip_garbage(chars, &mut pos);
-    if pos < chars.len() && !spice_at_comment_start(chars, pos) {
-        let (line, col) = spice_at(chars, pos);
-        return Some((line, col, "expected newline".to_string()));
-    }
-    None
+    crate::spice_grammar::library_grammar_error(text)
 }
 
 fn resolve_spice_model_from_source(
@@ -1719,7 +1268,7 @@ mod tests {
             ".model cont R(r=1)\n",
             ".model cont R(\n+ r=1)\n",
             ".subckt anything goes here\n.ends\n",
-            ".model ako_target AKO ref\n",
+            ".model ako_target AKO: ref\n",
         ] {
             assert_eq!(
                 spice_library_grammar_error(text),
@@ -1809,6 +1358,307 @@ mod tests {
                 "expected token separator (one or more whitespace, parenthesis, '=', ',', or line continuation)"
                     .to_string()
             ))
+        );
+    }
+
+    fn newline_error(line: usize, col: usize) -> Option<(usize, usize, String)> {
+        Some((line, col, "expected newline".to_string()))
+    }
+
+    fn sep_error(line: usize, col: usize) -> Option<(usize, usize, String)> {
+        Some((
+            line,
+            col,
+            "expected token separator (one or more whitespace, parenthesis, '=', ',', or line continuation)"
+                .to_string(),
+        ))
+    }
+
+    fn until_ends_error(line: usize, col: usize) -> Option<(usize, usize, String)> {
+        Some((
+            line,
+            col,
+            "expected (possibly empty) sequence of Spice lines followed by an .ends line"
+                .to_string(),
+        ))
+    }
+
+    #[test]
+    fn spice_library_grammar_probe227_and_227b_match_native_reports() {
+        // Exact fixture contents and native kicad-cli 10.0.0 probe227/
+        //   probe227b positions for SPICE_LIBRARY_PARSER::parseFile's
+        //   PEGTL spiceSourceGrammar, reproduced by src/spice_grammar.rs.
+        let cases: Vec<(&str, &str, Option<(usize, usize, &str)>)> = vec![
+            (
+                "c10_comment_bad.spice",
+                ".subckt foo a b\n* .model bad R(1)\nR1 a b 1\n.ends\n",
+                None,
+            ),
+            (
+                "c11_garbage_model.spice",
+                ".subckt foo a b\n= ( .model bad R(1)\n.ends\n",
+                Some((2, 5, "expected newline")),
+            ),
+            (
+                "c12_nested_bad_header.spice",
+                ".subckt foo a b\n.subckt\n.ends\n",
+                Some((
+                    2,
+                    8,
+                    "expected token separator (one or more whitespace, parenthesis, '=', ',', or line continuation)",
+                )),
+            ),
+            (
+                "c13_ends_inside_quoted.spice",
+                ".subckt foo a b\nR1 a b 1 ; .ends\n.ends\n",
+                None,
+            ),
+            (
+                "c14_ends_caps.spice",
+                ".subckt foo a b\nR1 a b 1\n.ENDS\n",
+                None,
+            ),
+            (
+                "c15_bad_model_tail.spice",
+                ".subckt foo a b\n.model bad R(r=1) garbage\n.ends\n",
+                Some((2, 19, "expected newline")),
+            ),
+            (
+                "c16_model_cont.spice",
+                ".subckt foo a b\n.model bad R\n+ (1)\n.ends\n",
+                Some((3, 4, "expected newline")),
+            ),
+            (
+                "c17_ako.spice",
+                ".subckt foo a b\n.model bad ako: base R\n.ends\n",
+                None,
+            ),
+            (
+                "c18_cpl.spice",
+                ".subckt foo a b\n.model bad CPL\n.ends\n",
+                None,
+            ),
+            (
+                "c1_bad_model.spice",
+                ".subckt foo a b\nR1 a b 1k\n.model bad R(1)\n.ends\n",
+                Some((3, 14, "expected newline")),
+            ),
+            (
+                "c2_inner_missing_ends.spice",
+                ".subckt foo a b\nR1 a b 1k\n.subckt inner c d\nR2 c d 1k\n.ends\n",
+                Some((
+                    6,
+                    1,
+                    "expected (possibly empty) sequence of Spice lines followed by an .ends line",
+                )),
+            ),
+            (
+                "c3_nested_valid.spice",
+                ".subckt foo a b\n.subckt inner c d\nR2 c d 1\n.ends\nR1 a b 1\n.ends\n",
+                None,
+            ),
+            (
+                "c4_ends_suffix.spice",
+                ".subckt foo a b\nR1 a b 1\n.endsfoo\n",
+                None,
+            ),
+            (
+                "c5_ends_garbage.spice",
+                ".subckt foo a b\nR1 a b 1\n= ( .ends\n",
+                None,
+            ),
+            (
+                "c6_ends_midline.spice",
+                ".subckt foo a b\nR1 a b 1 .ends\n.ends\n",
+                None,
+            ),
+            (
+                "c7_ends_midline_only.spice",
+                ".subckt foo a b\nR1 a b 1 .ends\n",
+                Some((
+                    3,
+                    1,
+                    "expected (possibly empty) sequence of Spice lines followed by an .ends line",
+                )),
+            ),
+            (
+                "c8_control_no_endc.spice",
+                ".subckt foo a b\n.control\nrun\n.model bad R(1)\n.ends\n",
+                Some((4, 14, "expected newline")),
+            ),
+            (
+                "c9_control_with_endc.spice",
+                ".subckt foo a b\n.control\nrun\n.model bad R(1)\n.endc\n.ends\n",
+                None,
+            ),
+            (
+                "a_lead_garbage_badparam.spice",
+                ".subckt foo a b\n= ( .model bad R(1)\n.ends\n",
+                Some((2, 5, "expected newline")),
+            ),
+            (
+                "b_plain_badparam.spice",
+                ".subckt foo a b\n.model bad R(1)\n.ends\n",
+                Some((2, 14, "expected newline")),
+            ),
+            (
+                "c_lead_eq_badparam.spice",
+                ".subckt foo a b\n= .model bad R(1)\n.ends\n",
+                Some((2, 10, "expected newline")),
+            ),
+            (
+                "d_lead_garbage_ok.spice",
+                ".subckt foo a b\n= ( .model bad R x=1\n.ends\n",
+                Some((2, 5, "expected newline")),
+            ),
+            (
+                "e_lead_garbage_nomodel.spice",
+                ".subckt foo a b\n= ( .model\n.ends\n",
+                Some((2, 5, "expected newline")),
+            ),
+            (
+                "f_tok_garbage.spice",
+                ".subckt foo a b\nx .model bad R(1)\n.ends\n",
+                None,
+            ),
+            (
+                "g_indent_badparam.spice",
+                ".subckt foo a b\n   .model bad R(1)\n.ends\n",
+                Some((2, 17, "expected newline")),
+            ),
+            (
+                "h_paren_badparam.spice",
+                ".subckt foo a b\n( .model bad R(1)\n.ends\n",
+                Some((2, 16, "expected newline")),
+            ),
+            (
+                "i_top_badparam.spice",
+                ".model bad R(1)\n",
+                Some((1, 14, "expected newline")),
+            ),
+            (
+                "j_space_badparam.spice",
+                ".subckt foo a b\n.model bad R (1)\n.ends\n",
+                Some((2, 15, "expected newline")),
+            ),
+            (
+                "k_tail_garbage.spice",
+                ".subckt foo a b\n.model bad R(1) garbage\n.ends\n",
+                Some((2, 14, "expected newline")),
+            ),
+            (
+                "l_after_param.spice",
+                ".subckt foo a b\n.model bad R a=1 (1)\n.ends\n",
+                Some((2, 19, "expected newline")),
+            ),
+            (
+                "m_lead_garbage_badtype.spice",
+                ".subckt foo a b\n= ( .model bad\n.ends\n",
+                Some((2, 5, "expected newline")),
+            ),
+            (
+                "n_lead_garbage_nosep.spice",
+                ".subckt foo a b\n= ( .modelbad R\n.ends\n",
+                Some((2, 5, "expected newline")),
+            ),
+        ];
+        for (name, text, expected) in cases {
+            let expected = expected.map(|(line, col, message)| (line, col, message.to_string()));
+            assert_eq!(
+                spice_library_grammar_error(text),
+                expected,
+                "fixture {name}: {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn spice_library_grammar_parses_body_units_and_controls() {
+        for text in [
+            ".subckt foo a b\nR1 a b 1\n.ends\n",
+            ".subckt foo a b\n.endsfoo\n",
+            ".subckt foo a b\n.ends garbage ; comment\n",
+            ".subckt foo a b\n.control\n.model bad R(1)\n.endc\n.ends\n",
+            ".subckt foo a b\n.c include.inc\n.ends\n",
+            ".subckt foo a b\n.include \"a b.inc\"\n.ends\n",
+            ".subckt foo a b\n.include 'a b.inc'\n.ends\n",
+            ".subckt foo a b\n.title hello world\n.ends\n",
+            ".subckt foo a b\nK1 L1 L2 1\n.ends\n",
+            ".subckt foo a b\n.model bad R x=1\n+ y=2\n.ends\n",
+            ".subckt foo a b\n.model bad R x=1 ; comment\n+ y=2\n.ends\n",
+            ".subckt foo a b\n.param x = 1\n.ends\n",
+            ".subckt foo a b params: x=1 y=2\n.ends\n",
+            ".subckt foo a b\n.param x=1\n.ends\n",
+            ".subckt foo a b\n.model bad CPL a={1 2}\n.ends\n",
+            ".subckt foo a b\n.model bad AKO: ref R\n.ends\n",
+            ".subckt foo a b\n.model bad R x=1\r\n.ends\r\n",
+            ".subckt foo a b\n.ends",
+            ".model foo R\n\n.model bar C\n",
+            ".model foo R a=1\n+ b=2\n",
+            ".model foo R(r=1)\n",
+            ".model x VDMOS nchan r=1\n",
+            "* comment\n.model ok R(r=1k)\n",
+        ] {
+            assert_eq!(
+                spice_library_grammar_error(text),
+                None,
+                "expected valid: {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn spice_library_grammar_reports_exact_native_error_shapes() {
+        // `.model` header missing separators/name/type
+        assert_eq!(spice_library_grammar_error(".model\n"), sep_error(1, 7));
+        assert_eq!(
+            spice_library_grammar_error(".model foo\n"),
+            sep_error(1, 11)
+        );
+        assert_eq!(
+            spice_library_grammar_error(".model foo \n"),
+            Some((1, 12, "expected model type".to_string()))
+        );
+        assert_eq!(spice_library_grammar_error(".model foo R\n"), None);
+        // `.subckt` missing .ends at EOF
+        assert_eq!(
+            spice_library_grammar_error(".subckt foo a b\n"),
+            until_ends_error(2, 1)
+        );
+        assert_eq!(
+            spice_library_grammar_error(".subckt foo a b"),
+            until_ends_error(1, 16)
+        );
+        // `.ends` prefix accepts suffix but CRLF/columns are byte-based
+        assert_eq!(
+            spice_library_grammar_error(".subckt foo a b\r\n.model bad R(1)\r\n.ends\r\n"),
+            newline_error(2, 14)
+        );
+        // `.control` without `.endc` falls back to dotLine/eol and then
+        //   the following malformed .model raises at its tail
+        assert_eq!(
+            spice_library_grammar_error(".control\n.model bad R(1)\n"),
+            newline_error(2, 14)
+        );
+        // nested .subckt without own .ends consumes outer .ends -> EOF
+        assert_eq!(
+            spice_library_grammar_error(".subckt foo a b\n.subckt in c\n.ends\n"),
+            until_ends_error(4, 1)
+        );
+        // body line without a trailing newline consumes to EOF, then
+        //   the until<dotSubcktEnd> failure reports at EOF
+        assert_eq!(
+            spice_library_grammar_error(".subckt foo a b\nR1 a b 1"),
+            until_ends_error(2, 9)
+        );
+        // comments/continuation inside .subckt header and body validation
+        assert_eq!(
+            spice_library_grammar_error(".subckt foo a b\n.model bad R x=1\n+ y=2\n.ends\n"),
+            None
+        );
+        assert_eq!(
+            spice_library_grammar_error(".subckt foo a b\n.model bad R x=1\n+ garbage\n.ends\n"),
+            newline_error(3, 3)
         );
     }
 }

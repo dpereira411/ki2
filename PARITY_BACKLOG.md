@@ -2654,8 +2654,19 @@ those routes.
   1:14 expected newline; malformed files register zero models in
   resolution too). `.subckt` header validation ported 2026-12-16
   (probe219 shapes: params-as-pin backtracking, committed
-  if_must separator, missing-.ends EOF message; bodies only
-  scanned for the terminating `.ends` line).
+  if_must separator, missing-.ends EOF message).
+  Full SPICE_GRAMMAR `spiceSource` validation ported 2026-12-16
+  in `src/spice_grammar.rs`: byte-stream PEGTL-semantics evaluator
+  (rewind_mode required/active/dontcare, must/if_must partial
+  consumption raise positions, seq/sor/star/plus/opt/list/until/
+  not_at) over the full library grammar including `.subckt` bodies
+  (`modelUnit`, nested `.subckt`, `.control ... .endc`, `.title`,
+  `.inc`, `.model` AKO/CPL, dotLine/kLine/unknownLine, continuations
+  and comments). Verified against 798-case PEGTL differential corpus
+  and all 32 probe227/probe227b native error positions; local list
+  guard avoids upstream's non-terminating star loop on `.model x CPL
+  a=1`. Remaining: per-include parse-error catch semantics and IBIS
+  reporter branches.
   Legacy Spice_Model migration
   formatting ported 2026-12-16 (SI notation conversion, V/I +/- pins,
   PWL raw fallback, TRNOISE/TRRANDOM SpiceInfo mapping, BJT .model
