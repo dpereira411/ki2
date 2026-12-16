@@ -4481,6 +4481,60 @@ fn parse_bus_alias_trims_whitespace_and_rejects_empty_members() {
 }
 
 #[test]
+fn netlist_libpart_includes_lib_user_fields() {
+    // upstream: NETLIST_EXPORTER_XML::makeLibPart emits every
+    //   LIB_SYMBOL field (mandatory fields first, then user fields in
+    //   file order) with library default values
+    let path = temp_schematic(
+        "libpart_user_fields",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "74000000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (lib_symbols
+    (symbol "TEST:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (property "LOCATION" "Front" (id 2) (at 0 0 0) (hide yes) (effects (font (size 1 1))))
+      (property "FUNCTION" "Panel" (id 3) (at 0 0 0) (hide yes) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 5.08 0 0) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))))))
+  (symbol (lib_id "TEST:R") (at 20 20 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a1")
+    (property "Reference" "R1" (id 0) (at 20 18 0) (effects (font (size 1 1))))
+    (property "Value" "10k" (id 1) (at 20 22 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-000000000001/74000000-0000-0000-0000-0000000000a1" (reference "R1") (unit 1)))))
+)"#,
+    );
+    let output_path = Path::new(&path).with_extension("xml");
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "xml",
+            "--output",
+            output_path.to_str().expect("path string"),
+            path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report = fs::read_to_string(&output_path).expect("read netlist");
+    let libparts_at = report.find("<libparts>").expect("libparts section");
+    let libpart_fields = &report[libparts_at..];
+    assert!(
+        libpart_fields.contains("<field name=\"LOCATION\">Front</field>"),
+        "{report}"
+    );
+    assert!(
+        libpart_fields.contains("<field name=\"FUNCTION\">Panel</field>"),
+        "{report}"
+    );
+    let _ = fs::remove_file(&path);
+    let _ = fs::remove_file(&output_path);
+}
+
+#[test]
 fn erc_allows_bus_alias_member_entries() {
     let path = temp_schematic(
         "erc_bus_entry_alias_member",

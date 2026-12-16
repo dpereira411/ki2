@@ -24285,8 +24285,9 @@ fn reduced_symbol_pin_default_net_name(
 // upstream: SCH_PIN::GetDefaultNetName() multi-unit `GetRef( aPath, true )` branch
 // parity_status: partial
 // local_kind: local-only-transitional
-// divergence: applies configured subpart settings and stacked-pad rules but does not model live
-// pin-cache state or instance reference resolution
+// divergence: lib-pin base-name branch and duplicate shown-name check now
+//   mirror upstream (issue22286-verified); still does not model live
+//   pin-cache state or instance reference resolution
 // local_only_reason: keeps projected default pin names distinct across reused unit occurrences
 // replaced_by: live SCH_PIN::GetDefaultNetName( aPath )
 // remove_when: graph pin connections are initialized from native per-occurrence pin owners
@@ -24312,15 +24313,19 @@ fn reduced_symbol_pin_default_net_name_for_unit(
         )));
     }
 
+    // upstream: GetDefaultNetName branches on the LIB pin's shown name
+    //   (base name — lib pins carry no selected alternate in m_alt) and
+    //   emits that base name; the duplicate check compares placed-pin
+    //   shown names (selected alternate when present)
     let pin_name = pin
-        .name
+        .base_name
         .as_deref()
         .filter(|name| !name.is_empty() && *name != pin_number && *name != "~");
     let unconnected = force_no_connect || pin.electrical_type.as_deref() == Some("no_connect");
-    let name_is_duplicated = pin_name.is_some_and(|name| {
+    let name_is_duplicated = pin.name.as_deref().is_some_and(|shown_name| {
         unit_pins.iter().any(|other| {
             other.number.as_deref() != Some(pin_number)
-                && other.name.as_deref() == Some(name)
+                && other.name.as_deref() == Some(shown_name)
                 && unconnected == (other.electrical_type.as_deref() == Some("no_connect"))
         })
     });
@@ -25139,21 +25144,19 @@ fn reduced_force_no_connect_net_name(
     pin: Option<&LiveReducedBasePinPayload>,
 ) -> String {
     let mut name = name.replacen("Net-(", "unconnected-(", 1);
-    if let Some((pin_number, pin_name)) =
-        pin.and_then(|pin| pin.number.as_deref().zip(pin.key.name.as_deref()))
-    {
-        // GetDefaultNetName(forceNoConnect=true) always has the pad suffix on
-        // an annotated named pin. A duplicate shown name already has a suffix.
-        if !pin_name.is_empty()
-            && pin_name != "~"
-            && pin_name != pin_number
-            && let Some(end) = name.rfind(')')
-            && name[..end].ends_with(&format!("-{pin_name}"))
-        {
-            name.insert_str(
-                end,
-                &format!("-Pad{}", reduced_effective_pad_number(pin_number)),
-            );
+    if let Some(pin_number) = pin.and_then(|pin| pin.number.as_deref()) {
+        // GetDefaultNetName(forceNoConnect=true): the named-pin branch
+        //   (lib base name != number) always carries the pad suffix when
+        //   unconnected; generated names from that branch are exactly
+        //   the ones not already ending in "-Pad{effective}" (the pad
+        //   and duplicate branches already carry the suffix). The
+        //   emitted token is the lib base name, while key.name holds
+        //   the shown (alternate-aware) name, so match on the suffix.
+        let pad_suffix = format!("-Pad{})", reduced_effective_pad_number(pin_number));
+        if name.contains("unconnected-(") && !name.contains(&pad_suffix) {
+            if let Some(end) = name.rfind(')') {
+                name.insert_str(end, &pad_suffix[..pad_suffix.len() - 1]);
+            }
         }
     }
     name
@@ -40765,6 +40768,53 @@ mod tests {
     }
 
     #[test]
+    fn alternate_pin_default_net_name_uses_lib_base_name() {
+        // upstream: SCH_PIN::GetDefaultNetName branches on the lib pin's
+        //   shown (base) name; a selected alternate whose base name
+        //   equals the number takes the Pad branch
+        //   (issue22286: Net-(J1-Pad3) for pin 3 alternate "3.out")
+        let mut symbol = crate::model::Symbol::new();
+        symbol.uuid = Some("73050000-0000-0000-0000-000000000779".to_string());
+        symbol.set_field_text(
+            crate::model::PropertyKind::SymbolReference,
+            "J1".to_string(),
+        );
+        let pin = super::ProjectedSymbolPin {
+            pin_index: 0,
+            at: [0.0, 0.0],
+            base_name: Some("3".to_string()),
+            name: Some("3.out".to_string()),
+            number: Some("3".to_string()),
+            electrical_type: Some("output".to_string()),
+            visible: true,
+        };
+        let unit_pins = vec![pin.clone()];
+        let name = super::reduced_symbol_pin_default_net_name(
+            &symbol, &pin, &unit_pins, false, None, None,
+        )
+        .expect("default net name");
+        assert_eq!(name, "Net-(J1-Pad3)");
+
+        // named base pin with a selected alternate: token is the base
+        // name, and force-no-connect still appends the pad suffix once
+        let named_pin = super::ProjectedSymbolPin {
+            pin_index: 1,
+            at: [10.0, 0.0],
+            base_name: Some("SIG".to_string()),
+            name: Some("SIG_ALT".to_string()),
+            number: Some("4".to_string()),
+            electrical_type: Some("input".to_string()),
+            visible: true,
+        };
+        let unit_pins = vec![named_pin.clone()];
+        let name = super::reduced_symbol_pin_default_net_name(
+            &symbol, &named_pin, &unit_pins, false, None, None,
+        )
+        .expect("default net name");
+        assert_eq!(name, "Net-(J1-SIG)");
+    }
+
+    #[test]
     fn hidden_legacy_power_pin_default_uses_base_name_not_selected_alternate() {
         let mut symbol = crate::model::Symbol::new();
         symbol.lib_symbol = Some(crate::model::LibSymbol::new("Device:R".to_string()));
@@ -42368,6 +42418,10 @@ mod tests {
             .expect("selected alternate pin");
         assert_eq!(alternate_pin.electrical_type.as_deref(), Some("no_connect"));
         assert_eq!(alternate_pin.name.as_deref(), Some("NC_ALT2"));
+        // upstream: SCH_PIN::GetDefaultNetName branches on the LIB pin's
+        //   shown name (base name "A"; lib pins carry no selected
+        //   alternate) — verified against kicad-cli on issue22286
+        //   (Net-(J1-Pad3)/Pad7 for alternate-selected pins 3/7)
         assert_eq!(
             super::projected_pin_default_net_name(
                 &graph_inputs,
@@ -42377,7 +42431,7 @@ mod tests {
                 &alternate_pins,
             )
             .as_deref(),
-            Some("unconnected-(U1A-NC_ALT2-Pad1)")
+            Some("unconnected-(U1A-A-Pad1)")
         );
 
         let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);

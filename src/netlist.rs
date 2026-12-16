@@ -1498,7 +1498,7 @@ fn lib_symbol_to_xml_libpart(lib_id: &str, lib_symbol: &crate::model::LibSymbol)
             .map(|property| property.value.clone())
             .unwrap_or_default()
     });
-    let fields = lib_symbol
+    let mut fields = lib_symbol
         .properties
         .iter()
         .map(|property| {
@@ -1512,6 +1512,21 @@ fn lib_symbol_to_xml_libpart(lib_id: &str, lib_symbol: &crate::model::LibSymbol)
             )
         })
         .collect::<Vec<_>>();
+    // upstream: NETLIST_EXPORTER_XML::makeLibPart iterates
+    //   LIB_SYMBOL::GetFields() — mandatory fields first, then user
+    //   fields in file order. ki2's parser stores user lib properties
+    //   as "field" draw items on unit 1_1 (parse_lib_property), so
+    //   append those in encounter order.
+    for unit in &lib_symbol.units {
+        for item in &unit.draw_items {
+            if item.kind != "field" {
+                continue;
+            }
+            if let (Some(name), Some(text)) = (item.name.clone(), item.text.clone()) {
+                fields.push((name, text));
+            }
+        }
+    }
 
     let mut pins = BTreeMap::<String, NetlistLibPartPin>::new();
 
