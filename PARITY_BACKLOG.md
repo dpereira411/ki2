@@ -2849,9 +2849,14 @@ Footprint-link ERC issues:
     LIB-shape package naming and c_para package resolution; Pro .efoo
     ATTR-line naming with upstream's load-anything quirk (no Footprint
     ATTR or missing file still "exists"); .zip/.elibz/.epro containers
-    unported (recorded, consistent with the symbol side); regressions
-    `footprint_check_dispatches_easyeda_std_plugin` /
-    `footprint_check_dispatches_easyeda_pro_plugin`,
+    ported 2026-12-16 — minimal central-directory ZIP reader (stored +
+    deflate via flate2) behind Std symbol/footprint Find*
+    recursion (incl. nested zips) and Pro project.json footprints-map
+    enumeration/exists (title + same-uuid .efoo entry); regressions
+    `footprint_check_dispatches_easyeda_std_zip_containers` /
+    `footprint_check_dispatches_easyeda_pro_zip_containers` /
+    `resolve_dispatches_easyeda_std_zip_symbol_containers`, native-
+    verified against kicad-cli probes (deflated containers);
     full .kicad_mod object parsing (enumerate probe is
     token-level validation incl. dedicated zone/filled_polygon/
     fill_segments/group/table/image/barcode/dimension-flavor/point

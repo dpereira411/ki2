@@ -276,6 +276,24 @@ pub fn load_flattened_symbol_library_symbol(
             }
         }
     }
+    // upstream: SCH_IO_EASYEDA::LoadSymbol() via FindSchFileInStream —
+    //   .zip containers recurse to the first schematic/symbol document
+    if path.to_string_lossy().to_lowercase().ends_with(".zip") {
+        let bytes = std::fs::read(path).map_err(|source| Error::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        return Ok(match easyeda_find_sch_document_in(
+            &path.to_string_lossy().to_lowercase(),
+            &bytes,
+            0,
+        ) {
+            Some(raw) => parse_easyeda_flattened_symbol_library_symbol(
+                path, &raw, lib_nickname, item_name,
+            ),
+            None => None,
+        });
+    }
     let raw = std::fs::read_to_string(path).map_err(|source| Error::Io {
         path: path.to_path_buf(),
         source,
@@ -865,6 +883,104 @@ struct CfbEntry {
     name: String,
     is_stream: bool,
     data: Vec<u8>,
+}
+
+// upstream: wxZipInputStream sequential entry iteration (EasyEDA
+//   FindBoardInStream/FindSchFileInStream zip recursion and
+//   EASYEDAPRO::FindJsonFile) — central-directory based minimal reader:
+//   stored (0) and deflate (8) entries only, in archive order
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: bzip2/lzma/zstd/deflate64 entry methods are skipped
+//   (unreadable) instead of decompressed; zip64 EOCD unported
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+struct ZipEntryData {
+    name: String,
+    data: Vec<u8>,
+}
+
+fn zip_entries(data: &[u8]) -> Vec<ZipEntryData> {
+    use std::io::Read as _;
+    let u16_at = |off: usize| -> Option<u16> {
+        data.get(off..off + 2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+    };
+    let u32_at = |off: usize| -> Option<u32> {
+        data.get(off..off + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    // Locate End of Central Directory (scan backwards from EOF;
+    //   validate the comment length lands exactly on EOF so nested
+    //   archives' signatures inside entry data do not false-match).
+    let mut eocd_found = None;
+    let search_start = data.len().saturating_sub(22 + 65536);
+    for pos in (search_start..=data.len().saturating_sub(22)).rev() {
+        if u32_at(pos) == Some(0x0605_4b50) {
+            let comment_len = u16_at(pos + 20).unwrap_or(0) as usize;
+            if pos + 22 + comment_len == data.len() {
+                eocd_found = Some(pos);
+                break;
+            }
+        }
+    }
+    let Some(eocd) = eocd_found else {
+        return Vec::new();
+    };
+    let Some(entry_count) = u16_at(eocd + 10) else {
+        return Vec::new();
+    };
+    let Some(mut pos) = u32_at(eocd + 16).map(|v| v as usize) else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    for _ in 0..entry_count {
+        if u32_at(pos) != Some(0x0201_4b50) {
+            break;
+        }
+        let (Some(method), Some(comp_size), Some(name_len), Some(extra_len), Some(comment_len), Some(local_off)) = (
+            u16_at(pos + 10),
+            u32_at(pos + 20),
+            u16_at(pos + 28),
+            u16_at(pos + 30),
+            u16_at(pos + 32),
+            u32_at(pos + 42),
+        ) else {
+            break;
+        };
+        let name_start = pos + 46;
+        let Some(name_bytes) = data.get(name_start..name_start + name_len as usize) else {
+            break;
+        };
+        let name = String::from_utf8_lossy(name_bytes).into_owned();
+        pos = name_start + name_len as usize + extra_len as usize + comment_len as usize;
+        // Local header: skip fixed part + name + extra to reach data.
+        let lo = local_off as usize;
+        if u32_at(lo) != Some(0x0403_4b50) {
+            continue;
+        }
+        let (Some(l_name_len), Some(l_extra_len)) = (u16_at(lo + 26), u16_at(lo + 28)) else {
+            continue;
+        };
+        let data_start = lo + 30 + l_name_len as usize + l_extra_len as usize;
+        let Some(comp) = data.get(data_start..data_start + comp_size as usize) else {
+            continue;
+        };
+        let decoded = match method {
+            0 => Some(comp.to_vec()),
+            8 => {
+                let mut decoder = flate2::read::DeflateDecoder::new(comp);
+                let mut out = Vec::new();
+                decoder.read_to_end(&mut out).ok().map(|_| out)
+            }
+            _ => None,
+        };
+        if let Some(data) = decoded {
+            entries.push(ZipEntryData { name, data });
+        }
+    }
+    entries
 }
 
 struct CfbReader {
@@ -1643,82 +1759,127 @@ fn parse_altium_flattened_symbol_library_symbol(
 //   (1), SYMBOL (2) or SCHEMATIC_LIST (5)
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: .zip container documents are not opened (upstream recurses
-//   into zip entries); JSON parse failures via serde_json instead of
-//   nlohmann's lenient discarded-on-error parse
+// divergence: JSON parse failures via serde_json instead of
+//   nlohmann's lenient discarded-on-error parse; zip entry methods
+//   beyond stored/deflate are skipped (see zip_entries)
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
-fn easyeda_document_type(raw: &str) -> Option<i64> {
-    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
-    let doc_type = value
+fn easyeda_doc_type_of(value: &serde_json::Value) -> Option<i64> {
+    value
         .get("docType")
         .and_then(|v| v.as_i64())
-        .or_else(|| value.get("head").and_then(|h| h.get("docType")).and_then(|v| v.as_i64()))?;
-    matches!(doc_type, 1 | 2 | 5).then_some(doc_type)
+        .or_else(|| value.get("head").and_then(|h| h.get("docType")).and_then(|v| v.as_i64()))
+}
+
+fn easyeda_document_type(raw: &str) -> Option<i64> {
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    matches!(easyeda_doc_type_of(&value), Some(1 | 2 | 5)).then_some(easyeda_doc_type_of(&value)?)
+}
+
+// upstream: SCH_IO_EASYEDA::FindSchFileInStream() — name-suffix dispatch
+//   (.json parse / .zip entry recursion), first docType 1/2/5 document
+fn easyeda_find_sch_document_in(
+    name_lower: &str,
+    bytes: &[u8],
+    depth: usize,
+) -> Option<String> {
+    if depth > 8 {
+        return None;
+    }
+    if name_lower.ends_with(".json") {
+        let raw = std::str::from_utf8(bytes).ok()?;
+        easyeda_document_type(raw)?;
+        return Some(raw.to_string());
+    }
+    if name_lower.ends_with(".zip") {
+        for entry in zip_entries(bytes) {
+            if let Some(found) =
+                easyeda_find_sch_document_in(&entry.name.to_lowercase(), &entry.data, depth + 1)
+            {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
 
 // upstream: SCH_IO_EASYEDA::CanReadLibrary() enumerate probe
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: .zip documents unported (see above)
+// divergence: see easyeda_document_type
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
 pub(crate) fn easyeda_symbol_library_opens(path: &Path) -> bool {
-    if !path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-    {
-        return false;
-    }
-    let Ok(raw) = std::fs::read_to_string(path) else {
+    let Ok(bytes) = std::fs::read(path) else {
         return false;
     };
-    easyeda_document_type(&raw).is_some()
+    easyeda_find_sch_document_in(&path.to_string_lossy().to_lowercase(), &bytes, 0).is_some()
 }
 
-// upstream: PCB_IO_EASYEDA::FindBoardInStream() (.json suffix only in
-//   ki2) + FootprintEnumerate() LIB-shape package naming
+// upstream: PCB_IO_EASYEDA::FindBoardInStream() + FootprintEnumerate()
+//   LIB-shape package naming
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: .zip containers unported (upstream recurses into zip
-//   entries); DOCUMENT deserialization checks only docType plus the
-//   PCB_COMPONENT "layers" requirement (from_json j.at throws);
-//   FootprintLoad conversion errors for matched names are not probed
+// divergence: zip entry methods beyond stored/deflate are skipped
+//   (see zip_entries); DOCUMENT deserialization checks only docType
+//   plus the PCB_COMPONENT "layers" requirement (from_json j.at
+//   throws); FootprintLoad conversion errors for matched names are
+//   not probed
 fn easyeda_std_footprint_document(raw: &str) -> Option<serde_json::Value> {
     let value: serde_json::Value = serde_json::from_str(raw).ok()?;
-    let doc_type = value
-        .get("docType")
-        .and_then(|v| v.as_i64())
-        .or_else(|| value.get("head").and_then(|h| h.get("docType")).and_then(|v| v.as_i64()))?;
-    (matches!(doc_type, 3 | 4 | 14)
+    easyeda_std_board_value_ok(&value).then_some(value)
+}
+
+fn easyeda_std_board_value_ok(value: &serde_json::Value) -> bool {
+    let Some(doc_type) = easyeda_doc_type_of(value) else {
+        return false;
+    };
+    matches!(doc_type, 3 | 4 | 14)
         && (doc_type != 4
             || value
                 .get("layers")
-                .is_some_and(|layers| layers.is_array())))
-    .then_some(value)
+                .is_some_and(|layers| layers.is_array()))
+}
+
+// upstream: PCB_IO_EASYEDA::FindBoardInStream() — name-suffix dispatch
+//   (.json parse / .zip entry recursion), first PCB-ish document
+fn easyeda_std_find_board_in(
+    name_lower: &str,
+    bytes: &[u8],
+    depth: usize,
+) -> Option<serde_json::Value> {
+    if depth > 8 {
+        return None;
+    }
+    if name_lower.ends_with(".json") {
+        let raw = std::str::from_utf8(bytes).ok()?;
+        return easyeda_std_footprint_document(raw);
+    }
+    if name_lower.ends_with(".zip") {
+        for entry in zip_entries(bytes) {
+            if let Some(found) =
+                easyeda_std_find_board_in(&entry.name.to_lowercase(), &entry.data, depth + 1)
+            {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn easyeda_std_find_board(path: &Path) -> Option<serde_json::Value> {
+    let bytes = std::fs::read(path).ok()?;
+    easyeda_std_find_board_in(&path.to_string_lossy().to_lowercase(), &bytes, 0)
 }
 
 pub(crate) fn easyeda_std_footprint_library_opens(path: &Path) -> bool {
-    if !path
-        .to_string_lossy()
-        .to_lowercase()
-        .ends_with(".json")
-    {
-        return false;
-    }
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return false;
-    };
-    easyeda_std_footprint_document(&raw).is_some()
+    easyeda_std_find_board(path).is_some()
 }
 
 pub(crate) fn easyeda_std_footprint_names(path: &Path) -> Vec<String> {
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    let Some(value) = easyeda_std_footprint_document(&raw) else {
+    let Some(value) = easyeda_std_find_board(path) else {
         return Vec::new();
     };
     let doc_type = value
@@ -1771,15 +1932,87 @@ pub(crate) fn easyeda_std_footprint_names(path: &Path) -> Vec<String> {
     names
 }
 
+// upstream: EASYEDAPRO::ReadProjectOrDeviceFile() — first zip entry
+//   named project.json/device.json/footprint.json/symbol.json, parsed
+//   as JSON (missing/invalid -> IO_ERROR)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: zip entry methods beyond stored/deflate are skipped
+//   (see zip_entries); a matched entry with malformed JSON fails the
+//   probe here (upstream throws IO_ERROR into LoadOne the same way)
+fn easyedapro_project_json(bytes: &[u8]) -> Option<serde_json::Value> {
+    for entry in zip_entries(bytes) {
+        if matches!(
+            entry.name.as_str(),
+            "project.json" | "device.json" | "footprint.json" | "symbol.json"
+        ) {
+            return serde_json::from_slice(&entry.data).ok();
+        }
+    }
+    None
+}
+
+fn easyedapro_footprint_titles(
+    project: &serde_json::Value,
+) -> Option<Vec<String>> {
+    let footprints = project.get("footprints")?.as_object()?;
+    let mut titles = Vec::new();
+    for data in footprints.values() {
+        let title = data
+            .get("display_title")
+            .and_then(|v| v.as_str())
+            .or_else(|| data.get("title").and_then(|v| v.as_str()))?;
+        titles.push(title.to_string());
+    }
+    Some(titles)
+}
+
+// upstream: PCB_IO_EASYEDAPRO::FootprintLoad() .elibz/.epro/.zip branch
+//   — title match selects the footprint uuid, then a zip entry whose
+//   base name (after last slash, before first dot) equals the uuid and
+//   whose name ends ".efoo" must parse; no entry -> nullptr (exists
+//   false), no title match -> THROW (ki2 reports MissingFootprint)
+fn easyedapro_project_footprint_exists(path: &Path, footprint: &str) -> bool {
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    let Some(project) = easyedapro_project_json(&bytes) else {
+        return false;
+    };
+    let Some(footprints) = project.get("footprints").and_then(|v| v.as_object()) else {
+        return false;
+    };
+    let Some(uuid) = footprints.iter().find_map(|(uuid, data)| {
+        let title = data
+            .get("display_title")
+            .and_then(|v| v.as_str())
+            .or_else(|| data.get("title").and_then(|v| v.as_str()));
+        (title == Some(footprint)).then(|| uuid.clone())
+    }) else {
+        return false;
+    };
+    zip_entries(&bytes).iter().any(|entry| {
+        entry.name.ends_with(".efoo")
+            && entry
+                .name
+                .rsplit('/').next().unwrap_or(&entry.name)
+                .rsplit('\\').next().unwrap_or(&entry.name)
+                .split('.').next()
+                .is_some_and(|base| base == uuid)
+    })
+}
+
 // upstream: PCB_IO_EASYEDAPRO::FootprintEnumerate()/FootprintLoad()
 //   .efoo branch — ATTR JSON lines with [7]=="Footprint" name the
 //   footprint at [8]; load returns nullptr on the first mismatching
-//   Footprint ATTR and otherwise succeeds even with no such line
+//   Footprint ATTR and otherwise succeeds even with no such line.
+//   .elibz/.epro/.zip branch reads the project footprints map titles.
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: .elibz/.epro/.zip project containers unported (upstream
-//   reads the zip project's footprints map); malformed ATTR lines
-//   fail the probe here (upstream throws uncaught)
+// divergence: malformed ATTR lines fail the probe here (upstream
+//   throws uncaught); zip methods beyond stored/deflate skipped;
+//   project footprint conversion (title match -> .efoo parse) is
+//   structural only
 fn easyeda_pro_efoo_attrs(raw: &str) -> Option<Vec<serde_json::Value>> {
     let mut attrs = Vec::new();
     for line in raw.lines() {
@@ -1807,29 +2040,47 @@ pub(crate) fn easyeda_pro_footprint_library_opens(path: &Path) -> bool {
             };
             easyeda_pro_efoo_attrs(&raw).is_some()
         }
-        Some("elibz" | "epro" | "zip") => false,
+        Some("elibz" | "epro" | "zip") => {
+            let Ok(bytes) = std::fs::read(path) else {
+                return false;
+            };
+            easyedapro_project_json(&bytes)
+                .and_then(|project| easyedapro_footprint_titles(&project))
+                .is_some()
+        }
         _ => true,
     }
 }
 
 pub(crate) fn easyeda_pro_footprint_names(path: &Path) -> Vec<String> {
-    if path.extension().map(|e| e.to_string_lossy()) != Some(std::borrow::Cow::Borrowed("efoo")) {
-        return Vec::new();
+    let ext = path.extension().map(|e| e.to_string_lossy().into_owned());
+    match ext.as_deref() {
+        Some("efoo") => {
+            let Ok(raw) = std::fs::read_to_string(path) else {
+                return Vec::new();
+            };
+            let Some(attrs) = easyeda_pro_efoo_attrs(&raw) else {
+                return Vec::new();
+            };
+            attrs
+                .iter()
+                .filter(|attr| {
+                    attr.get(0).and_then(|v| v.as_str()) == Some("ATTR")
+                        && attr.get(7).and_then(|v| v.as_str()) == Some("Footprint")
+                })
+                .filter_map(|attr| attr.get(8).and_then(|v| v.as_str()).map(str::to_string))
+                .collect()
+        }
+        Some("elibz" | "epro" | "zip") => {
+            let Ok(bytes) = std::fs::read(path) else {
+                return Vec::new();
+            };
+            easyedapro_project_json(&bytes)
+                .and_then(|project| easyedapro_footprint_titles(&project))
+                .unwrap_or_default()
+        }
+        _ => Vec::new(),
     }
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    let Some(attrs) = easyeda_pro_efoo_attrs(&raw) else {
-        return Vec::new();
-    };
-    attrs
-        .iter()
-        .filter(|attr| {
-            attr.get(0).and_then(|v| v.as_str()) == Some("ATTR")
-                && attr.get(7).and_then(|v| v.as_str()) == Some("Footprint")
-        })
-        .filter_map(|attr| attr.get(8).and_then(|v| v.as_str()).map(str::to_string))
-        .collect()
 }
 
 // upstream: PCB_IO_CADSTAR_ARCHIVE::checkBoardHeader() +
@@ -1954,7 +2205,13 @@ pub(crate) fn cadstar_footprint_names_list(path: &Path) -> Vec<String> {
 }
 
 pub(crate) fn easyeda_pro_footprint_exists(path: &Path, footprint: &str) -> bool {
-    if path.extension().map(|e| e.to_string_lossy()) != Some(std::borrow::Cow::Borrowed("efoo")) {
+    let ext = path.extension().map(|e| e.to_string_lossy().into_owned());
+    if matches!(ext.as_deref(), Some("elibz" | "epro" | "zip")) {
+        // upstream FootprintLoad throws on a title miss (ERC job
+        // aborts); ki2 reports MissingFootprint instead
+        return easyedapro_project_footprint_exists(path, footprint);
+    }
+    if ext.as_deref() != Some("efoo") {
         return false;
     }
     let raw = std::fs::read_to_string(path).unwrap_or_default();

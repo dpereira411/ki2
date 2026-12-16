@@ -3938,6 +3938,206 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    // Minimal stored-entry ZIP writer for container tests (local +
+    // central headers + EOCD; CRC fields zero — ki2's reader ignores
+    // them, matching wxZipInputStream's sequential tolerance here).
+    fn write_test_zip(path: &Path, entries: &[(&str, &[u8])]) {
+        fn u16le(v: u16) -> [u8; 2] {
+            v.to_le_bytes()
+        }
+        fn u32le(v: u32) -> [u8; 4] {
+            v.to_le_bytes()
+        }
+        let mut out: Vec<u8> = Vec::new();
+        let mut central: Vec<u8> = Vec::new();
+        for (name, data) in entries {
+            let local_off = out.len() as u32;
+            out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            out.extend_from_slice(&u16le(20));
+            out.extend_from_slice(&u16le(0));
+            out.extend_from_slice(&u16le(0));
+            out.extend_from_slice(&u16le(0));
+            out.extend_from_slice(&u16le(0));
+            out.extend_from_slice(&u32le(0));
+            out.extend_from_slice(&u32le(data.len() as u32));
+            out.extend_from_slice(&u32le(data.len() as u32));
+            out.extend_from_slice(&u16le(name.len() as u16));
+            out.extend_from_slice(&u16le(0));
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(data);
+            central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            central.extend_from_slice(&u16le(20));
+            central.extend_from_slice(&u16le(20));
+            central.extend_from_slice(&u16le(0));
+            central.extend_from_slice(&u16le(0));
+            central.extend_from_slice(&u16le(0));
+            central.extend_from_slice(&u16le(0));
+            central.extend_from_slice(&u32le(0));
+            central.extend_from_slice(&u32le(data.len() as u32));
+            central.extend_from_slice(&u32le(data.len() as u32));
+            central.extend_from_slice(&u16le(name.len() as u16));
+            central.extend_from_slice(&u16le(0));
+            central.extend_from_slice(&u16le(0));
+            central.extend_from_slice(&u16le(0));
+            central.extend_from_slice(&u16le(0));
+            central.extend_from_slice(&u32le(0));
+            central.extend_from_slice(&u32le(local_off));
+            central.extend_from_slice(name.as_bytes());
+        }
+        let cd_off = out.len() as u32;
+        out.extend_from_slice(&central);
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&u16le(0));
+        out.extend_from_slice(&u16le(0));
+        out.extend_from_slice(&u16le(entries.len() as u16));
+        out.extend_from_slice(&u16le(entries.len() as u16));
+        out.extend_from_slice(&u32le(central.len() as u32));
+        out.extend_from_slice(&u32le(cd_off));
+        out.extend_from_slice(&u16le(0));
+        std::fs::write(path, out).expect("write zip");
+    }
+
+    // upstream: PCB_IO_EASYEDA::FindBoardInStream() .zip recursion —
+    //   entries are dispatched by name suffix (.json documents,
+    //   nested .zip containers), first PCB-ish document wins
+    #[test]
+    fn footprint_check_dispatches_easyeda_std_zip_containers() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("easyedastdzipfp");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        let board = br#"{"docType":3,"head":{"docType":3},"shape":["LIB~1~2~package`FOO`y`z"]}"#;
+        write_test_zip(&project.join("lib.zip"), &[("board.json", board)]);
+        // Nested container: outer zip holds an inner zip with the board.
+        let inner_path = project.join("inner.zip");
+        write_test_zip(&inner_path, &[("deep/board.json", board)]);
+        let inner_bytes = std::fs::read(&inner_path).expect("read inner zip");
+        write_test_zip(&project.join("nested.zip"), &[("inner.zip", &inner_bytes)]);
+        write_test_zip(&project.join("empty.zip"), &[("readme.txt", b"hello")]);
+        write(
+            &project.join("fp-lib-table"),
+            &format!(
+                "(fp_lib_table (lib (name \"Zipped\")(type \"EasyEDA / JLCEDA Std\")(uri \"{}\")) \
+                 (lib (name \"Nested\")(type \"EasyEDA / JLCEDA Std\")(uri \"{}\")) \
+                 (lib (name \"Empty\")(type \"EasyEDA / JLCEDA Std\")(uri \"{}\")))",
+                project.join("lib.zip").display(),
+                project.join("nested.zip").display(),
+                project.join("empty.zip").display(),
+            ),
+        );
+        let manager = FootprintLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+        assert_eq!(manager.check("Zipped:FOO"), Ok(()));
+        assert_eq!(manager.check("Nested:FOO"), Ok(()));
+        assert!(matches!(
+            manager.check("Zipped:NOPE"),
+            Err(FootprintLinkError::MissingFootprint { .. })
+        ));
+        assert!(matches!(
+            manager.check("Empty:FOO"),
+            Err(FootprintLinkError::MissingLibrary(_))
+        ));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: PCB_IO_EASYEDAPRO::FootprintEnumerate()/FootprintLoad()
+    //   .elibz/.epro/.zip branch — ReadProjectOrDeviceFile finds the
+    //   first project.json/device.json/footprint.json/symbol.json
+    //   entry; existence needs a title match plus a same-uuid .efoo
+    //   entry (native throws/aborts on misses; ki2 reports
+    //   MissingFootprint/MissingLibrary instead)
+    #[test]
+    fn footprint_check_dispatches_easyeda_pro_zip_containers() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("easyedaprozipfp");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        let project_json =
+            br#"{"footprints":{"uuid-1":{"display_title":"FOO"},"uuid-2":{"title":"BAR"}}}"#;
+        let efoo = b"[\"ATTR\",0,0,0,0,0,0,\"Footprint\",\"FOO\"]\n";
+        write_test_zip(
+            &project.join("good.elibz"),
+            &[("project.json", project_json), ("uuid-1.efoo", efoo)],
+        );
+        write_test_zip(
+            &project.join("titleonly.elibz"),
+            &[("project.json", project_json)],
+        );
+        write_test_zip(&project.join("empty.elibz"), &[("readme.txt", b"hello")]);
+        write(
+            &project.join("fp-lib-table"),
+            &format!(
+                "(fp_lib_table (lib (name \"Good\")(type \"EasyEDA / JLCEDA Pro\")(uri \"{}\")) \
+                 (lib (name \"TitleOnly\")(type \"EasyEDA / JLCEDA Pro\")(uri \"{}\")) \
+                 (lib (name \"Empty\")(type \"EasyEDA / JLCEDA Pro\")(uri \"{}\")))",
+                project.join("good.elibz").display(),
+                project.join("titleonly.elibz").display(),
+                project.join("empty.elibz").display(),
+            ),
+        );
+        let manager = FootprintLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+        assert_eq!(manager.check("Good:FOO"), Ok(()));
+        // Title BAR matches the map but has no .efoo entry -> miss
+        assert!(matches!(
+            manager.check("Good:BAR"),
+            Err(FootprintLinkError::MissingFootprint { .. })
+        ));
+        assert!(matches!(
+            manager.check("TitleOnly:FOO"),
+            Err(FootprintLinkError::MissingFootprint { .. })
+        ));
+        assert!(matches!(
+            manager.check("Empty:FOO"),
+            Err(FootprintLinkError::MissingLibrary(_))
+        ));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: SCH_IO_EASYEDA::FindSchFileInStream() .zip recursion —
+    //   first docType 1/2/5 document found wins for both the probe
+    //   (CanReadLibrary) and LoadSymbol
+    #[test]
+    fn resolve_dispatches_easyeda_std_zip_symbol_containers() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("easyedastdzipsym");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        let symdoc = br#"{"docType":2,"head":{"docType":2,"x":100,"y":200,"c_para":{"name":"R","pre":"R1","link":"http://example.com"}},"shape":["P~none~4~1~90~110~0^^90~110^^M90 110 h30^^1~90~100~7~A^^1~95~115~7~1"]}"#;
+        write_test_zip(&project.join("sym.zip"), &[("sym.json", symdoc)]);
+        write(
+            &project.join("sym-lib-table"),
+            &format!(
+                "(sym_lib_table (lib (name \"Zipped\")(type \"EasyEDA (JLCEDA) Std\")(uri \"{}\")))",
+                project.join("sym.zip").display()
+            ),
+        );
+        let manager = SymbolLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+        assert!(matches!(
+            manager.resolve("Zipped"),
+            SymbolLibraryLocation::Available(_)
+        ));
+        let loaded = crate::parser::load_flattened_symbol_library_symbol(
+            &project.join("sym.zip"),
+            "Zipped",
+            "R",
+        )
+        .expect("load zip symbol")
+        .expect("symbol present in zip");
+        assert_eq!(loaded.lib_id, "Zipped:R");
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     // upstream: PCB_IO_EASYEDA dispatch (registered "EasyEDA / JLCEDA
     //   Std") — FindBoardInStream .json documents by docType;
     //   PCB_COMPONENT requires the "layers" member (from_json j.at);
