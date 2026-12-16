@@ -2265,6 +2265,20 @@ pub fn check_multiunit_footprints(project: &SchematicProject) -> Vec<Diagnostic>
             .push(occurrence);
     }
 
+    // upstream: SCH_SYMBOL::GetRef(sheet, true) appends the unit
+    // sub-reference when the symbol has more than one unit
+    let display_ref = |occurrence: &SymbolOccurrence| -> String {
+        let mut name = occurrence.reference.clone();
+        if occurrence.lib_unit_count.unwrap_or(0) > 1 {
+            if let Some(unit) = occurrence.unit {
+                if unit >= 1 {
+                    name.push_str(&crate::model::letter_sub_reference(unit, 'A'));
+                }
+            }
+        }
+        name
+    };
+
     for (reference, occurrences) in by_reference {
         let Some(first_with_footprint) = occurrences
             .iter()
@@ -2272,6 +2286,7 @@ pub fn check_multiunit_footprints(project: &SchematicProject) -> Vec<Diagnostic>
         else {
             continue;
         };
+        let _ = reference;
 
         for occurrence in occurrences.iter().skip(1) {
             if occurrence.footprint.is_empty()
@@ -2284,14 +2299,24 @@ pub fn check_multiunit_footprints(project: &SchematicProject) -> Vec<Diagnostic>
                 severity: Severity::Error,
                 code: "erc-different-unit-footprint",
                 kind: crate::diagnostic::DiagnosticKind::Validation,
-                message: format!("Different footprints assigned to reference '{reference}'"),
+                message: format!(
+                    "Different footprints assigned to {} and {}",
+                    display_ref(first_with_footprint),
+                    display_ref(occurrence)
+                ),
                 path: Some(occurrence.schematic_path.clone()),
                 span: None,
                 line: None,
                 column: None,
                 marker_subgraph_rank: None,
-                marker_position_iu: None,
-                marker_identity: None,
+                // upstream: marker at the second unit's position
+                marker_position_iu: Some(marker_iu(occurrence.at)),
+                marker_identity: Some(format!(
+                    "{}#{}#{}",
+                    occurrence.uuid.clone().unwrap_or_default(),
+                    display_ref(occurrence),
+                    occurrence.schematic_path.display()
+                )),
             });
         }
     }
