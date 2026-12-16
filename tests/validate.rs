@@ -3751,7 +3751,7 @@ fn erc_reports_dangling_sheet_pins() {
     assert!(
         diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.message == "Sheet pin 'IN' is not connected")
+            .any(|diagnostic| diagnostic.message == "Pin not connected")
     );
 
     let _ = fs::remove_file(root_path);

@@ -19966,14 +19966,17 @@ pub(crate) enum ReducedProjectHierarchicalSheetEvent {
     DanglingSheetPin {
         name: String,
         diagnostic_path: std::path::PathBuf,
+        at: PointKey,
     },
     MissingChildLabel {
         name: String,
         diagnostic_path: std::path::PathBuf,
+        at: PointKey,
     },
     MissingParentPin {
         name: String,
         diagnostic_path: std::path::PathBuf,
+        at: PointKey,
     },
 }
 
@@ -22402,6 +22405,7 @@ pub(crate) fn reduced_project_hierarchical_sheet_events(
                     events.push(ReducedProjectHierarchicalSheetEvent::DanglingSheetPin {
                         name: pin.name.clone(),
                         diagnostic_path: sheet_path.schematic_path.clone(),
+                        at: PointKey(pin.at[0].to_bits(), pin.at[1].to_bits()),
                     });
                 }
             }
@@ -22435,16 +22439,34 @@ pub(crate) fn reduced_project_hierarchical_sheet_events(
                 });
 
             for name in pins.difference(&child_labels) {
+                // upstream: marker at the unmatched sheet pin
+                let at = sheet
+                    .pins
+                    .iter()
+                    .find(|pin| &pin.name == name)
+                    .map(|pin| PointKey(pin.at[0].to_bits(), pin.at[1].to_bits()))
+                    .unwrap_or(PointKey(0, 0));
                 events.push(ReducedProjectHierarchicalSheetEvent::MissingChildLabel {
                     name: name.clone(),
                     diagnostic_path: sheet_path.schematic_path.clone(),
+                    at,
                 });
             }
 
             for name in child_labels.difference(&pins) {
+                // upstream: marker at the unmatched hierarchical label
+                let at = reduced_project_hier_port_entries_in_sheet(
+                    graph,
+                    &child_sheet_path.instance_path,
+                )
+                .into_iter()
+                .find(|(entry_name, _, _)| entry_name == name)
+                .map(|(_, _, at)| at)
+                .unwrap_or(PointKey(0, 0));
                 events.push(ReducedProjectHierarchicalSheetEvent::MissingParentPin {
                     name: name.clone(),
                     diagnostic_path: child_sheet_path.schematic_path.clone(),
+                    at,
                 });
             }
         }
@@ -59621,6 +59643,69 @@ mod upstream_connectivity_algo_tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Upstream: CONNECTION_GRAPH::ercCheckHierSheets() — dangling
+    // sheet pins use the ERCE_PIN_NOT_CONNECTED default message
+    // ("Pin not connected"), unmatched sheet pins/labels use the
+    // hier-label-mismatch messages, all marked at the pin/label.
+    // Native-verified with kicad-cli 10.0.0.
+    #[test]
+    fn upstream_hier_sheet_mismatch_and_dangling_pin_messages() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let dir = env::temp_dir().join(format!(
+            "ki2_hier_mismatch_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(
+            dir.join("child.kicad_sch"),
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-0000000000e1") (paper "A4")
+  (wire (pts (xy 10 15) (xy 15 15)) (stroke (width 0) (type default)) (uuid "74000000-0000-0000-0000-0000000000b1"))
+  (hierarchical_label "IN2" (shape input) (at 15 15 0) (effects (font (size 1 1)) (justify left bottom)) (uuid "74000000-0000-0000-0000-0000000000c2"))
+  (hierarchical_label "IN3" (shape input) (at 30 15 0) (effects (font (size 1 1)) (justify left bottom)) (uuid "74000000-0000-0000-0000-0000000000c3"))
+)"#,
+        )
+        .expect("write child");
+        std::fs::write(
+            dir.join("root.kicad_sch"),
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (sheet (at 40 10) (size 20 20)
+    (uuid "74000000-0000-0000-0000-0000000000e1")
+    (property "Sheetname" "Child" (id 0) (at 40 10 0) (effects (font (size 1 1))))
+    (property "Sheetfile" "child.kicad_sch" (id 1) (at 40 10 0) (effects (font (size 1 1))))
+    (pin "IN1" input (at 40 15 0) (effects (font (size 1 1))))
+    (pin "IN3" input (at 40 25 0) (effects (font (size 1 1)))))
+)"#,
+        )
+        .expect("write root");
+        let loaded =
+            crate::loader::load_schematic_tree(&dir.join("root.kicad_sch")).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let diagnostics = crate::erc::run(&project);
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut messages: Vec<&str> = diagnostics
+            .iter()
+            .filter(|d| {
+                d.code == "erc-hier-label-mismatch"
+                    || (d.code == "erc-pin-not-connected" && d.message == "Pin not connected")
+            })
+            .map(|d| d.message.as_str())
+            .collect();
+        messages.sort_unstable();
+        assert_eq!(
+            messages,
+            vec![
+                "Hierarchical label IN2 has no matching sheet pin in the parent sheet",
+                "Pin not connected",
+                "Pin not connected",
+                "Sheet pin IN1 has no matching hierarchical label inside the sheet",
+            ]
+        );
     }
 
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp

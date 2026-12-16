@@ -3046,22 +3046,25 @@ pub fn check_hierarchical_sheets(project: &SchematicProject) -> Vec<Diagnostic> 
             crate::connectivity::ReducedProjectHierarchicalSheetEvent::DanglingSheetPin {
                 name,
                 diagnostic_path,
+                at,
             } => diagnostics.push(Diagnostic {
                 severity: Severity::Error,
                 code: "erc-pin-not-connected",
                 kind: crate::diagnostic::DiagnosticKind::Validation,
-                message: format!("Sheet pin '{}' is not connected", name),
-                path: Some(diagnostic_path),
+                // upstream: ERCE_PIN_NOT_CONNECTED default message
+                message: "Pin not connected".to_string(),
+                path: Some(diagnostic_path.clone()),
                 span: None,
                 line: None,
                 column: None,
                 marker_subgraph_rank: None,
-                marker_position_iu: None,
-                marker_identity: None,
+                marker_position_iu: Some(marker_iu_from_point_key(at)),
+                marker_identity: Some(format!("{:?}:{:?}:{}", diagnostic_path, at, name)),
             }),
             crate::connectivity::ReducedProjectHierarchicalSheetEvent::MissingChildLabel {
                 name,
                 diagnostic_path,
+                at,
             } => diagnostics.push(Diagnostic {
                 severity: Severity::Error,
                 code: "erc-hier-label-mismatch",
@@ -3069,17 +3072,18 @@ pub fn check_hierarchical_sheets(project: &SchematicProject) -> Vec<Diagnostic> 
                 message: format!(
                     "Sheet pin {name} has no matching hierarchical label inside the sheet"
                 ),
-                path: Some(diagnostic_path),
+                path: Some(diagnostic_path.clone()),
                 span: None,
                 line: None,
                 column: None,
                 marker_subgraph_rank: None,
-                marker_position_iu: None,
-                marker_identity: None,
+                marker_position_iu: Some(marker_iu_from_point_key(at)),
+                marker_identity: Some(format!("{:?}:{:?}:{}", diagnostic_path, at, name)),
             }),
             crate::connectivity::ReducedProjectHierarchicalSheetEvent::MissingParentPin {
                 name,
                 diagnostic_path,
+                at,
             } => diagnostics.push(Diagnostic {
                 severity: Severity::Error,
                 code: "erc-hier-label-mismatch",
@@ -3087,13 +3091,13 @@ pub fn check_hierarchical_sheets(project: &SchematicProject) -> Vec<Diagnostic> 
                 message: format!(
                     "Hierarchical label {name} has no matching sheet pin in the parent sheet"
                 ),
-                path: Some(diagnostic_path),
+                path: Some(diagnostic_path.clone()),
                 span: None,
                 line: None,
                 column: None,
                 marker_subgraph_rank: None,
-                marker_position_iu: None,
-                marker_identity: None,
+                marker_position_iu: Some(marker_iu_from_point_key(at)),
+                marker_identity: Some(format!("{:?}:{:?}:{}", diagnostic_path, at, name)),
             }),
         }
     }
