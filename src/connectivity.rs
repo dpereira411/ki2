@@ -8770,7 +8770,7 @@ fn build_live_reduced_name_handle_caches_from_handles(
     let mut subgraphs_by_sheet_and_name =
         BTreeMap::<String, BTreeMap<String, Vec<LiveReducedSubgraphHandle>>>::new();
 
-    for handle in live_subgraphs {
+    for (subgraph_seq, handle) in live_subgraphs.iter().enumerate() {
         let subgraph = handle.borrow();
         subgraph.insert_into_handle_name_caches(
             &mut subgraphs_by_name,
@@ -19938,6 +19938,8 @@ pub(crate) struct ReducedProjectNamedLabelEntry {
     pub(crate) at: PointKey,
     pub(crate) label_uuid: Option<String>,
     pub(crate) net_name: String,
+    pub(crate) source_item_index: usize,
+    pub(crate) subgraph_seq: usize,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -22155,7 +22157,7 @@ fn live_reduced_project_named_label_entries_from_handles(
 ) -> Vec<ReducedProjectNamedLabelEntry> {
     let mut labels = Vec::new();
 
-    for handle in live_subgraphs {
+    for (subgraph_seq, handle) in live_subgraphs.iter().enumerate() {
         let subgraph = handle.borrow();
         for label in &subgraph.label_links {
             let label = label.borrow();
@@ -22174,6 +22176,8 @@ fn live_reduced_project_named_label_entries_from_handles(
                         at: label.at,
                         label_uuid: label.label_uuid.clone(),
                         net_name: label.driver_connection.borrow().name.clone(),
+                        source_item_index: label.source_item_index,
+                        subgraph_seq,
                     });
                 }
                 LabelKind::Directive => {}
@@ -22189,7 +22193,7 @@ fn reduced_project_named_label_entries_in_reduced_graph(
 ) -> Vec<ReducedProjectNamedLabelEntry> {
     let mut labels = Vec::new();
 
-    for subgraph in &graph.subgraphs {
+    for (subgraph_seq, subgraph) in graph.subgraphs.iter().enumerate() {
         for label in &subgraph.label_links {
             if label.kind == LabelKind::Directive {
                 continue;
@@ -22203,6 +22207,8 @@ fn reduced_project_named_label_entries_in_reduced_graph(
                 at: label.at,
                 label_uuid: label.label_uuid.clone(),
                 net_name: label.connection.name.clone(),
+                source_item_index: label.source_item_index,
+                subgraph_seq,
             });
         }
     }
@@ -59722,6 +59728,53 @@ mod upstream_connectivity_algo_tests {
                 "Sheet pin IN1 has no matching hierarchical label inside the sheet",
             ]
         );
+    }
+
+    // Upstream: within one net, TestSimilarLabels follows subgraph
+    // m_items order (screen R-tree traversal), so a label positioned
+    // after the power pin is the current item and takes the marker.
+    // Native-verified with kicad-cli 10.0.0 (label at 35mm right of
+    // the pin at 30mm; file order swapped does not matter).
+    #[test]
+    fn upstream_similar_label_after_pin_takes_marker_within_net() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let path = env::temp_dir().join(format!(
+            "ki2_similar_within_net_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (lib_symbols
+    (symbol "TEST:pwrA"
+      (power)
+      (property "Reference" "#PWR" (id 0) (at 0 0 0) (effects (font (size 1 1)) hide))
+      (property "Value" "GND" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "pwrA_1_1"
+        (pin power_in line (at 0 0 0) (length 0) (name "GND" (effects (font (size 1 1)) hide)) (number "1" (effects (font (size 1 1))))))))
+  (wire (pts (xy 10 20) (xy 40 20)) (stroke (width 0) (type default)) (uuid "74000000-0000-0000-0000-0000000000b1"))
+  (symbol (lib_id "TEST:pwrA") (at 30 20 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a1")
+    (property "Reference" "#PWR01" (id 0) (at 30 20 0) (effects (font (size 1 1)) hide))
+    (property "Value" "GND" (id 1) (at 30 20 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-0000000000a1" (reference "#PWR01") (unit 1)))))
+  (label "GnD" (at 35 20 0) (effects (font (size 1 1)) (justify left bottom)) (uuid "74000000-0000-0000-0000-0000000000c1"))
+)"##,
+        )
+        .expect("write schematic");
+        let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let diagnostics = crate::erc::run(&project);
+        let _ = std::fs::remove_file(&path);
+        let positions: Vec<(i32, i32)> = diagnostics
+            .iter()
+            .filter(|d| d.code == "erc-similar-label-and-power")
+            .filter_map(|d| d.marker_position_iu)
+            .collect();
+        assert_eq!(positions, vec![(350000, 200000)]);
     }
 
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp

@@ -616,6 +616,14 @@ pub(crate) fn symbol_iteration_order(screen: &Screen) -> Vec<usize> {
         .collect()
 }
 
+/// Full projected EE_RTREE traversal (all item types) after the CLI
+/// load insert/remove/reinsert replay — the order
+/// `CONNECTION_GRAPH::updateItemConnectivity()` walks screen items
+/// upstream, and therefore the order items land in subgraphs.
+pub(crate) fn screen_item_traversal_order(screen: &Screen) -> Vec<usize> {
+    build_screen_rtree(screen).iter().into_iter().collect()
+}
+
 fn build_screen_rtree(screen: &Screen) -> ScreenRTree {
     let mut tree = ScreenRTree::default();
     // KiCad parses schematic symbols before linking their embedded library

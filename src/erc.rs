@@ -4262,9 +4262,10 @@ struct SimilarLabelEntry {
 // graph-owned label links while preserving the exercised normalized label/power collision rules,
 // including the "similar local labels on different sheets are fine" exception (sheet occurrence
 // inequality). Processing follows the simulated m_nets order over unified label+power-pin
-// items, matching upstream marker direction across nets. Remaining divergence: within one
-// net, upstream follows subgraph m_items order; ki2 keeps collection order (labels, then
-// power pins), and marker sheet-path metadata is reduced.
+// items, matching upstream marker direction across nets; within a net, items follow
+// subgraph order then screen R-tree traversal rank (upstream m_items order). Remaining
+// divergence: subgraph sequence namespaces (live vs reduced) and marker sheet-path
+// metadata are reduced.
 pub fn check_similar_labels(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let graph = project.reduced_project_net_graph(false);
@@ -4292,6 +4293,32 @@ pub fn check_similar_labels(project: &SchematicProject) -> Vec<Diagnostic> {
             .unwrap_or(usize::MAX)
     };
 
+    // upstream: within one subgraph, m_items follow the screen
+    // R-tree traversal (updateItemConnectivity walks Items()); rank
+    // every screen item index in that traversal per schematic
+    let mut traversal_ranks: BTreeMap<std::path::PathBuf, BTreeMap<usize, usize>> =
+        BTreeMap::new();
+    for sheet_path in &project.sheet_paths {
+        if let Some(schematic) = project.schematic(&sheet_path.schematic_path) {
+            traversal_ranks
+                .entry(sheet_path.schematic_path.clone())
+                .or_insert_with(|| {
+                    crate::screen_rtree::screen_item_traversal_order(&schematic.screen)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(rank, item_index)| (item_index, rank))
+                        .collect()
+                });
+        }
+    }
+    let traversal_rank = |path: &std::path::Path, item_index: usize| -> usize {
+        traversal_ranks
+            .get(path)
+            .and_then(|ranks| ranks.get(&item_index))
+            .copied()
+            .unwrap_or(usize::MAX / 2)
+    };
+
     struct SimilarItem {
         kind: SimilarLabelItemKind,
         shown_text: String,
@@ -4300,6 +4327,8 @@ pub fn check_similar_labels(project: &SchematicProject) -> Vec<Diagnostic> {
         at: crate::connectivity::PointKey,
         identity: String,
         rank: usize,
+        subgraph_seq: usize,
+        traversal_rank: usize,
         seq: usize,
     }
     let mut items: Vec<SimilarItem> = Vec::new();
@@ -4331,6 +4360,11 @@ pub fn check_similar_labels(project: &SchematicProject) -> Vec<Diagnostic> {
                 label.schematic_path.display()
             ),
             rank: net_rank(&label.net_name),
+            subgraph_seq: label.subgraph_seq,
+            traversal_rank: traversal_rank(
+                &label.schematic_path,
+                label.source_item_index,
+            ),
             seq,
         });
         seq += 1;
@@ -4360,7 +4394,7 @@ pub fn check_similar_labels(project: &SchematicProject) -> Vec<Diagnostic> {
         let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
             continue;
         };
-        for item in &schematic.screen.items {
+        for (item_index, item) in schematic.screen.items.iter().enumerate() {
             match item {
                 SchItem::Symbol(symbol)
                     if symbol
@@ -4395,6 +4429,11 @@ pub fn check_similar_labels(project: &SchematicProject) -> Vec<Diagnostic> {
                                         sheet_path.schematic_path.display()
                                     ),
                                     rank: net_rank(&net_name),
+                                    subgraph_seq: pin.subgraph_index.unwrap_or(usize::MAX / 4),
+                                    traversal_rank: traversal_rank(
+                                        &sheet_path.schematic_path,
+                                        item_index,
+                                    ),
                                     seq,
                                 });
                                 seq += 1;
@@ -4417,6 +4456,11 @@ pub fn check_similar_labels(project: &SchematicProject) -> Vec<Diagnostic> {
                                     sheet_path.schematic_path.display()
                                 ),
                                 rank: usize::MAX,
+                                subgraph_seq: usize::MAX / 4,
+                                traversal_rank: traversal_rank(
+                                    &sheet_path.schematic_path,
+                                    item_index,
+                                ),
                                 seq,
                             });
                             seq += 1;
@@ -4428,7 +4472,7 @@ pub fn check_similar_labels(project: &SchematicProject) -> Vec<Diagnostic> {
         }
     }
 
-    items.sort_by_key(|item| (item.rank, item.seq));
+    items.sort_by_key(|item| (item.rank, item.subgraph_seq, item.traversal_rank, item.seq));
 
     let mut seen: BTreeMap<String, Vec<SimilarLabelEntry>> = BTreeMap::new();
     for item in items {

@@ -310,8 +310,9 @@ Allowed `local_kind` values:
       pin matching native m_nets order; native-verified against kicad-cli 10.0.0)
     - `tests/validate.rs::erc_reports_similar_labels_that_differ_only_by_case`,
       `erc_allows_similar_local_labels_on_different_sheets`
-  blocker: within-net item order still approximates upstream subgraph m_items order
-    (collection order labels-then-pins per net); marker sheet-path metadata is reduced
+  blocker: within-net order follows subgraph sequence + screen R-tree traversal rank
+    (upstream m_items order); subgraph sequence namespaces (live vs reduced) and marker
+    sheet-path metadata remain reduced
 
 - upstream: CONNECTION_GRAPH::ercCheckMultipleDrivers
   local: `src/erc.rs::check_driver_conflicts`
