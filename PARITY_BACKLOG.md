@@ -19,7 +19,13 @@ This file is the authoritative execution backlog for parity work in this reposit
   or stacked/power-pin handling in TestPinToPin differs), one extra
   ki2 bus-entry-conflict (`/MCU/RES.PWM` vs bus `RES{RESOLVER}`).
   Lib-symbol-mismatch extras on this fixture are FIXED (flattened
-  library subset now carries the source file version).
+  library subset now carries the source file version). Pin-to-pin
+  grouping also diverges in the other direction on minimal probes
+  (probe214: native flags flag/regulator power-out pairs, ki2
+  silent; probe215: native flags flag/flag pair, ki2 silent) —
+  ki2 groups by net name (entries_by_name) while upstream groups by
+  (name, netcode) m_nets entries after processSubGraphs absorption,
+  so both over- and under-grouping occur for power-flag nets.
 - [ ] issue13431 single-pin net naming: native exports
   `Net-(U1-NI)` for U1 pin 2 (input, dangling wire stub, no NC marker)
   while ki2 renames to `unconnected-(U1-NI-Pad2)`. Upstream's
