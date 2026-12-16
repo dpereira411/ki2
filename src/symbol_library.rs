@@ -12,7 +12,9 @@ const KICAD_MAJOR_MINOR_VERSION: &str = "10.0";
 
 pub(crate) enum SymbolLibraryLocation {
     Unconfigured,
-    Missing(PathBuf),
+    // upstream: LIBRARY_MANAGER::GetFullURI(row, true) — the substituted
+    //   row URI string (env vars expanded, never absolutized)
+    Missing(String),
     Available(PathBuf),
 }
 
@@ -1376,7 +1378,8 @@ impl SymbolLibraryManager {
     // parity_status: partial
     // local_kind: upstream-native
     // divergence: only KiCad/Legacy plugins are implemented (other known
-    //   SCH_IO_MGR type spellings report Missing instead of dispatching);
+    //   SCH_IO_MGR type spellings report Missing instead of dispatching,
+    //   carrying the substituted row URI like GetFullURI(SYMBOL, name, true));
     //   the enumerate probe checks file presence + format header only, so
     //   deeper corrupt content still counts as loaded here (the symbol
     //   load itself, downstream, keeps the not-found branch)
@@ -1399,7 +1402,13 @@ impl SymbolLibraryManager {
         if self.fetch_if_loaded(nickname) {
             SymbolLibraryLocation::Available(candidate)
         } else {
-            SymbolLibraryLocation::Missing(candidate)
+            // upstream: ERC_TESTER::TestLibSymbolIssues prints
+            //   GetFullURI(SYMBOL, libName, true) — substituted but not
+            //   absolutized, so a relative row URI stays relative
+            SymbolLibraryLocation::Missing(expand_env_var_substitutions(
+                &row.uri,
+                &self.project_dir,
+            ))
         }
     }
 }
@@ -2846,9 +2855,12 @@ mod tests {
             manager.resolve("Nope"),
             SymbolLibraryLocation::Unconfigured
         ));
+        // upstream: Missing carries GetFullURI(SYMBOL, name, true) —
+        //   ${KIPRJMOD} substituted, never re-absolutized
         assert!(matches!(
             manager.resolve("Shared"),
-            SymbolLibraryLocation::Missing(_)
+            SymbolLibraryLocation::Missing(ref uri)
+                if uri == &format!("{}/local.kicad_sym", project.display())
         ));
 
         write(&project.join("local.kicad_sym"), "(kicad_symbol_lib)");
@@ -2867,6 +2879,36 @@ mod tests {
             SymbolLibraryLocation::Available(_)
         ));
 
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: ERC_TESTER::TestLibSymbolIssues "was not found at"
+    //   prints GetFullURI(SYMBOL, name, true) — a relative row URI
+    //   stays relative (native-verified with kicad-cli 10.0.0); only
+    //   ${KIPRJMOD}-style substitutions expand
+    #[test]
+    fn resolve_missing_carries_substituted_uri_not_candidate_path() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("resolvemissinguri");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        write(
+            &project.join("sym-lib-table"),
+            r#"(sym_lib_table
+                (lib (name "Rel")(type "KiCad")(uri "missing.kicad_sym"))
+                (lib (name "Proj")(type "KiCad")(uri "${KIPRJMOD}/also_missing.kicad_sym")))"#,
+        );
+        let manager =
+            SymbolLibraryManager::load_with_global_table(&project.join("root.kicad_sch"), None);
+        assert!(matches!(
+            manager.resolve("Rel"),
+            SymbolLibraryLocation::Missing(ref uri) if uri == "missing.kicad_sym"
+        ));
+        assert!(matches!(
+            manager.resolve("Proj"),
+            SymbolLibraryLocation::Missing(ref uri)
+                if uri == &format!("{}/also_missing.kicad_sym", project.display())
+        ));
         let _ = std::fs::remove_dir_all(dir);
     }
 

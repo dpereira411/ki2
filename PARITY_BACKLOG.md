@@ -4,6 +4,18 @@ This file is the authoritative execution backlog for parity work in this reposit
 
 ## Resume here
 
+- [x] Lib-symbol-issues "was not found at" URI RESOLVED (2026-12-16):
+  `ERC_TESTER::TestLibSymbolIssues` prints
+  `LIBRARY_MANAGER::GetFullURI(SYMBOL, name, true)` — env-substituted
+  only, never absolutized. ki2's `SymbolLibraryLocation::Missing` now
+  carries that string instead of the resolved candidate path (relative
+  row URIs stay relative; `${KIPRJMOD}` expands). Native-verified
+  against kicad-cli 10.0.0 across KiCad/Database/HTTP/gEDA/LTspice/
+  PADS Logic/CADStar/EasyEDA Pro rows; regressions
+  `resolve_missing_carries_substituted_uri_not_candidate_path` and
+  `cli_erc_reports_missing_configured_library_file` (expectation now
+  the non-canonical substituted path). Footprint ERC has no
+  "was not found at" branch (PCB DRC only) — unchanged.
 - [x] BOM `--sort-field Value` equivalence-class order RESOLVED (2026-12-14):
   root cause was screen R-tree input order, not the sort. Upstream CLI load
   churns each screen's symbols once per sheet-path occurrence via

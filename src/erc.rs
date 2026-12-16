@@ -1490,8 +1490,7 @@ pub fn check_lib_symbol_issues(project: &SchematicProject) -> Vec<Diagnostic> {
                     "The current configuration does not include the symbol library '{lib_nickname}'"
                 ),
                 SymbolLibraryLocation::Missing(uri) => format!(
-                    "The symbol library '{lib_nickname}' was not found at '{}'",
-                    uri.display()
+                    "The symbol library '{lib_nickname}' was not found at '{uri}'"
                 ),
                 SymbolLibraryLocation::Available(library_path) => {
                     if !library_cache.contains_key(&library_path) {

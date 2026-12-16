@@ -83,10 +83,12 @@ fn cli_erc_reports_top_level_hier_gnd_library_mismatches() {
 #[test]
 fn cli_erc_reports_missing_configured_library_file() {
     let path = support::upstream_fixture("legacy_hierarchy/legacy_hierarchy.kicad_sch");
+    // upstream: GetFullURI(SYMBOL, name, true) — ${KIPRJMOD} substituted
+    //   with the (non-canonicalized) project dir, never absolutized
     let library_path = path
-        .canonicalize()
-        .expect("canonical fixture path")
-        .with_file_name("complex_hierarchy.kicad_sym");
+        .parent()
+        .expect("fixture parent")
+        .join("complex_hierarchy.kicad_sym");
     let expected = format!(
         "The symbol library 'complex_hierarchy' was not found at '{}'",
         library_path.display()
