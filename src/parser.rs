@@ -8250,6 +8250,13 @@ impl KiCadSchematicParser {
                                                 value
                                             }
                                         };
+                                        // upstream: per-symbol instance value
+                                        //   applies directly at parse time
+                                        //   (SetValueFieldText), last entry wins
+                                        symbol.set_field_text(
+                                            crate::model::PropertyKind::SymbolValue,
+                                            parsed.clone(),
+                                        );
                                         instance.value = Some(parsed);
                                         self.need_right()?;
                                     }
@@ -8268,6 +8275,13 @@ impl KiCadSchematicParser {
                                                 value
                                             }
                                         };
+                                        // upstream: per-symbol instance footprint
+                                        //   applies directly at parse time
+                                        //   (SetFootprintFieldText), last wins
+                                        symbol.set_field_text(
+                                            crate::model::PropertyKind::SymbolFootprint,
+                                            parsed.clone(),
+                                        );
                                         instance.footprint = Some(parsed);
                                         self.need_right()?;
                                     }

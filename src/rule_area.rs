@@ -10,7 +10,9 @@
 use std::collections::BTreeMap;
 
 use crate::model::{LabelKind, SchItem, Schematic, ShapeKind, Symbol};
-use crate::screen_rtree::{ScreenItemIndex, sheet_bounding_box_iu, symbol_bounding_box_iu};
+use crate::screen_rtree::{
+    ScreenItemIndex, sheet_bounding_box_iu, symbol_bounding_box_iu_live,
+};
 
 pub(crate) const IU_PER_MM: f64 = 10_000.0;
 
@@ -612,7 +614,7 @@ pub(crate) fn build_rule_area_cache(
                 SchItem::Symbol(symbol) => {
                     let unit = symbol_unit_selection(symbol, sheet_instance_path);
                     let Some((bbox_min_sym, bbox_max_sym)) =
-                        symbol_bounding_box_iu(symbol, unit)
+                        symbol_bounding_box_iu_live(symbol, unit)
                     else {
                         continue;
                     };

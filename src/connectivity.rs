@@ -60238,6 +60238,61 @@ mod upstream_connectivity_algo_tests {
         );
     }
 
+    // Upstream: per-symbol instance (value)/(footprint) tokens apply
+    // directly via SetValueFieldText/SetFootprintFieldText during
+    // ParseSymbol; modern files (>= 20250318) keep "~" literal.
+    // Native-verified with kicad-cli 10.0.0 netlist export.
+    #[test]
+    fn upstream_per_symbol_instance_value_applies_at_parse() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let run = |instance_value: &str| -> String {
+            let path = env::temp_dir().join(format!(
+                "ki2_inst_value_{}.kicad_sch",
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .expect("clock")
+                    .as_nanos()
+            ));
+            let sch = format!(
+                r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (lib_symbols
+    (symbol "TEST:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 5.08 0 0) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))))))
+  (symbol (lib_id "TEST:R") (at 20 20 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a1")
+    (property "Reference" "R1" (id 0) (at 20 20 0) (effects (font (size 1 1))))
+    (property "Value" "seed" (id 1) (at 20 20 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-000000000001/74000000-0000-0000-0000-0000000000a1" (reference "R1") (unit 1) (value "{instance_value}")))))
+)"##
+            );
+            std::fs::write(&path, sch).expect("write schematic");
+            let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+            let project = crate::core::SchematicProject::from_load_result(loaded);
+            let value = project.schematics[0]
+                .screen
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    crate::model::SchItem::Symbol(symbol) => symbol
+                        .properties
+                        .iter()
+                        .find(|property| {
+                            property.kind == crate::model::PropertyKind::SymbolValue
+                        })
+                        .map(|property| property.value.clone()),
+                    _ => None,
+                })
+                .expect("symbol value");
+            let _ = std::fs::remove_file(&path);
+            value
+        };
+        assert_eq!(run("instance-value"), "instance-value");
+        assert_eq!(run("~"), "~");
+    }
+
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp
     // (BUS1 through OUT_1 to GND via stale bus-member replay).
     #[test]

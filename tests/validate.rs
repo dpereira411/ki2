@@ -12091,7 +12091,7 @@ fn current_sheet_switch_refreshes_reused_child_sheet_variants() {
 }
 
 #[test]
-fn modern_symbol_instances_ignore_empty_value_and_footprint() {
+fn modern_symbol_instances_apply_literal_tilde_value_and_footprint() {
     let dir = env::temp_dir().join(format!(
         "ki2_modern_symbol_instances_empty_payloads_{}",
         std::process::id()
@@ -12159,13 +12159,15 @@ fn modern_symbol_instances_ignore_empty_value_and_footprint() {
         Some("R1")
     );
     assert_eq!(symbol.unit, Some(2));
+    // upstream: for files >= 20250318 a "~" instance value is a
+    //   literal tilde (SetValueFieldText), not an empty marker
     assert_eq!(
         symbol
             .properties
             .iter()
             .find(|property| property.kind == PropertyKind::SymbolValue)
             .map(|property| property.value.as_str()),
-        Some("seed")
+        Some("~")
     );
     assert_eq!(
         symbol
@@ -12173,7 +12175,7 @@ fn modern_symbol_instances_ignore_empty_value_and_footprint() {
             .iter()
             .find(|property| property.kind == PropertyKind::SymbolFootprint)
             .map(|property| property.value.as_str()),
-        Some("seed-footprint")
+        Some("~")
     );
 
     let _ = fs::remove_file(root_path);
@@ -32416,7 +32418,7 @@ fn parses_nested_sheet_and_symbol_instances_and_polyline_conversion() {
 }
 
 #[test]
-fn symbol_instance_value_and_footprint_stay_local_during_parse() {
+fn symbol_instance_value_and_footprint_apply_at_parse() {
     let src = r#"(kicad_sch
   (version 20260306)
   (generator "eeschema")
@@ -32454,13 +32456,15 @@ fn symbol_instance_value_and_footprint_stay_local_during_parse() {
         symbol.instances[0].footprint.as_deref(),
         Some("instance-footprint")
     );
+    // upstream: per-symbol instance value/footprint tokens apply
+    //   directly via SetValueFieldText/SetFootprintFieldText at parse
     assert_eq!(
         symbol
             .properties
             .iter()
             .find(|property| property.kind == PropertyKind::SymbolValue)
             .map(|property| property.value.as_str()),
-        Some("default-value")
+        Some("instance-value")
     );
     assert_eq!(
         symbol
@@ -32468,7 +32472,7 @@ fn symbol_instance_value_and_footprint_stay_local_during_parse() {
             .iter()
             .find(|property| property.kind == PropertyKind::SymbolFootprint)
             .map(|property| property.value.as_str()),
-        Some("default-footprint")
+        Some("instance-footprint")
     );
 
     let _ = fs::remove_file(path);

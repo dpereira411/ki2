@@ -1983,6 +1983,26 @@ pub(crate) fn symbol_bounding_box_iu(
     Some(([min_x, min_y], [max_x, max_y]))
 }
 
+// upstream: SCH_SYMBOL::GetBoundingBox() over live field texts at
+//   rule-area refresh time (instance-applied values, not the file
+//   values restored for the initial R-tree index replay)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: text-variable tokens ({...}) still measure at their
+//   literal width; shown-text resolution needs project context the
+//   rule-area cache builders do not all carry
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn symbol_bounding_box_iu_live(
+    symbol: &Symbol,
+    unit: i32,
+) -> Option<([i32; 2], [i32; 2])> {
+    let bounds = symbol_bounds_with_unit(symbol, false, Some(unit))?;
+    let (min_x, min_y, max_x, max_y) = bounds.integer_edges();
+    Some(([min_x, min_y], [max_x, max_y]))
+}
+
 // upstream: SCH_SHEET::GetBoundingBox() (body box merged with every field box)
 // parity_status: partial
 // local_kind: upstream-native
