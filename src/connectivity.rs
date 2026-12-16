@@ -5,11 +5,9 @@ use std::rc::{Rc, Weak};
 
 use crate::core::SchematicProject;
 use crate::loader::{
-    LoadedProjectSettings, LoadedSheetPath, SymbolPinTextVarKind, collect_wire_segments,
-    points_equal, reduced_net_name_sheet_path_prefix, reduced_shown_sheet_pin_text,
-    resolve_point_connectivity_text_var, resolve_schematic_text_var, resolve_sheet_text_var,
-    resolve_text_variables,
-    resolved_label_text_property_values_without_connectivity, resolved_symbol_text_property_value,
+    LoadedProjectSettings, LoadedSheetPath, collect_wire_segments, points_equal,
+    reduced_net_name_sheet_path_prefix, reduced_shown_sheet_pin_text, resolve_schematic_text_var,
+    resolve_sheet_text_var, resolve_text_variables, resolved_symbol_text_property_value,
     shown_label_text_without_connectivity, shown_sheet_pin_text,
 };
 use crate::model::{
@@ -8949,73 +8947,6 @@ fn refresh_reduced_live_graph_propagation_with_handles(
     live_subgraphs
 }
 
-// upstream: NET_SETTINGS::GetEffectiveNetClass cache population during
-//   checkNetclassDrivers — a sweep field read containing ${NET_CLASS}
-//   resolves through the final connection name and caches the
-//   patterns-only effective class for that name (label assignments are
-//   cleared and rebuilding at that point), which later exporter reads
-//   reuse verbatim even after assignments are appended
-// parity_status: partial
-// local_kind: upstream-native
-// divergence: detection scans raw canonical Netclass field values for
-//   ${NET_CLASS} tokens (direct root-only, cross-reference pin forms on
-//   any sheet); cross-reference cache population is keyed by the sweep
-//   net name, matching upstream when the referenced pin is on that net
-// local_only_reason: none
-// replaced_by: none
-// remove_when: none
-fn sweep_netclass_token_seen(
-    schematics: &[Schematic],
-    sheet_paths: &[LoadedSheetPath],
-    subgraph: &ReducedProjectSubgraphEntry,
-) -> bool {
-    let Some(sheet_path) = sheet_paths
-        .iter()
-        .find(|path| path.instance_path == subgraph.sheet_instance_path)
-    else {
-        return false;
-    };
-    let is_root = sheet_path.instance_path.is_empty();
-    let Some(schematic) = schematics
-        .iter()
-        .find(|schematic| schematic.path == sheet_path.schematic_path)
-    else {
-        return false;
-    };
-    let has_token = |label: &crate::model::Label| {
-        label
-            .properties
-            .iter()
-            .filter(|property| property.canonical_name(true) == "Netclass")
-            .any(|property| {
-                let value = property.value.to_ascii_uppercase();
-                // upstream: direct ${NET_CLASS} sweep reads populate the
-                //   cache only on the root sheet (current-sheet lookup);
-                //   cross-reference NET_CLASS(pin) reads resolve through
-                //   the pin connection on any sheet
-                (is_root && value.contains("${NET_CLASS}")) || value.contains(":NET_CLASS(")
-            })
-    };
-    let inputs = cached_point_inputs(schematic, Some(sheet_path));
-    for item_index in subgraph.source_items.keys() {
-        let mut labels: Vec<&crate::model::Label> = Vec::new();
-        if let Some(SchItem::Label(label)) = schematic.screen.items.get(*item_index) {
-            labels.push(label);
-        }
-        for area_index in inputs.rule_area_cache.rule_areas_for_item(*item_index) {
-            for directive_index in inputs.rule_area_cache.directives_for_rule_area(area_index) {
-                if let Some(SchItem::Label(label)) = schematic.screen.items.get(*directive_index)
-                {
-                    labels.push(label);
-                }
-            }
-        }
-        if labels.iter().any(|label| has_token(label)) {
-            return true;
-        }
-    }
-    false
-}
 
 // upstream: CONNECTION_GRAPH::Recalculate post-propagation netclass driver sweep
 //   (checkNetclassDrivers) + NET_SETTINGS::AppendNetclassLabelAssignment /
@@ -9025,7 +8956,10 @@ fn sweep_netclass_token_seen(
 // divergence: assignments are recomputed into a local map instead of
 //   persistent NET_SETTINGS storage with incremental change tracking; the
 //   per-subgraph `class` string is a reduced projection of the assigned
-//   effective class (upstream connections resolve it on demand)
+//   effective class (upstream connections resolve it on demand); the
+//   sweep map iteration order is simulated from reduced subgraph order
+//   (upstream inserts in m_driver_subgraphs order), and cross-reference
+//   pin nets resolve exact-sheet first, then first occurrence any-sheet
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -9053,7 +8987,106 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
         .project
         .map(|settings| crate::net_settings::NetSettings::from_project_json(&settings.json))
         .unwrap_or_default();
-    for subgraph in reduced_subgraphs.iter_mut() {
+
+    // upstream: CONNECTION_GRAPH::Recalculate builds
+    //   m_net_name_to_subgraphs_map from m_driver_subgraphs (in subgraph
+    //   order), clears the label assignments, then runs
+    //   checkNetclassDrivers per map entry in unordered_map iteration
+    //   order: collect every item's Netclass fields (NET_CLASS reads hit
+    //   NET_SETTINGS' per-name effective-class cache, populated from the
+    //   assignments appended so far), then append this net's assignments
+    //   (incl. bus-member expansion). Append does not clear the cache,
+    //   so a cache entry populated before its net's append stays stale
+    //   patterns-only for later reads.
+    // Cross-reference ${REF:NET_CLASS(pin)} sweep reads resolve through
+    //   the referenced pin's net (any sheet); the pin->net map below is
+    //   the reduced owner for that lookup (exact sheet first, then the
+    //   first occurrence on any sheet).
+    let mut pin_net_by_sheet: BTreeMap<(String, String, String), String> = BTreeMap::new();
+    let mut pin_net_any_sheet: BTreeMap<(String, String), String> = BTreeMap::new();
+    for subgraph in reduced_subgraphs.iter() {
+        let driver_name =
+            reduced_project_effective_driver_connection(subgraph).name.clone();
+        if driver_name.is_empty() {
+            continue;
+        }
+        for base_pin in &subgraph.base_pins {
+            let (Some(reference), Some(number)) =
+                (base_pin.reference.as_deref(), base_pin.number.as_deref())
+            else {
+                continue;
+            };
+            pin_net_by_sheet
+                .entry((
+                    subgraph.sheet_instance_path.clone(),
+                    reference.to_ascii_uppercase(),
+                    number.to_string(),
+                ))
+                .or_insert_with(|| driver_name.clone());
+            pin_net_any_sheet
+                .entry((reference.to_ascii_uppercase(), number.to_string()))
+                .or_insert_with(|| driver_name.clone());
+        }
+    }
+
+    struct NetclassSweepState {
+        assignments: BTreeMap<String, BTreeSet<String>>,
+        effective_cache: BTreeMap<String, String>,
+    }
+    let sweep_state = std::cell::RefCell::new(NetclassSweepState {
+        assignments: BTreeMap::new(),
+        effective_cache: BTreeMap::new(),
+    });
+    let read_effective_class =
+        |state: &std::cell::RefCell<NetclassSweepState>,
+         net_settings: &crate::net_settings::NetSettings,
+         net_name: &str|
+         -> String {
+            let mut state = state.borrow_mut();
+            if let Some(cached) = state.effective_cache.get(net_name) {
+                return cached.clone();
+            }
+            let effective = net_settings
+                .get_effective_net_class(net_name, &state.assignments)
+                .name();
+            state
+                .effective_cache
+                .insert(net_name.to_string(), effective.clone());
+            effective
+        };
+
+    // Group driver-bearing subgraphs by driver name in first-appearance
+    // (reduced subgraph) order, then simulate the upstream
+    // unordered_map iteration order over those names.
+    let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+    let mut group_index_by_name: BTreeMap<String, usize> = BTreeMap::new();
+    for (subgraph_index, subgraph) in reduced_subgraphs.iter().enumerate() {
+        let driver_name =
+            reduced_project_effective_driver_connection(subgraph).name.clone();
+        if driver_name.is_empty() {
+            continue;
+        }
+        let group_index = *group_index_by_name
+            .entry(driver_name.clone())
+            .or_insert_with(|| {
+                groups.push((driver_name.clone(), Vec::new()));
+                groups.len() - 1
+            });
+        groups[group_index].1.push(subgraph_index);
+    }
+    let mut sweep_table = crate::erc::LibcxxHashTableSim::new();
+    for (group_index, (driver_name, _)) in groups.iter().enumerate() {
+        sweep_table.insert(crate::erc::wx_net_name_hash(driver_name), group_index);
+    }
+    let sweep_order = sweep_table.iteration_order();
+
+    let mut collected_netclasses: Vec<BTreeSet<String>> =
+        vec![BTreeSet::new(); reduced_subgraphs.len()];
+    for group_index in sweep_order {
+        let (driver_name, group_indexes) = &groups[group_index];
+        let mut group_netclasses: BTreeSet<String> = BTreeSet::new();
+        for &subgraph_index in group_indexes {
+            let subgraph = &reduced_subgraphs[subgraph_index];
         let Some(&sheet_path_index) =
             sheet_path_index_by_instance.get(&subgraph.sheet_instance_path)
         else {
@@ -9069,22 +9102,37 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
         let cached_inputs = cached_point_inputs(schematic, Some(sheet_path));
         let has_netclass_fields = cached_inputs.has_netclass_fields;
         let rule_area_cache = &cached_inputs.rule_area_cache;
-        // upstream: sweep-time ${NET_CLASS} field reads resolve through
-        //   GetEffectiveNetClass(final connection name) with label
-        //   assignments cleared (patterns only); direct-token reads on
-        //   child sheets miss the current-sheet connection lookup (the
-        //   loader resolver gates those), while cross-reference
-        //   NET_CLASS(pin) reads resolve through the pin connection on
-        //   any sheet — the patterns-only resolution is therefore
-        //   supplied for every sheet and gated per token downstream
-        let net_class_resolution: Option<String> = {
-            let driver_name =
-                reduced_project_effective_driver_connection(subgraph).name.clone();
-            Some(
-                net_settings
-                    .get_effective_net_class(&driver_name, &BTreeMap::new())
-                    .name(),
-            )
+        // upstream: sweep-time NET_CLASS reads hit the sweep-state
+        //   effective-class cache — direct reads for this net (the
+        //   loader gates the root-sheet lookup), cross-reference reads
+        //   for the referenced pin's net on any sheet.
+        let subgraph_sheet = subgraph.sheet_instance_path.clone();
+        let sweep_driver_name = driver_name.clone();
+        let net_class_resolver = |nested: &str| -> Option<String> {
+            if nested.to_ascii_uppercase() == "NET_CLASS" {
+                return Some(read_effective_class(
+                    &sweep_state,
+                    &net_settings,
+                    &sweep_driver_name,
+                ));
+            }
+            let (reference, field) = nested.rsplit_once(':')?;
+            let (kind, pin_number) =
+                crate::loader::parse_symbol_pin_text_var(field)?;
+            if kind != crate::loader::SymbolPinTextVarKind::NetClass {
+                return None;
+            }
+            let reference_key = reference.to_ascii_uppercase();
+            let target_net = pin_net_by_sheet
+                .get(&(subgraph_sheet.clone(), reference_key.clone(), pin_number.to_string()))
+                .or_else(|| {
+                    pin_net_any_sheet.get(&(reference_key, pin_number.to_string()))
+                })?;
+            Some(read_effective_class(
+                &sweep_state,
+                &net_settings,
+                target_net,
+            ))
         };
 
         // upstream: CONNECTION_GRAPH::Recalculate netclass sweep
@@ -9101,23 +9149,11 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
                                 inputs,
                                 sheet_path,
                                 label,
-                                net_class_resolution.as_deref(),
+                                Some(&net_class_resolver),
                             ));
                         } else {
-                            netclasses.extend(match &net_class_resolution {
-                                Some(resolution) => {
-                                    crate::loader::resolved_label_text_property_values_with_net_class(
-                                        inputs.schematics,
-                                        inputs.sheet_paths,
-                                        sheet_path,
-                                        inputs.project,
-                                        inputs.current_variant,
-                                        label,
-                                        "Netclass",
-                                        resolution,
-                                    )
-                                }
-                                None => resolved_label_text_property_values_without_connectivity(
+                            netclasses.extend(
+                                crate::loader::resolved_label_text_property_values_with_net_class(
                                     inputs.schematics,
                                     inputs.sheet_paths,
                                     sheet_path,
@@ -9125,8 +9161,9 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
                                     inputs.current_variant,
                                     label,
                                     "Netclass",
+                                    &net_class_resolver,
                                 ),
-                            });
+                            );
                         }
                     }
                     // upstream: SCH_SYMBOL itself never enters
@@ -9157,39 +9194,72 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
                                 inputs,
                                 sheet_path,
                                 label,
-                                net_class_resolution.as_deref(),
+                                Some(&net_class_resolver),
                             ));
                         }
                     }
                 }
             }
         }
-        subgraph.netclasses = netclasses;
+            group_netclasses.extend(netclasses.iter().cloned());
+            collected_netclasses[subgraph_index] = netclasses;
+        }
+
+        // upstream: AppendNetclassLabelAssignment for this net (incl.
+        //   bus-member expansion) happens after collecting all of the
+        //   net's subgraphs; appending does not clear the effective
+        //   cache, so entries populated by this net's own token reads
+        //   (or earlier nets' cross-reference reads) stay stale.
+        {
+            let mut state = sweep_state.borrow_mut();
+            for &subgraph_index in group_indexes {
+                let driver_connection = reduced_project_effective_driver_connection(
+                    &reduced_subgraphs[subgraph_index],
+                );
+                if !reduced_connection_is_bus(driver_connection.connection_type) {
+                    continue;
+                }
+                for member in &driver_connection.members {
+                    let names = if member.kind == ReducedBusMemberKind::Bus {
+                        member
+                            .members
+                            .iter()
+                            .map(|nested| nested.full_local_name.clone())
+                            .collect::<Vec<_>>()
+                    } else {
+                        vec![member.full_local_name.clone()]
+                    };
+                    for name in names {
+                        state
+                            .assignments
+                            .entry(name)
+                            .or_default()
+                            .extend(group_netclasses.iter().cloned());
+                    }
+                }
+            }
+            state
+                .assignments
+                .entry(driver_name.clone())
+                .or_default()
+                .extend(group_netclasses);
+        }
     }
 
-    // upstream: NET_SETTINGS::AppendNetclassLabelAssignment (from the sweep
-    //   above, incl. bus-member expansion) then
-    //   SCH_CONNECTION::GetEffectiveNetClass() per connection. The reduced
-    //   `class` projection is that effective name; driverless (implicit
-    //   bus-member) subgraphs keep it empty, matching the net-map rule
-    //   that such entries carry no class.
-    let label_assignments = reduced_project_netclass_label_assignments(reduced_subgraphs);
-    for subgraph in reduced_subgraphs.iter_mut() {
+    // upstream: SCH_CONNECTION::GetEffectiveNetClass() per connection —
+    //   the sweep cache entry when populated, otherwise computed from
+    //   the final assignments. The reduced `class` projection is that
+    //   effective name; driverless (implicit bus-member) subgraphs keep
+    //   it empty, matching the net-map rule that such entries carry no
+    //   class.
+    for (subgraph_index, subgraph) in reduced_subgraphs.iter_mut().enumerate() {
+        subgraph.netclasses = std::mem::take(&mut collected_netclasses[subgraph_index]);
         let driver_name =
             reduced_project_effective_driver_connection(subgraph).name.clone();
         subgraph.class = if driver_name.is_empty() {
             String::new()
-        } else if sweep_netclass_token_seen(inputs.schematics, inputs.sheet_paths, subgraph) {
-            // upstream: the effective-class cache entry created by the
-            //   sweep-time field read (patterns only, before this net's
-            //   assignment was appended) is what later reads reuse
-            net_settings
-                .get_effective_net_class(&driver_name, &BTreeMap::new())
-                .name()
         } else {
-            net_settings
-                .get_effective_net_class(&driver_name, &label_assignments)
-                .name()
+            read_effective_class(&sweep_state, &net_settings, &driver_name)
         };
     }
 }
@@ -15386,17 +15456,20 @@ pub(crate) fn collect_reduced_project_net_map(
     };
 
     // makeListOfNets(): the net record class is the driver's effective netclass name.
-    // Nets whose sweep field reads resolved ${NET_CLASS} reuse the
-    // patterns-only effective class cached during the sweep (see
-    // sweep_netclass_token_seen).
-    let sweep_seen_names: BTreeSet<String> = graph
-        .subgraphs
-        .iter()
-        .filter(|subgraph| {
-            sweep_netclass_token_seen(&project.schematics, &project.sheet_paths, subgraph)
-        })
-        .map(|subgraph| reduced_project_effective_driver_connection(subgraph).name.clone())
-        .collect();
+    // The sequential netclass sweep (refresh_..._classes_from_inputs)
+    // already resolved each subgraph's `class` through the sweep-state
+    // effective-class cache, so entries reuse it verbatim; nets whose
+    // subgraphs carry no class fall back to the final assignments.
+    let mut subgraph_class_by_name: BTreeMap<String, String> = BTreeMap::new();
+    for subgraph in &graph.subgraphs {
+        if subgraph.class.is_empty() {
+            continue;
+        }
+        let name = reduced_project_effective_driver_connection(subgraph)
+            .name
+            .clone();
+        subgraph_class_by_name.entry(name).or_insert_with(|| subgraph.class.clone());
+    }
     // upstream: NETLIST_EXPORTER_XML::makeNets takes the class from the
     //   first driver-bearing subgraph's driver item through
     //   SCH_ITEM::GetEffectiveNetClass() with no sheet argument, which
@@ -15430,10 +15503,8 @@ pub(crate) fn collect_reduced_project_net_map(
             .is_some_and(|sheet_path| !sheet_path.is_empty())
         {
             net_settings.default_netclass.name.clone()
-        } else if sweep_seen_names.contains(&entry.name) {
-            net_settings
-                .get_effective_net_class(&entry.name, &BTreeMap::new())
-                .name()
+        } else if let Some(sweep_class) = subgraph_class_by_name.get(&entry.name) {
+            sweep_class.clone()
         } else {
             net_settings
                 .get_effective_net_class(&entry.name, &label_assignments)
@@ -25207,13 +25278,13 @@ fn reduced_directive_netclass_values(
     inputs: &ReducedProjectGraphInputs<'_>,
     sheet_path: &LoadedSheetPath,
     directive: &crate::model::Label,
-    net_class_resolution: Option<&str>,
+    net_class_resolver: Option<&dyn Fn(&str) -> Option<String>>,
 ) -> Vec<String> {
     if directive.kind != crate::model::LabelKind::Directive {
         return Vec::new();
     }
 
-    if let Some(resolution) = net_class_resolution {
+    if let Some(resolver) = net_class_resolver {
         return crate::loader::resolved_label_text_property_values_with_net_class(
             inputs.schematics,
             inputs.sheet_paths,
@@ -25222,7 +25293,7 @@ fn reduced_directive_netclass_values(
             inputs.current_variant,
             directive,
             "Netclass",
-            resolution,
+            resolver,
         );
     }
 

@@ -701,9 +701,11 @@ Allowed `local_kind` values:
     - `tests/validate.rs::netlist_sweep_net_class_token_resolves_against_final_net_name`
     - kicad-cli 10.0.0 netlist differential on field/prefixed/local/pattern-* probe
       variants (net name + class all match) and the single-child empty-driver probe
-  blocker: sweep-time ${NET_CLASS} reads now resolve patterns-only against
-    the final net name with the upstream effective-class cache effect emulated
-    (sweep_netclass_token_seen); project-file `netclass_assignments`
+  blocker: sweep-time ${NET_CLASS} reads now run through the sequential
+    checkNetclassDrivers port (simulated sweep-map order + effective-class
+    cache populated from assignments appended so far; cross-reference reads
+    resolve through the referenced pin's net, exact-sheet then any-sheet);
+    project-file `netclass_assignments`
     dropping matches the unconditional CLI-load `Recalculate` (native
     probe-verified for `SIG1` and `"<NO NET>"` keys); the merged-net
     sweep-class union itself matches native pin NET_CLASS values. Exporter

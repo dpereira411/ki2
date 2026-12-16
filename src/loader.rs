@@ -6245,10 +6245,13 @@ pub(crate) fn resolved_label_text_property_values_without_connectivity(
 }
 
 // upstream: SCH_FIELD::GetShownText during the checkNetclassDrivers sweep
-//   — NET_CLASS resolves through GetEffectiveNetClass() on the label's
-//   final connection name (label assignments are cleared and rebuilding
-//   at that point, so only pattern assignments participate; the caller
-//   supplies that patterns-only effective name)
+//   — NET_CLASS tokens resolve through SCH_ITEM::GetEffectiveNetClass()
+//   (direct: the label connection; cross-reference: the referenced pin's
+//   connection), which reads NET_SETTINGS' per-name effective-class
+//   cache built from the label assignments appended so far. The caller
+//   (the sweep owner in connectivity.rs) supplies that read as
+//   `net_class_resolver`, keyed by the full nested token text; `None`
+//   falls through to the without-connectivity resolution.
 // parity_status: partial
 // local_kind: upstream-native
 // divergence: other tokens keep the without-connectivity resolution
@@ -6263,7 +6266,7 @@ pub(crate) fn resolved_label_text_property_values_with_net_class(
     current_variant: Option<&str>,
     label: &crate::model::Label,
     canonical_name: &str,
-    net_class_resolution: &str,
+    net_class_resolver: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<String> {
     resolved_label_text_property_values_inner(
         schematics,
@@ -6273,7 +6276,7 @@ pub(crate) fn resolved_label_text_property_values_with_net_class(
         current_variant,
         label,
         canonical_name,
-        Some(net_class_resolution),
+        Some(net_class_resolver),
     )
 }
 
@@ -6285,7 +6288,7 @@ fn resolved_label_text_property_values_inner(
     current_variant: Option<&str>,
     label: &crate::model::Label,
     canonical_name: &str,
-    net_class_resolution: Option<&str>,
+    net_class_resolver: Option<&dyn Fn(&str) -> Option<String>>,
 ) -> Vec<String> {
     label
         .properties
@@ -6295,13 +6298,15 @@ fn resolved_label_text_property_values_inner(
             resolve_text_variables(
                 &property.value,
                 &|nested| {
-                    if let Some(resolution) = net_class_resolution {
+                    if let Some(resolver) = net_class_resolver {
                         if nested.to_ascii_uppercase() == "NET_CLASS"
                             && loaded_path.instance_path.is_empty()
                         {
                             // upstream: direct ${NET_CLASS} sweep reads use
                             //   the no-arg Connection() lookup (root only)
-                            return Some(resolution.to_string());
+                            if let Some(resolution) = resolver(nested) {
+                                return Some(resolution);
+                            }
                         }
                         if nested
                             .rsplit_once(':')
@@ -6314,12 +6319,12 @@ fn resolved_label_text_property_values_inner(
                         {
                             // upstream: cross-reference ${REF:NET_CLASS(pin)}
                             //   sweep reads resolve through the pin's
-                            //   connection (sheet-arg lookup, any sheet)
-                            //   with assignments cleared — patterns only.
-                            //   ki2 supplies the sweep subgraph's
-                            //   patterns-only resolution, which matches
-                            //   when the pin is on the sweep net itself
-                            return Some(resolution.to_string());
+                            //   connection (sheet-arg lookup, any sheet);
+                            //   the resolver supplies the sweep-state
+                            //   effective-class cache read for that net
+                            if let Some(resolution) = resolver(nested) {
+                                return Some(resolution);
+                            }
                         }
                     }
                     resolve_label_text_token_without_connectivity(
@@ -6419,7 +6424,7 @@ pub(crate) enum SymbolPinTextVarKind {
     PinName,
 }
 
-fn parse_symbol_pin_text_var(field_name: &str) -> Option<(SymbolPinTextVarKind, &str)> {
+pub(crate) fn parse_symbol_pin_text_var(field_name: &str) -> Option<(SymbolPinTextVarKind, &str)> {
     let (kind, pin_number) = field_name.split_once('(')?;
     let pin_number = pin_number.strip_suffix(')')?;
 

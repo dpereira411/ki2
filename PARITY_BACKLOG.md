@@ -2733,9 +2733,18 @@ Netclass ownership in the live connection graph:
      Cross-reference sweep tokens ported 2026-12-16
      (`${REF:NET_CLASS(pin)}` resolves patterns-only through the pin
      connection on any sheet and populates the cache; regression
-     `netlist_sweep_cross_reference_net_class_token_resolves_patterns_only`;
-     ki2 supplies the sweep net's resolution, so a pin on a *different*
-     net than the sweep net remains a recorded approximation);
+     `netlist_sweep_cross_reference_net_class_token_resolves_patterns_only`).
+     Sequential sweep ported 2026-12-16: checkNetclassDrivers now runs
+     per net in simulated m_net_name_to_subgraphs_map order with the
+     NET_SETTINGS effective-class cache populated from assignments
+     appended so far, and cross-reference reads resolve through the
+     referenced pin's net (exact-sheet then first any-sheet);
+     `sweep_netclass_token_seen` deleted. Regression
+     `netlist_sweep_cross_reference_net_class_other_net_populates_cache`
+     (SIG1 collects `XSLOW,Default`; OTHER1 exports stale cached
+     `SLOW,Default`; native-verified deterministic across runs).
+     Remaining approximation: sweep map insertion order from reduced
+     subgraph order;
      project-file `netclass_assignments` are likewise dropped by the
      unconditional CLI-load `Recalculate` (verified 2026-12-16: `SIG1`
      and `"<NO NET>"` assignment keys both export `Default` natively,

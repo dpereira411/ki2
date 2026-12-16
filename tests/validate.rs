@@ -6276,6 +6276,70 @@ fn netlist_sweep_cross_reference_net_class_token_resolves_patterns_only() {
     }
 }
 
+// upstream: checkNetclassDrivers runs per net in m_net_name_to_subgraphs_map
+//   (unordered_map) order; a cross-reference ${R2:NET_CLASS(1)} read on
+//   SIG1 populates OTHER1's effective-class cache from the assignments
+//   appended so far (patterns only here — OTHER1's own SPECIAL label
+//   assignment is appended later and does not clear the cache), the
+//   collected SIG1 netclass becomes "XSLOW,Default" (an implicit class),
+//   and SIG1 exports "FAST,XSLOW,Default,Default" while OTHER1 exports
+//   the stale cached "SLOW,Default". Verified against kicad-cli 10.0.0
+//   netlist export (deterministic across runs).
+#[test]
+fn netlist_sweep_cross_reference_net_class_other_net_populates_cache() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_sweep_xref_other_net_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    fs::write(
+        dir.join("root.kicad_sch"),
+        r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73e00000-0000-0000-0000-000000000001") (paper "A4")
+  (lib_symbols (symbol "Device:R" (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1)))) (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1)))) (symbol "R_1_1" (pin passive line (at 0 0 180) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))) (pin passive line (at 10 0 0) (length 2.54) (name "2" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1))))))))
+  (wire (pts (xy 0 0) (xy 5 0)))
+  (global_label "OTHER1" (shape bidirectional) (at 0 0 0))
+  (label "OTHER1" (at 2.5 0 0) (property "Netclass" "SPECIAL"))
+  (wire (pts (xy 20 0) (xy 25 0)))
+  (global_label "SIG1" (shape bidirectional) (at 20 0 0))
+  (label "SIG1" (at 22.5 0 0) (property "Netclass" "X${R2:NET_CLASS(1)}"))
+  (symbol (lib_id "Device:R") (at 0 0 0) (uuid "73e00000-0000-0000-0000-000000000002") (property "Reference" "R2" (at 0 -2 0) (effects (font (size 1 1)))) (property "Value" "R2" (at 0 2 0) (effects (font (size 1 1)))) (instances (project "probe" (path "/73e00000-0000-0000-0000-000000000002" (reference "R2") (unit 1)))))
+  (symbol (lib_id "Device:R") (at 20 0 0) (uuid "73e00000-0000-0000-0000-000000000003") (property "Reference" "R1" (at 20 -2 0) (effects (font (size 1 1)))) (property "Value" "R1" (at 20 2 0) (effects (font (size 1 1)))) (instances (project "probe" (path "/73e00000-0000-0000-0000-000000000003" (reference "R1") (unit 1)))))
+)"##,
+    )
+    .expect("write root");
+    fs::write(
+        dir.join("root.kicad_pro"),
+        r##"{"meta": {"filename": "root.kicad_pro", "version": 1}, "net_settings": {"classes": [{"name": "Default", "priority": 2147483647}, {"name": "FAST", "priority": 1}, {"name": "SLOW", "priority": 2}, {"name": "SPECIAL", "priority": 3}], "meta": {"version": 3}, "netclass_assignments": {}, "netclass_patterns": [{"netclass": "FAST", "pattern": "SIG*"}, {"netclass": "SLOW", "pattern": "OTHER*"}]}, "sheets": [["73e00000-0000-0000-0000-000000000001", "root"]]}"##,
+    )
+    .expect("write project");
+    let report_path = dir.join("root.xml");
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "xml",
+            "--output",
+            report_path.to_str().expect("path string"),
+            dir.join("root.kicad_sch").to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "netlist must succeed");
+    let xml = fs::read_to_string(&report_path).expect("read netlist");
+    assert!(
+        xml.contains(r#"<net code="1" name="OTHER1" class="SLOW,Default">"#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"<net code="2" name="SIG1" class="FAST,XSLOW,Default,Default">"#),
+        "{xml}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn erc_reports_unresolved_text_variables_in_linked_library_items() {
     let path = temp_schematic(

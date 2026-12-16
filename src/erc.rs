@@ -3963,7 +3963,7 @@ fn cityhash64(bytes: &[u8]) -> u64 {
     )
 }
 
-fn wx_net_name_hash(name: &str) -> u64 {
+pub(crate) fn wx_net_name_hash(name: &str) -> u64 {
     let mut bytes = Vec::with_capacity(name.len() * 4);
     for ch in name.chars() {
         bytes.extend_from_slice(&(ch as u32).to_le_bytes());
@@ -3979,7 +3979,9 @@ struct LibcxxHashNode {
 
 // upstream: std::__1::__hash_table insertion/rehash mechanics (modern
 // __node_insert_unique_prepare/__do_rehash scheme) over explicit keys
-struct LibcxxHashTableSim {
+// (shared by the m_nets simulation below and the netclass sweep map
+// iteration in connectivity.rs)
+pub(crate) struct LibcxxHashTableSim {
     bucket_count: usize,
     size: usize,
     buckets: Vec<Option<usize>>,
@@ -3987,7 +3989,7 @@ struct LibcxxHashTableSim {
 }
 
 impl LibcxxHashTableSim {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             bucket_count: 0,
             size: 0,
@@ -4068,7 +4070,7 @@ impl LibcxxHashTableSim {
             self.rehash(target);
         }
     }
-    fn insert(&mut self, hash: u64, key_index: usize) {
+    pub(crate) fn insert(&mut self, hash: u64, key_index: usize) {
         self.prepare();
         let bc = self.bucket_count;
         let chash = Self::constrain(hash, bc);
@@ -4103,7 +4105,7 @@ impl LibcxxHashTableSim {
         self.buckets = vec![None; self.bucket_count];
         self.size = 0;
     }
-    fn iteration_order(&self) -> Vec<usize> {
+    pub(crate) fn iteration_order(&self) -> Vec<usize> {
         let mut out = Vec::new();
         let mut cur = self.nodes[0].next;
         while let Some(node) = cur {
