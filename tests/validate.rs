@@ -22277,7 +22277,7 @@ fn resolves_symbol_sim_model_from_embedded_spice_model() {
             model_type: Some("NPN".to_string()),
             ibis_model_type: None,
             diff_pin: None,
-            pins: Vec::new(),
+            pins: vec!["C".to_string(), "B".to_string(), "E".to_string()],
             params: vec![
                 ("BF".to_string(), Some("100".to_string())),
                 ("VAF".to_string(), Some("50".to_string())),
@@ -22365,7 +22365,7 @@ fn resolves_embedded_spice_model_from_single_statement_only() {
             model_type: Some("NPN".to_string()),
             ibis_model_type: None,
             diff_pin: None,
-            pins: Vec::new(),
+            pins: vec!["C".to_string(), "B".to_string(), "E".to_string()],
             params: vec![("BF".to_string(), Some("100".to_string()))],
         })
     );
@@ -22476,7 +22476,7 @@ fn resolves_library_model_from_sim_name_before_inline_params() {
             model_type: Some("NPN".to_string()),
             ibis_model_type: None,
             diff_pin: None,
-            pins: Vec::new(),
+            pins: vec!["C".to_string(), "B".to_string(), "E".to_string()],
             params: vec![("BF".to_string(), Some("100".to_string()))],
         })
     );
@@ -27606,7 +27606,7 @@ fn load_tree_migrates_legacy_pwl_source_fields() {
             .sim_model
             .as_ref()
             .and_then(|sim_model| sim_model.device.as_deref()),
-        Some("SPICE")
+        Some("V")
     );
     assert_eq!(
         symbol
