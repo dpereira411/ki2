@@ -560,7 +560,7 @@ fn cache_derived_components_match_dsu_oracle_partition() {
         let occurrence =
             crate::connectivity::update_item_connectivity(&inputs, sch, sheet_path, &screen_index, None);
         let (dsu_components, split_bus_wires) =
-            crate::connectivity::collect_reduced_graph_connection_components(sch, Some(sheet_path), None, None);
+            crate::connectivity::collect_reduced_graph_connection_components(sch, Some(sheet_path));
         assert!(!split_bus_wires, "fixture screen unexpectedly splits bus wires");
         let (derived, _, _) = crate::connectivity::cache_derived_connection_components(
             &occurrence,
@@ -647,7 +647,7 @@ fn cache_derived_components_match_dsu_oracle_partition() {
     // sheet must refine the unsplit DSU oracle partition (layered
     // copies may split bus/wire layers, never merge across nets).
     let (_, split_bus_wires) =
-        crate::connectivity::collect_reduced_graph_connection_components(sch, Some(sheet_path), None, None);
+        crate::connectivity::collect_reduced_graph_connection_components(sch, Some(sheet_path));
     assert!(!split_bus_wires, "fixture screen should not split bus wires");
     let dsu_components = crate::connectivity::collect_connection_components(sch);
     let (derived, _, _) = crate::connectivity::cache_derived_connection_components(

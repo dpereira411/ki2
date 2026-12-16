@@ -4733,7 +4733,7 @@ fn reduced_connection_components_keep_reversed_bus_entries_out_of_bus_component(
     .expect("write schematic");
 
     let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
-    let (components, _) = crate::connectivity::collect_connection_components_with_options(&schematic, false, None, None, None);
+    let (components, _) = crate::connectivity::collect_connection_components_with_options(&schematic, false, None);
 
     let wire_item_index = schematic
         .screen

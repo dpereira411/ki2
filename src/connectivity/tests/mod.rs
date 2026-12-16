@@ -445,5 +445,6 @@ pub(super) fn test_find_projected_subgraph_by_name(
 
 mod bus_and_hierarchy;
 mod cache_and_components;
+pub(super) mod dsu_oracle;
 mod erc_and_netclass;
 mod subgraphs_and_drivers;

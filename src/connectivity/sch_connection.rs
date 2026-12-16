@@ -1879,49 +1879,6 @@ pub(super) fn push_connection_member(
     entry.members.push(member);
 }
 
-// upstream: CONNECTION_GRAPH::updateItemConnectivity source-item connection map
-// parity_status: partial
-// local_kind: upstream-native
-// divergence: point member ownership is tracked, while segment-interior item links remain absent
-// local_only_reason: none
-// replaced_by: none
-// remove_when: none
-#[cfg(test)]
-pub(super) fn move_source_item_kind(
-    source: &mut BTreeMap<usize, BTreeSet<ConnectionMemberKind>>,
-    destination: &mut BTreeMap<usize, BTreeSet<ConnectionMemberKind>>,
-    kind: ConnectionMemberKind,
-) {
-    let indexes = source
-        .iter_mut()
-        .filter_map(|(index, kinds)| kinds.remove(&kind).then_some(*index))
-        .collect::<Vec<_>>();
-    source.retain(|_, kinds| !kinds.is_empty());
-    for index in indexes {
-        destination.entry(index).or_default().insert(kind);
-    }
-}
-
-// upstream: CONNECTION_GRAPH::updateItemConnectivity junction-on-bus connection branch
-// parity_status: partial
-// local_kind: upstream-native
-// divergence: copies point ownership for layered junctions without the upstream item connection cache
-// local_only_reason: none
-// replaced_by: none
-// remove_when: none
-#[cfg(test)]
-pub(super) fn copy_source_item_kind(
-    source: &BTreeMap<usize, BTreeSet<ConnectionMemberKind>>,
-    destination: &mut BTreeMap<usize, BTreeSet<ConnectionMemberKind>>,
-    kind: ConnectionMemberKind,
-) {
-    for index in source
-        .iter()
-        .filter_map(|(index, kinds)| kinds.contains(&kind).then_some(index))
-    {
-        destination.entry(*index).or_default().insert(kind);
-    }
-}
 
 pub(super) fn connection_member_matches_projected_symbol_pin(
     member: &ConnectionMember,

@@ -41,7 +41,10 @@ pub(crate) use reduced::{
     ReducedProjectGraphInputs, ReducedRuleAreaExcludeFlag, bus_entry_end_point, point_key, collect_connection_points_for_sheet, collect_reduced_net_map, collect_reduced_project_net_graph_from_inputs, project_symbol_pin_at, reduced_bus_member_full_local_names, reduced_project_netclass_assignments, reduced_symbol_in_excluded_rule_area, reduced_text_is_bus, resolve_reduced_net_name_at, resolve_reduced_net_name_for_symbol_pin, resolve_reduced_netclass_at,
 };
 #[cfg(test)]
-pub(crate) use reduced::collect_connection_components;
+pub(crate) use tests::dsu_oracle::{
+    collect_connection_components, collect_connection_components_with_options,
+    collect_reduced_graph_connection_components,
+};
 #[allow(unused_imports)]
 use reduced::*;
 #[allow(unused_imports)]
