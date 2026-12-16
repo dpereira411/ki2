@@ -59476,6 +59476,78 @@ mod upstream_connectivity_algo_tests {
         assert_eq!(found[0].message, "Unconnected \"no connection\" flag");
     }
 
+    // Upstream: ERC_TESTER::TestFourWayJunction() and
+    // TestLabelMultipleWires() messages carry IU integer
+    // coordinates. Native-verified with kicad-cli 10.0.0
+    // ("Four items connected at 200000, 200000" with the rule
+    // enabled; "Label connects more than one wire at 200000, 200000").
+    #[test]
+    fn upstream_four_way_and_label_multiple_wire_messages_use_iu() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = env::temp_dir().join(format!("ki2_fourway_{stamp}"));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let wire = |x1: i32, y1: i32, x2: i32, y2: i32, u: &str| {
+            format!(
+                r#"  (wire (pts (xy {x1} {y1}) (xy {x2} {y2})) (stroke (width 0) (type default)) (uuid "{u}"))"#
+            )
+        };
+        let pro = r#"{ "meta": { "filename": "root.kicad_pro", "version": 1 }, "erc": { "rule_severities": { "four_way_junction": "error" } }, "net_settings": { "classes": [{ "name": "Default", "priority": 2147483647 }], "meta": { "version": 3 }, "netclass_assignments": {}, "netclass_patterns": [] }, "sheets": [["74000000-0000-0000-0000-000000000001", "root"]] }"#;
+
+        let run = |name: &str, items: String| {
+            let sub = dir.join(name);
+            std::fs::create_dir_all(&sub).expect("mkdir");
+            std::fs::write(
+                sub.join("root.kicad_sch"),
+                format!(
+                    "(kicad_sch (version 20260306) (generator \"eeschema\") (uuid \"74000000-0000-0000-0000-000000000001\") (paper \"A4\")\n{items}\n)"
+                ),
+            )
+            .expect("write schematic");
+            std::fs::write(sub.join("root.kicad_pro"), pro).expect("write project");
+            let loaded =
+                crate::loader::load_schematic_tree(&sub.join("root.kicad_sch")).expect("load tree");
+            let project = crate::core::SchematicProject::from_load_result(loaded);
+            crate::erc::run(&project)
+        };
+
+        let four_way = [
+            wire(10, 20, 20, 20, "74000000-0000-0000-0000-0000000000b1"),
+            wire(30, 20, 20, 20, "74000000-0000-0000-0000-0000000000b2"),
+            wire(20, 10, 20, 20, "74000000-0000-0000-0000-0000000000b3"),
+            wire(20, 30, 20, 20, "74000000-0000-0000-0000-0000000000b4"),
+        ]
+        .join("\n");
+        let diagnostics = run("four", four_way);
+        assert!(
+            diagnostics.iter().any(|d| {
+                d.code == "erc-four-way-junction"
+                    && d.message == "Four items connected at 200000, 200000"
+            }),
+            "{diagnostics:#?}"
+        );
+
+        let label_multi = format!(
+            "{}\n{}\n  (label \"NET1\" (at 20 20 0) (effects (font (size 1 1)) (justify left bottom)) (uuid \"74000000-0000-0000-0000-0000000000c1\"))",
+            wire(10, 20, 30, 20, "74000000-0000-0000-0000-0000000000b1"),
+            wire(20, 10, 20, 30, "74000000-0000-0000-0000-0000000000b2"),
+        );
+        let diagnostics = run("labelmulti", label_multi);
+        assert!(
+            diagnostics.iter().any(|d| {
+                d.code == "erc-label-multiple-wires"
+                    && d.message == "Label connects more than one wire at 200000, 200000"
+            }),
+            "{diagnostics:#?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp
     // (BUS1 through OUT_1 to GND via stale bus-member replay).
     #[test]

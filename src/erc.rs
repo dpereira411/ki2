@@ -2662,8 +2662,14 @@ pub fn check_label_multiple_wires(project: &SchematicProject) -> Vec<Diagnostic>
     let graph = project.reduced_project_net_graph(false);
 
     for event in reduced_project_label_multiple_wire_events(&graph) {
-        let report_x = (f64::from_bits(event.at.0) * 10_000.0).round() as i64;
-        let report_y = (f64::from_bits(event.at.1) * 10_000.0).round() as i64;
+        let (report_x, report_y) = marker_iu_from_point_key(event.at);
+        let identity = format!(
+            "label-multiple:{}:{},{}:{}",
+            event.diagnostic_path.display(),
+            report_x,
+            report_y,
+            event.at.0
+        );
         diagnostics.push(Diagnostic {
             severity: Severity::Error,
             code: "erc-label-multiple-wires",
@@ -2677,8 +2683,9 @@ pub fn check_label_multiple_wires(project: &SchematicProject) -> Vec<Diagnostic>
             line: None,
             column: None,
             marker_subgraph_rank: None,
-            marker_position_iu: None,
-            marker_identity: None,
+            // upstream: marker at the label connection point
+            marker_position_iu: Some((report_x, report_y)),
+            marker_identity: Some(identity),
         });
     }
 
@@ -2695,8 +2702,8 @@ pub fn check_four_way_junction(project: &SchematicProject) -> Vec<Diagnostic> {
     let graph = project.reduced_project_net_graph(false);
 
     for point in reduced_project_four_way_junction_points(&graph) {
-        let report_x = f64::from_bits(point.at.0);
-        let report_y = f64::from_bits(point.at.1);
+        // upstream: message carries IU integer coordinates (%d, %d)
+        let (report_x, report_y) = marker_iu_from_point_key(point.at);
         diagnostics.push(Diagnostic {
             severity: Severity::Error,
             code: "erc-four-way-junction",
@@ -2707,8 +2714,14 @@ pub fn check_four_way_junction(project: &SchematicProject) -> Vec<Diagnostic> {
             line: None,
             column: None,
             marker_subgraph_rank: None,
-            marker_position_iu: None,
-            marker_identity: None,
+            // upstream: marker at the junction point
+            marker_position_iu: Some((report_x, report_y)),
+            marker_identity: Some(format!(
+                "four-way:{}:{},{}",
+                point.schematic_path.display(),
+                report_x,
+                report_y
+            )),
         });
     }
 
