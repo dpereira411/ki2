@@ -360,30 +360,29 @@ impl LibSymbol {
     // upstream: LIB_SYMBOL::GetUnitPinInfo
     // parity_status: same
     // local_kind: upstream-native
-    // divergence: none beyond those of `graphical_pins`; pins at identical positions keep
-    //   their walk order (upstream's `std::sort` leaves ties unspecified)
+    // divergence: none beyond those of `graphical_pins`; position ties
+    //   resolve through the libc++ std::sort permutation (bom::libcpp_sort)
     // local_only_reason: none
     // replaced_by: none
     // remove_when: none
     pub fn unit_pin_info(&self) -> Vec<UnitPinInfo> {
-        // Bit transform preserving f64::total_cmp order exactly
-        // (including -0.0 and NaN payloads) for cached sort keys.
-        fn total_cmp_key(value: f64) -> u64 {
-            let bits = value.to_bits();
-            if bits >> 63 == 1 {
-                !bits
-            } else {
-                bits | (1u64 << 63)
-            }
-        }
         let unit_count = self.unit_count().max(1);
         let mut units = Vec::new();
 
         for unit_idx in 1..=unit_count {
             let mut pin_list = self.graphical_pins(unit_idx, 0);
-            pin_list.sort_by_cached_key(|pin| {
-                let at = pin.at.unwrap_or([0.0, 0.0]);
-                (total_cmp_key(at[0]), total_cmp_key(at[1]))
+            // upstream: std::sort by VECTOR2I position (integer IU);
+            //   libc++ introsort instability decides ties, matching
+            //   the BOM row sort emulation in bom.rs
+            crate::bom::libcpp_sort(&mut pin_list, &mut |a: &&LibDrawItem, b: &&LibDrawItem| {
+                let pos = |pin: &LibDrawItem| {
+                    let at = pin.at.unwrap_or([0.0, 0.0]);
+                    (
+                        (at[0] * 10_000.0).round() as i32,
+                        (at[1] * 10_000.0).round() as i32,
+                    )
+                };
+                pos(a) < pos(b)
             });
 
             let mut seen_numbers = std::collections::HashSet::new();

@@ -884,7 +884,7 @@ fn rebuild_rows<'a>(
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
-fn libcpp_sort<T: Clone, F: FnMut(&T, &T) -> bool>(values: &mut [T], comp: &mut F) {
+pub(crate) fn libcpp_sort<T: Clone, F: FnMut(&T, &T) -> bool>(values: &mut [T], comp: &mut F) {
     fn sort3<T: Clone, F: FnMut(&T, &T) -> bool>(v: &mut [T], x: usize, y: usize, z: usize, c: &mut F) {
         if !c(&v[y].clone(), &v[x].clone()) {
             if !c(&v[z].clone(), &v[y].clone()) {

@@ -4703,6 +4703,51 @@ fn netlist_xml_self_closes_empty_sections() {
     let _ = fs::remove_file(&output_path);
 }
 
+// upstream: LIB_SYMBOL::GetUnitPinInfo position sort (std::sort by
+//   VECTOR2I) — equal-position ties resolve through the libc++
+//   introsort permutation; bundled test1243 fixture (100 pins)
+#[test]
+fn netlist_component_unit_pins_follow_libcpp_position_sort() {
+    let schematic = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/upstream/kicad/qa/data/eeschema/test1243/test1243.kicad_sch");
+    let output_path = env::temp_dir().join(format!(
+        "ki2_test1243_units_{}.net",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "kicadsexpr",
+            "--output",
+            output_path.to_str().expect("path string"),
+            schematic.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report = fs::read_to_string(&output_path).expect("read netlist");
+    let units_at = report.find("(units").expect("units section");
+    let units = &report[units_at..];
+    let first_pins: Vec<String> = units
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            line.strip_prefix("(num \"")
+                .map(|rest| rest.trim_end_matches("\")").to_string())
+        })
+        .take(14)
+        .collect();
+    assert_eq!(
+        first_pins,
+        ["43", "44", "45", "46", "4", "3", "2", "56", "52", "14", "12", "89", "17", "37"]
+    );
+    let _ = fs::remove_file(&output_path);
+}
+
 #[test]
 fn erc_allows_bus_alias_member_entries() {
     let path = temp_schematic(
