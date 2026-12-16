@@ -287,7 +287,12 @@ Allowed `local_kind` values:
     - `src/connectivity.rs::tests::label_connectivity_diagnostics_are_decided_by_live_graph_owner`
     - existing ERC label behavior regressions in `tests/validate.rs`
   blocker: fuller live bus-neighbor ownership, marker attachment, and direct `SCH_TEXT` dangling
-    state remain unported
+    state remain unported; the single-pin branch keeps a non-upstream
+    multiple-drivers guard because ki2 splits the dynamic-power
+    component into a pin1-only label subgraph (base_pins=1, verified by
+    debug trace) where upstream absorption yields pinCount>1 —
+    native fires single-pin on a two-label/one-pin probe (kicad-cli
+    verified), ki2 suppresses it there too
   notes: the graph owner now decides the exercised dangling-label and single-pin-label branches;
     ERC only maps owner events to diagnostic presentation
 
