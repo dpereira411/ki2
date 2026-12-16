@@ -2668,9 +2668,15 @@ Netclass ownership in the live connection graph:
      symbol misses resolve "<Unresolved: pin N>" / "<Unresolved: REF>"
      and outrank local labels (regression
      `netlist_cross_reference_net_class_driver_naming`, native-verified
-     incl. a "<NO NET>"->FAST pattern present). Remaining in family:
-     found-pin resolution for global-power pins (connection name is set
-     during updateItemConnectivity, unprobed), and a pre-existing
+     incl. a "<NO NET>"->FAST pattern present). Also RESOLVED
+     2026-12-16: direct ${NET_NAME}/${SHORT_NET_NAME} and cross-reference
+     ${REF:NET_NAME(pin)} driver naming at ResolveDrivers time (reset /
+     current-sheet connection state, incl. global-power pin names;
+     regression `netlist_net_name_driver_tokens_resolve_at_driver_time`),
+     candidacy now gated by a ${...} token scan instead of substrings,
+     and the XML exporter unescapes value/footprint/datasheet/
+     description/field text at emission like upstream. Remaining in
+     family: a pre-existing
      omission of single floating-pin "unconnected-(...)" nets when a
      cross-reference global label is present on the sibling pin's wire
      (native emits the pin2 net only in that shape — plain literal

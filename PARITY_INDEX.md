@@ -662,6 +662,9 @@ Allowed `local_kind` values:
     - `tests/validate.rs::netlist_cross_reference_net_class_driver_naming`
       (found pin -> default class alone; pin/symbol misses ->
       "<Unresolved: ...>" driver names; native-verified)
+    - `tests/validate.rs::netlist_net_name_driver_tokens_resolve_at_driver_time`
+      (direct/cross-ref NET_NAME + SHORT_NET_NAME driver-time
+      resolution incl. global-power pin names; XML value unescaping)
     - `tests/validate.rs::netlist_sweep_net_class_token_resolves_against_final_net_name`
     - kicad-cli 10.0.0 netlist differential on field/prefixed/local/pattern-* probe
       variants (net name + class all match) and the single-child empty-driver probe

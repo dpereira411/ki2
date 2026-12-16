@@ -24003,25 +24003,54 @@ fn reduced_symbol_pin_default_net_name_for_unit(
 }
 
 fn label_uses_connectivity_dependent_text(label: &Label) -> bool {
-    // NET_CLASS does not disqualify: upstream driver naming
-    // (CONNECTION_SUBGRAPH::driverName in ResolveDrivers) resolves it
-    // against the just-reset label connection (cached Name() "<NO NET>"
-    // -> pattern/default effective class) on the root sheet before the
-    // checkNetclassDrivers sweep exists, and to "" on child sheets
-    // (current-sheet Connection() lookup misses), carried by
-    // shown_label_text_without_connectivity. Bus/bus-entry components
-    // are admitted too: kicad-cli probes show the ${NET_CLASS} global
-    // winning over bus-member rename on the wire side and naming the
-    // root bus-entry net "Default" (the reset-connection class), so no
-    // bus skip applies.
-    // NET_NAME/SHORT_NET_NAME/CONNECTION_TYPE still cannot be resolved
-    // without the graph here, so those labels stay out of driver
-    // candidacy as before.
-    let text = label.text.to_ascii_uppercase();
-
-    text.contains("NET_NAME")
-        || text.contains("SHORT_NET_NAME")
-        || text.contains("CONNECTION_TYPE")
+    // Driver-candidate gating by token, mirroring what
+    // shown_label_text_without_connectivity can resolve at
+    // ResolveDrivers driver-naming time:
+    // - direct ${NET_CLASS} / ${NET_NAME} / ${SHORT_NET_NAME}: modeled
+    //   (reset/current-sheet connection semantics; see the loader
+    //   resolver), including on bus/bus-entry components — kicad-cli
+    //   probes show the ${NET_CLASS} global winning over bus-member
+    //   rename on the wire side, so no bus skip applies;
+    // - cross-reference pin-function forms ${REF:NET_NAME(pin)} /
+    //   ${REF:SHORT_NET_NAME(pin)} / ${REF:NET_CLASS(pin)}: modeled
+    //   (driver-time pin connection name; see loader pin-function
+    //   resolution);
+    // - ${CONNECTION_TYPE} and any other token merely containing a
+    //   NET_* substring (e.g. ${FOO_NET_NAME}, nested forms): cannot
+    //   be resolved without the graph, so the label stays out of
+    //   driver candidacy. Literal text outside ${...} never
+    //   disqualifies.
+    let upper = label.text.to_ascii_uppercase();
+    let mut rest = upper.as_str();
+    while let Some(start) = rest.find("${") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find('}') else {
+            break;
+        };
+        let token = &after[..end];
+        if token.contains("CONNECTION_TYPE") {
+            return true;
+        }
+        let modeled = matches!(
+            token,
+            "NET_NAME" | "SHORT_NET_NAME" | "NET_CLASS"
+        ) || token
+            .rsplit_once(':')
+            .is_some_and(|(_, field)| {
+                ["NET_NAME(", "SHORT_NET_NAME(", "NET_CLASS("]
+                    .iter()
+                    .any(|prefix| field.starts_with(prefix) && field.ends_with(')'))
+            });
+        if !modeled
+            && (token.contains("NET_NAME")
+                || token.contains("SHORT_NET_NAME")
+                || token.contains("NET_CLASS"))
+        {
+            return true;
+        }
+        rest = &after[end + 1..];
+    }
+    false
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

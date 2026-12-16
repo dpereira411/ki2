@@ -6579,6 +6579,58 @@ fn resolve_sheet_pin_connectivity_text_var(
 // the fuller pin-function family and fuller connection-graph exactness beyond the current reduced
 // model; `SHORT_NET_NAME` now prefers the shared reduced graph's local driver-name owner when it
 // is available.
+// upstream: SCH_PIN::IsGlobalPower() on the lib pin (power_in type,
+//   global-power lib symbol, or invisible legacy pin on a non-local-power
+//   symbol)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: lib-pin visibility stands in for the placed pin's hidden
+//   state; alternate pin bodies are not consulted
+fn lib_pin_is_global_power(symbol: &Symbol, lib_pin: &crate::model::LibDrawItem) -> bool {
+    lib_pin.electrical_type.as_deref() == Some("power_in")
+        && symbol.lib_symbol.as_ref().is_some_and(|lib_symbol| {
+            lib_symbol.power || (!lib_symbol.local_power && !lib_pin.visible)
+        })
+}
+
+// upstream: SCH_SYMBOL Value field shown text for the global-power pin
+//   name SetName during updateItemConnectivity (reduced to sheet/project
+//   variables; connectivity tokens in the value itself are not modeled)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: resolves without connectivity; a Value containing
+//   connectivity tokens would diverge from the live shown text
+fn symbol_value_shown_text_without_connectivity(
+    schematics: &[Schematic],
+    sheet_paths: &[LoadedSheetPath],
+    loaded_path: &LoadedSheetPath,
+    project: Option<&LoadedProjectSettings>,
+    current_variant: Option<&str>,
+    symbol: &Symbol,
+) -> String {
+    let raw = symbol
+        .properties
+        .iter()
+        .find(|property| property.kind == PropertyKind::SymbolValue)
+        .map(|property| property.value.clone())
+        .unwrap_or_default();
+    resolve_text_variables(
+        &raw,
+        &|nested| {
+            resolve_sheet_text_var(
+                schematics,
+                sheet_paths,
+                loaded_path,
+                project,
+                current_variant,
+                nested,
+                1,
+            )
+        },
+        1,
+    )
+}
+
 fn resolve_symbol_pin_text_var(
     schematics: &[Schematic],
     sheet_paths: &[LoadedSheetPath],
@@ -6624,6 +6676,31 @@ fn resolve_symbol_pin_text_var(
             )
         });
 
+        // upstream: at ResolveDrivers driver-naming time the pin
+        //   connection was just Reset by InitializeConnection (or, for
+        //   global-power pins, SetName during updateItemConnectivity),
+        //   so its cached Name() (with sheet path) is
+        //   "<sheetpath><NO NET>" for ordinary pins and
+        //   "<sheetpath><power value>" for global-power pins.
+        //   NET_NAME(pin) reads it verbatim and NET_CLASS(pin) runs
+        //   GetEffectiveNetClass over it (patterns only; verified
+        //   against kicad-cli on root/child and power-pin probes).
+        let driver_time_pin_name = format!(
+            "{sheet_path_prefix}{}",
+            if lib_pin_is_global_power(symbol, lib_pin) {
+                symbol_value_shown_text_without_connectivity(
+                    schematics,
+                    sheet_paths,
+                    candidate_path,
+                    project,
+                    current_variant,
+                    symbol,
+                )
+            } else {
+                "<NO NET>".to_string()
+            }
+        );
+
         return match token_kind {
             // upstream: NET_NAME(pin) reads SCH_CONNECTION::Name() with the
             //   recacheName prepend rule (global/normal/global-power drivers
@@ -6642,6 +6719,11 @@ fn resolve_symbol_pin_text_var(
                 })
                 .and_then(|(conn_name, _local, has_driver)| has_driver.then_some(conn_name))
                 .or_else(|| graph_net.as_ref().map(|net| net.name.clone()))
+                .or_else(|| {
+                    reduced_graph
+                        .is_none()
+                        .then(|| driver_time_pin_name.clone())
+                })
                 .or_else(|| {
                     resolve_reduced_net_name_for_symbol_pin(
                         schematic,
@@ -6690,6 +6772,12 @@ fn resolve_symbol_pin_text_var(
                     })
                 })
                 .or_else(|| {
+                    // upstream: without a graph, SHORT_NET_NAME(pin)
+                    //   reads the pin connection LocalName(), "" on the
+                    //   just-Reset connection
+                    reduced_graph.is_none().then(String::new)
+                })
+                .or_else(|| {
                     resolve_reduced_net_name_for_symbol_pin(
                         schematic,
                         symbol,
@@ -6729,15 +6817,21 @@ fn resolve_symbol_pin_text_var(
                 .filter(|value| !value.is_empty())
                 .or_else(|| {
                     // upstream: without a graph (driver naming in
-                    //   ResolveDrivers) the pin connection was just Reset
-                    //   by InitializeConnection, so its cached Name() is
-                    //   "" and GetEffectiveNetClass("") returns the
-                    //   default netclass alone; with-graph reads above
-                    //   keep using the final net's class
-                    reduced_graph.is_none().then(|| {
-                        project
-                            .map(|project| project.schematic.default_netclass.clone())
-                            .unwrap_or_else(|| "Default".to_string())
+                    //   ResolveDrivers) NET_CLASS(pin) runs
+                    //   GetEffectiveNetClass over the pin connection's
+                    //   cached Name() at that moment (driver_time_pin_name:
+                    //   "<path><NO NET>" or the global-power value), with
+                    //   pattern assignments only — label assignments are
+                    //   cleared for the unconditional CLI-load sweep and
+                    //   the effective-class cache then keeps this result
+                    reduced_graph.is_none().then(|| match project {
+                        Some(project) => crate::net_settings::NetSettings::from_project_json(
+                            &project.json,
+                        )
+                        .get_effective_net_class(&driver_time_pin_name, &BTreeMap::new())
+                        .name()
+                        .to_string(),
+                        None => "Default".to_string(),
                     })
                 })
                 .or_else(|| Some(String::new())),
@@ -7288,10 +7382,27 @@ pub(crate) fn resolve_label_text_token_without_connectivity(
         );
     }
 
-    if matches!(
-        token_upper.as_str(),
-        "NET_NAME" | "SHORT_NET_NAME" | "NET_CLASS"
-    ) {
+    if token_upper == "NET_NAME" {
+        // upstream: SCH_LABEL_BASE::ResolveTextVar NET_NAME reads
+        //   Connection()->Name() with the current-sheet lookup: on the
+        //   root sheet the just-Reset connection caches "<NO NET>"
+        //   (recacheName with no driver yet, so no path prepend); on
+        //   child sheets the lookup misses and the token resolves "".
+        return Some(if loaded_path.instance_path.is_empty() {
+            "<NO NET>".to_string()
+        } else {
+            String::new()
+        });
+    }
+
+    if token_upper == "SHORT_NET_NAME" {
+        // upstream: SHORT_NET_NAME reads Connection()->LocalName(),
+        //   which is "" on the just-Reset connection and "" on a
+        //   current-sheet lookup miss alike
+        return Some(String::new());
+    }
+
+    if token_upper == "NET_CLASS" {
         return None;
     }
 

@@ -1977,13 +1977,18 @@ fn xml_text_element(indent: &str, tag: &str, text: &str) -> String {
 // replaced_by: none
 // remove_when: none
 fn xml_field_element(indent: &str, name: &str, value: &str) -> String {
+    // upstream: field name attribute and value text are unescaped at
+    //   emission, like value/footprint/datasheet/description
     if value.is_empty() {
-        format!("{indent}<field name=\"{}\"/>\n", escape_xml(name))
+        format!(
+            "{indent}<field name=\"{}\"/>\n",
+            escape_xml(&unescape_string_netname(name))
+        )
     } else {
         format!(
             "{indent}<field name=\"{}\">{}</field>\n",
-            escape_xml(name),
-            escape_xml(value)
+            escape_xml(&unescape_string_netname(name)),
+            escape_xml(&unescape_string_netname(value))
         )
     }
 }
@@ -2054,26 +2059,33 @@ fn render_reduced_netlist(
         } else {
             component.value.as_str()
         };
-        xml.push_str(&format!("      <value>{}</value>\n", escape_xml(value)));
+        // upstream: NETLIST_EXPORTER_XML unescapes value/footprint/
+        //   datasheet/description and field text at emission (internal
+        //   net-name escapes such as "{slash}" from NET_NAME(pin)
+        //   resolutions decode back to raw characters)
+        xml.push_str(&format!(
+            "      <value>{}</value>\n",
+            escape_xml(&unescape_string_netname(value))
+        ));
 
         if !component.footprint.is_empty() {
             xml.push_str(&format!(
                 "      <footprint>{}</footprint>\n",
-                escape_xml(&component.footprint)
+                escape_xml(&unescape_string_netname(&component.footprint))
             ));
         }
 
         if !component.datasheet.is_empty() {
             xml.push_str(&format!(
                 "      <datasheet>{}</datasheet>\n",
-                escape_xml(&component.datasheet)
+                escape_xml(&unescape_string_netname(&component.datasheet))
             ));
         }
 
         if !component.description.is_empty() {
             xml.push_str(&format!(
                 "      <description>{}</description>\n",
-                escape_xml(&component.description)
+                escape_xml(&unescape_string_netname(&component.description))
             ));
         }
 

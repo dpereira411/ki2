@@ -8175,6 +8175,133 @@ fn netlist_cross_reference_net_class_driver_naming() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// upstream: driverName() NET_NAME/SHORT_NET_NAME resolution at
+//   ResolveDrivers time — direct ${NET_NAME} reads the label's
+//   just-Reset connection Name() ("<NO NET>" on root, "" on child via
+//   the current-sheet miss), ${SHORT_NET_NAME} reads LocalName() "",
+//   and ${REF:NET_NAME(pin)} reads the pin connection's cached
+//   Name() ("<sheetpath><NO NET>", or the global-power value). All
+//   outrank local labels as GLOBAL drivers. Verified against
+//   kicad-cli 10.0.0 netlist export; the XML <value> assertions also
+//   cover the exporter's UnescapeString of field values.
+#[test]
+fn netlist_net_name_driver_tokens_resolve_at_driver_time() {
+    let lib_symbols = r#"(lib_symbols (symbol "Device:R" (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1)))) (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1)))) (symbol "R_1_1" (pin passive line (at 0 0 180) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))) (pin passive line (at 10 0 0) (length 2.54) (name "2" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1))))))))"#;
+    let symbol = |at: i64, uuid: &str, reference: &str, path: &str| {
+        format!(
+            r#"(symbol (lib_id "Device:R") (at {at} 0 0) (uuid "{uuid}") (property "Reference" "{reference}" (at {at} -2 0) (effects (font (size 1 1)))) (property "Value" "${{NET_NAME(1)}}" (at {at} 2 0) (effects (font (size 1 1)))) (instances (project "probe" (path "{path}" (reference "{reference}") (unit 1)))))"#
+        )
+    };
+    let export = |dir: &std::path::Path| -> String {
+        let report_path = dir.join("root.xml");
+        let output = Command::new(ki2_binary())
+            .args([
+                "netlist",
+                "--format",
+                "xml",
+                "--output",
+                report_path.to_str().expect("path string"),
+                dir.join("root.kicad_sch").to_str().expect("path string"),
+            ])
+            .output()
+            .expect("run ki2 netlist");
+        assert!(output.status.success(), "netlist must succeed");
+        fs::read_to_string(&report_path).expect("read netlist")
+    };
+    let fresh_dir = |tag: &str| {
+        let dir = env::temp_dir().join(format!(
+            "ki2_net_name_driver_{tag}_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).expect("mkdir");
+        dir
+    };
+    let project = |dir: &std::path::Path, root_uuid: &str| {
+        fs::write(
+            dir.join("root.kicad_pro"),
+            format!(
+                r##"{{ "meta": {{ "filename": "root.kicad_pro", "version": 1 }}, "net_settings": {{ "classes": [{{ "name": "Default", "priority": 2147483647 }}], "meta": {{ "version": 3 }}, "netclass_assignments": {{}}, "netclass_patterns": [] }}, "sheets": [["{root_uuid}", "root"]] }}"##
+            ),
+        )
+        .expect("write project");
+    };
+
+    // Child-sheet direct ${NET_NAME}: resolves "" and merges under
+    // "<NO NET>" over the local label.
+    let dir = fresh_dir("child_direct");
+    fs::write(
+        dir.join("child.kicad_sch"),
+        format!(
+            r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73f10000-0000-0000-0000-000000000009") (paper "A4")
+  {lib_symbols}
+  (wire (pts (xy 0 0) (xy 5 0)))
+  (label "SIG1" (at 0 0 0))
+  (global_label "${{NET_NAME}}" (shape bidirectional) (at 0 0 0))
+  {}
+)"##,
+            symbol(
+                5,
+                "73f10000-0000-0000-0000-000000000004",
+                "U1",
+                "/73f10000-0000-0000-0000-000000000002/73f10000-0000-0000-0000-000000000004"
+            )
+        ),
+    )
+    .expect("write child");
+    fs::write(
+        dir.join("root.kicad_sch"),
+        r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73f10000-0000-0000-0000-000000000001") (paper "A4")
+  (sheet (at 0 10) (size 10 10) (uuid "73f10000-0000-0000-0000-000000000002") (property "Sheetname" "A") (property "Sheetfile" "child.kicad_sch"))
+  (sheet_instances (path "" (page "1")) (path "/73f10000-0000-0000-0000-000000000002" (page "2"))))"##,
+    )
+    .expect("write root");
+    project(&dir, "73f10000-0000-0000-0000-000000000001");
+    let xml = export(&dir);
+    assert!(
+        xml.contains(r#"name="&lt;NO NET&gt;" class="Default""#),
+        "{xml}"
+    );
+    assert!(!xml.contains("SIG1"), "{xml}");
+    let _ = fs::remove_dir_all(&dir);
+
+    // Root-sheet cross-reference ${R1:NET_NAME(1)}: pin connection
+    // cached name "/<NO NET>" wins over the local label; the symbol
+    // value resolves through the final net and the XML exporter
+    // unescapes it.
+    let dir = fresh_dir("root_xref");
+    fs::write(
+        dir.join("root.kicad_sch"),
+        format!(
+            r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73f10000-0000-0000-0000-000000000001") (paper "A4")
+  {lib_symbols}
+  (wire (pts (xy 0 0) (xy 5 0)))
+  (label "SIG1" (at 0 0 0))
+  (global_label "${{R1:NET_NAME(1)}}" (shape bidirectional) (at 0 0 0))
+  {}
+)"##,
+            symbol(
+                5,
+                "73f10000-0000-0000-0000-000000000004",
+                "R1",
+                "/73f10000-0000-0000-0000-000000000004"
+            )
+        ),
+    )
+    .expect("write root");
+    project(&dir, "73f10000-0000-0000-0000-000000000001");
+    let xml = export(&dir);
+    assert!(
+        xml.contains(r#"name="/&lt;NO NET&gt;" class="Default""#),
+        "{xml}"
+    );
+    assert!(xml.contains("<value>/&lt;NO NET&gt;</value>"), "{xml}");
+    assert!(!xml.contains("SIG1"), "{xml}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // upstream: CONNECTION_SUBGRAPH::ResolveDrivers() GLOBAL priority on
 //   bus-entry components — a wire-side ${NET_CLASS} global label
 //   outranks the local label and the bus-member rename: on a child
@@ -13782,13 +13909,13 @@ fn intersheet_refs_group_global_labels_by_net_name() {
     fs::write(&project_path, project_src).expect("write project");
 
     let mut loaded = load_schematic_tree(&root_path).expect("load tree");
+    // upstream: the child-sheet ${NET_NAME} global resolves "" at
+    //   driver-naming time (current-sheet Connection() miss) and wins
+    //   over the local label, merging both occurrences under "<NO NET>"
+    //   (verified against kicad-cli 10.0.0 netlist export).
     assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("/A/A"),
-        Some(&BTreeSet::from([2]))
-    );
-    assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("/B/B"),
-        Some(&BTreeSet::from([3]))
+        loaded.intersheet_ref_pages_by_label.get("<NO NET>"),
+        Some(&BTreeSet::from([2, 3]))
     );
     assert!(
         !loaded
@@ -13839,7 +13966,7 @@ fn intersheet_refs_group_global_labels_by_net_name() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[2]");
+    assert_eq!(child_property.value, "[2,3]");
 
     assert!(loaded.set_current_sheet_path(&child_b_instance_path));
     let child = loaded
@@ -13865,7 +13992,7 @@ fn intersheet_refs_group_global_labels_by_net_name() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[3]");
+    assert_eq!(child_property.value, "[2,3]");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_path);
@@ -13929,13 +14056,12 @@ fn intersheet_refs_group_global_labels_by_sheet_pin_name() {
     fs::write(&project_path, project_src).expect("write project");
 
     let loaded = load_schematic_tree(&root_path).expect("load tree");
+    // upstream: the root ${NET_NAME} globals resolve "<NO NET>" at
+    //   driver-naming time (just-Reset connection) and outrank the
+    //   sheet pins, merging both root wires under "<NO NET>"
+    //   (verified against kicad-cli 10.0.0 netlist export).
     assert!(
-        loaded.intersheet_ref_pages_by_label.contains_key("/OUT_A"),
-        "{:?}",
-        loaded.intersheet_ref_pages_by_label
-    );
-    assert!(
-        loaded.intersheet_ref_pages_by_label.contains_key("/OUT_B"),
+        loaded.intersheet_ref_pages_by_label.contains_key("<NO NET>"),
         "{:?}",
         loaded.intersheet_ref_pages_by_label
     );
@@ -14006,13 +14132,18 @@ fn intersheet_refs_group_global_labels_by_short_net_name() {
     fs::write(&project_path, project_src).expect("write project");
 
     let loaded = load_schematic_tree(&root_path).expect("load tree");
+    // upstream: the child-sheet ${SHORT_NET_NAME} global resolves ""
+    //   at driver-naming time (LocalName() of the missed/reset
+    //   connection) and wins over the local label, merging both
+    //   occurrences under "<NO NET>" (verified against kicad-cli
+    //   10.0.0 netlist export); post-graph shown text likewise reads
+    //   the final connection LocalName "", so both occurrences group
+    //   under the "" key.
     assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("A"),
-        Some(&BTreeSet::from([2]))
-    );
-    assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("B"),
-        Some(&BTreeSet::from([3]))
+        loaded.intersheet_ref_pages_by_label.get(""),
+        Some(&BTreeSet::from([2, 3])),
+        "{:?}",
+        loaded.intersheet_ref_pages_by_label
     );
     assert!(
         !loaded
@@ -14468,12 +14599,25 @@ fn intersheet_refs_group_global_labels_by_symbol_pin_net_name() {
     fs::write(&project_path, project_src).expect("write project");
 
     let loaded = load_schematic_tree(&root_path).expect("load tree");
+    // upstream: ${R1:NET_NAME(1)} resolves the pin connection's
+    //   driver-time cached name "<sheetpath><NO NET>" (just-Reset pin
+    //   connection) and outranks the local label per occurrence
+    //   (verified against kicad-cli 10.0.0 netlist export:
+    //   "/A/<NO NET>" and "/B/<NO NET>").
+    // Internal page-ref keys carry the escaped net-name form (the XML
+    // exporter unescapes at emission, matching native "<value>" text).
     assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("/A/A"),
-        Some(&BTreeSet::from([2]))
+        loaded
+            .intersheet_ref_pages_by_label
+            .get("{slash}A{slash}<NO NET>"),
+        Some(&BTreeSet::from([2])),
+        "{:?}",
+        loaded.intersheet_ref_pages_by_label
     );
     assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("/B/B"),
+        loaded
+            .intersheet_ref_pages_by_label
+            .get("{slash}B{slash}<NO NET>"),
         Some(&BTreeSet::from([3]))
     );
     assert!(
