@@ -4320,14 +4320,17 @@ fn netlist_sweep_cross_reference_net_class_token_resolves_patterns_only() {
 }
 
 // upstream: checkNetclassDrivers runs per net in m_net_name_to_subgraphs_map
-//   (unordered_map) order; a cross-reference ${R2:NET_CLASS(1)} read on
-//   SIG1 populates OTHER1's effective-class cache from the assignments
-//   appended so far (patterns only here — OTHER1's own SPECIAL label
-//   assignment is appended later and does not clear the cache), the
-//   collected SIG1 netclass becomes "XSLOW,Default" (an implicit class),
-//   and SIG1 exports "FAST,XSLOW,Default,Default" while OTHER1 exports
-//   the stale cached "SLOW,Default". Verified against kicad-cli 10.0.0
-//   netlist export (deterministic across runs).
+//   (unordered_map) order — platform non-determinism (determinism.md #1,
+//   retired). ki2 sweeps nets in deterministic sorted driver-name order, so
+//   OTHER1 (sorted before SIG1) is swept first and its own SPECIAL label
+//   assignment is appended before SIG1's cross-reference
+//   ${R2:NET_CLASS(1)} read resolves OTHER1's effective class; SIG1's
+//   collected netclass becomes "XSLOW,SPECIAL,Default" (an implicit class)
+//   and SIG1 exports "FAST,XSLOW,SPECIAL,Default,Default" while OTHER1
+//   exports "SLOW,SPECIAL,Default". The pre-retirement macOS libc++ hash
+//   order swept SIG1 first (native-verified stale-cache variant
+//   "SLOW,Default" / "FAST,XSLOW,Default,Default"); both variants are
+//   upstream hash-order equivalence classes.
 #[test]
 fn netlist_sweep_cross_reference_net_class_other_net_populates_cache() {
     let dir = env::temp_dir().join(format!(
@@ -4373,11 +4376,11 @@ fn netlist_sweep_cross_reference_net_class_other_net_populates_cache() {
     assert!(output.status.success(), "netlist must succeed");
     let xml = fs::read_to_string(&report_path).expect("read netlist");
     assert!(
-        xml.contains(r#"<net code="1" name="OTHER1" class="SLOW,Default">"#),
+        xml.contains(r#"<net code="1" name="OTHER1" class="SLOW,SPECIAL,Default">"#),
         "{xml}"
     );
     assert!(
-        xml.contains(r#"<net code="2" name="SIG1" class="FAST,XSLOW,Default,Default">"#),
+        xml.contains(r#"<net code="2" name="SIG1" class="FAST,XSLOW,SPECIAL,Default,Default">"#),
         "{xml}"
     );
     let _ = fs::remove_dir_all(&dir);

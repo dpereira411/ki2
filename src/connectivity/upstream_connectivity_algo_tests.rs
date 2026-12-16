@@ -766,9 +766,13 @@ fn upstream_similar_labels_and_power_pins_warn_by_case_pair() {
             "erc-similar-power"
         ]
     );
-    // upstream m_nets order: the label nets sort after both power
-    // pin nets, so both label-and-power markers sit at the label
-    // (35mm, 40mm) and the power marker at the second pin (50mm, 20mm)
+    // The similar-marker side is the item processed later across nets.
+    // Upstream's m_nets unordered_map iteration order is platform
+    // non-determinism (determinism.md #1, retired); ki2 visits nets in
+    // deterministic sorted name order ("/GnD" < "GND" < "gnd"), so the
+    // label-and-power markers sit at the power pins (20mm/50mm, 20mm) and
+    // the power marker at the second pin (50mm, 20mm). The finding multiset
+    // is order-invariant.
     let mut positions: Vec<(i32, i32)> = diagnostics
         .iter()
         .filter(|d| d.code.starts_with("erc-similar"))
@@ -777,7 +781,7 @@ fn upstream_similar_labels_and_power_pins_warn_by_case_pair() {
     positions.sort_unstable();
     assert_eq!(
         positions,
-        vec![(350000, 400000), (350000, 400000), (500000, 200000)]
+        vec![(200000, 200000), (500000, 200000), (500000, 200000)]
     );
 }
 
@@ -1246,11 +1250,12 @@ fn upstream_hier_sheet_mismatch_and_dangling_pin_messages() {
     );
 }
 
-// Upstream: within one net, TestSimilarLabels follows subgraph
-// m_items order (screen R-tree traversal), so a label positioned
-// after the power pin is the current item and takes the marker.
-// Native-verified with kicad-cli 10.0.0 (label at 35mm right of
-// the pin at 30mm; file order swapped does not matter).
+// Upstream: TestSimilarLabels' marker side is the item processed later
+// across m_nets; the unordered_map iteration order is upstream platform
+// non-determinism (determinism.md #1, retired). ki2 visits nets in
+// deterministic sorted name order (label net "/GnD" before power net
+// "GND"), so the power pin is the current item and takes the marker
+// (30mm). The warning multiset is order-invariant.
 #[test]
 fn upstream_similar_label_after_pin_takes_marker_within_net() {
     use std::env;
@@ -1290,7 +1295,7 @@ fn upstream_similar_label_after_pin_takes_marker_within_net() {
         .filter(|d| d.code == "erc-similar-label-and-power")
         .filter_map(|d| d.marker_position_iu)
         .collect();
-    assert_eq!(positions, vec![(350000, 200000)]);
+    assert_eq!(positions, vec![(300000, 200000)]);
 }
 
 // Upstream: SCH_IO_KICAD_SEXPR::loadHierarchy catches the child

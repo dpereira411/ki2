@@ -5181,7 +5181,9 @@ pub(super) fn refresh_reduced_project_subgraph_classes_from_inputs(
     //   m_net_name_to_subgraphs_map from m_driver_subgraphs (in subgraph
     //   order), clears the label assignments, then runs
     //   checkNetclassDrivers per map entry in unordered_map iteration
-    //   order: collect every item's Netclass fields (NET_CLASS reads hit
+    //   order (upstream platform non-determinism, determinism.md #1,
+    //   retired — ki2 sweeps in sorted driver-name order): collect every
+    //   item's Netclass fields (NET_CLASS reads hit
     //   NET_SETTINGS' per-name effective-class cache, populated from the
     //   assignments appended so far), then append this net's assignments
     //   (incl. bus-member expansion). Append does not clear the cache,
@@ -5244,35 +5246,25 @@ pub(super) fn refresh_reduced_project_subgraph_classes_from_inputs(
             effective
         };
 
-    // Group driver-bearing subgraphs by driver name in first-appearance
-    // (reduced subgraph) order, then simulate the upstream
-    // unordered_map iteration order over those names.
-    let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
-    let mut group_index_by_name: BTreeMap<String, usize> = BTreeMap::new();
+    // Group driver-bearing subgraphs by driver name. Upstream runs the
+    // checkNetclassDrivers sweep per m_net_name_to_subgraphs_map entry in
+    // unordered_map iteration order — platform non-determinism
+    // (determinism.md #1, retired); ki2 sweeps nets in deterministic
+    // sorted driver-name (BTreeMap) order, keeping first-appearance
+    // (reduced subgraph) order inside each net's subgraph list.
+    let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (subgraph_index, subgraph) in reduced_subgraphs.iter().enumerate() {
         let driver_name =
             reduced_project_effective_driver_connection(subgraph).name.clone();
         if driver_name.is_empty() {
             continue;
         }
-        let group_index = *group_index_by_name
-            .entry(driver_name.clone())
-            .or_insert_with(|| {
-                groups.push((driver_name.clone(), Vec::new()));
-                groups.len() - 1
-            });
-        groups[group_index].1.push(subgraph_index);
+        groups.entry(driver_name).or_default().push(subgraph_index);
     }
-    let mut sweep_table = crate::erc::LibcxxHashTableSim::new();
-    for (group_index, (driver_name, _)) in groups.iter().enumerate() {
-        sweep_table.insert(crate::erc::wx_net_name_hash(driver_name), group_index);
-    }
-    let sweep_order = sweep_table.iteration_order();
 
     let mut collected_netclasses: Vec<BTreeSet<String>> =
         vec![BTreeSet::new(); reduced_subgraphs.len()];
-    for group_index in sweep_order {
-        let (driver_name, group_indexes) = &groups[group_index];
+    for (driver_name, group_indexes) in &groups {
         let mut group_netclasses: BTreeSet<String> = BTreeSet::new();
         for &subgraph_index in group_indexes {
             let subgraph = &reduced_subgraphs[subgraph_index];
