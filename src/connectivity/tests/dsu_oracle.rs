@@ -1,17 +1,14 @@
-// upstream: none (differential test oracle; production path is
-//   cache_derived_connection_components)
+// Test-only DSU differential oracle for reduced connectivity components.
+// The production path is cache_derived_connection_components alone; this
+// module pins its semantics until the live per-item cache (Gate 1) becomes
+// the subgraph owner (see PARITY_BACKLOG.md Priority 2).
+// upstream: none (differential test oracle)
 // parity_status: local-only
-// local_kind: local-only-transitional (test-only DSU oracle moved out of
-//   reduced.rs so the reduced carrier shrinks to production code)
-// divergence: reduced DSU over point snapshots instead of native
-//   pointer-identity adjacency
-// local_only_reason: differential-oracle ownership for tests that pin
-//   cache-derived component semantics until the live per-item cache (Gate 1)
-//   becomes the subgraph owner
+// local_only_reason: test-only oracle moved out of reduced.rs so the reduced
+//   carrier shrinks to production code
 // replaced_by: buildItemSubGraphs()/AddItem() over native ConnectedItems
 //   adjacency
-// remove_when: Gate 2 cutover replaces DSU grouping with live subgraph
-//   membership
+// remove_when: Gate 2 cutover retires the reduced component carrier
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -251,15 +248,15 @@ impl DisjointSet {
 // upstream: CONNECTION_GRAPH::updateSymbolConnectivity() jumper linking +
 //   CONNECTION_GRAPH::buildItemSubGraphs() grouping analogue
 // parity_status: partial
-// local_kind: local-only-transitional
+// local_kind: local-only-transitional (test-only differential oracle)
 // divergence: reduced DSU over point snapshots instead of native pointer-identity
 //   adjacency; explicit jumper groups now select the first all-units child per
 //   number (SCH_SYMBOL::GetPin(number)) while duplicate-number jumpers link all
 //   selected-unit pins, matching updateSymbolConnectivity's two branches
-// local_only_reason: shared grouped carrier for loader/ERC/export until the live
-//   per-item cache (Gate 1) becomes the subgraph owner
+// local_only_reason: differential oracle pinning cache-derived component
+//   semantics until the live per-item cache (Gate 1) becomes the subgraph owner
 // replaced_by: buildItemSubGraphs()/AddItem() over native ConnectedItems adjacency
-// remove_when: Gate 2 cutover replaces DSU grouping with live subgraph membership
+// remove_when: Gate 2 cutover retires the reduced component carrier
 pub(crate) fn collect_connection_components(schematic: &Schematic) -> Vec<ConnectionComponent> {
     collect_connection_components_with_options(schematic, true, None).0
 }
