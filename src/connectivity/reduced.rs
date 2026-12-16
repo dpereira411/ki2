@@ -122,12 +122,66 @@ thread_local! {
 pub(super) struct ReducedSchematicPointInputs {
     pub(super) components: Vec<ConnectionComponent>,
     pub(super) component_by_point: BTreeMap<PointKey, usize>,
+    pub(super) facts: std::rc::Rc<ReducedSchematicFacts>,
+}
+
+// Schematic-level line/label/rule-area facts shared by consumers that never
+// need cache-derived components. Building these without the
+// update_item_connectivity + cache_derived_connection_components round-trip
+// retires the point-snapshot synthesis from the fact-only paths
+// (wire-label naming, netclass fields, rule-area exclusion, directive ERC).
+#[derive(Clone)]
+pub(super) struct ReducedSchematicFacts {
     pub(super) wire_segments: Vec<[[f64; 2]; 2]>,
     pub(super) junctions: Vec<[f64; 2]>,
     pub(super) directive_label_indices: Vec<usize>,
     pub(super) rule_area_indices: Vec<usize>,
     pub(super) has_netclass_fields: bool,
     pub(super) rule_area_cache: std::rc::Rc<crate::rule_area::ScreenRuleAreaCache>,
+}
+
+thread_local! {
+    static REDUCED_FACTS_CACHE: std::cell::RefCell<
+        BTreeMap<(std::path::PathBuf, String, u64), std::rc::Rc<ReducedSchematicFacts>>,
+    > = const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+pub(super) fn cached_schematic_facts(
+    schematic: &Schematic,
+    sheet_path: Option<&LoadedSheetPath>,
+) -> std::rc::Rc<ReducedSchematicFacts> {
+    let key = (
+        schematic.path.clone(),
+        sheet_path
+            .map(|path| path.instance_path.clone())
+            .unwrap_or_default(),
+        schematic_content_fingerprint(schematic),
+    );
+    REDUCED_FACTS_CACHE.with(|cache| {
+        if let Some(facts) = cache.borrow().get(&key) {
+            return facts.clone();
+        }
+        let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
+        let rule_area_cache = std::rc::Rc::new(crate::rule_area::build_rule_area_cache(
+            schematic,
+            &screen_index,
+            sheet_path.map(|path| path.instance_path.as_str()),
+        ));
+        let facts = std::rc::Rc::new(ReducedSchematicFacts {
+            wire_segments: collect_wire_segments(schematic),
+            junctions: collect_reduced_junction_points(schematic),
+            directive_label_indices: collect_reduced_directive_label_indices(schematic),
+            rule_area_indices: collect_reduced_rule_area_indices(schematic),
+            has_netclass_fields: schematic_has_netclass_fields(schematic),
+            rule_area_cache,
+        });
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= 32 {
+            cache.clear();
+        }
+        cache.insert(key, facts.clone());
+        facts
+    })
 }
 
 pub(super) fn schematic_content_fingerprint(schematic: &Schematic) -> u64 {
@@ -337,6 +391,7 @@ pub(super) fn cached_point_inputs(
             project: None,
             current_variant: None,
         };
+        let facts = cached_schematic_facts(schematic, sheet_path);
         let occurrence = update_item_connectivity(
             &inputs,
             schematic,
@@ -358,20 +413,10 @@ pub(super) fn cached_point_inputs(
                 component_by_point.entry(point_key(member.at)).or_insert(index);
             }
         }
-        let rule_area_cache = std::rc::Rc::new(crate::rule_area::build_rule_area_cache(
-            schematic,
-            &screen_index,
-            sheet_path.map(|path| path.instance_path.as_str()),
-        ));
         let inputs = std::rc::Rc::new(ReducedSchematicPointInputs {
             components,
             component_by_point,
-            wire_segments: collect_wire_segments(schematic),
-            junctions: collect_reduced_junction_points(schematic),
-            directive_label_indices: collect_reduced_directive_label_indices(schematic),
-            rule_area_indices: collect_reduced_rule_area_indices(schematic),
-            has_netclass_fields: schematic_has_netclass_fields(schematic),
-            rule_area_cache,
+            facts,
         });
         let mut cache = cache.borrow_mut();
         if cache.len() >= 32 {
@@ -3928,8 +3973,9 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         // occurrence (NC pins are drained into their own components, so
         // co-location must be evaluated across components, not within).
         let mut nc_by_point: BTreeMap<PointKey, (bool, bool)> = BTreeMap::new();
-        let directive_rule_area_cache =
-            cached_point_inputs(schematic, Some(sheet_path)).rule_area_cache.clone();
+        let directive_rule_area_cache = std::rc::Rc::clone(
+            &cached_schematic_facts(schematic, Some(sheet_path)).rule_area_cache,
+        );
         for component in &components {
             dangling_directive_label_links
                 .extend(collect_reduced_subgraph_directive_label_links(
@@ -6441,8 +6487,8 @@ pub(crate) fn reduced_symbol_in_excluded_rule_area(
     symbol_item_index: usize,
     flag: ReducedRuleAreaExcludeFlag,
 ) -> bool {
-    let inputs = cached_point_inputs(schematic, Some(sheet_path));
-    inputs
+    let facts = cached_schematic_facts(schematic, Some(sheet_path));
+    facts
         .rule_area_cache
         .rule_areas_for_item(symbol_item_index)
         .iter()
@@ -6486,10 +6532,10 @@ where
         schematic,
         sheet_path,
         connected_component,
-        &inputs.rule_area_cache,
-        &inputs.directive_label_indices,
-        &inputs.rule_area_indices,
-        inputs.has_netclass_fields,
+        &inputs.facts.rule_area_cache,
+        &inputs.facts.directive_label_indices,
+        &inputs.facts.rule_area_indices,
+        inputs.facts.has_netclass_fields,
         directive_netclass,
         shown_label_text,
         label_netclass,

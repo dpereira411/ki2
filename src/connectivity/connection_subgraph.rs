@@ -5280,9 +5280,9 @@ pub(super) fn refresh_reduced_project_subgraph_classes_from_inputs(
         };
         let schematic = &inputs.schematics[schematic_index];
 
-        let cached_inputs = cached_point_inputs(schematic, Some(sheet_path));
-        let has_netclass_fields = cached_inputs.has_netclass_fields;
-        let rule_area_cache = &cached_inputs.rule_area_cache;
+        let cached_facts = cached_schematic_facts(schematic, Some(sheet_path));
+        let has_netclass_fields = cached_facts.has_netclass_fields;
+        let rule_area_cache = &cached_facts.rule_area_cache;
         // upstream: sweep-time NET_CLASS reads hit the sweep-state
         //   effective-class cache — direct reads for this net (the
         //   loader gates the root-sheet lookup), cross-reference reads

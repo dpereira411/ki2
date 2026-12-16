@@ -8503,10 +8503,11 @@ pub(crate) fn reduced_connected_wire_label_full_names_at(
     };
 
     // Wire segments/junctions come from the shared fingerprint-cached
-    // point inputs (identical lists to the previous per-call scans).
-    let inputs = cached_point_inputs(schematic, Some(sheet_path));
-    let wire_segments = &inputs.wire_segments;
-    let junctions = &inputs.junctions;
+    // schematic facts (identical lists to the previous per-call scans);
+    // no cache-derived component synthesis runs on this path.
+    let facts = cached_schematic_facts(schematic, Some(sheet_path));
+    let wire_segments = &facts.wire_segments;
+    let junctions = &facts.junctions;
     let connected_segments = connected_wire_segment_indices(wire_segments, junctions, at);
     let sheet_path_prefix = reduced_net_name_sheet_path_prefix(
         &project.schematics,
