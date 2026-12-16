@@ -4,14 +4,19 @@ This file is the authoritative execution backlog for parity work in this reposit
 
 ## Resume here
 
-- [ ] SCH_SYMBOL/SCH_PIN/SCH_SHEET_PATH live ownership (active):
-  parent sheet-path derivation is duplicated across loader (x3) and
-  connectivity (x1) as rsplit+longest-ancestor scans instead of one
-  loader-owned pop_back lookup; consolidate on the loader/hierarchy
-  owner. Remaining Gate 1 item: pointer-ordered `std::set<SCH_PIN*>`
-  child binding in `SCH_SYMBOL::UpdatePins()` vs ki2 serialized order
-  (equivalent on fresh CLI parses per probes; divergence reachable
-  only via GUI ops — do not fit).
+- [x] SCH_SHEET_PATH parent derivation consolidated (2026-12-16):
+  `parent_loaded_sheet_path` in loader.rs is now the single owner
+  (upstream SCH_SHEET_PATH pop_back parent; longest-ancestor fallback
+  preserved for legacy paths); loader finalization, text-var parent
+  resolution, core rebuild, and connectivity all consume it instead
+  of re-deriving rsplit+max scans. Regression
+  `parent_loaded_sheet_path_exact_fallback_and_root`.
+- [ ] SCH_SYMBOL/SCH_PIN live ownership (active): pointer-ordered
+  `std::set<SCH_PIN*>` child binding in `SCH_SYMBOL::UpdatePins()` vs
+  ki2 serialized order (equivalent on fresh CLI parses per probes;
+  divergence reachable only via GUI ops — do not fit). SCH_SHEET_PATH
+  live chain object remains snapshot `LoadedSheetPath` with the
+  loader-owned parent index above.
 - [x] BOM `--sort-field Value` equivalence-class order RESOLVED (2026-12-14):
   root cause was screen R-tree input order, not the sort. Upstream CLI load
   churns each screen's symbols once per sheet-path occurrence via

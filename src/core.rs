@@ -108,21 +108,8 @@ impl SchematicProject {
             if sheet_path.instance_path.is_empty() {
                 continue;
             }
-            let parent_symbol_path = sheet_path
-                .symbol_path
-                .rsplit_once('/')
-                .map(|(parent, _)| parent)
-                .unwrap_or_default();
-            if let Some(parent) = load
-                .sheet_paths
-                .iter()
-                .filter(|candidate| {
-                    crate::loader::path_is_self_or_descendant(
-                        parent_symbol_path,
-                        &candidate.symbol_path,
-                    )
-                })
-                .max_by_key(|candidate| candidate.symbol_path.len())
+            if let Some(parent) =
+                crate::loader::parent_loaded_sheet_path(&load.sheet_paths, sheet_path)
             {
                 sheet_parent_by_instance.insert(
                     sheet_path.instance_path.clone(),

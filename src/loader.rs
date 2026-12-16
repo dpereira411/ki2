@@ -1590,18 +1590,7 @@ pub fn load_schematic_tree(root: &Path) -> Result<LoadResult, Error> {
         if sheet_path.instance_path.is_empty() {
             continue;
         }
-        let parent_symbol_path = sheet_path
-            .symbol_path
-            .rsplit_once('/')
-            .map(|(parent, _)| parent)
-            .unwrap_or_default();
-        if let Some(parent) = sheet_paths
-            .iter()
-            .filter(|candidate| {
-                path_is_self_or_descendant(parent_symbol_path, &candidate.symbol_path)
-            })
-            .max_by_key(|candidate| candidate.symbol_path.len())
-        {
+        if let Some(parent) = parent_loaded_sheet_path(&sheet_paths, sheet_path) {
             sheet_parent_by_instance.insert(
                 sheet_path.instance_path.clone(),
                 parent.instance_path.clone(),
@@ -5037,6 +5026,33 @@ pub(crate) fn path_is_self_or_descendant(path: &str, ancestor: &str) -> bool {
     }
 }
 
+// upstream: SCH_SHEET_PATH parent chain (m_sheets pop_back; the parent
+//   path is the prefix without the last sheet)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: exact prefix pop when symbol-path prefixes are
+//   well-formed; the longest equal-or-ancestor fallback (last max
+//   wins) preserves legacy loads whose parent symbol path has no
+//   exact loaded entry. Single owner for hierarchy parent facts —
+//   loader finalization, text-var resolution, core rebuild, and
+//   connectivity must not re-derive this scan.
+pub(crate) fn parent_loaded_sheet_path<'a>(
+    sheet_paths: &'a [LoadedSheetPath],
+    loaded_path: &LoadedSheetPath,
+) -> Option<&'a LoadedSheetPath> {
+    let parent_symbol_path = loaded_path
+        .symbol_path
+        .rsplit_once('/')
+        .map(|(parent, _)| parent)
+        .unwrap_or_default();
+    sheet_paths
+        .iter()
+        .filter(|candidate| {
+            path_is_self_or_descendant(parent_symbol_path, &candidate.symbol_path)
+        })
+        .max_by_key(|candidate| candidate.symbol_path.len())
+}
+
 fn find_sheet_for_loaded_path<'a>(
     schematics: &'a [Schematic],
     sheet_paths: &'a [LoadedSheetPath],
@@ -5046,17 +5062,7 @@ fn find_sheet_for_loaded_path<'a>(
         return None;
     }
 
-    let parent_symbol_path = loaded_path
-        .symbol_path
-        .rsplit_once('/')
-        .map(|(parent, _)| parent)
-        .unwrap_or_default();
-    let parent_sheet_path = sheet_paths
-        .iter()
-        .filter(|sheet_path| {
-            path_is_self_or_descendant(parent_symbol_path, &sheet_path.symbol_path)
-        })
-        .max_by_key(|sheet_path| sheet_path.symbol_path.len())?;
+    let parent_sheet_path = parent_loaded_sheet_path(sheet_paths, loaded_path)?;
     let parent = schematics
         .iter()
         .find(|schematic| schematic.path == parent_sheet_path.schematic_path)?;
@@ -8431,19 +8437,8 @@ fn resolve_sheet_text_var_with_context(
         _ => {}
     }
 
-    let parent_sheet_path = current_sheet_context.and_then(|context| {
-        let parent_symbol_path = context
-            .symbol_path
-            .rsplit_once('/')
-            .map(|(parent, _)| parent)
-            .unwrap_or_default();
-        sheet_paths
-            .iter()
-            .filter(|sheet_path| {
-                path_is_self_or_descendant(parent_symbol_path, &sheet_path.symbol_path)
-            })
-            .max_by_key(|sheet_path| sheet_path.symbol_path.len())
-    });
+    let parent_sheet_path = current_sheet_context
+        .and_then(|context| parent_loaded_sheet_path(sheet_paths, context));
 
     parent_sheet_path
         .and_then(|parent| {
@@ -8699,9 +8694,60 @@ fn set_initial_page_numbers(sheet_paths: &mut [LoadedSheetPath]) {
 
 #[cfg(test)]
 mod sheet_path_human_readable_tests {
-    use super::{LoadedSheetPath, sheet_path_human_readable};
+    use super::{
+        LoadedSheetPath, parent_loaded_sheet_path, sheet_path_human_readable,
+    };
     use crate::model::{PropertyKind, SchItem, SheetLocalInstance};
     use std::path::PathBuf;
+
+    fn sheet_path(symbol_path: &str, instance_path: &str) -> LoadedSheetPath {
+        LoadedSheetPath {
+            schematic_path: PathBuf::from("root.kicad_sch"),
+            instance_path: instance_path.to_string(),
+            symbol_path: symbol_path.to_string(),
+            sheet_uuid: None,
+            sheet_name: None,
+            page: None,
+            sheet_number: 1,
+            sheet_count: 1,
+        }
+    }
+
+    // upstream: SCH_SHEET_PATH parent (pop_back). Exact parent wins;
+    // legacy loads with no exact parent entry fall back to the
+    // longest equal-or-ancestor symbol path (last max on ties);
+    // a root path has no parent.
+    #[test]
+    fn parent_loaded_sheet_path_exact_fallback_and_root() {
+        let root = sheet_path("", "/root");
+        let mid = sheet_path("/root", "/root/mid");
+        let leaf = sheet_path("/root/mid", "/root/mid/leaf");
+        let orphan = sheet_path("/root/missing/deep", "/root/missing/deep");
+        let dup_a = sheet_path("/root", "/root/dup-a");
+        let dup_b = sheet_path("/root", "/root/dup-b");
+        let paths = vec![
+            root.clone(),
+            mid.clone(),
+            leaf.clone(),
+            orphan.clone(),
+            dup_a,
+            dup_b.clone(),
+        ];
+        let exact = vec![root.clone(), mid.clone(), leaf.clone()];
+        assert_eq!(
+            parent_loaded_sheet_path(&exact, &leaf).map(|p| p.instance_path.as_str()),
+            Some("/root/mid")
+        );
+        // parent symbol path "/root/missing" has no exact entry; the
+        // longest ancestor-or-equal is "/root" (last tie: dup_b)
+        assert_eq!(
+            parent_loaded_sheet_path(&paths, &orphan).map(|p| p.instance_path.as_str()),
+            Some("/root/dup-b")
+        );
+        // no loaded entry at or above the dropped prefix -> no parent
+        let no_root = vec![mid.clone(), leaf.clone()];
+        assert_eq!(parent_loaded_sheet_path(&no_root, &mid), None);
+    }
 
     #[test]
     fn netname_sheet_path_uses_kicad_context_escape_rules() {

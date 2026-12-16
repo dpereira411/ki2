@@ -14824,23 +14824,12 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         let Some(sheet_uuid) = sheet_path.sheet_uuid.as_ref() else {
             continue;
         };
-        let parent_symbol_path = sheet_path
-            .symbol_path
-            .rsplit_once('/')
-            .map(|(parent, _)| parent)
-            .unwrap_or_default();
-        let parent_instance_path = inputs
-            .sheet_paths
-            .iter()
-            .filter(|candidate| {
-                crate::loader::path_is_self_or_descendant(
-                    parent_symbol_path,
-                    &candidate.symbol_path,
-                )
-            })
-            .max_by_key(|candidate| candidate.symbol_path.len())
-            .map(|candidate| candidate.instance_path.clone())
-            .unwrap_or_default();
+        let parent_instance_path = crate::loader::parent_loaded_sheet_path(
+            inputs.sheet_paths,
+            sheet_path,
+        )
+        .map(|candidate| candidate.instance_path.clone())
+        .unwrap_or_default();
 
         child_sheet_by_parent_and_uuid
             .entry(parent_instance_path)
