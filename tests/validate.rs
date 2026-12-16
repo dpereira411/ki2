@@ -2427,8 +2427,11 @@ fn cli_netlist_rejects_unknown_formats() {
         !output.status.success(),
         "netlist must reject unsupported formats"
     );
+    // upstream: SCH_EXPORT_NETLIST_COMMAND prints "Invalid format" and
+    //   returns CLI::EXIT_CODES::ERR_ARGS (1)
+    assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).expect("utf8 stderr");
-    assert!(stderr.contains("invalid netlist format"), "{stderr}");
+    assert!(stderr.contains("Invalid format"), "{stderr}");
 
     let _ = fs::remove_file(path);
 }
