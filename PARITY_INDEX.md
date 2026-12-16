@@ -291,8 +291,11 @@ Allowed `local_kind` values:
   evidence:
     - `src/connectivity.rs::tests::label_connectivity_diagnostics_are_decided_by_live_graph_owner`
     - existing ERC label behavior regressions in `tests/validate.rs`
-  blocker: fuller live bus-neighbor ownership, marker attachment, and direct `SCH_TEXT` dangling
-    state remain unported. Generation order follows RunERC's per-subgraph sequence via the
+  blocker: fuller live bus-neighbor ownership and marker attachment remain
+    unported (the `SCH_TEXT_T` case in ercCheckBusToBusConflicts is dead
+    upstream — SCH_TEXT is not connectable and never enters m_items;
+    native probe198 with a free-text bus label fires no conflict on
+    either binary). Generation order follows RunERC's per-subgraph sequence via the
     equivalence filter's phase/subrank/creation-rank keys (multiple-drivers subrank 0 before
     labels subrank 7; the colliding third label loses in both binaries, verified natively);
     upstream's first-dangling-label early return is subsumed (a dangling label forms its own
