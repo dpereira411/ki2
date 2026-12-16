@@ -44,16 +44,23 @@ KEYWORDS = {
     "wxCHECK", "wxASSERT", "wxFAIL_MSG", "assert",
 }
 SPICE_CLASSES = {"NETLIST_EXPORTER_SPICE", "NETLIST_EXPORTER_SPICE_MODEL"}
+SPICE_PREFIXES = ("SIM_", "SPICE_", "KIBIS", "IBIS")
 
-# Source-verified dispatch restriction: EESCHEMA_HELPERS::LoadSchematic
-# (eeschema/eeschema_helpers.cpp) selects only SCH_KICAD (.kicad_sch) or
-# SCH_LEGACY (.sch / fallback) plugins, so the generic SCH_IO virtual
-# fan-out for LoadSchematicFile is restricted to those two loaders.
-# Other SCH_IO plugins (Altium/Eagle/gEDA/LTspice/EasyEDA/Cadstar/Pads)
-# are reached by the GUI/importer paths, not by Phase 1 CLI jobs.
-VIRTUAL_RESTRICT = {
-    ("SCH_IO", "LoadSchematicFile"): {"SCH_IO_KICAD_SEXPR", "SCH_IO_KICAD_LEGACY"},
+# Source-verified dispatch restriction: Phase 1 CLI jobs select only KiCad
+# schematic/symbol plugins (SCH_IO_KICAD_SEXPR / SCH_IO_KICAD_LEGACY), so
+# SCH_IO virtual fan-out is restricted to those two plugins across all SCH_IO
+# methods (LoadSchematicFile, LoadSymbol, EnumerateSymbolLib, etc.).
+# Third-party importers (Altium/Eagle/gEDA/LTspice/EasyEDA/Cadstar/Pads) are
+# out of scope for Phase 1.
+VIRTUAL_CLASS_RESTRICT = {
+    "SCH_IO": {"SCH_IO_KICAD_SEXPR", "SCH_IO_KICAD_LEGACY"},
 }
+
+CLASS_DEF_RE = re.compile(
+    r"\b(?:class|struct)\s+"
+    r"(?:(?:APIEXPORT|KICAD_API|EDA_API|\[\[[^\]]*\]\]|alignas\s*\([^)]*\))\s+)*"
+    r"([A-Za-z_]\w*)(?:\s+final)?\s*(?::\s*([^{;]*?))?\s*\{"
+)
 
 
 def blank_strings_comments(text):
@@ -76,6 +83,23 @@ def blank_strings_comments(text):
                 if out[k] != "\n":
                     out[k] = " "
             i = j
+        elif c == "R" and i + 1 < n and text[i + 1] == '"' and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+            # C++11 raw string literal: R"delim(...)delim"
+            paren = text.find("(", i + 2)
+            if paren >= 0 and "\n" not in text[i + 2:paren]:
+                delim = text[i + 2:paren]
+                close_seq = f"){delim}\""
+                end_idx = text.find(close_seq, paren + 1)
+                j = n if end_idx < 0 else end_idx + len(close_seq)
+                for k in range(i, j):
+                    if out[k] != "\n":
+                        out[k] = " "
+                i = j
+            else:
+                i += 1
+        elif c == "'" and i > 0 and text[i - 1].isalnum():
+            # C++14 digit separator (e.g. 10'000), not a character literal
+            i += 1
         elif c in "\"'":
             quote = c
             j = i + 1
@@ -108,18 +132,27 @@ def match_brace(text, open_idx):
     return len(text) - 1
 
 
-def depth_map(text):
-    """Brace depth before each index (for top-level definition filtering)."""
-    depths = [0] * (len(text) + 1)
-    d = 0
+def namespace_scope_map(text):
+    """Return a list of bools: True where index is at file or namespace scope."""
+    in_ns_scope = [False] * (len(text) + 1)
+    # Stack entries are True for namespace braces, False for any other brace.
+    stack = []
+    ns_depth = 0
+    ns_re = re.compile(r"\bnamespace(?:\s+[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)?\s*$")
     for i, ch in enumerate(text):
-        depths[i] = d
+        in_ns_scope[i] = (len(stack) == ns_depth)
         if ch == "{":
-            d += 1
+            is_ns = (len(stack) == ns_depth) and bool(ns_re.search(text[max(0, i - 80):i]))
+            stack.append(is_ns)
+            if is_ns:
+                ns_depth += 1
         elif ch == "}":
-            d -= 1
-    depths[len(text)] = d
-    return depths
+            if stack:
+                was_ns = stack.pop()
+                if was_ns:
+                    ns_depth -= 1
+    in_ns_scope[len(text)] = (len(stack) == ns_depth)
+    return in_ns_scope
 
 
 DEF_RE = re.compile(
@@ -131,16 +164,16 @@ DEF_RE = re.compile(
 
 
 def is_spice_blocked(class_name, rel_file, blocked):
-    if class_name in SPICE_CLASSES:
+    if not blocked:
+        return False
+    if class_name in SPICE_CLASSES or class_name.startswith(SPICE_PREFIXES):
         return True
-    if class_name.startswith(("SIM_", "SPICE_")):
-        return True
-    return blocked and bool(re.match(r"sim/", rel_file))
+    return bool(re.match(r"sim/", rel_file))
 
 
 def _is_spice_class(node):
     cls = node.split("::")[-2] if "::" in node else ""
-    return cls in SPICE_CLASSES or cls.startswith(("SIM_", "SPICE_"))
+    return cls in SPICE_CLASSES or cls.startswith(SPICE_PREFIXES)
 
 
 class Analyzer:
@@ -190,7 +223,7 @@ class Analyzer:
             entry["bodies"].append((body, text))
 
     def _index_classes(self, rel, text):
-        for m in re.finditer(r"\b(?:class|struct)\s+([A-Za-z_]\w*)(?:\s+final)?\s*(?::\s*([^{;]*?))?\s*\{", text):
+        for m in CLASS_DEF_RE.finditer(text):
             cls = m.group(1)
             self.class_files.setdefault(cls, rel)
             if m.group(2):
@@ -208,9 +241,9 @@ class Analyzer:
                     self.member_types.setdefault((cls, mm.group(2)), mm.group(1))
 
     def _index_cpp_defs(self, rel, text):
-        depths = depth_map(text)
+        at_scope = namespace_scope_map(text)
         for m in DEF_RE.finditer(text):
-            if depths[m.start()] != 0:
+            if not at_scope[m.start()]:
                 continue
             full = m.group("name")
             if "::" in full:
@@ -226,23 +259,28 @@ class Analyzer:
             self._add_def(node, cls, method, rel, m.group("params"), (brace, end), text)
 
     def _index_inline_defs(self, rel, text):
-        for m in re.finditer(r"\b(?:class|struct)\s+([A-Za-z_]\w*)(?:\s+final)?\s*(?::\s*[^{;]*?)?\s*\{", text):
+        inline_re = re.compile(
+            r"(?<![\w:.>~])(?P<method>[A-Za-z_~]\w*)\s*"
+            r"\((?P<params>(?:[^()]|\([^()]*\))*)\)\s*"
+            r"(?:const\s*)?(?:noexcept(?:\([^)]*\))?\s*)?(?:override\s*)?(?:final\s*)?"
+            r"(?:->\s*[A-Za-z_][\w:<>,&*\s]*?)?(?:\s*:\s*[^{;]*?)?\{"
+        )
+        for m in CLASS_DEF_RE.finditer(text):
             cls = m.group(1)
             body_end = match_brace(text, m.end() - 1)
             body_start = m.end()
             body = text[body_start:body_end]
-            for dm in re.finditer(r"(?<![\w:.>~])([A-Za-z_~]\w*)\s*\((?:[^()]|\([^()]*\))*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:final\s*)?(?:\s*:\s*[^{;]*?)?\{", body):
+            for dm in inline_re.finditer(body):
                 # skip init-list entries: match immediately follows ") :" of a ctor
                 pre = body[:dm.start()].rstrip()
                 if pre.endswith(":") and pre[:-1].rstrip().endswith(")"):
                     continue
-                method = dm.group(1)
+                method = dm.group("method")
                 if method in KEYWORDS or method.startswith("operator"):
                     continue
-                brace = body_start + body.find("{", dm.start())
+                brace = body_start + body.find("{", dm.end() - 1)
                 end = match_brace(text, brace)
-                params_m = re.search(r"\((.*)\)\s*(?:const|noexcept|override|final|->|\{)", body[dm.start():], re.S)
-                params = params_m.group(1) if params_m else ""
+                params = dm.group("params")
                 self._add_def(f"{cls}::{method}", cls, method, rel, params, (brace, end), text)
 
     # ---- resolution ---------------------------------------------------
@@ -274,7 +312,7 @@ class Analyzer:
         return None, None
 
     def derived_overrides(self, cls, method):
-        restrict = VIRTUAL_RESTRICT.get((cls, method))
+        restrict = VIRTUAL_CLASS_RESTRICT.get(cls)
         out = set()
         stack = list(self.children.get(cls, ()))
         seen = set()
@@ -298,8 +336,7 @@ class Analyzer:
             if t and len(chunk.strip().split()) >= 2:
                 types[t.group(1)] = self._chunk_type(chunk)
         body = text[span[0]:span[1]]
-        header = text[max(0, span[0] - 4000):span[0]]
-        for scope in (header, body):
+        for scope in (body,):
             for mm in re.finditer(r"\bstd::(?:unique_ptr|shared_ptr)\s*<\s*([A-Za-z_]\w*)[^>]*>\s*[*&]?\s*([A-Za-z_]\w*)", scope):
                 types[mm.group(2)] = mm.group(1)
             for mm in re.finditer(r"\b([A-Za-z_]\w*)\s*<\s*([A-Za-z_]\w*)[^>]*>\s*[*&]?\s+([A-Za-z_]\w*)\s*(?=[=(;])", scope):
@@ -421,20 +458,12 @@ class Analyzer:
                         continue
                 if name[0].isupper() and name in self.class_files:
                     resolve_method(name, name)
-        for callee in list(out):
-            if callee.startswith("ext:"):
-                continue
-            ccls = callee.split("::")[-2] if "::" in callee else ""
-            if ccls in SPICE_CLASSES or ccls.startswith(("SIM_", "SPICE_")):
-                pass  # handled per-root traversal via blocked flag
         self.edges_cache[node] = out
         return out
 
     # ---- traversal ----------------------------------------------------
     def traverse(self, seeds, blocked=False):
         seen = {}
-        order = []
-        stack = list(seeds)
         for s in seeds:
             if s in self.defs:
                 seen[s] = None
@@ -453,7 +482,6 @@ class Analyzer:
                         continue
                     if callee not in seen:
                         seen[callee] = node
-                        order.append(callee)
                         nxt.append(callee)
             frontier = nxt
         return seen
@@ -461,22 +489,26 @@ class Analyzer:
 
 ROOTS = [
     ("validate", "ki2 validate (load-only validation path)",
-     ["SCH_IO_KICAD_SEXPR::LoadSchematicFile"], False,
+     ["SCH_IO_KICAD_SEXPR::LoadSchematicFile"], True,
      "Seeded at the exact plugin routine named by the user. The jobs below "
      "also reach it through EESCHEMA_JOBS_HANDLER::getSchematic -> "
-     "EESCHEMA_HELPERS::LoadSchematic -> SCH_IO_MGR::FindPlugin (virtual)."),
+     "EESCHEMA_HELPERS::LoadSchematic -> SCH_IO_MGR::FindPlugin (virtual). "
+     "SPICE/IBIS subtrees pruned per Phase 1 scope."),
     ("erc", "ki2 erc (EESCHEMA_JOBS_HANDLER job \"erc\")",
-     ["EESCHEMA_JOBS_HANDLER::JobSchErc"], False,
+     ["EESCHEMA_JOBS_HANDLER::JobSchErc"], True,
      "Upstream registers this job as JobSchErc (not JobErc); verified in "
-     "eeschema_jobs_handler.cpp Register(\"erc\", ...)."),
+     "eeschema_jobs_handler.cpp Register(\"erc\", ...). SPICE/IBIS subtrees "
+     "pruned per Phase 1 scope."),
     ("netlist", "ki2 netlist (non-SPICE formats only)",
      ["EESCHEMA_JOBS_HANDLER::JobExportNetlist"], True,
      "SPICE/SPICEMODEL branches pruned: NETLIST_EXPORTER_SPICE{,_MODEL} and "
      "eeschema/sim/ subtree are not traversed from this root."),
     ("bom", "ki2 bom (EESCHEMA_JOBS_HANDLER job \"bom\")",
-     ["EESCHEMA_JOBS_HANDLER::JobExportBom"], False, ""),
+     ["EESCHEMA_JOBS_HANDLER::JobExportBom"], True,
+     "SPICE/IBIS subtrees pruned per Phase 1 scope."),
     ("python-bom", "ki2 python-bom (EESCHEMA_JOBS_HANDLER job \"pythonbom\")",
-     ["EESCHEMA_JOBS_HANDLER::JobExportPythonBom"], False, ""),
+     ["EESCHEMA_JOBS_HANDLER::JobExportPythonBom"], True,
+     "SPICE/IBIS subtrees pruned per Phase 1 scope."),
 ]
 
 
@@ -566,7 +598,7 @@ def main():
               f"@ `{rev}`. Regenerate:")
     md.append("")
     md.append("```sh")
-    md.append("python3 tools/phase1_reachability.py --kicad /Users/Daniel/Desktop/kicad")
+    md.append("python3 tools/phase1_reachability.py --kicad <path-to-kicad>")
     md.append("```")
     md.append("")
     md.append("Full expanded tree: `PHASE1_REACHABILITY_TREE.txt` (same directory). "
@@ -579,7 +611,6 @@ def main():
     md.append("")
     md.append("| ki2 command | Upstream entrypoint | Internal methods | Classes |")
     md.append("|---|---|---:|---:|")
-    labels = {k: l for k, l, *_ in [(r[0], r[1]) for r in ROOTS]}
     for key, label, seeds, blocked, note in ROOTS:
         nodes = sets[key]
         md.append(f"| {key} | `{seeds[0]}` | {len(nodes)} | {len(classes_of(nodes))} |")
