@@ -19825,6 +19825,7 @@ pub(crate) fn reduced_project_subgraph_has_non_bus_entry_owner(
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct ReducedProjectBusToNetConflict {
     pub(crate) diagnostic_path: Option<std::path::PathBuf>,
+    pub(crate) at: PointKey,
 }
 
 #[derive(Debug)]
@@ -19986,6 +19987,7 @@ pub(crate) enum ReducedProjectHierarchicalSheetEvent {
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct ReducedProjectBusToNetConflictEvent {
     pub(crate) diagnostic_path: Option<std::path::PathBuf>,
+    pub(crate) at: PointKey,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -20033,6 +20035,8 @@ pub(crate) fn reduced_project_subgraph_bus_to_net_conflict(
 
     let mut has_bus_item = !subgraph.bus_items.is_empty();
     let mut has_net_item = !subgraph.wire_items.is_empty();
+    // upstream: marker at the first net item (m_items order)
+    let mut net_at = subgraph.wire_items.first().map(|item| item.start);
     let mut diagnostic_path = subgraph
         .wire_items
         .first()
@@ -20053,6 +20057,9 @@ pub(crate) fn reduced_project_subgraph_bus_to_net_conflict(
             has_bus_item = true;
         } else {
             has_net_item = true;
+            if net_at.is_none() {
+                net_at = Some(label.at);
+            }
             diagnostic_path.get_or_insert_with(|| label.schematic_path.clone());
         }
     }
@@ -20062,6 +20069,9 @@ pub(crate) fn reduced_project_subgraph_bus_to_net_conflict(
             has_bus_item = true;
         } else {
             has_net_item = true;
+            if net_at.is_none() {
+                net_at = Some(pin.at);
+            }
             diagnostic_path.get_or_insert_with(|| pin.schematic_path.clone());
         }
     }
@@ -20071,11 +20081,17 @@ pub(crate) fn reduced_project_subgraph_bus_to_net_conflict(
             has_bus_item = true;
         } else {
             has_net_item = true;
+            if net_at.is_none() {
+                net_at = Some(port.at);
+            }
             diagnostic_path.get_or_insert_with(|| port.schematic_path.clone());
         }
     }
 
-    (has_bus_item && has_net_item).then_some(ReducedProjectBusToNetConflict { diagnostic_path })
+    (has_bus_item && has_net_item).then_some(ReducedProjectBusToNetConflict {
+        diagnostic_path,
+        at: net_at.unwrap_or(PointKey(0, 0)),
+    })
 }
 
 // upstream: CONNECTION_GRAPH::ercCheckBusToNetConflicts bus/net item classification branch or none
@@ -20102,6 +20118,10 @@ fn live_reduced_subgraph_bus_to_net_conflict(
 
     let mut has_bus_item = !subgraph.bus_items.is_empty();
     let mut has_net_item = !subgraph.wire_items.is_empty();
+    let mut net_at = subgraph
+        .wire_items
+        .first()
+        .map(|item| item.borrow().start);
     let mut diagnostic_path = subgraph
         .wire_items
         .first()
@@ -20123,6 +20143,9 @@ fn live_reduced_subgraph_bus_to_net_conflict(
             has_bus_item = true;
         } else {
             has_net_item = true;
+            if net_at.is_none() {
+                net_at = Some(label.at);
+            }
             diagnostic_path.get_or_insert_with(|| label.schematic_path.clone());
         }
     }
@@ -20133,6 +20156,9 @@ fn live_reduced_subgraph_bus_to_net_conflict(
             has_bus_item = true;
         } else {
             has_net_item = true;
+            if net_at.is_none() {
+                net_at = Some(pin.at);
+            }
             diagnostic_path.get_or_insert_with(|| pin.schematic_path.clone());
         }
     }
@@ -20143,11 +20169,17 @@ fn live_reduced_subgraph_bus_to_net_conflict(
             has_bus_item = true;
         } else {
             has_net_item = true;
+            if net_at.is_none() {
+                net_at = Some(port.at);
+            }
             diagnostic_path.get_or_insert_with(|| port.schematic_path.clone());
         }
     }
 
-    (has_bus_item && has_net_item).then_some(ReducedProjectBusToNetConflict { diagnostic_path })
+    (has_bus_item && has_net_item).then_some(ReducedProjectBusToNetConflict {
+        diagnostic_path,
+        at: net_at.unwrap_or(PointKey(0, 0)),
+    })
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -20164,7 +20196,7 @@ pub(crate) fn reduced_project_subgraph_bus_to_bus_conflict(
     subgraph: &ReducedProjectSubgraphEntry,
 ) -> Option<ReducedProjectBusToBusConflict> {
     let label_members = subgraph.label_links.iter().find_map(|label| {
-        (matches!(label.kind, LabelKind::Local | LabelKind::Global)
+        (matches!(label.kind, LabelKind::Global)
             && reduced_connection_is_bus(label.connection.connection_type))
         .then_some(
             label
@@ -20193,7 +20225,7 @@ pub(crate) fn reduced_project_subgraph_bus_to_bus_conflict(
     let mut diagnostic_path = None::<std::path::PathBuf>;
     let label_at = subgraph.label_links.iter().find_map(|label| {
         (reduced_connection_is_bus(label.connection.connection_type)
-            && matches!(label.kind, LabelKind::Local | LabelKind::Global))
+            && matches!(label.kind, LabelKind::Global))
         .then(|| {
             diagnostic_path.get_or_insert_with(|| label.schematic_path.clone());
             [f64::from_bits(label.at.0), f64::from_bits(label.at.1)]
@@ -20227,7 +20259,7 @@ fn live_reduced_subgraph_bus_to_bus_conflict(
     let label_members = subgraph.label_links.iter().find_map(|label| {
         let label = label.borrow();
         let connection = label.connection.borrow();
-        (matches!(label.kind, LabelKind::Local | LabelKind::Global)
+        (matches!(label.kind, LabelKind::Global)
             && reduced_connection_is_bus(connection.connection_type))
         .then(|| {
             connection
@@ -20269,7 +20301,7 @@ fn live_reduced_subgraph_bus_to_bus_conflict(
     let label_at = subgraph.label_links.iter().find_map(|label| {
         let label = label.borrow();
         (reduced_connection_is_bus(label.connection.borrow().connection_type)
-            && matches!(label.kind, LabelKind::Local | LabelKind::Global))
+            && matches!(label.kind, LabelKind::Global))
         .then(|| {
             diagnostic_path.get_or_insert_with(|| label.schematic_path.clone());
             [f64::from_bits(label.at.0), f64::from_bits(label.at.1)]
@@ -22507,6 +22539,7 @@ pub(crate) fn reduced_project_bus_to_net_conflicts(
             if let Some(conflict) = live_reduced_subgraph_bus_to_net_conflict(&subgraph) {
                 events.push(ReducedProjectBusToNetConflictEvent {
                     diagnostic_path: conflict.diagnostic_path,
+                    at: conflict.at,
                 });
             }
         }
@@ -22519,6 +22552,7 @@ pub(crate) fn reduced_project_bus_to_net_conflicts(
             if let Some(conflict) = reduced_project_subgraph_bus_to_net_conflict(subgraph) {
                 events.push(ReducedProjectBusToNetConflictEvent {
                     diagnostic_path: conflict.diagnostic_path,
+                    at: conflict.at,
                 });
             }
         }
@@ -60154,6 +60188,53 @@ mod upstream_connectivity_algo_tests {
                 .iter()
                 .any(|d| d.code == "erc-hier-label-mismatch"),
             "post-error hier label must not survive: {diagnostics:#?}"
+        );
+    }
+
+    // Upstream: CONNECTION_GRAPH::ercCheckBusToNetConflicts() uses
+    // the ERCE_BUS_TO_NET_CONFLICT default message with the marker
+    // at the first net item; ercCheckBusToBusConflicts() likewise
+    // uses its default message at the bus label. Native-verified
+    // with kicad-cli 10.0.0 (junction-joined net wire on a bus).
+    #[test]
+    fn upstream_bus_to_net_conflict_marker_at_net_item() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let path = env::temp_dir().join(format!(
+            "ki2_bus_to_net_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (bus (pts (xy 10 10) (xy 50 10)) (stroke (width 0) (type default)) (uuid "74000000-0000-0000-0000-0000000000b1"))
+  (wire (pts (xy 30 10) (xy 30 20)) (stroke (width 0) (type default)) (uuid "74000000-0000-0000-0000-0000000000b2"))
+  (junction (at 30 10) (diameter 0) (color 0 0 0 0) (uuid "74000000-0000-0000-0000-0000000000d1"))
+)"#,
+        )
+        .expect("write schematic");
+        let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let diagnostics = crate::erc::run(&project);
+        let _ = std::fs::remove_file(&path);
+        let conflicts: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.code == "erc-bus-to-net-conflict")
+            .collect();
+        assert_eq!(conflicts.len(), 1, "{diagnostics:#?}");
+        assert_eq!(
+            conflicts[0].message,
+            "Invalid connection between bus and net items"
+        );
+        assert_eq!(conflicts[0].marker_position_iu, Some((300000, 100000)));
+        assert!(
+            diagnostics
+                .iter()
+                .all(|d| d.code != "erc-bus-to-bus-conflict"),
+            "{diagnostics:#?}"
         );
     }
 

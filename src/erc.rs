@@ -3312,6 +3312,11 @@ pub fn check_bus_to_net_conflicts(project: &SchematicProject) -> Vec<Diagnostic>
     let graph = project.reduced_project_net_graph(false);
 
     for conflict in reduced_project_bus_to_net_conflicts(&graph) {
+        let identity_path = conflict
+            .diagnostic_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
         diagnostics.push(Diagnostic {
             severity: Severity::Error,
             code: "erc-bus-to-net-conflict",
@@ -3322,8 +3327,12 @@ pub fn check_bus_to_net_conflicts(project: &SchematicProject) -> Vec<Diagnostic>
             line: None,
             column: None,
             marker_subgraph_rank: None,
-            marker_position_iu: None,
-            marker_identity: None,
+            // upstream: marker at the first net item's position
+            marker_position_iu: Some(marker_iu_from_point_key(conflict.at)),
+            marker_identity: Some(format!(
+                "bus-to-net:{}:{}:{}",
+                identity_path, conflict.at.0, conflict.at.1
+            )),
         });
     }
 
@@ -3344,21 +3353,30 @@ pub fn check_bus_to_bus_conflicts(project: &SchematicProject) -> Vec<Diagnostic>
     let graph = project.reduced_project_net_graph(false);
 
     for conflict in reduced_project_bus_to_bus_conflicts(&graph) {
+        let identity_path = conflict
+            .diagnostic_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
         diagnostics.push(Diagnostic {
             severity: Severity::Error,
             code: "erc-bus-to-bus-conflict",
             kind: crate::diagnostic::DiagnosticKind::Validation,
-            message: format!(
-                "Bus label and port do not share members at {}, {}",
-                conflict.label_at[0], conflict.label_at[1]
-            ),
+            // upstream: ERCE_BUS_TO_BUS_CONFLICT default message
+            message: "Buses are graphically connected but share no bus members".to_string(),
             path: conflict.diagnostic_path,
             span: None,
             line: None,
             column: None,
             marker_subgraph_rank: None,
-            marker_position_iu: None,
-            marker_identity: None,
+            // upstream: marker at the bus label's position
+            marker_position_iu: Some(marker_iu(conflict.label_at)),
+            marker_identity: Some(format!(
+                "bus-to-bus:{}:{}:{}",
+                identity_path,
+                conflict.label_at[0].to_bits(),
+                conflict.label_at[1].to_bits()
+            )),
         });
     }
 
