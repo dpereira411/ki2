@@ -348,8 +348,9 @@ Allowed `local_kind` values:
       `spice_library_grammar_parses_body_units_and_controls`,
       `spice_library_grammar_reports_exact_native_error_shapes`
       (full spiceSourceGrammar via `src/spice_grammar.rs`, probe227/227b + edge cases)
-  blocker: per-include catch semantics for parse errors from included files are
-    approximated; IBIS library reporter branches not ported
+  blocker: IBIS library reporter branches not ported; include not-found
+    reports use raw-path joins without upstream's env-var/SPICE_LIB_DIR
+    expansion pass
 
 - upstream: SPICE_LIBRARY_PARSER::parseFile (+ the resolve-one-name slice of
     SPICE_LIBRARY_PARSER::ReadFile / SIM_LIBRARY::FindModel)
@@ -368,7 +369,10 @@ Allowed `local_kind` values:
     nested `.subckt`-interior nodes are parse-tree children and never visited,
     matching upstream. ki2 resolves one wanted name instead of materializing the
     full model queue; per-include IO_ERROR/parse-error reporting is surfaced
-    through the ERC sim-model reading-error path, not the resolver.
+    through the ERC sim-model reading-error path
+    (`erc.rs::collect_spice_library_reading_messages`, probes 228/228b:
+    not-found + File-does-not-exist for failed includes, nested grammar errors
+    reported in place; failed includes never stop the outer loop).
 
 - upstream: assorted exercised `ERC_TESTER` leaf checks
   local: multiple public checks in `src/erc.rs`

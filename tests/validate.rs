@@ -5525,6 +5525,140 @@ fn erc_simulation_model_issues_report_library_reading_errors() {
 }
 
 #[test]
+fn erc_simulation_model_reports_missing_include_file() {
+    // upstream: SPICE_LIBRARY_PARSER::parseFile visits root-level
+    //   .include nodes even when the wanted model resolves from the
+    //   top file (probe228: ResolveEmbeddedLibraryPath's not-found
+    //   report followed by the SafeReadFile IO_ERROR report; no
+    //   could-not-find-base line because the model still enqueues)
+    let lib_symbol = r#"(symbol "Device:R"
+      (symbol "R_1_1"
+        (pin passive line (at 0 3.81 270) (length 1.27)
+          (name "~" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 0 -3.81 90) (length 1.27)
+          (name "~" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))))"#;
+    let src = format!(
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "40000000-0000-0000-0000-0000000000a1")
+  (paper "A4")
+  (lib_symbols
+    {lib_symbol})
+  (symbol (lib_id "Device:R") (at 100 50 0) (unit 1)
+    (uuid "40000000-0000-0000-0000-0000000000a2")
+    (property "Reference" "R1" (at 100 45 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "R" (at 100 55 0) (effects (font (size 1.27 1.27))))
+    (property "Sim.Device" "SPICE" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Library" "top228.lib.spice" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Name" "rmod" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
+    (pin "1" (uuid "40000000-0000-0000-0000-0000000000a3"))
+    (pin "2" (uuid "40000000-0000-0000-0000-0000000000a4")))
+)"#
+    );
+    let path = temp_schematic("erc_sim_missing_include", &src);
+    let dir = path.parent().expect("temp dir").to_path_buf();
+    fs::write(
+        dir.join("top228.lib.spice"),
+        ".include \"missing228.inc\"\n.model rmod R(r=1)\n",
+    )
+    .expect("write top library");
+    let pro_path = path.with_extension("kicad_pro");
+    fs::write(
+        &pro_path,
+        r#"{"meta": {"filename": "x.kicad_pro", "version": 1}, "erc": {"rule_severities": {"simulation_model_issue": "error"}}, "sheets": [["40000000-0000-0000-0000-0000000000a1", "root"]]}"#,
+    )
+    .expect("write companion project");
+    let loaded = load_schematic_tree(Path::new(&path)).expect("must load");
+    let project = SchematicProject::from_load_result(loaded);
+    let messages: Vec<String> = erc::run(&project)
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "erc-simulation-model-issue")
+        .map(|diagnostic| diagnostic.message.clone())
+        .collect();
+
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].contains("Simulation model library not found at '"));
+    assert!(messages[0].contains("missing228.inc'"));
+    assert!(messages[0].contains("File 'missing228.inc' does not exist."));
+    assert!(!messages[0].contains("could not find base model"));
+
+    let _ = fs::remove_file(&path);
+    let _ = fs::remove_file(&pro_path);
+    let _ = fs::remove_file(dir.join("top228.lib.spice"));
+}
+
+#[test]
+fn erc_simulation_model_reports_include_grammar_error() {
+    // upstream: a nested parseFile catches its own parse_error and
+    //   reports '<resolved abs path>:line:col: message' (probe228b);
+    //   the outer file's models still enqueue and no base-model
+    //   error is reported
+    let lib_symbol = r#"(symbol "Device:R"
+      (symbol "R_1_1"
+        (pin passive line (at 0 3.81 270) (length 1.27)
+          (name "~" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 0 -3.81 90) (length 1.27)
+          (name "~" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))))"#;
+    let src = format!(
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "40000000-0000-0000-0000-0000000000b1")
+  (paper "A4")
+  (lib_symbols
+    {lib_symbol})
+  (symbol (lib_id "Device:R") (at 100 50 0) (unit 1)
+    (uuid "40000000-0000-0000-0000-0000000000b2")
+    (property "Reference" "R1" (at 100 45 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "R" (at 100 55 0) (effects (font (size 1.27 1.27))))
+    (property "Sim.Device" "SPICE" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Library" "top228b.lib.spice" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Name" "rmod" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
+    (pin "1" (uuid "40000000-0000-0000-0000-0000000000b3"))
+    (pin "2" (uuid "40000000-0000-0000-0000-0000000000b4")))
+)"#
+    );
+    let path = temp_schematic("erc_sim_include_grammar_error", &src);
+    let dir = path.parent().expect("temp dir").to_path_buf();
+    fs::write(
+        dir.join("top228b.lib.spice"),
+        ".include \"broken228.inc\"\n.model rmod R(r=1)\n",
+    )
+    .expect("write top library");
+    fs::write(
+        dir.join("broken228.inc"),
+        ".model good R(r=1)\n.model bad R(1)\n",
+    )
+    .expect("write broken include");
+    let pro_path = path.with_extension("kicad_pro");
+    fs::write(
+        &pro_path,
+        r#"{"meta": {"filename": "x.kicad_pro", "version": 1}, "erc": {"rule_severities": {"simulation_model_issue": "error"}}, "sheets": [["40000000-0000-0000-0000-0000000000b1", "root"]]}"#,
+    )
+    .expect("write companion project");
+    let loaded = load_schematic_tree(Path::new(&path)).expect("must load");
+    let project = SchematicProject::from_load_result(loaded);
+    let messages: Vec<String> = erc::run(&project)
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "erc-simulation-model-issue")
+        .map(|diagnostic| diagnostic.message.clone())
+        .collect();
+
+    assert_eq!(messages.len(), 1);
+    assert!(
+        messages[0]
+            .contains("broken228.inc:2:14: expected newline")
+    );
+    assert!(!messages[0].contains("could not find base model"));
+
+    let _ = fs::remove_file(&path);
+    let _ = fs::remove_file(&pro_path);
+    let _ = fs::remove_file(dir.join("top228b.lib.spice"));
+    let _ = fs::remove_file(dir.join("broken228.inc"));
+}
+
+#[test]
 fn erc_simulation_model_subckt_pin_names_match_before_index_fallback() {
     // upstream: SIM_MODEL::AssignSymbolPinNumberToModelPin matches
     //   the exact model pin name first ("99" is a subckt formal pin

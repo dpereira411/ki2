@@ -21,6 +21,7 @@ use crate::symbol_library::{
     FootprintLibraryManager, FootprintLinkError, SymbolLibraryLocation, SymbolLibraryManager,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 // Upstream parity: local entrypoint for the implemented `ERC_TESTER` slice. This is not a 1:1
 // KiCad ERC runner because the current tree still lacks markers, the full pin-conflict matrix,
@@ -5377,6 +5378,90 @@ fn sim_normalize_path(path: &str) -> String {
 }
 
 // upstream: SIM_LIB_MGR::ResolveLibraryPath not-found report
+// upstream: SPICE_LIBRARY_PARSER::parseFile reporter accumulation for
+//   a filesystem library tree: this file's parse_error is reported and
+//   the whole file contributes no models (parse throws before any
+//   node is delivered), then each root-level dotInclude node is
+//   visited in document order — the pathResolver failure report
+//   (ResolveEmbeddedLibraryPath's second ResolveLibraryPath call) and
+//   the SafeReadFile IO_ERROR report are followed by a recursive visit
+//   of the resolved file; a failed include never stops the outer loop.
+//   The visited guard is local safety: upstream recurses unguarded, so
+//   cyclic includes abort upstream where ki2 stops visiting.
+// parity_status: same
+// local_kind: upstream-native
+// divergence: include existence checks use raw-path joins against the
+//   including file's directory and the project directory (upstream
+//   additionally expands environment variables and SPICE_LIB_DIR
+//   before the not-found report); embedded-file sources are not walked
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn collect_spice_library_reading_messages(
+    project: &SchematicProject,
+    source_path: &Path,
+    visited: &mut Vec<PathBuf>,
+    messages: &mut Vec<String>,
+) {
+    if visited.iter().any(|visited_path| visited_path == source_path) {
+        return;
+    }
+
+    visited.push(source_path.to_path_buf());
+
+    let Ok(text) = std::fs::read_to_string(source_path) else {
+        return;
+    };
+
+    if let Some((line, col, message)) = crate::sim::spice_library_grammar_error(&text) {
+        messages.push(format!("{}:{line}:{col}: {message}", source_path.display()));
+        return;
+    }
+
+    let Ok(nodes) = crate::spice_grammar::library_nodes(&text) else {
+        return;
+    };
+
+    let project_dir = project
+        .root_path
+        .parent()
+        .map(|dir| dir.to_path_buf())
+        .unwrap_or_default();
+
+    for node in nodes {
+        let crate::spice_grammar::LibraryNode::Include { path } = node else {
+            continue;
+        };
+
+        let include_path = Path::new(&path);
+        let base_dir = source_path.parent().unwrap_or_else(|| Path::new(""));
+        let resolved = if include_path.is_absolute() && include_path.exists() {
+            Some(include_path.to_path_buf())
+        } else {
+            let beside_base = base_dir.join(&path);
+            let beside_project = project_dir.join(&path);
+
+            if beside_base.exists() {
+                Some(beside_base)
+            } else if beside_project.exists() {
+                Some(beside_project)
+            } else {
+                None
+            }
+        };
+
+        match resolved {
+            Some(resolved) => {
+                collect_spice_library_reading_messages(project, &resolved, visited, messages);
+            }
+            None => {
+                messages.push(sim_library_not_found_message(project, &path));
+                messages.push(format!("File '{path}' does not exist."));
+            }
+        }
+    }
+}
+
 fn sim_library_not_found_message(project: &SchematicProject, library_path: &str) -> String {
     let expanded = sim_expand_env_vars(project, library_path).replace('\\', "/");
     let project_dir = project
@@ -5601,29 +5686,26 @@ fn sim_model_issue_messages(
                     }
                 }
                 Some(resolved) => {
+                    // upstream: SPICE_LIBRARY_PARSER::ReadFile runs
+                    //   during SIM_LIBRARY::Create, before the
+                    //   Sim.Name/base-model checks; parseFile reports
+                    //   this file's parse error and each root-level
+                    //   include's pathResolver/read failures in
+                    //   document order
+                    if let crate::model::SimLibrarySource::Filesystem(path) = &resolved.source {
+                        let mut visited = Vec::new();
+                        collect_spice_library_reading_messages(
+                            project,
+                            path,
+                            &mut visited,
+                            &mut messages,
+                        );
+                    }
                     if name.is_empty() {
                         messages.push(
                             "Error loading simulation model: no 'Sim.Name' field".to_string(),
                         );
                     } else if sim.is_some_and(|sim| sim.resolved_kind.is_none()) {
-                        // upstream: SPICE_LIBRARY_PARSER::parseFile
-                        //   reports the first grammar error (pegtl
-                        //   input name is the library path) and
-                        //   registers no models from the file
-                        if let crate::model::SimLibrarySource::Filesystem(path) =
-                            &resolved.source
-                        {
-                            if let Ok(text) = std::fs::read_to_string(path) {
-                                if let Some((line, col, message)) =
-                                    crate::sim::spice_library_grammar_error(&text)
-                                {
-                                    messages.push(format!(
-                                        "{}:{line}:{col}: {message}",
-                                        path.display()
-                                    ));
-                                }
-                            }
-                        }
                         let library_display = match &resolved.source {
                             crate::model::SimLibrarySource::Filesystem(path) => {
                                 path.to_string_lossy().to_string()

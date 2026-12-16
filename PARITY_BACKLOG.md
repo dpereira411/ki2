@@ -2665,8 +2665,19 @@ those routes.
   and comments). Verified against 798-case PEGTL differential corpus
   and all 32 probe227/probe227b native error positions; local list
   guard avoids upstream's non-terminating star loop on `.model x CPL
-  a=1`. Remaining: per-include parse-error catch semantics and IBIS
-  reporter branches. `SPICE_LIBRARY_PARSER::parseFile`'s root-level
+  a=1`. Per-include parse-error catch semantics ported 2026-12-16
+  (`collect_spice_library_reading_messages` in erc.rs, probes
+  228/228b): ReadFile's reporter accumulation now walks the
+  filesystem library tree in document order — this file's parse
+  error (parse throws before any node), then per root-level include
+  the pathResolver not-found report + SafeReadFile
+  "File '<raw>' does not exist." (ResolveEmbeddedLibraryPath's two
+  ResolveLibraryPath calls), recursing into resolvable includes;
+  failed includes never stop the outer loop and reports fire even
+  when the wanted model resolves from the top file. Remaining:
+  env-var/SPICE_LIB_DIR expansion before include not-found reports
+  uses raw-path joins, and IBIS reporter branches are unported.
+  `SPICE_LIBRARY_PARSER::parseFile`'s root-level
   parse-tree node walk ported 2026-12-16 (`library_nodes` in
   `src/spice_grammar.rs` + document-order resolution in
   `resolve_spice_model_from_source`): root-level modelUnit (incl.
