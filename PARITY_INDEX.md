@@ -390,9 +390,9 @@ Allowed `local_kind` values:
     - `collect_xml_design`, `collect_xml_nets`, `render_reduced_xml_netlist`, and
       `render_reduced_kicad_netlist` carry inline parity comments
   blocker: fuller exporter base and schema fidelity remain missing;
-    non-XML formats cadstar ported 2026-12-16 (byte-identical to
-    kicad-cli modulo date/version on corpus fixtures); spice,
-    spicemodel, pads, allegro, and orcadpcb2 formats remain unported
+    non-XML formats cadstar and pads ported 2026-12-16 (byte-identical
+    to kicad-cli modulo date/version on corpus fixtures); spice,
+    spicemodel, allegro, and orcadpcb2 formats remain unported
   notes: top export boundaries are documented, but helper coverage is still uneven and should be
     tightened when touched
 

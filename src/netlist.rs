@@ -1993,25 +1993,11 @@ pub fn render_reduced_cadstar_netlist(project: &SchematicProject) -> String {
 
     out.push('\n');
 
-    let entries = collect_reduced_project_net_map(project, false);
-    let mut all_nets: Vec<(String, Vec<(String, String)>)> = entries
-        .iter()
-        .map(|entry| {
-            let mut pins: Vec<(String, String)> = entry
-                .base_pins
-                .iter()
-                .map(|pin| {
-                    (
-                        pin.reference.clone().unwrap_or_default(),
-                        pin.number.clone().unwrap_or_default(),
-                    )
-                })
-                .collect();
-            pins.sort();
-            pins.dedup();
-            (format!("\"{}\"", entry.name), pins)
-        })
-        .collect();
+    let mut all_nets: Vec<(String, Vec<(String, String)>)> =
+        collect_base_exporter_nets(project)
+            .into_iter()
+            .map(|(name, pins)| (format!("\"{name}\""), pins))
+            .collect();
     all_nets.sort_by(|a, b| a.0.cmp(&b.0));
 
     for (net_name, pins) in &all_nets {
@@ -2041,6 +2027,161 @@ pub fn render_reduced_cadstar_netlist(project: &SchematicProject) -> String {
     }
 
     out.push_str("\n.END\n");
+    out
+}
+
+// upstream: NETLIST_EXPORTER_CADSTAR/PADS writeListOfNets net collection
+//   (GetNetMap pins sorted by ref then shown number, consecutive
+//   duplicates removed, nets sorted by name)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: pins come from the reduced net map base pins (shown
+//   numbers) instead of live subgraph SCH_PIN items
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn collect_base_exporter_nets(
+    project: &SchematicProject,
+) -> Vec<(String, Vec<(String, String)>)> {
+    let entries = collect_reduced_project_net_map(project, false);
+    let mut all_nets: Vec<(String, Vec<(String, String)>)> = entries
+        .iter()
+        .map(|entry| {
+            let mut pins: Vec<(String, String)> = entry
+                .base_pins
+                .iter()
+                .map(|pin| {
+                    (
+                        pin.reference.clone().unwrap_or_default(),
+                        pin.number.clone().unwrap_or_default(),
+                    )
+                })
+                .collect();
+            pins.sort();
+            pins.dedup();
+            (entry.name.clone(), pins)
+        })
+        .collect();
+    all_nets.sort_by(|a, b| a.0.cmp(&b.0));
+    all_nets
+}
+
+// upstream: NETLIST_EXPORTER_PADS::WriteNetlist + writeListOfNets
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: component walk mirrors the Cadstar reduced walk
+//   (UUID order, multi-unit dedup, own excluded-from-board flag);
+//   footprint falls back to the value field when empty (trimmed,
+//   spaces to underscores) per upstream
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub fn render_reduced_pads_netlist(project: &SchematicProject) -> String {
+    let mut out = String::new();
+    out.push_str("*PADS-PCB*\n*PART*\n");
+
+    let mut seen_multi_unit_refs: std::collections::BTreeSet<String> =
+        std::collections::BTreeSet::new();
+    for sheet_path in exporter_sheet_paths(project) {
+        let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
+            continue;
+        };
+        let mut symbols: Vec<&crate::model::Symbol> = schematic
+            .screen
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                SchItem::Symbol(symbol) => Some(symbol),
+                _ => None,
+            })
+            .collect();
+        symbols.sort_by(|a, b| {
+            a.uuid
+                .as_deref()
+                .unwrap_or_default()
+                .cmp(b.uuid.as_deref().unwrap_or_default())
+        });
+
+        for symbol in symbols {
+            let Some(lib_symbol) = symbol.lib_symbol.as_ref() else {
+                continue;
+            };
+            let state =
+                project.cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path);
+            let Some(reference) = crate::loader::resolved_symbol_text_property_value_with_state(
+                &project.schematics,
+                &project.sheet_paths,
+                sheet_path,
+                project.project.as_ref(),
+                project.current_variant(),
+                symbol,
+                &state,
+                "Reference",
+                None,
+            ) else {
+                continue;
+            };
+            if reference.starts_with('#') {
+                continue;
+            }
+            if lib_symbol.unit_count() > 1 && !seen_multi_unit_refs.insert(reference.clone()) {
+                continue;
+            }
+            if !symbol.on_board {
+                continue;
+            }
+            let resolve_field = |field_name: &str| {
+                crate::loader::resolved_symbol_text_property_value_with_state(
+                    &project.schematics,
+                    &project.sheet_paths,
+                    sheet_path,
+                    project.project.as_ref(),
+                    project.current_variant(),
+                    symbol,
+                    &state,
+                    field_name,
+                    None,
+                )
+                .unwrap_or_default()
+            };
+            let mut footprint = resolve_field("Footprint")
+                .trim()
+                .replace(' ', "_");
+            if footprint.is_empty() {
+                footprint = resolve_field("Value").replace(' ', "_").trim().to_string();
+            }
+            out.push_str(&format!("{:<16} {}\n", reference, footprint));
+        }
+    }
+
+    out.push_str("\n*NET*\n");
+
+    for (net_name, pins) in &collect_base_exporter_nets(project) {
+        let mut net_conns: Vec<String> = Vec::new();
+        for (reference, pin_text) in pins {
+            if reference.starts_with('#') {
+                continue;
+            }
+            let pin4: String = pin_text.chars().take(4).collect();
+            net_conns.push(format!("{reference}.{pin4}"));
+        }
+        if net_conns.len() > 1 {
+            out.push_str(&format!("*SIGNAL* {}\n", net_name));
+            let mut cnt = 0usize;
+            for conn in &net_conns {
+                out.push_str(conn);
+                if cnt != 0 && cnt % 6 == 0 {
+                    out.push('\n');
+                } else {
+                    out.push(' ');
+                }
+                cnt += 1;
+            }
+            out.push('\n');
+        }
+    }
+
+    out.push_str("*END*\n");
     out
 }
 
