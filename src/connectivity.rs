@@ -21694,7 +21694,10 @@ pub(crate) fn reduced_project_label_connectivity_subgraphs(
 // parity_status: partial
 // local_kind: local-only-transitional
 // divergence: emits graph-owned findings from reduced label snapshots and live subgraph summaries;
-// marker creation and full SCH_TEXT item identity remain outside this owner
+// marker creation and full SCH_TEXT item identity remain outside this owner. Upstream's
+// first-dangling-label early return is subsumed here: a dangling label (no pin/label/
+// no-connect end or wire/bus segment hit at its position) forms its own subgraph, so the
+// per-label continue below emits the same single marker
 // local_only_reason: keeps label rule decisions in the graph layer, matching KiCad's ownership,
 // while ERC retains only diagnostic presentation
 // replaced_by: full live CONNECTION_SUBGRAPH and SCH_TEXT marker-owner path
@@ -60047,6 +60050,57 @@ mod upstream_connectivity_algo_tests {
         assert_eq!(position_of("field boom"), Some((220000, 240000)));
         assert_eq!(position_of("lib text warn"), Some((200000, 200000)));
         assert_eq!(position_of("loose text"), Some((400000, 400000)));
+    }
+
+    // Upstream: RunERC per-subgraph order runs
+    // ercCheckMultipleDrivers (subrank 0) before ercCheckLabels
+    // (subrank 7); a third label whose marker squared-length
+    // collides with the conflict marker's loses the
+    // visitMarkers equivalence race. Native-verified with
+    // kicad-cli 10.0.0 (conflict + 2 dangling labels kept, the
+    // colliding NET_A label at (10,18) dropped in both).
+    #[test]
+    fn upstream_multiple_drivers_precedes_labels_in_collision() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let path = env::temp_dir().join(format!(
+            "ki2_driver_label_order_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (wire (pts (xy 10 10) (xy 30 10)) (stroke (width 0) (type default)) (uuid "74000000-0000-0000-0000-0000000000b1"))
+  (wire (pts (xy 10 18) (xy 10 10)) (stroke (width 0) (type default)) (uuid "74000000-0000-0000-0000-0000000000b2"))
+  (label "NET_A" (at 12 10 0) (effects (font (size 1 1)) (justify left bottom)) (uuid "74000000-0000-0000-0000-0000000000c1"))
+  (label "NET_B" (at 18 10 0) (effects (font (size 1 1)) (justify left bottom)) (uuid "74000000-0000-0000-0000-0000000000c2"))
+  (label "NET_A" (at 10 18 0) (effects (font (size 1 1)) (justify left bottom)) (uuid "74000000-0000-0000-0000-0000000000c3"))
+)"#,
+        )
+        .expect("write schematic");
+        let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let diagnostics = crate::erc::run(&project);
+        let _ = std::fs::remove_file(&path);
+        let conflicts: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.code == "erc-multiple-net-names")
+            .collect();
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(
+            conflicts[0].message,
+            "Both NET_A and NET_B are attached to the same items; NET_A will be used in the netlist"
+        );
+        assert_eq!(conflicts[0].marker_position_iu, Some((180000, 100000)));
+        let dangling_positions: Vec<(i32, i32)> = diagnostics
+            .iter()
+            .filter(|d| d.code == "erc-label-dangling")
+            .filter_map(|d| d.marker_position_iu)
+            .collect();
+        assert_eq!(dangling_positions, vec![(120000, 100000), (180000, 100000)]);
     }
 
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp

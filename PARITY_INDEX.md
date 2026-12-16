@@ -292,7 +292,11 @@ Allowed `local_kind` values:
     - `src/connectivity.rs::tests::label_connectivity_diagnostics_are_decided_by_live_graph_owner`
     - existing ERC label behavior regressions in `tests/validate.rs`
   blocker: fuller live bus-neighbor ownership, marker attachment, and direct `SCH_TEXT` dangling
-    state remain unported. (The former multiple-drivers single-pin
+    state remain unported. Generation order follows RunERC's per-subgraph sequence via the
+    equivalence filter's phase/subrank/creation-rank keys (multiple-drivers subrank 0 before
+    labels subrank 7; the colliding third label loses in both binaries, verified natively);
+    upstream's first-dangling-label early return is subsumed (a dangling label forms its own
+    subgraph). (The former multiple-drivers single-pin
     guard is resolved 2026-12-16: upstream suppresses the dynamic-power
     fixture via the driver-connection IsBus() early return — its
     winning "${param}" driver parses as a bus group — which ki2 now
