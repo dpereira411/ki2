@@ -473,10 +473,13 @@ Allowed `local_kind` values:
       value differential for pin functions
   blocker: real operating-point data unported (OP branches port the
     no-operating-point-data placeholders only, symbol and label sides);
-    rule-area containment uses live (instance-applied) field texts but
-    still measures text-variable tokens at literal width, so symbols near
-    an area border whose shown text differs in width can differ from
-    upstream's shown-text boxes
+    rule-area containment uses live (instance-applied) field texts at raw
+    width — matching upstream SCH_FIELD::GetBoundingBox, whose
+    EDA_TEXT::GetTextBox cache is populated with unresolved text at insert
+    time (native-verified: ${TITLE} measures literal for containment even
+    though shown text resolves long). Remaining divergence is per-occurrence
+    applied values on reused screens (shared live symbol state vs upstream
+    per-occurrence field texts)
   notes: token matching is case-sensitive (IsSameAs) after the
     case-insensitive field loop, matching upstream branch order
 
