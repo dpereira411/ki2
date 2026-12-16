@@ -343,8 +343,9 @@ fn component_classes_match_kicad_export() {
 
 #[test]
 fn hierarchical_component_classes_match_kicad_export() {
-    let project =
-        qa_project("netlists/hierarchical_component_classes/hierarchical_component_classes.kicad_sch");
+    let project = qa_project(
+        "netlists/hierarchical_component_classes/hierarchical_component_classes.kicad_sch",
+    );
     let components = collect_xml_components(&project, false);
     let classes_of = |reference: &str| {
         components
@@ -499,5 +500,53 @@ fn video_exports_legacy_power_and_mirrored_pin_nets() {
         [("RR3", "7"), ("U11", "72"), ("U23", "46"), ("U24", "133")]
             .map(|(reference, pin)| (reference.to_owned(), pin.to_owned()))
             .as_slice()
+    );
+}
+
+// upstream: qa/tests/eeschema/test_netlist_exporter_kicad.cpp ::Issue14818
+// (fixture netlists/issue14818). The fixture has no .kicad_pro, so it sits
+// outside the tests/compare_netlists.py corpus glob; the expected net is the
+// bundled golden issue14818.net (Eeschema 7.0.7). ki2's full kicadsexpr
+// export is byte-identical to kicad-cli 10.0.0 on this fixture modulo
+// date/tool/source (native probe, see TEST_PARITY.md).
+#[test]
+fn issue14818_golden_net_membership_matches_export() {
+    let project = qa_project("netlists/issue14818/issue14818.kicad_sch");
+    let nets = net_pins(&project)
+        .into_iter()
+        .collect::<std::collections::BTreeMap<_, _>>();
+
+    assert_eq!(
+        nets.get("GND"),
+        Some(&vec![("TP1".to_owned(), "1".to_owned())])
+    );
+}
+
+// upstream: qa/tests/eeschema/test_netlist_exporter_kicad.cpp ::Issue16003
+// (fixture netlists/issue16003, no .kicad_pro so outside the corpus glob);
+// expected nets are the bundled golden issue16003.net (Eeschema 7.0.7):
+// local labels aaa/bbb in three same-name subsheets join R1/R2 pins.
+// ki2's full kicadsexpr export is byte-identical to kicad-cli 10.0.0 on
+// this fixture modulo date/tool/source (native probe, see TEST_PARITY.md).
+#[test]
+fn issue16003_golden_net_membership_matches_export() {
+    let project = qa_project("netlists/issue16003/issue16003.kicad_sch");
+    let nets = net_pins(&project)
+        .into_iter()
+        .collect::<std::collections::BTreeMap<_, _>>();
+
+    assert_eq!(
+        nets.get("aaa"),
+        Some(&vec![
+            ("R1".to_owned(), "1".to_owned()),
+            ("R2".to_owned(), "1".to_owned())
+        ])
+    );
+    assert_eq!(
+        nets.get("bbb"),
+        Some(&vec![
+            ("R1".to_owned(), "2".to_owned()),
+            ("R2".to_owned(), "2".to_owned())
+        ])
     );
 }

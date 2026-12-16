@@ -268,7 +268,7 @@ test_flat_hierarchy.cpp	TestBuildSheetList	covered	loader_hierarchy	SCHEMATIC,SC
 test_flat_hierarchy.cpp	TestProjectFileSerialization	covered	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET
 test_flat_hierarchy.cpp	TestRootScreen	covered	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET
 test_history_autosave_legacy.cpp	SavesLegacySheetIntoHistoryPath	out-of-scope	out-of-scope: editor autosave / history	SCHEMATIC,SCH_SHEET
-test_incremental_netlister.cpp	RemoveAddItems	gap	netlist	CONNECTION_GRAPH,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
+test_incremental_netlister.cpp	RemoveAddItems	out-of-scope	out-of-scope: marked in TEST_PARITY.md	CONNECTION_GRAPH,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
 test_issue16915_bus_netclass.cpp	ForEachBusMemberExpansion	covered	connectivity	
 test_issue16915_bus_netclass.cpp	ParseBusVectorExpansion	covered	connectivity	
 test_issue16915_bus_netclass.cpp	BusPatternMatchesBusMembers	covered	connectivity	
@@ -367,29 +367,29 @@ test_nc_pin_connectivity.cpp	StackedNCPinsERC	covered	connectivity	LIB_SYMBOL,SC
 test_nc_pin_connectivity.cpp	StackedNCPinsOnSameSymbolERC	covered	connectivity	LIB_SYMBOL,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
 test_nc_pin_connectivity.cpp	NCPinStackedWithNormalPinERC	covered	connectivity	LIB_SYMBOL,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
 test_nc_pin_connectivity.cpp	Test1243	covered	connectivity	LIB_SYMBOL,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
-test_netlist_exporter_kicad.cpp	FindPlugin	gap	netlist	
-test_netlist_exporter_kicad.cpp	GlobalPromotion	gap	netlist	
-test_netlist_exporter_kicad.cpp	GlobalPromotion2	gap	netlist	
-test_netlist_exporter_kicad.cpp	Video	gap	netlist	
-test_netlist_exporter_kicad.cpp	ComplexHierarchy	gap	netlist	
-test_netlist_exporter_kicad.cpp	WeakVectorBusDisambiguation	gap	netlist	
-test_netlist_exporter_kicad.cpp	BusJunctions	gap	netlist	
-test_netlist_exporter_kicad.cpp	HierRenaming	gap	netlist	
-test_netlist_exporter_kicad.cpp	NoConnects	gap	netlist	
-test_netlist_exporter_kicad.cpp	PrefixBusAlias	gap	netlist	
-test_netlist_exporter_kicad.cpp	GroupBusMatching	gap	netlist	
-test_netlist_exporter_kicad.cpp	TopLevelHierPins	gap	netlist	
-test_netlist_exporter_kicad.cpp	BusEntries	gap	netlist	
-test_netlist_exporter_kicad.cpp	HierNoConnect	gap	netlist	
-test_netlist_exporter_kicad.cpp	BusConnection	gap	netlist	
-test_netlist_exporter_kicad.cpp	Issue14657	gap	netlist	
-test_netlist_exporter_kicad.cpp	HierarchyAliases	gap	netlist	
-test_netlist_exporter_kicad.cpp	Issue14818	gap	netlist	
-test_netlist_exporter_kicad.cpp	Issue16003	gap	netlist	
-test_netlist_exporter_kicad.cpp	Issue16439	gap	netlist	
+test_netlist_exporter_kicad.cpp	FindPlugin	out-of-scope	out-of-scope: marked in TEST_PARITY.md	
+test_netlist_exporter_kicad.cpp	GlobalPromotion	covered	netlist	
+test_netlist_exporter_kicad.cpp	GlobalPromotion2	covered	netlist	
+test_netlist_exporter_kicad.cpp	Video	covered	netlist	
+test_netlist_exporter_kicad.cpp	ComplexHierarchy	covered	netlist	
+test_netlist_exporter_kicad.cpp	WeakVectorBusDisambiguation	covered	netlist	
+test_netlist_exporter_kicad.cpp	BusJunctions	covered	netlist	
+test_netlist_exporter_kicad.cpp	HierRenaming	covered	netlist	
+test_netlist_exporter_kicad.cpp	NoConnects	covered	netlist	
+test_netlist_exporter_kicad.cpp	PrefixBusAlias	covered	netlist	
+test_netlist_exporter_kicad.cpp	GroupBusMatching	covered	netlist	
+test_netlist_exporter_kicad.cpp	TopLevelHierPins	covered	netlist	
+test_netlist_exporter_kicad.cpp	BusEntries	covered	netlist	
+test_netlist_exporter_kicad.cpp	HierNoConnect	covered	netlist	
+test_netlist_exporter_kicad.cpp	BusConnection	covered	netlist	
+test_netlist_exporter_kicad.cpp	Issue14657	covered	netlist	
+test_netlist_exporter_kicad.cpp	HierarchyAliases	covered	netlist	
+test_netlist_exporter_kicad.cpp	Issue14818	covered	netlist	
+test_netlist_exporter_kicad.cpp	Issue16003	covered	netlist	
+test_netlist_exporter_kicad.cpp	Issue16439	covered	netlist	
 test_netlist_exporter_kicad.cpp	ComponentClasses	covered	netlist	
 test_netlist_exporter_kicad.cpp	HierarchicalComponentClasses	covered	netlist	
-test_netlist_exporter_kicad.cpp	Jumpers	gap	netlist	
+test_netlist_exporter_kicad.cpp	Jumpers	covered	netlist	
 test_netlist_exporter_xml_stacked.cpp	NetlistExporterXML_StackedPinNomenclature	covered	netlist	SCHEMATIC
 test_pin_numbers.cpp	ComparePinNumbers	gap	symbol_and_library	
 test_pin_stacked_layout.cpp	PinNumbersNoOverlapAllRotations	out-of-scope	out-of-scope: GUI pin layout	LIB_SYMBOL,PIN_LAYOUT_CACHE,SCH_ITEM,SCH_PIN
