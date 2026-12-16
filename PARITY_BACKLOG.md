@@ -106,6 +106,44 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
      `ReducedProjectConnectionType` predicates → `mod.rs`; `reduced_subgraph_driver_connection`
      inlined away. `src/connectivity/reduced.rs`: 7064 → 6839 lines,
      `local-only-transitional` markers 29 → 27; full suite green, 31/31 semantic netlist corpus.
+   - [x] 2026-12-16 retirement milestone 1 (`d2a7f22`): deleted the provably dead `None =>`
+     branch in `collect_reduced_project_net_graph_from_inputs` component synthesis (occurrence
+     inserted before the match; no intervening continue), dropped the always-`Some` adapter
+     round-trip, inlined `build_adapter_item_index`. Premise correction recorded: the
+     variable-name fallback in `cache_derived_connection_components` fires on real inputs
+     (probe: `intersheet_refs_group_global_labels_by_rule_area_net_class`), so
+     `reduced_project_rename_weak_conflict_subgraphs` / `reduced_project_absorb_primary_same_name_subgraphs`
+     are LIVE and were not deleted. 6839 → 6815 lines, markers 217 → 216.
+   - [x] 2026-12-16 retirement milestone 2 (`2bd8bbd`): split schematic facts from component
+     synthesis — new `ReducedSchematicFacts` + `cached_schematic_facts()` built WITHOUT
+     `update_item_connectivity`/`cache_derived_connection_components`; four fact-only production
+     consumers rewired onto it (wire-label full names, netclass sweep, directive rule areas,
+     excluded-rule-area check). Component synthesis now serves only loader at-point resolvers.
+     Audit conclusion: `schematic_content_fingerprint`, `resolve_reduced_driver_name_candidate_on_component`,
+     `resolve_reduced_netclass_on_component`, `connection_component_at_for_sheet` are all
+     load-bearing and retained. 6815 → 6861 lines (facts split added; M3/M4 must compensate).
+   - [x] 2026-12-16 retirement milestone 4 (`37cfa29`): test-only DSU oracle moved out of
+     `reduced.rs` into `src/connectivity/tests/dsu_oracle.rs` (with the two test-only
+     source-item-kind helpers from `sch_connection.rs`); the oracle lost its dead
+     point_snapshot/segments override parameters (all callers passed None); production dropped
+     the oracle-only `segment_source_items`/`junctions` fields on the segment view, 2 of 10
+     line-cache tuple slots, and `cache_derived_connection_components` now takes plain wire/bus
+     slices via new `collect_reduced_wire_bus_segments`. 6861 → 6115 lines.
+   - [ ] **Milestone 3 (round-trip elimination) — blocked (Gate 1–3 prerequisite).** Cutting
+     `build_item_subgraphs`+`merge_inputs_from_cache` over to feed `LiveReducedSubgraph` without
+     the `ConnectionComponent`/`PendingSubgraph` round-trip requires porting the layered
+     bus/wire split + shown-text-rollback semantics (currently re-derived in
+     `cache_derived_connection_components`: identity×layer union-find over point snapshots,
+     bus-neighbor code linking, variable-name fallback) into the live subgraph owner first.
+     The pipeline is behavior-pinned by ~200 connectivity tests + 31/31 semantic corpus; the
+     layered split semantics in the adapter's `MergeSubgraph` partition are the missing piece.
+     Unblock path: port layered split into the live `CONNECTION_SUBGRAPH` owner (Gate 1), then
+     retire `collect_reduced_net_map` and the `PendingSubgraph` builder as callers migrate.
+   - [ ] **`update_item_connectivity` graduation to `connection_graph.rs` — condition not met.**
+     It still consumes reduced-snapshot production owners (`collect_connection_points_for_sheet`,
+     `member_kind_for_line`, `point_on_kicad_segment`, `collect_connection_points_for_sheet`
+     snapshots) shared with the M3-blocked `cache_derived_connection_components` path; moving
+     the fn alone would be a file-only shuffle. Graduates with the Gate 1–3 cutover.
 
 ### Priority 3 — CLI-reachable blocked upstream clusters
 Filter against `tools/phase1_reachability.py` to skip GUI/editor/save-as/SPICE-only cases:
@@ -142,9 +180,13 @@ Filter against `tools/phase1_reachability.py` to skip GUI/editor/save-as/SPICE-o
    - **Blocker:** Subgraph construction, same-name absorption, and some netclass/pin-to-pin queries
      still run through reduced carriers and index snapshots rather than live `m_items` /
      `SCH_CONNECTION` / `CONNECTION_SUBGRAPH` objects.
-   - **Unblock path:** ~~Move DSU to `#[cfg(test)]`~~ (done 2026-12-16) → cut over
+   - **Unblock path:** ~~Move DSU to `#[cfg(test)]`~~ (done 2026-12-16) →
+     ~~move the test-only DSU oracle out of `reduced.rs`~~ (done 2026-12-16,
+     `37cfa29`: oracle + segment views now live in `src/connectivity/tests/dsu_oracle.rs`;
+     production line cache and segment views shrank with it) → port layered bus/wire
+     split into the live `CONNECTION_SUBGRAPH` owner (Gate 1) → cut over
      `build_item_subgraphs` / `Absorb()` / driver resolution onto live cache-backed
-     subgraphs → delete superseded helpers in `reduced.rs`.
+     subgraphs → delete superseded helpers in `reduced.rs` (M3 round-trip elimination).
 
 2. **Full library plugin/cache ownership (`src/symbol_library.rs`)**
    - **Blocker:** Global/project tables and `LIB_DATA` status caching exist, but full KiCad

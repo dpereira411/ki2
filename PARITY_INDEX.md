@@ -75,6 +75,17 @@ Allowed `local_kind` values:
       (`DisjointSet` / `collect_connection_components*`) verified
       `#[cfg(test)]`-gated with 0 production fallbacks. Full suite + 31/31
       `compare_netlists.py --semantic` retained.
+    - 2026-12-16 retirement session (commits `d2a7f22`, `2bd8bbd`, `37cfa29`):
+      dead `None =>` synthesis branch deleted; schematic facts split from
+      component synthesis (`ReducedSchematicFacts` + `cached_schematic_facts()`);
+      test-only DSU oracle moved to `src/connectivity/tests/dsu_oracle.rs`,
+      which also absorbed the test-only source-item-kind helpers and the
+      segment view structs; production line cache shrank 10 → 8 tuple slots
+      and `cache_derived_connection_components` takes plain wire/bus slices
+      (`collect_reduced_wire_bus_segments`). Net: 7064 → 6115 lines in
+      `reduced.rs` (−949); remaining blockers recorded in `PARITY_BACKLOG.md`
+      (M3 round-trip elimination gated on Gate 1 layered-split port;
+      `update_item_connectivity` graduation condition not yet met).
   blocker: fuller live `SCH_CONNECTION` / `CONNECTION_SUBGRAPH` analogue still missing
   notes: treat reduced snapshot helpers as scaffolding, not destination architecture
 
