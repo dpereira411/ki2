@@ -673,9 +673,11 @@ Allowed `local_kind` values:
     first driver exports only the default class), verified by
     `netlist_export_class_falls_back_to_default_for_child_sheet_driver`
     against kicad-cli (xml + kicadsexpr) with the 31/31 corpus intact
-  notes: bus/bus-entry components keep the candidate skip because upstream bus
-    propagation renames wire-side subgraphs from the bus member connection;
-    child-sheet tokens resolve empty (current-sheet Connection() lookup miss)
+  notes: bus/bus-entry components admit ${NET_CLASS} candidates too
+    (RESOLVED 2026-12-16: kicad-cli probes show the wire-side global
+    winning over bus-member rename; regression
+    `netlist_net_class_global_wins_on_bus_entry_wire_side`); child-sheet
+    tokens resolve empty (current-sheet Connection() lookup miss)
 
 - upstream: `SCH_SYMBOL::GetComponentClassNames()`,
   `NETLIST_EXPORTER_XML::getSheetComponentClasses()`,

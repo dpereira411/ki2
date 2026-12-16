@@ -2644,17 +2644,24 @@ Netclass ownership in the live connection graph:
      non-bus driver candidacy. Child-sheet scope ported 2026-12-15: the token
      resolves empty upstream (Connection() current-sheet lookup misses), so ki2
      resolves "" on non-root sheets and admits the label as a driver candidate
-     when no local/hierarchical label drives the component (bus components still
-     excluded); empty driver names map to "<NO NET>" at connection build
+     when no local/hierarchical label drives the component; empty driver
+     names map to "<NO NET>" at connection build
      (recacheName), verified against kicad-cli (single-child net "<NO NET>"/
      Default). RESOLVED 2026-12-16: the local/hierarchical exclusion is
-     removed (bus components still excluded), so a child-sheet ${NET_CLASS}
+     removed, so a child-sheet ${NET_CLASS}
      global outranks local/hierarchical labels by GLOBAL priority and
      "<NO NET>" subgraphs merge project-wide (regressions
      `netlist_child_sheet_net_class_global_merges_over_local_labels` and
      the three intersheet-refs tests, whose merged "A,B,Default" keys match
      the native merged-net sweep classes; native probes verified per-wire
      local, hierarchical, second-child, and directive-field variants).
+     Also RESOLVED 2026-12-16: the bus/bus-entry candidacy skip is removed
+     — kicad-cli probes show the wire-side ${NET_CLASS} global winning over
+     local labels and bus-member rename on child sheets ("<NO NET>") and
+     naming the root named-vector-bus entry net "Default" (regression
+     `netlist_net_class_global_wins_on_bus_entry_wire_side`; the former
+     bus-member intersheet expectation encoded the skip and now expects
+     the native "Default" key).
      RESOLVED 2026-12-16: the XML/sexpr exporter net `class` attribute
      now follows upstream `makeNets` — the first driver-bearing
      subgraph's driver item resolves `GetEffectiveNetClass()` through

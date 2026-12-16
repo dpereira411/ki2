@@ -8085,6 +8085,136 @@ fn erc_reports_hidden_unconnected_pins_in_issue6588_fixture() {
     );
 }
 
+// upstream: CONNECTION_SUBGRAPH::ResolveDrivers() GLOBAL priority on
+//   bus-entry components — a wire-side ${NET_CLASS} global label
+//   outranks the local label and the bus-member rename: on a child
+//   sheet it resolves empty and names the net "<NO NET>"; on the root
+//   sheet of a named vector bus it resolves the reset-connection
+//   class and names the net "Default". Verified against kicad-cli
+//   10.0.0 netlist export on both variants (bus named BUS1 / DATA[0..3]
+//   with a Netclass FAST field, entry wire carrying the local label).
+#[test]
+fn netlist_net_class_global_wins_on_bus_entry_wire_side() {
+    let lib_symbols = r#"(lib_symbols (symbol "Device:R" (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1)))) (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1)))) (symbol "R_1_1" (pin passive line (at 0 0 180) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))) (pin passive line (at 10 0 0) (length 2.54) (name "2" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1))))))))"#;
+    let symbol = |x: i64, y: i64, uuid: &str, reference: &str, path: &str| {
+        format!(
+            r#"(symbol (lib_id "Device:R") (at {x} {y} 0) (uuid "{uuid}") (property "Reference" "{reference}" (at {x} {} 0) (effects (font (size 1 1)))) (property "Value" "${{NET_NAME(1)}}|${{NET_CLASS(1)}}" (at {x} {} 0) (effects (font (size 1 1)))) (instances (project "probe" (path "{path}" (reference "{reference}") (unit 1)))))"#,
+            y - 2,
+            y + 2
+        )
+    };
+    let run = |dir: &std::path::Path| -> String {
+        let root_path = dir.join("root.kicad_sch");
+        let report_path = dir.join("root.xml");
+        let output = Command::new(ki2_binary())
+            .args([
+                "netlist",
+                "--format",
+                "xml",
+                "--output",
+                report_path.to_str().expect("path string"),
+                root_path.to_str().expect("path string"),
+            ])
+            .output()
+            .expect("run ki2 netlist");
+        assert!(output.status.success(), "netlist must succeed");
+        fs::read_to_string(&report_path).expect("read netlist")
+    };
+
+    // Child-sheet variant: named bus, wire-side ${NET_CLASS} global.
+    let dir = env::temp_dir().join(format!(
+        "ki2_net_class_bus_child_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    fs::write(
+        dir.join("child.kicad_sch"),
+        format!(
+            r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73e00000-0000-0000-0000-000000000009") (paper "A4")
+  {lib_symbols}
+  (bus (pts (xy 0 0) (xy 20 0)))
+  (global_label "BUS1" (shape bidirectional) (at 0 0 0))
+  (bus_entry (at 10 0) (size 0 3))
+  (wire (pts (xy 10 3) (xy 15 3)))
+  (label "SIG1" (at 15 3 0))
+  (global_label "${{NET_CLASS}}" (shape bidirectional) (at 15 3 0))
+  {}
+)"##,
+            symbol(
+                15,
+                3,
+                "73e00000-0000-0000-0000-000000000004",
+                "U1",
+                "/73e00000-0000-0000-0000-000000000002/73e00000-0000-0000-0000-000000000004"
+            )
+        ),
+    )
+    .expect("write child");
+    fs::write(
+        dir.join("root.kicad_sch"),
+        r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73e00000-0000-0000-0000-000000000001") (paper "A4")
+  (sheet (at 0 10) (size 10 10) (uuid "73e00000-0000-0000-0000-000000000002") (property "Sheetname" "A") (property "Sheetfile" "child.kicad_sch"))
+  (sheet_instances (path "" (page "1")) (path "/73e00000-0000-0000-0000-000000000002" (page "2"))))"##,
+    )
+    .expect("write root");
+    fs::write(
+        dir.join("root.kicad_pro"),
+        r##"{ "meta": { "filename": "root.kicad_pro", "version": 1 }, "net_settings": { "classes": [{ "name": "Default", "priority": 2147483647 }], "meta": { "version": 3 }, "netclass_assignments": {}, "netclass_patterns": [] }, "sheets": [["73e00000-0000-0000-0000-000000000001", "root"]] }"##,
+    )
+    .expect("write project");
+    let xml = run(&dir);
+    assert!(
+        xml.contains(r#"name="&lt;NO NET&gt;" class="Default""#),
+        "{xml}"
+    );
+    assert!(!xml.contains("SIG1"), "{xml}");
+    let _ = fs::remove_dir_all(&dir);
+
+    // Root-sheet variant: named vector bus with Netclass FAST field.
+    let dir = env::temp_dir().join(format!(
+        "ki2_net_class_bus_root_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    fs::write(
+        dir.join("root.kicad_sch"),
+        format!(
+            r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "71615000-0000-0000-0000-000000000331") (paper "A4")
+  {lib_symbols}
+  (bus (pts (xy 0 0) (xy 10 0)))
+  (global_label "DATA[0..3]" (shape input) (at 10 0 0) (property "Netclass" "FAST"))
+  (bus_entry (at 0 0) (size -5 5))
+  (wire (pts (xy -5 5) (xy -10 5)))
+  (global_label "${{NET_CLASS}}" (shape input) (at -10 5 0))
+  {}
+  (sheet_instances (path "" (page "1"))))"##,
+            symbol(
+                -10,
+                5,
+                "71615000-0000-0000-0000-000000000005",
+                "R1",
+                "/71615000-0000-0000-0000-000000000005"
+            )
+        ),
+    )
+    .expect("write root");
+    fs::write(
+        dir.join("root.kicad_pro"),
+        r##"{ "meta": { "filename": "root.kicad_pro", "version": 1 }, "net_settings": { "classes": [{ "name": "Default", "priority": 2147483647 }, { "name": "FAST", "priority": 10 }], "meta": { "version": 3 }, "netclass_assignments": {}, "netclass_patterns": [] }, "sheets": [["71615000-0000-0000-0000-000000000331", "root"]] }"##,
+    )
+    .expect("write project");
+    let xml = run(&dir);
+    assert!(xml.contains(r#"name="Default" class="Default""#), "{xml}");
+    assert!(xml.contains("<value>Default|Default</value>"), "{xml}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // upstream: NETLIST_EXPORTER_XML::makeNets() reads the net record class
 //   from the first driver-bearing subgraph's driver item via
 //   SCH_ITEM::GetEffectiveNetClass() with no sheet argument, resolving
@@ -14074,8 +14204,14 @@ fn intersheet_refs_group_global_labels_by_bus_member_net_class() {
     fs::write(&project_path, project_src).expect("write project");
 
     let loaded = load_schematic_tree(&root_path).expect("load tree");
+    // upstream: the root ${NET_CLASS} global resolves against its
+    //   just-reset connection in ResolveDrivers (net named "Default")
+    //   and outranks the bus-member rename, so with-graph shown text
+    //   resolves to the "Default" net's effective class. Verified
+    //   against kicad-cli 10.0.0 netlist export on the pinned variant
+    //   (net "Default" class "Default", value "Default|Default").
     assert!(
-        loaded.intersheet_ref_pages_by_label.contains_key("FAST"),
+        loaded.intersheet_ref_pages_by_label.contains_key("Default"),
         "{:?}",
         loaded.intersheet_ref_pages_by_label
     );
