@@ -34520,6 +34520,75 @@ mod tests {
         assert_eq!(pairs, expected);
     }
 
+    // upstream: test_sch_netclass.cpp::TestSubsheetNetclass —
+    //   SCH_ITEM::GetEffectiveNetClass(&path) per hierarchical label on
+    //   the first child sheet (page-sorted index 1): labels B/D carry
+    //   Netclass fields resolving net_02, A/C resolve net_01 through the
+    //   project assignments. ki2 equivalent: resolve the label's net at
+    //   its sheet path and read the identity class (effective class by
+    //   driver-connection name, sweep assignments included).
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: upstream reads the live SCH_CONNECTION for the label
+    //   item; ki2 resolves by point through the reduced graph owner
+    #[test]
+    fn upstream_subsheet_netclass_hier_label_effective_classes() {
+        let path = std::path::Path::new(
+            "tests/upstream/kicad/qa/data/eeschema/netlists/issue14494/issue14494.kicad_sch",
+        );
+        let loaded =
+            crate::loader::load_schematic_tree(path).expect("load issue14494 fixture");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let graph = project.reduced_project_net_graph(false);
+
+        // upstream: BuildSheetListSortedByPageNumbers().at(1) — first
+        // child sheet occurrence (subsheet_01).
+        let child_path = project
+            .sheet_paths
+            .iter()
+            .find(|sheet_path| {
+                !sheet_path.instance_path.is_empty()
+                    && sheet_path
+                        .schematic_path
+                        .ends_with("issue14494_subsheet1.kicad_sch")
+            })
+            .expect("child sheet path")
+            .clone();
+        let child = project
+            .schematics
+            .iter()
+            .find(|schematic| {
+                schematic
+                    .path
+                    .ends_with("issue14494_subsheet1.kicad_sch")
+            })
+            .expect("child schematic");
+
+        let mut checked = 0;
+        for item in &child.screen.items {
+            let SchItem::Label(label) = item else {
+                continue;
+            };
+            if label.kind != crate::model::LabelKind::Hierarchical {
+                continue;
+            }
+            let net = super::resolve_reduced_project_net_at(
+                &graph,
+                &child_path,
+                label.at,
+            )
+            .unwrap_or_else(|| panic!("net at hier label {}", label.text));
+            let expected = if label.text == "B" || label.text == "D" {
+                "net_02"
+            } else {
+                "net_01"
+            };
+            assert_eq!(net.class, expected, "hier label {}", label.text);
+            checked += 1;
+        }
+        assert_eq!(checked, 4, "expected A/B/C/D hier labels");
+    }
+
     // upstream: CONNECTION_GRAPH::buildConnectionGraph() =
     //   buildItemSubGraphs() + resolveAllDrivers() + processSubGraphs()
     //   (absorption), segmented here against the production reduced graph:

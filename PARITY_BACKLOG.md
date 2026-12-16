@@ -2671,8 +2671,12 @@ Netclass ownership in the live connection graph:
      incl. a "<NO NET>"->FAST pattern present). Remaining in family:
      found-pin resolution for global-power pins (connection name is set
      during updateItemConnectivity, unprobed), and a pre-existing
-     omission of single floating-pin "unconnected-(...)" nets observed
-     on these probes (ki2 emits them in the video corpus context)
+     omission of single floating-pin "unconnected-(...)" nets when a
+     cross-reference global label is present on the sibling pin's wire
+     (native emits the pin2 net only in that shape — plain literal
+     globals do not trigger it; ki2 emits such nets in the video
+     corpus context, so the trigger is a ResolveCrossReference side
+     effect on netmap eligibility, unidentified from source)
      RESOLVED 2026-12-16: the XML/sexpr exporter net `class` attribute
      now follows upstream `makeNets` — the first driver-bearing
      subgraph's driver item resolves `GetEffectiveNetClass()` through
