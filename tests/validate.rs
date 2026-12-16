@@ -4580,6 +4580,53 @@ fn netlist_stacked_pin_nodes_keep_expanded_number_order() {
     let _ = fs::remove_file(&output_path);
 }
 
+// upstream: qa/tests/eeschema/test_resolve_drivers.cpp
+//   NameQualityHeuristic — between same-tier labels, a plain name
+//   beats a "-Pad" quality name even when alphabetical order differs
+#[test]
+fn netlist_driver_name_quality_prefers_plain_name_over_pad_name() {
+    let path = temp_schematic(
+        "driver_name_quality",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "74000000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (lib_symbols
+    (symbol "TEST:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 0 0 180) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1)))))
+        (pin passive line (at 10 0 0) (length 2.54) (name "2" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1))))))))
+  (wire (pts (xy 20 0) (xy 30 0)) (stroke (width 0) (type default)) (uuid "74000000-0000-0000-0000-0000000000aa"))
+  (global_label "Net-Pad1" (shape bidirectional) (at 22 0 0) (effects (font (size 1 1))))
+  (global_label "VCC" (shape bidirectional) (at 26 0 0) (effects (font (size 1 1))))
+  (symbol (lib_id "TEST:R") (at 30 0 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a1")
+    (property "Reference" "R1" (id 0) (at 30 -2 0) (effects (font (size 1 1))))
+    (property "Value" "10k" (id 1) (at 30 2 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-000000000001/74000000-0000-0000-0000-0000000000a1" (reference "R1") (unit 1)))))
+)"#,
+    );
+    let output_path = Path::new(&path).with_extension("xml");
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "xml",
+            "--output",
+            output_path.to_str().expect("path string"),
+            path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let xml = fs::read_to_string(&output_path).expect("read netlist");
+    assert!(xml.contains(r#"<net code="1" name="VCC" class="Default">"#), "{xml}");
+    let _ = fs::remove_file(&path);
+    let _ = fs::remove_file(&output_path);
+}
+
 #[test]
 fn erc_allows_bus_alias_member_entries() {
     let path = temp_schematic(
