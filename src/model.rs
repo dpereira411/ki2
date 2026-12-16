@@ -3084,7 +3084,7 @@ mod tests {
         LibDrawItem, LibSymbol, LibSymbolUnit, Line, LineKind, NoConnect, Property, PropertyKind,
         Shape, ShapeKind, Sheet, SheetLocalInstance, SheetPin, SheetPinShape, SheetSide,
         SimModelOrigin, SimValueBinding, StrokeStyle, Symbol, SymbolLocalInstance, SymbolPin,
-        Table, TableCell, Text, TextBox, TextKind,
+        Table, TableCell, Text, TextBox, TextKind, normalize_arc_winding,
     };
 
     fn lib_pin(unit: i32, body_style: i32, number: &str, at: [f64; 2]) -> LibDrawItem {
