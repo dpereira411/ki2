@@ -276,6 +276,16 @@ pub fn load_flattened_symbol_library_symbol(
             }
         }
     }
+    // upstream: SCH_IO_EASYEDAPRO::LoadSymbol() — .epro/.elibz (and .zip
+    //   with a project "symbols" map) containers dispatch to the Pro
+    //   parser, never the Std document finder
+    if path.to_string_lossy().to_lowercase().ends_with(".epro")
+        || path.to_string_lossy().to_lowercase().ends_with(".elibz")
+    {
+        return Ok(parse_easyeda_pro_flattened_symbol_library_symbol(
+            path, lib_nickname, item_name,
+        ));
+    }
     // upstream: SCH_IO_EASYEDA::LoadSymbol() via FindSchFileInStream —
     //   .zip containers recurse to the first schematic/symbol document
     if path.to_string_lossy().to_lowercase().ends_with(".zip") {
@@ -283,6 +293,19 @@ pub fn load_flattened_symbol_library_symbol(
             path: path.to_path_buf(),
             source,
         })?;
+        if easyedapro_project_json(&bytes)
+            .and_then(|project| {
+                project
+                    .get("symbols")
+                    .and_then(|symbols| symbols.as_object())
+                    .map(|_| ())
+            })
+            .is_some()
+        {
+            return Ok(parse_easyeda_pro_flattened_symbol_library_symbol(
+                path, lib_nickname, item_name,
+            ));
+        }
         return Ok(match easyeda_find_sch_document_in(
             &path.to_string_lossy().to_lowercase(),
             &bytes,
@@ -2118,12 +2141,13 @@ fn easyedapro_project_json(bytes: &[u8]) -> Option<serde_json::Value> {
     None
 }
 
-fn easyedapro_footprint_titles(
+fn easyedapro_map_titles(
     project: &serde_json::Value,
+    key: &str,
 ) -> Option<Vec<String>> {
-    let footprints = project.get("footprints")?.as_object()?;
+    let entries = project.get(key)?.as_object()?;
     let mut titles = Vec::new();
-    for data in footprints.values() {
+    for data in entries.values() {
         let title = data
             .get("display_title")
             .and_then(|v| v.as_str())
@@ -2131,6 +2155,12 @@ fn easyedapro_footprint_titles(
         titles.push(title.to_string());
     }
     Some(titles)
+}
+
+fn easyedapro_footprint_titles(
+    project: &serde_json::Value,
+) -> Option<Vec<String>> {
+    easyedapro_map_titles(project, "footprints")
 }
 
 // upstream: PCB_IO_EASYEDAPRO::FootprintLoad() .elibz/.epro/.zip branch
@@ -2393,6 +2423,568 @@ pub(crate) fn easyeda_pro_footprint_exists(path: &Path, footprint: &str) -> bool
         }
     }
     true
+}
+
+// upstream: SCH_IO_EASYEDAPRO::EnumerateSymbolLib() .esym branch —
+//   lines containing "ATTR" parse as JSON; ["ATTR", .., "Symbol", name]
+//   at [3]/[4] enumerates name; parse/.at failures throw (LOAD_ERROR)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: malformed lines fail the probe (upstream throws)
+fn easyeda_pro_esym_symbol_names(raw: &str) -> Option<Vec<String>> {
+    let mut names = Vec::new();
+    for line in raw.lines() {
+        if !line.contains("ATTR") {
+            continue;
+        }
+        let value: serde_json::Value = serde_json::from_str(line).ok()?;
+        let items = value.as_array()?;
+        let head = items.first()?;
+        if head.as_str() != Some("ATTR") {
+            continue;
+        }
+        let key = items.get(3)?;
+        if key.as_str() != Some("Symbol") {
+            continue;
+        }
+        names.push(items.get(4)?.as_str()?.to_string());
+    }
+    Some(names)
+}
+
+// upstream: SCH_IO_EASYEDAPRO::EnumerateSymbolLib() — .esym ATTR scan;
+//   .elibz/.epro/.zip project "symbols" map (display_title else title);
+//   other extensions enumerate empty (loaded)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: zip methods beyond stored/deflate skipped (zip_entries)
+pub(crate) fn easyeda_pro_symbol_library_opens(path: &Path) -> bool {
+    let ext = path.extension().map(|e| e.to_string_lossy().into_owned());
+    match ext.as_deref() {
+        Some("esym") => {
+            let Ok(raw) = std::fs::read_to_string(path) else {
+                return true;
+            };
+            easyeda_pro_esym_symbol_names(&raw).is_some()
+        }
+        Some("elibz" | "epro" | "zip") => {
+            let Ok(bytes) = std::fs::read(path) else {
+                return false;
+            };
+            easyedapro_project_json(&bytes)
+                .and_then(|project| easyedapro_map_titles(&project, "symbols"))
+                .is_some()
+        }
+        _ => true,
+    }
+}
+
+pub(crate) fn easyeda_pro_symbol_names(path: &Path) -> Vec<String> {
+    let ext = path.extension().map(|e| e.to_string_lossy().into_owned());
+    match ext.as_deref() {
+        Some("esym") => {
+            let Ok(raw) = std::fs::read_to_string(path) else {
+                return Vec::new();
+            };
+            easyeda_pro_esym_symbol_names(&raw).unwrap_or_default()
+        }
+        Some("elibz" | "epro" | "zip") => {
+            let Ok(bytes) = std::fs::read(path) else {
+                return Vec::new();
+            };
+            easyedapro_project_json(&bytes)
+                .and_then(|project| easyedapro_map_titles(&project, "symbols"))
+                .unwrap_or_default()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn easyeda_pro_json_id(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::String(text) => Some(text.clone()),
+        serde_json::Value::Number(number) => Some(number.to_string()),
+        serde_json::Value::Bool(flag) => Some(flag.to_string()),
+        _ => None,
+    }
+}
+
+// upstream: EASYEDAPRO::from_json(SCH_ATTR) — [1] id, [2] parentId,
+//   [3] key, [4] value (string only, else empty), [6] valVisible
+//   (number/bool); short arrays throw at .at() upstream
+struct EasyedaProAttr {
+    parent_id: String,
+    key: String,
+    value: String,
+}
+
+fn easyeda_pro_attr(value: &serde_json::Value) -> Option<EasyedaProAttr> {
+    let items = value.as_array()?;
+    if items.len() < 11 {
+        return None;
+    }
+    Some(EasyedaProAttr {
+        parent_id: easyeda_pro_json_id(&items[2])?,
+        key: easyeda_pro_json_id(&items[3])?,
+        value: items[4].as_str().unwrap_or_default().to_string(),
+    })
+}
+
+// upstream: SCH_IO_EASYEDAPRO::LoadSymbol() zip branch +
+//   SCH_EASYEDAPRO_PARSER::ParseSymbol() — title match selects the
+//   symbol uuid, device attributes keyed by Symbol==uuid, the zip
+//   entry ending ".esym" with base name == uuid is parsed (PART units,
+//   PIN lines parented by id with ATTR Pin Name/Number/Type, HEAD
+//   symbolType 18/19 power ports, Designator reference prefix);
+//   a title/uuid/entry miss returns nullptr
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: graphics records (RECT/CIRCLE/ARC/TEXT/...) unconverted
+//   (pins/fields only, like the Altium loader); line/font styles and
+//   pin name/number text sizes unmodeled; malformed graphics lines
+//   that upstream throws on do not fail the load here; an .esym with
+//   a trailing newline throws out of upstream LoadSymbol (the ERC
+//   job aborts) and collapses to not-found here; description and
+//   keywords keep ki2's None for upstream's empty string
+fn parse_easyeda_pro_flattened_symbol_library_symbol(
+    path: &Path,
+    lib_nickname: &str,
+    item_name: &str,
+) -> Option<LibSymbol> {
+    let bytes = std::fs::read(path).ok()?;
+    let project = easyedapro_project_json(&bytes)?;
+    let symbols = project.get("symbols")?.as_object()?;
+    // upstream find_if over std::map<uuid, PRJ_SYMBOL> on title, where
+    //   PRJ_SYMBOL::from_json resolves title = display_title else title
+    let mut symbol_uuid: Option<String> = None;
+    for (uuid, data) in symbols {
+        let title = data
+            .get("display_title")
+            .or_else(|| data.get("title"))
+            .and_then(|v| v.as_str());
+        if title == Some(item_name) {
+            symbol_uuid = Some(uuid.clone());
+            break;
+        }
+    }
+    let symbol_uuid = symbol_uuid?;
+
+    // upstream device loop: last matching device wins unless its
+    // Footprint attribute resolves into the footprints map (break)
+    let footprints = project.get("footprints").and_then(|v| v.as_object());
+    let mut description = String::new();
+    let mut device_attributes: std::collections::BTreeMap<String, String> =
+        std::collections::BTreeMap::new();
+    let mut fp_title = String::new();
+    if let Some(devices) = project.get("devices").and_then(|v| v.as_object()) {
+        for device in devices.values() {
+            let attrs = device.get("attributes").and_then(|v| v.as_object());
+            let attr_str = |name: &str| -> Option<String> {
+                attrs
+                    .and_then(|attrs| attrs.get(name))
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+            };
+            if attr_str("Symbol").as_deref() != Some(symbol_uuid.as_str()) {
+                continue;
+            }
+            description = device
+                .get("desc")
+                .or_else(|| device.get("description"))
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            device_attributes.clear();
+            if let Some(attrs) = attrs {
+                for (key, value) in attrs {
+                    if let Some(text) = value.as_str() {
+                        device_attributes.insert(key.clone(), text.to_string());
+                    } else if let Some(number) = value.as_f64() {
+                        // upstream AnyMapToStringMap uses FromCDouble;
+                        // integral formatting follows %g for typical ids
+                        device_attributes.insert(
+                            key.clone(),
+                            if number == number.trunc() && number.abs() < 1e15 {
+                                format!("{}", number as i64)
+                            } else {
+                                format!("{number}")
+                            },
+                        );
+                    }
+                }
+            }
+            if let Some(fp_uuid) = attr_str("Footprint") {
+                if let Some(title) = footprints
+                    .and_then(|fps| fps.get(&fp_uuid))
+                    .and_then(|fp| {
+                        fp.get("display_title")
+                            .or_else(|| fp.get("title"))
+                            .and_then(|v| v.as_str())
+                    })
+                {
+                    fp_title = title.to_string();
+                    break;
+                }
+            }
+        }
+    }
+
+    // upstream IterateZipFiles callback: .esym entry whose base name
+    // (after last slash/backslash, before first dot) equals the uuid;
+    // every line must parse as JSON (upstream throws into LoadSymbol)
+    let mut esym_raw: Option<String> = None;
+    for entry in zip_entries(&bytes) {
+        if !entry.name.ends_with(".esym") {
+            continue;
+        }
+        let base = entry
+            .name
+            .rsplit('/')
+            .next()
+            .unwrap_or(&entry.name)
+            .rsplit('\\')
+            .next()
+            .unwrap_or(&entry.name)
+            .split('.')
+            .next()
+            .unwrap_or_default();
+        if base == symbol_uuid {
+            esym_raw = Some(String::from_utf8_lossy(&entry.data).into_owned());
+            break;
+        }
+    }
+    let esym_raw = esym_raw?;
+    // upstream reads with wxTextInputStream::ReadLine in an unguarded
+    //   loop: an empty line (including the one after a trailing
+    //   newline, which real .esym files lack) fails json::parse and
+    //   throws out of LoadSymbol; ki2 collapses that to no symbol
+    let mut lines: Vec<serde_json::Value> = Vec::new();
+    for line in esym_raw.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        lines.push(serde_json::from_str(line).ok()?);
+    }
+
+    // upstream ParseSymbol pass 1: PART ids -> (++totalUnits) in order
+    let mut part_units: std::collections::BTreeMap<String, i32> =
+        std::collections::BTreeMap::new();
+    let mut total_units: i32 = 0;
+    let mut symbol_type: i64 = 2;
+    for line in &lines {
+        let items = line.as_array()?;
+        let kind = items.first()?.as_str()?;
+        match kind {
+            "PART" => {
+                total_units += 1;
+                part_units.insert(easyeda_pro_json_id(items.get(1)?)?, total_units);
+            }
+            "HEAD" => {
+                if let Some(config) = items.get(1).and_then(|v| v.as_object()) {
+                    symbol_type = config
+                        .get("symbolType")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(2);
+                }
+            }
+            _ => {}
+        }
+    }
+    let is_power_port = symbol_type == 18;
+    let is_global_power = is_power_port || symbol_type == 19;
+
+    // upstream pass 2 collections: unit attrs (parentId empty, first
+    // per key via emplace) and pin-parented lines per (unit, pin id)
+    let mut unit_attrs: std::collections::BTreeMap<String, String> =
+        std::collections::BTreeMap::new();
+    let mut parented: std::collections::BTreeMap<
+        (i32, String),
+        Vec<serde_json::Value>,
+    > = std::collections::BTreeMap::new();
+    let mut current_unit: i32 = 1;
+    for line in &lines {
+        let items = line.as_array()?;
+        let kind = items.first()?.as_str()?;
+        match kind {
+            "PART" => {
+                current_unit = *part_units.get(&easyeda_pro_json_id(items.get(1)?)?)?;
+            }
+            "PIN" => {
+                let pin_id = easyeda_pro_json_id(items.get(1)?)?;
+                parented
+                    .entry((current_unit, pin_id))
+                    .or_default()
+                    .push(line.clone());
+            }
+            "ATTR" => {
+                let attr = easyeda_pro_attr(line)?;
+                if attr.parent_id.is_empty() {
+                    unit_attrs.entry(attr.key).or_insert(attr.value);
+                } else {
+                    parented
+                        .entry((current_unit, attr.parent_id))
+                        .or_default()
+                        .push(line.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut symbol = LibSymbol::new(item_name.to_string());
+    symbol.lib_id = format!("{lib_nickname}:{item_name}");
+    symbol.name = item_name.to_string();
+    for property in &mut symbol.properties {
+        if property.kind == crate::model::PropertyKind::SymbolValue {
+            property.value = item_name.to_string();
+        }
+    }
+
+    if is_global_power {
+        symbol.power = true;
+        symbol.show_pin_names = false;
+        symbol.show_pin_numbers = false;
+        for property in &mut symbol.properties {
+            match property.kind {
+                crate::model::PropertyKind::SymbolReference => {
+                    property.value = "#PWR".to_string();
+                    property.visible = false;
+                }
+                crate::model::PropertyKind::SymbolValue => {
+                    if let Some(net) = unit_attrs.get("Global Net Name") {
+                        property.value = net.clone();
+                    }
+                    property.visible = true;
+                }
+                _ => {}
+            }
+        }
+        // upstream ParseSymbol sets a "Power symbol creates a global
+        //   label..." description here, but the LoadSymbol callback then
+        //   unconditionally overwrites it with the device description
+    } else {
+        if let Some(designator) = unit_attrs.get("Designator") {
+            if !designator.is_empty() {
+                let prefix = designator.strip_suffix('?').unwrap_or(designator);
+                for property in &mut symbol.properties {
+                    if property.kind == crate::model::PropertyKind::SymbolReference {
+                        property.value = prefix.to_string();
+                    }
+                }
+            }
+        }
+        // upstream: device attributes whitelist onto fields (existing
+        // Reference-adjacent mandatory fields found case-insensitively;
+        // Value/Datasheet land on the mandatory fields, rest are new
+        // hidden USER fields)
+        for attr_name in [
+            "Value",
+            "Datasheet",
+            "Manufacturer Part",
+            "Manufacturer",
+            "BOM_Manufacturer Part",
+            "BOM_Manufacturer",
+            "Supplier Part",
+            "Supplier",
+            "BOM_Supplier Part",
+            "BOM_Supplier",
+            "LCSC Part Name",
+        ] {
+            let Some(value) = device_attributes.get(attr_name).filter(|v| !v.is_empty())
+            else {
+                continue;
+            };
+            let value = value.replace('\u{2103}', "°C");
+            let existing = symbol.properties.iter_mut().find(|property| {
+                property.key.eq_ignore_ascii_case(attr_name)
+                    || matches!(
+                        (attr_name, property.kind),
+                        (
+                            "Value",
+                            crate::model::PropertyKind::SymbolValue
+                        ) | (
+                            "Datasheet",
+                            crate::model::PropertyKind::SymbolDatasheet
+                        )
+                    )
+            });
+            match existing {
+                Some(property) => {
+                    property.value = value;
+                    property.visible = false;
+                }
+                None => {
+                    let mut property = crate::model::Property::new_named(
+                        crate::model::PropertyKind::User,
+                        attr_name,
+                        value,
+                        false,
+                    );
+                    property.visible = false;
+                    property.at = Some([0.0, 0.0]);
+                    symbol.properties.push(property);
+                }
+            }
+        }
+    }
+
+    // upstream pin build over (unit, pin id) std::map iteration order
+    let scale = |v: f64| v * 0.254;
+    let mut units: std::collections::BTreeMap<i32, Vec<crate::model::LibDrawItem>> =
+        std::collections::BTreeMap::new();
+    for ((unit, _pin_id), group_lines) in &parented {
+        let mut pin_line: Option<&serde_json::Value> = None;
+        let mut pin_attrs: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new();
+        for group_line in group_lines {
+            let items = group_line.as_array()?;
+            match items.first()?.as_str()? {
+                "ATTR" => {
+                    let attr = easyeda_pro_attr(group_line)?;
+                    pin_attrs.entry(attr.key).or_insert(attr.value);
+                }
+                "PIN" => pin_line = Some(group_line),
+                _ => {}
+            }
+        }
+        let Some(pin_line) = pin_line else {
+            continue;
+        };
+        let pin_items = pin_line.as_array()?;
+        if pin_items.len() < 10 {
+            return None;
+        }
+        let number_at = |index: usize| -> f64 {
+            pin_items.get(index).and_then(|v| v.as_f64()).unwrap_or(0.0)
+        };
+        let position = [scale(number_at(4)), -scale(number_at(5))];
+        let length = scale(number_at(6));
+        let rotation = number_at(7);
+        // upstream: 0 RIGHT, 90 UP, 180 LEFT, 270 DOWN (default RIGHT);
+        //   .kicad_sym angles: RIGHT 0, DOWN 90, LEFT 180, UP 270
+        let angle = if rotation == 90.0 {
+            270.0
+        } else if rotation == 180.0 {
+            180.0
+        } else if rotation == 270.0 {
+            90.0
+        } else {
+            0.0
+        };
+        let (name, mut electrical_type) = if is_power_port {
+            // upstream sets the pin name from the still-empty symbol name
+            (String::new(), "power_in")
+        } else {
+            let name = pin_attrs
+                .get("Pin Name")
+                .or_else(|| pin_attrs.get("NAME"))
+                .cloned()
+                .unwrap_or_default();
+            let electrical_type = match pin_attrs
+                .get("Pin Type")
+                .map(|v| v.as_str())
+            {
+                Some("IN") => "input",
+                Some("OUT") => "output",
+                Some("BI") => "bidirectional",
+                _ => "unspecified",
+            };
+            (name, electrical_type)
+        };
+        if pin_attrs.contains_key("NO_CONNECT") {
+            electrical_type = "no_connect";
+        }
+        let number = pin_attrs
+            .get("Pin Number")
+            .or_else(|| pin_attrs.get("NUMBER"))
+            .cloned()
+            .unwrap_or_default();
+        units.entry(*unit).or_default().push(crate::model::LibDrawItem {
+            kind: "pin".to_string(),
+            is_private: false,
+            field_ordinal: None,
+            field_id: None,
+            unit_number: *unit,
+            body_style: 1,
+            visible: true,
+            show_name: false,
+            can_autoplace: false,
+            at: Some(position),
+            angle: Some(angle),
+            points: Vec::new(),
+            end: None,
+            radius: None,
+            arc_center: None,
+            arc_start_angle: None,
+            arc_end_angle: None,
+            length: Some(length),
+            text: None,
+            name: Some(name),
+            number: Some(number),
+            name_effects: None,
+            number_effects: None,
+            electrical_type: Some(electrical_type.to_string()),
+            graphic_shape: Some("line".to_string()),
+            alternates: std::collections::BTreeMap::new(),
+            stroke: None,
+            fill: None,
+            effects: None,
+            margins: None,
+        });
+    }
+
+    let unit_count = total_units.max(1);
+    let mut lib_units = Vec::new();
+    for unit_number in 1..=unit_count.max(*units.keys().max().unwrap_or(&1)) {
+        let draw_items = units.remove(&unit_number).unwrap_or_default();
+        let kinds: Vec<String> = {
+            let mut kinds = Vec::new();
+            for item in &draw_items {
+                if !kinds.contains(&item.kind) {
+                    kinds.push(item.kind.clone());
+                }
+            }
+            kinds
+        };
+        lib_units.push(crate::model::LibSymbolUnit {
+            name: format!("{item_name}_{unit_number}_1"),
+            unit_number,
+            body_style: 1,
+            unit_name: None,
+            draw_item_kinds: kinds,
+            draw_items,
+        });
+    }
+    symbol.units = lib_units;
+
+    // upstream LoadSymbol tail: footprint field from
+    //   FixIllegalChars(file stem of the library path), description
+    //   from the matched device; keywords always end empty
+    //   (custom_tags is object-or-null after from_json, so
+    //   is_string() never holds) — ki2 keeps None there
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let fixed_stem: String = stem
+        .chars()
+        .map(|c| {
+            if c < ' ' || c == '\\' || c == ':' {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let footprint_text = format!("{fixed_stem}:{fp_title}");
+    for property in &mut symbol.properties {
+        if property.kind == crate::model::PropertyKind::SymbolFootprint {
+            property.value = footprint_text.clone();
+        }
+    }
+    let description = description.replace('\u{2103}', "°C");
+    if !description.is_empty() {
+        symbol.description = Some(description);
+    }
+    Some(symbol)
 }
 
 fn easyeda_number(value: Option<&serde_json::Value>) -> f64 {

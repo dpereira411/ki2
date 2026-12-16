@@ -1074,7 +1074,7 @@ impl SymbolLibraryManager {
             };
             if !matches!(
                 row.row_type.as_str(),
-                "KiCad" | "Legacy" | "EAGLE" | "EasyEDA (JLCEDA) Std" | "Altium"
+                "KiCad" | "Legacy" | "EAGLE" | "EasyEDA (JLCEDA) Std" | "EasyEDA (JLCEDA) Pro" | "Altium"
             ) {
                 continue;
             }
@@ -1284,7 +1284,7 @@ impl SymbolLibraryManager {
                 };
                 if !matches!(
                     row.row_type.as_str(),
-                    "KiCad" | "Legacy" | "EAGLE" | "EasyEDA (JLCEDA) Std" | "Altium"
+                    "KiCad" | "Legacy" | "EAGLE" | "EasyEDA (JLCEDA) Std" | "EasyEDA (JLCEDA) Pro" | "Altium"
                 ) {
                     return Err(());
                 }
@@ -1434,6 +1434,10 @@ fn symbol_library_file_opens(path: &Path, row_type: &str) -> bool {
         //   "EasyEDA (JLCEDA) Std" spelling); enumerate =
         //   FindSchFileInStream JSON docType recognition
         "EasyEDA (JLCEDA) Std" => crate::parser::easyeda_symbol_library_opens(path),
+        // upstream: SCH_IO_EASYEDAPRO plugin dispatch (exact
+        //   "EasyEDA (JLCEDA) Pro" spelling); enumerate = .esym ATTR
+        //   scan or project "symbols" map titles
+        "EasyEDA (JLCEDA) Pro" => crate::parser::easyeda_pro_symbol_library_opens(path),
         // upstream: SCH_IO_ALTIUM plugin dispatch (exact "Altium"
         //   spelling); enumerate = ensureLoadedLibrary CFB conversion
         "Altium" => crate::parser::altium_symbol_library_opens(path),
@@ -4907,6 +4911,152 @@ mod tests {
         )
         .expect("load absent");
         assert!(missing.is_none());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: SCH_IO_EASYEDAPRO dispatch ("EasyEDA (JLCEDA) Pro"
+    //   exact spelling) — EnumerateSymbolLib (.esym ATTR scan / project
+    //   "symbols" titles) and LoadSymbol zip branch (title match ->
+    //   device attributes -> ParseSymbol pins). Verified against
+    //   kicad-cli 10.0.0 with synthetic containers: valid .epro loads,
+    //   direct .esym enumerates but LoadSymbol is commented out
+    //   upstream (nullptr), missing .esym entry is nullptr, and a
+    //   trailing-newline .esym throws upstream (ki2: not-found).
+    #[test]
+    fn resolve_dispatches_easyeda_pro_symbol_libraries() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("easyedaproxdispatch");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        let esym_lines = [
+            r#"["HEAD",{"symbolType":2,"originX":0,"originY":0,"version":"0.13.0"}]"#,
+            r#"["PART","part1"]"#,
+            r#"["PIN","pinA",0,0,-30,0,10,0,0,0]"#,
+            r#"["ATTR","a1","pinA","Pin Name","A",0,1,-35,0,0,"font1"]"#,
+            r#"["ATTR","a2","pinA","Pin Number","1",0,1,-30,1,0,"font1"]"#,
+            r#"["ATTR","a3","pinA","Pin Type","BI",0,1,-30,2,0,"font1"]"#,
+            r#"["PIN","pinK",0,0,30,0,10,180,0,0]"#,
+            r#"["ATTR","a4","pinK","Pin Name","K",0,1,35,0,0,"font1"]"#,
+            r#"["ATTR","a5","pinK","Pin Number","2",0,1,30,1,0,"font1"]"#,
+            r#"["ATTR","a6","","Designator","R?",0,1,0,-12,0,"font1"]"#,
+            r#"["ATTR","a7","","Symbol","R_0805",0,1,0,0,0,"font1"]"#,
+        ];
+        // upstream's reader loop is unguarded: real .esym files carry
+        // no trailing newline (a trailing one parses "" and throws)
+        let esym = esym_lines.join("\n");
+        let project_json = r#"{"symbols":{"uuid1":{"source":"s","version":"1","type":2,"title":"R_0805"}},"footprints":{"fpuuid":{"source":"s","version":"1","type":4,"title":"R0402"}},"devices":{"dev1":{"source":"s","version":"1","desc":"A resistor","attributes":{"Symbol":"uuid1","Footprint":"fpuuid","Value":"10k"}}}}"#;
+        write_test_zip(
+            &project.join("lib.epro"),
+            &[
+                ("project.json", project_json.as_bytes()),
+                ("uuid1.esym", esym.as_bytes()),
+            ],
+        );
+        write_test_zip(
+            &project.join("libnl.epro"),
+            &[
+                ("project.json", project_json.as_bytes()),
+                ("uuid1.esym", format!("{esym}\n").as_bytes()),
+            ],
+        );
+        write(&project.join("bad.epro"), "dummy");
+        write(&project.join("sym.esym"), &format!("{esym}\n"));
+        write(
+            &project.join("sym-lib-table"),
+            "(sym_lib_table (lib (name \"Pro\")(type \"EasyEDA (JLCEDA) Pro\")(uri \"lib.epro\")) \
+             (lib (name \"BadPro\")(type \"EasyEDA (JLCEDA) Pro\")(uri \"bad.epro\")) \
+             (lib (name \"Direct\")(type \"EasyEDA (JLCEDA) Pro\")(uri \"sym.esym\")) \
+             (lib (name \"Lower\")(type \"easyeda (jlceda) pro\")(uri \"lib.epro\")))",
+        );
+        let manager = SymbolLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+        assert!(matches!(
+            manager.resolve("Pro"),
+            SymbolLibraryLocation::Available(_)
+        ));
+        assert!(matches!(
+            manager.resolve("BadPro"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+        assert!(matches!(
+            manager.resolve("Direct"),
+            SymbolLibraryLocation::Available(_)
+        ));
+        assert!(matches!(
+            manager.resolve("Lower"),
+            SymbolLibraryLocation::Missing(_)
+        ));
+
+        let loaded = crate::parser::load_flattened_symbol_library_symbol(
+            &project.join("lib.epro"),
+            "Pro",
+            "R_0805",
+        )
+        .expect("load pro symbol")
+        .expect("symbol R_0805 present");
+        assert_eq!(loaded.lib_id, "Pro:R_0805");
+        let pins: Vec<_> = loaded
+            .units
+            .iter()
+            .flat_map(|unit| unit.draw_items.iter())
+            .filter(|item| item.kind == "pin")
+            .collect();
+        assert_eq!(pins.len(), 2);
+        assert_eq!(pins[0].number.as_deref(), Some("1"));
+        assert_eq!(pins[0].name.as_deref(), Some("A"));
+        assert_eq!(pins[0].electrical_type.as_deref(), Some("bidirectional"));
+        assert_eq!(pins[0].at, Some([-7.62, 0.0]));
+        assert_eq!(pins[0].length, Some(2.54));
+        assert_eq!(pins[0].angle, Some(0.0));
+        assert_eq!(pins[1].number.as_deref(), Some("2"));
+        assert_eq!(pins[1].name.as_deref(), Some("K"));
+        assert_eq!(pins[1].at, Some([7.62, 0.0]));
+        assert_eq!(pins[1].angle, Some(180.0));
+        let reference = loaded
+            .properties
+            .iter()
+            .find(|p| p.kind == crate::model::PropertyKind::SymbolReference)
+            .expect("reference field");
+        assert_eq!(reference.value, "R");
+        let value = loaded
+            .properties
+            .iter()
+            .find(|p| p.kind == crate::model::PropertyKind::SymbolValue)
+            .expect("value field");
+        assert_eq!(value.value, "10k");
+        assert!(!value.visible);
+        let footprint = loaded
+            .properties
+            .iter()
+            .find(|p| p.kind == crate::model::PropertyKind::SymbolFootprint)
+            .expect("footprint field");
+        assert_eq!(footprint.value, "lib:R0402");
+        assert_eq!(loaded.description.as_deref(), Some("A resistor"));
+
+        let missing = crate::parser::load_flattened_symbol_library_symbol(
+            &project.join("lib.epro"),
+            "Pro",
+            "NOPE",
+        )
+        .expect("load absent");
+        assert!(missing.is_none());
+        let direct = crate::parser::load_flattened_symbol_library_symbol(
+            &project.join("sym.esym"),
+            "Direct",
+            "R_0805",
+        )
+        .expect("load direct esym");
+        assert!(direct.is_none());
+        let trailing = crate::parser::load_flattened_symbol_library_symbol(
+            &project.join("libnl.epro"),
+            "Pro",
+            "R_0805",
+        )
+        .expect("load trailing-newline esym");
+        assert!(trailing.is_none());
 
         let _ = std::fs::remove_dir_all(dir);
     }

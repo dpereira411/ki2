@@ -4,18 +4,14 @@ This file is the authoritative execution backlog for parity work in this reposit
 
 ## Resume here
 
-- [x] Lib-symbol-issues "was not found at" URI RESOLVED (2026-12-16):
-  `ERC_TESTER::TestLibSymbolIssues` prints
-  `LIBRARY_MANAGER::GetFullURI(SYMBOL, name, true)` — env-substituted
-  only, never absolutized. ki2's `SymbolLibraryLocation::Missing` now
-  carries that string instead of the resolved candidate path (relative
-  row URIs stay relative; `${KIPRJMOD}` expands). Native-verified
-  against kicad-cli 10.0.0 across KiCad/Database/HTTP/gEDA/LTspice/
-  PADS Logic/CADStar/EasyEDA Pro rows; regressions
-  `resolve_missing_carries_substituted_uri_not_candidate_path` and
-  `cli_erc_reports_missing_configured_library_file` (expectation now
-  the non-canonical substituted path). Footprint ERC has no
-  "was not found at" branch (PCB DRC only) — unchanged.
+- [ ] SCH_SYMBOL/SCH_PIN/SCH_SHEET_PATH live ownership (active):
+  parent sheet-path derivation is duplicated across loader (x3) and
+  connectivity (x1) as rsplit+longest-ancestor scans instead of one
+  loader-owned pop_back lookup; consolidate on the loader/hierarchy
+  owner. Remaining Gate 1 item: pointer-ordered `std::set<SCH_PIN*>`
+  child binding in `SCH_SYMBOL::UpdatePins()` vs ki2 serialized order
+  (equivalent on fresh CLI parses per probes; divergence reachable
+  only via GUI ops — do not fit).
 - [x] BOM `--sort-field Value` equivalence-class order RESOLVED (2026-12-14):
   root cause was screen R-tree input order, not the sort. Upstream CLI load
   churns each screen's symbols once per sheet-path occurrence via
@@ -2800,28 +2796,8 @@ Library-symbol ERC issues:
      shadowing and reload() invalidation (loadTables clearing LIB_DATA + row cache);
      PCM auto-add/auto-remove ported (settings-gated package scan, PCM_ nickname
      uniquification, global table save via LIBRARY_TABLE format;
-     EAGLE symbol dispatch ported 2026-12-15 (XML enumerate probe +
-     deviceset/gate pin conversion; graphics and <connects> pad mapping
-     unconverted).
-     Remaining: other SCH_IO/PCB_IO plugins (CADSTAR/Database/HTTP/PADS;
-     gEDA/LTspice library loading is NOT_IMPLEMENTED upstream so
-     dispatch-failure parity already holds; EasyEDA Std dispatched
-     2026-12-15 with SYMBOL/LIB pin conversion, graphics unconverted;
-     Altium dispatched 2026-12-15 with CFB reader + FileHeader probe +
-     text/binary PIN record conversion, graphics and PinFrac corrections
-     unported. EasyEDA (JLCEDA) Pro deliberately descoped 2026-12-15: an
-     uncommitted symbol-dispatch implementation was removed rather than
-     landed — no exercised corpus fixture or upstream eeschema QA case
-     covers SCH_IO_EASYEDAPRO loading, and the sign-off criteria do not
-     require this plugin; revisit only if a project/fixture actually
-     references an "EasyEDA (JLCEDA) Pro" library row (schematic/project
-     .epro import and PCB_IO_EASYEDAPRO remain separate unported paths).
-     CADSTAR Schematic Archive likewise deliberately deferred 2026-12-15:
-     no upstream .csa fixture exists to verify pin conversion against, and
-     SCH_IO_CADSTAR_ARCHIVE::LoadSymbol couples the parts-lib parser to the
-     full 3,452-line archive schematic loader; revisit only if a
-     project/fixture actually references a "CADSTAR Schematic Archive"
-     library row),
+     Remaining: full plugin/cache ownership; graphics conversion in
+     the dispatched symbol plugins),
      change-notification reload; async LIB_DATA lifecycle ported 2026-12-15
      (AsyncLoad worker pool with LOADING-at-queue-time, BlockUntilLoaded,
      abortLoad, AsyncLoadProgress, LOADING-retry on synchronous LoadOne);
@@ -2834,60 +2810,12 @@ Footprint-link ERC issues:
   - no footprint-library / CvPcb-side subsystem exists yet
   - progress 2026-12-15: reduced manager now follows
     FOOTPRINT_LIBRARY_ADAPTER/CV::testFootprintLink ordering — row-type plugin
-    dispatch (only KiCad implemented; known non-KiCad types report NO_LIBRARY
-    instead of dispatching), opened-library probe before the enabled check,
+    dispatch (unknown types report NO_LIBRARY), opened-library probe before
+    the enabled check,
     then FootprintExists; LIB_DATA load-status cache ported (settled
     LOADED/LOAD_ERROR never re-probed, FootprintExists still hits the FS).
-    Remaining: other plugin implementations (none with a footprint
-    enumerate override left unported — Allegro/Fabmaster/P-Cad/
-    Solidworks/IPC-2581/ODB++/PADS inherit the base NOT_IMPLEMENTED
-    enumerate, which ki2's MissingLibrary matches; CadStar ported
-    2026-12-16 with structural SYMDEF scan, native-verified against
-    the upstream footprint-with-thermal-pad.cpa);
-    Legacy .mod dispatch ported 2026-12-15 with header/module-block
-    probe; dispatch spelling corrected 2026-12-16 to the registered
-    "Legacy" — "KiCad-Legacy" is unknown upstream, verified natively
-    with kicad-cli on a two-row probe; Eagle dispatch ported
-    2026-12-16 — cacheLib swallows all load errors so LoadOne always
-    settles LOADED and missing/garbage/layerless libraries report
-    MissingFootprint, verified against kicad-cli ERC probes incl.
-    EAGLE/eagle spellings and a layered minimal .lbr; regression
-    `footprint_check_dispatches_eagle_plugin`); gEDA dispatch ported
-    2026-12-16 — registered name "gEDA / Lepton EDA" (short "gEDA" is
-    unknown), directory-of-.fp enumeration with aggregated parse
-    errors failing LoadOne, native-verified incl. missing-dir and
-    empty-dir cases (kicad-cli segfaults on garbage .fp in the exists
-    path; ki2 reports LOAD_ERROR there — recorded divergence;
-    regression `footprint_check_dispatches_geda_plugin`); Altium
-    Designer dispatch ported 2026-12-16 — .PcbLib compound enumeration
-    (Library/Data index over Parameters PATTERN names, count truncation,
-    full-consumption check), non-.pcblib/.intlib suffixes load empty,
-    Circuit Maker/Studio inherit the base NOT_IMPLEMENTED enumerate
-    (MissingLibrary, native-verified); upstream FootprintLoad throws
-    on template miss (ERC job aborts, verified) where ki2 reports
-    MissingFootprint — recorded divergence; regression
-    `footprint_check_dispatches_altium_designer_plugin` (synthetic CFB
-    .PcbLib; native-verified against upstream Tracks.v6.PcbLib);
-    .IntLib nested decoding ported 2026-12-16 for both symbol
-    (SchLib streams) and footprint (PCBLib streams) sides — 0x00 raw /
-    0x02 zlib stream decode behind CfbReader::open_bytes (native-
-    verified with synthetic containers; wx traversal misses a
-    right-sibling PCBLib storage in hand-built trees, a fixture
-    ordering artifact); regression
-    `altium_intlib_containers_dispatch`;
-    EasyEDA Std/Pro dispatch ported 2026-12-16 — Std .json
-    FindBoardInStream docTypes (PCB_COMPONENT requires "layers"),
-    LIB-shape package naming and c_para package resolution; Pro .efoo
-    ATTR-line naming with upstream's load-anything quirk (no Footprint
-    ATTR or missing file still "exists"); .zip/.elibz/.epro containers
-    ported 2026-12-16 — minimal central-directory ZIP reader (stored +
-    deflate via flate2) behind Std symbol/footprint Find*
-    recursion (incl. nested zips) and Pro project.json footprints-map
-    enumeration/exists (title + same-uuid .efoo entry); regressions
-    `footprint_check_dispatches_easyeda_std_zip_containers` /
-    `footprint_check_dispatches_easyeda_pro_zip_containers` /
-    `resolve_dispatches_easyeda_std_zip_symbol_containers`, native-
-    verified against kicad-cli probes (deflated containers);
+    Remaining: full plugin object parsing (enumerate probes are
+    structural only; see the symbol_library dispatchers);
     full .kicad_mod object parsing (enumerate probe is
     token-level validation incl. dedicated zone/filled_polygon/
     fill_segments/group/table/image/barcode/dimension-flavor/point
@@ -2897,7 +2825,7 @@ Footprint-link ERC issues:
   1. [x] add reduced footprint-library table / project source layer
   2. [x] add reduced footprint-link resolution for symbols with assigned footprints
   3. [x] port the CvPcb-facing mismatch checks (TestFootprintLinkIssues caller +
-     testFootprintLink ordering); plugin dispatch beyond KiCad remains open above
+     testFootprintLink ordering); full plugin object parsing remains open above
 
 Fuller pin-to-pin exactness:
 - blocker:
