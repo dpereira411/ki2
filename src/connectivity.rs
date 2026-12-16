@@ -9960,7 +9960,7 @@ pub(crate) fn projected_symbol_pin_info(symbol: &Symbol) -> Vec<ProjectedSymbolP
 // local_only_reason: supplies occurrence-specific pin candidates to the cache builder
 // replaced_by: live SCH_SYMBOL pin enumeration for the sheet path
 // remove_when: placed symbols own materialized SCH_PIN children per occurrence
-fn projected_symbol_pin_info_for_sheet(
+pub(crate) fn projected_symbol_pin_info_for_sheet(
     symbol: &Symbol,
     sheet_path: &LoadedSheetPath,
 ) -> Vec<ProjectedSymbolPin> {

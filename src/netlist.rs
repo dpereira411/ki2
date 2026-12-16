@@ -2185,6 +2185,275 @@ pub fn render_reduced_pads_netlist(project: &SchematicProject) -> String {
     out
 }
 
+// upstream: NETLIST_EXPORTER_ORCADPCB2::WriteNetlist +
+//   NETLIST_EXPORTER_BASE::CreatePinList/eraseDuplicatePins
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: component walk and pin lists come from the reduced
+//   sheet/symbol carriers and net-map base pins instead of live
+//   SCH_SYMBOL/SCH_PIN objects; multi-unit pin collection follows
+//   the same all-units-by-reference search over reduced occurrences
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub fn render_reduced_orcadpcb2_netlist(project: &SchematicProject) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "( {{ EESchema Netlist Version 1.1 created  {} }}\n",
+        current_iso8601_datetime()
+    ));
+
+    // pin -> net name by (sheet instance path, symbol uuid, shown number)
+    let entries = collect_reduced_project_net_map(project, false);
+    let mut pin_net_names: BTreeMap<(String, String, String), String> = BTreeMap::new();
+    for entry in &entries {
+        for base_pin in &entry.base_pins {
+            if let (Some(uuid), Some(number)) = (
+                base_pin.key.symbol_uuid.as_deref(),
+                base_pin.number.as_deref(),
+            ) {
+                pin_net_names
+                    .entry((
+                        base_pin.key.sheet_instance_path.clone(),
+                        uuid.to_string(),
+                        number.to_string(),
+                    ))
+                    .or_insert_with(|| entry.name.clone());
+            }
+        }
+    }
+
+    let pin_list_for = |symbol: &crate::model::Symbol,
+                        sheet_path: &crate::loader::LoadedSheetPath|
+     -> Vec<(String, String)> {
+        let lib_symbol = symbol.lib_symbol.as_ref();
+        let multi_unit = lib_symbol.is_some_and(|lib| lib.unit_count() > 1);
+        let mut pins: Vec<(String, String)> = Vec::new();
+        let mut collect_pins = |owner: &crate::model::Symbol,
+                                owner_sheet: &crate::loader::LoadedSheetPath| {
+            for pin in crate::connectivity::projected_symbol_pin_info_for_sheet(
+                owner,
+                owner_sheet,
+            ) {
+                let Some(number) = pin.number.as_deref() else {
+                    continue;
+                };
+                let fallback_name;
+                let net_name = match pin_net_names.get(&(
+                    owner_sheet.instance_path.clone(),
+                    owner.uuid.clone().unwrap_or_default(),
+                    number.to_string(),
+                )) {
+                    Some(name) => name,
+                    None => {
+                        // upstream: driverless connection name caches
+                        //   "<NO NET>" behind the sheet path prefix
+                        fallback_name = format!(
+                            "{}<NO NET>",
+                            crate::loader::sheet_path_human_readable(
+                                &project.schematics,
+                                &project.sheet_paths,
+                                owner_sheet,
+                                Some(owner_sheet),
+                                project.project.as_ref(),
+                                project.current_variant(),
+                                true,
+                                false,
+                                false,
+                            )
+                        );
+                        &fallback_name
+                    }
+                };
+                if crate::string_utils::stacked_pin_notation_valid(number) {
+                    for expanded in crate::string_utils::stacked_pin_notation_values(number) {
+                        pins.push((expanded.into_owned(), net_name.clone()));
+                    }
+                } else {
+                    pins.push((number.to_string(), net_name.clone()));
+                }
+            }
+        };
+        if multi_unit {
+            let own_reference =
+                symbol_reference_text_for_cadstar(project, sheet_path, symbol);
+            for other_sheet in exporter_sheet_paths(project) {
+                let Some(other_schematic) = project.schematic(&other_sheet.schematic_path)
+                else {
+                    continue;
+                };
+                for item in &other_schematic.screen.items {
+                    let SchItem::Symbol(other) = item else {
+                        continue;
+                    };
+                    let other_reference =
+                        symbol_reference_text_for_cadstar(project, other_sheet, other);
+                    if other_reference.eq_ignore_ascii_case(&own_reference) {
+                        collect_pins(other, other_sheet);
+                    }
+                }
+            }
+        } else {
+            collect_pins(symbol, sheet_path);
+        }
+
+        pins.sort_by(|a, b| str_num_cmp(&a.0, &b.0, true));
+        // upstream eraseDuplicatePins: consecutive equal numbers keep
+        //   the first user-assigned (non auto-generated) net
+        let is_auto = |name: &str| {
+            name.starts_with("unconnected-(") || name.starts_with("Net-(")
+        };
+        let mut erased: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+        let mut index = 0;
+        while index < pins.len() {
+            let mut best = index;
+            let mut next = index + 1;
+            while next < pins.len() && pins[next].0 == pins[best].0 {
+                if is_auto(&pins[best].1) && !is_auto(&pins[next].1) {
+                    erased.insert(best);
+                    best = next;
+                } else {
+                    erased.insert(next);
+                }
+                next += 1;
+            }
+            index = next.max(index + 1);
+        }
+        pins.into_iter()
+            .enumerate()
+            .filter(|(i, _)| !erased.contains(i))
+            .map(|(_, pin)| pin)
+            .filter(|(num, _)| !num.is_empty())
+            .collect()
+    };
+
+    let mut seen_multi_unit_refs: std::collections::BTreeSet<String> =
+        std::collections::BTreeSet::new();
+    for sheet_path in exporter_sheet_paths(project) {
+        let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
+            continue;
+        };
+        let mut symbols: Vec<&crate::model::Symbol> = schematic
+            .screen
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                SchItem::Symbol(symbol) => Some(symbol),
+                _ => None,
+            })
+            .collect();
+        symbols.sort_by(|a, b| {
+            a.uuid
+                .as_deref()
+                .unwrap_or_default()
+                .cmp(b.uuid.as_deref().unwrap_or_default())
+        });
+
+        for symbol in symbols {
+            let Some(lib_symbol) = symbol.lib_symbol.as_ref() else {
+                continue;
+            };
+            let state =
+                project.cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path);
+            let resolve_field = |field_name: &str| {
+                crate::loader::resolved_symbol_text_property_value_with_state(
+                    &project.schematics,
+                    &project.sheet_paths,
+                    sheet_path,
+                    project.project.as_ref(),
+                    project.current_variant(),
+                    symbol,
+                    &state,
+                    field_name,
+                    None,
+                )
+                .unwrap_or_default()
+            };
+            let Some(reference) = crate::loader::resolved_symbol_text_property_value_with_state(
+                &project.schematics,
+                &project.sheet_paths,
+                sheet_path,
+                project.project.as_ref(),
+                project.current_variant(),
+                symbol,
+                &state,
+                "Reference",
+                None,
+            ) else {
+                continue;
+            };
+            if reference.starts_with('#') {
+                continue;
+            }
+            if lib_symbol.unit_count() > 1 && !seen_multi_unit_refs.insert(reference.clone()) {
+                continue;
+            }
+            if !symbol.on_board {
+                continue;
+            }
+
+            let mut footprint = resolve_field("Footprint").replace(' ', "_");
+            if footprint.is_empty() {
+                footprint = "$noname".to_string();
+            }
+            let value = resolve_field("Value").replace(' ', "_");
+
+            // upstream: SCH_SHEET_PATH::PathAsString() (root uuid omitted,
+            //   trailing slash) + symbol uuid
+            let mut path_string = String::from("/");
+            let segments: Vec<&str> = sheet_path
+                .instance_path
+                .split('/')
+                .filter(|segment| !segment.is_empty())
+                .collect();
+            for segment in segments.iter().skip(1) {
+                path_string.push_str(segment);
+                path_string.push('/');
+            }
+            out.push_str(&format!(
+                " ( {}{} {}  {} {}\n",
+                path_string,
+                symbol.uuid.as_deref().unwrap_or_default(),
+                footprint,
+                reference,
+                value
+            ));
+
+            for (number, net_name) in pin_list_for(symbol, sheet_path) {
+                out.push_str(&format!(
+                    "  ( {:>4.4} {} )\n",
+                    number,
+                    net_name.replace(' ', "_")
+                ));
+            }
+
+            out.push_str(" )\n");
+        }
+    }
+
+    out.push_str(")\n*\n");
+    out
+}
+
+fn symbol_reference_text_for_cadstar(
+    project: &SchematicProject,
+    sheet_path: &crate::loader::LoadedSheetPath,
+    symbol: &crate::model::Symbol,
+) -> String {
+    crate::loader::resolved_symbol_text_property_value_with_state(
+        &project.schematics,
+        &project.sheet_paths,
+        sheet_path,
+        project.project.as_ref(),
+        project.current_variant(),
+        symbol,
+        &project.cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path),
+        "Reference",
+        None,
+    )
+    .unwrap_or_default()
+}
+
 // upstream: NETLIST_EXPORTER_XML::WriteNetlist( out, GNL_OPT_BOM, ... ) via
 //   EESCHEMA_JOBS_HANDLER::JobExportPythonBom()
 // parity_status: partial

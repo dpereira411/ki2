@@ -48,6 +48,7 @@ enum NetlistOutputFormat {
     Kicad,
     Cadstar,
     Pads,
+    Orcadpcb2,
 }
 
 #[derive(Debug)]
@@ -172,7 +173,7 @@ fn usage_text() -> String {
         "       ki2 erc <path> [--output <path>] [--format <report|json>] [--units <in|mm|mils>]\n",
         "               [--severity-all] [--severity-error] [--severity-warning] [--severity-exclusions]\n",
         "               [--exit-code-violations]\n",
-        "       ki2 netlist <path> [--output <path>] [--format <kicad|kicadsexpr|xml|kicadxml|cadstar|pads>] [--variant <name>]\n",
+        "       ki2 netlist <path> [--output <path>] [--format <kicad|kicadsexpr|xml|kicadxml|cadstar|pads|orcadpcb2>] [--variant <name>]\n",
         "       ki2 bom <path> [--output <path>] [--variant <name>]... [--preset <name>] [--format-preset <name>]\n",
         "               [--fields <list>] [--labels <list>] [--group-by <list>] [--sort-field <name>]\n",
         "               [--sort-field <name>] [--sort-asc] [--filter <text>] [--exclude-dnp]\n",
@@ -583,6 +584,7 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
                 "kicad" | "kicadsexpr" => NetlistOutputFormat::Kicad,
                 "cadstar" => NetlistOutputFormat::Cadstar,
                 "pads" => NetlistOutputFormat::Pads,
+                "orcadpcb2" => NetlistOutputFormat::Orcadpcb2,
                 _ => {
                     eprintln!("Invalid format");
                     return EXIT_ERR_ARGS;
@@ -610,6 +612,7 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
         NetlistOutputFormat::Kicad => path.with_extension("net"),
         NetlistOutputFormat::Cadstar => path.with_extension("frp"),
         NetlistOutputFormat::Pads => path.with_extension("asc"),
+        NetlistOutputFormat::Orcadpcb2 => path.with_extension("net"),
     });
     let loaded = match load_schematic_tree(&path) {
         Ok(loaded) => loaded,
@@ -638,6 +641,9 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
     let content = match format {
         NetlistOutputFormat::Cadstar => render_reduced_cadstar_netlist(&project),
         NetlistOutputFormat::Pads => ki2::netlist::render_reduced_pads_netlist(&project),
+        NetlistOutputFormat::Orcadpcb2 => {
+            ki2::netlist::render_reduced_orcadpcb2_netlist(&project)
+        }
         NetlistOutputFormat::Xml => render_reduced_xml_netlist(&project),
         NetlistOutputFormat::Kicad => match render_reduced_kicad_netlist(&project) {
             Ok(content) => content,
