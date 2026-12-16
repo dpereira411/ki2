@@ -565,10 +565,16 @@ fn apply_marker_equivalence_filter(
     project: &SchematicProject,
     diagnostics: Vec<Diagnostic>,
 ) -> Vec<Diagnostic> {
-    // upstream: ERC_TESTER::RunErc() marker creation phases, then
-    //   CONNECTION_GRAPH::RunERC() per-subgraph check order within phase 0
+    // upstream: ERC_TESTER::RunTests() marker creation phases in
+    //   call order: duplicate sheet names, CONNECTION_GRAPH::RunERC()
+    //   (per-subgraph check order in subrank), multiunit footprints +
+    //   missing units, mult-unit pin conflicts, duplicate pin nets,
+    //   pin-to-pin, ground/stacked/similar/same-local/textvars/
+    //   field-whitespace/no-connect-pins, lib symbol, footprint
+    //   link, off-grid, four-way/label-multiple/netclass
     fn marker_creation_phase(code: &str) -> u8 {
         match code {
+            "erc-duplicate-sheet-name" => 0,
             "erc-multiple-net-names"
             | "erc-bus-to-net-conflict"
             | "erc-bus-entry-conflict"
@@ -579,14 +585,34 @@ fn apply_marker_equivalence_filter(
             | "erc-no-connect-connected"
             | "erc-no-connect-dangling"
             | "erc-label-dangling"
-            | "erc-isolated-pin-label" => 0,
-            // ERC_TESTER::TestMultUnitPinConflicts() (after TestMissingUnits,
-            // before TestPinToPin)
-            "erc-different-unit-net" => 1,
-            "erc-pin-to-pin" | "erc-pin-not-driven" | "erc-power-pin-not-driven" => 2,
-            "erc-lib-symbol-issues" | "erc-lib-symbol-mismatch" => 3,
-            "erc-footprint-link-issues" => 4,
-            _ => 5,
+            | "erc-isolated-pin-label" => 1,
+            "erc-different-unit-footprint"
+            | "erc-missing-unit"
+            | "erc-missing-units"
+            | "erc-missing-input-pin"
+            | "erc-missing-power-pin"
+            | "erc-missing-bidi-pin" => 2,
+            "erc-different-unit-net" => 3,
+            "erc-duplicate-pin-nets" => 4,
+            "erc-pin-to-pin" | "erc-pin-not-driven" | "erc-power-pin-not-driven" => 5,
+            "erc-ground-pin-not-ground"
+            | "erc-stacked-pin-syntax"
+            | "erc-similar-labels"
+            | "erc-similar-power"
+            | "erc-similar-label-and-power"
+            | "erc-same-local-global-label"
+            | "erc-unresolved-variable"
+            | "erc-generic-warning"
+            | "erc-generic-error"
+            | "erc-field-name-whitespace"
+            | "erc-nc-pin-connected" => 6,
+            "erc-lib-symbol-issues" | "erc-lib-symbol-mismatch" => 7,
+            "erc-footprint-link-issues" => 8,
+            "erc-endpoint-off-grid" => 9,
+            "erc-four-way-junction"
+            | "erc-label-multiple-wires"
+            | "erc-undefined-netclass" => 10,
+            _ => 11,
         }
     }
     // upstream: VECTOR2<int>::operator< compares squared lengths in
@@ -657,10 +683,10 @@ fn apply_marker_equivalence_filter(
                     insert_order.sort_by_cached_key(|diag_index| {
                         let diag = &diagnostics[*diag_index];
                         let phase = marker_creation_phase(diag.code);
-                        // Within the RunERC phase upstream interleaves
-                        // checks per subgraph in m_subgraphs creation
-                        // order; marker_subgraph_rank carries that
-                        // encounter rank for phase-0 producers.
+                        // Within the connection-graph phase upstream
+                        // interleaves checks per subgraph in m_subgraphs
+                        // creation order; marker_subgraph_rank carries
+                        // that encounter rank for phase-1 producers.
                         let subrank = match diag.code {
                             "erc-multiple-net-names" => 0,
                             "erc-bus-to-net-conflict" => 1,
@@ -671,14 +697,29 @@ fn apply_marker_equivalence_filter(
                             "erc-pin-not-connected" | "erc-no-connect-connected"
                             | "erc-no-connect-dangling" => 6,
                             "erc-label-dangling" | "erc-isolated-pin-label" => 7,
+                            "erc-different-unit-footprint" => 0,
+                            "erc-missing-unit" | "erc-missing-units" | "erc-missing-input-pin"
+                            | "erc-missing-power-pin" | "erc-missing-bidi-pin" => 1,
+                            "erc-ground-pin-not-ground" => 0,
+                            "erc-stacked-pin-syntax" => 1,
+                            "erc-similar-labels" | "erc-similar-power"
+                            | "erc-similar-label-and-power" => 2,
+                            "erc-same-local-global-label" => 3,
+                            "erc-unresolved-variable" | "erc-generic-warning"
+                            | "erc-generic-error" => 4,
+                            "erc-field-name-whitespace" => 5,
+                            "erc-nc-pin-connected" => 6,
+                            "erc-four-way-junction" => 0,
+                            "erc-label-multiple-wires" => 1,
+                            "erc-undefined-netclass" => 2,
                             _ => 0,
                         };
-                        let creation_rank = if phase == 0 {
+                        let creation_rank = if phase == 1 {
                             diag.marker_subgraph_rank.unwrap_or(usize::MAX)
                         } else {
                             0
                         };
-                        let rank = if phase == 3 || phase == 4 {
+                        let rank = if phase == 7 || phase == 8 {
                             diag.marker_identity
                                 .as_ref()
                                 .and_then(|identity| symbol_rank.get(identity))

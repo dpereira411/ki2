@@ -59936,6 +59936,71 @@ mod upstream_connectivity_algo_tests {
         );
     }
 
+    // Upstream: RunTests order starts with TestDuplicateSheetNames
+    // before the connection-graph checks; the equivalence filter's
+    // phase order follows that sequence (conn-graph subranks per
+    // RunERC's per-subgraph check order). The duplicate-sheet marker
+    // is created first and wins its squared-length class in ki2's
+    // simulated scan (native keeps both markers on this fixture —
+    // inconsistent-comparator tree-shape class).
+    // Native-verified with kicad-cli 10.0.0.
+    #[test]
+    fn upstream_duplicate_sheet_marker_survives_len2_collision() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let dir = env::temp_dir().join(format!(
+            "ki2_dup_sheet_phase_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(
+            dir.join("child.kicad_sch"),
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-0000000000e1") (paper "A4"))"#,
+        )
+        .expect("write child");
+        let sheet = |name: &str, at: &str, uuid: &str| {
+            format!(
+                r#"  (sheet (at {at}) (size 20 20)
+    (uuid "{uuid}")
+    (property "Sheetname" "{name}" (id 0) (at {at} 0) (effects (font (size 1 1))))
+    (property "Sheetfile" "child.kicad_sch" (id 1) (at {at} 0) (effects (font (size 1 1)))))"#
+            )
+        };
+        std::fs::write(
+            dir.join("root.kicad_sch"),
+            format!(
+                "(kicad_sch (version 20260306) (generator \"eeschema\") (uuid \"74000000-0000-0000-0000-000000000001\") (paper \"A4\")\n{}\n{}\n  (wire (pts (xy 10 30) (xy 10 35)) (stroke (width 0) (type default)) (uuid \"74000000-0000-0000-0000-0000000000b3\"))\n)",
+                sheet("Child", "30 10", "74000000-0000-0000-0000-0000000000e1"),
+                sheet("child", "60 10", "74000000-0000-0000-0000-0000000000e2"),
+            ),
+        )
+        .expect("write root");
+        let loaded =
+            crate::loader::load_schematic_tree(&dir.join("root.kicad_sch")).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let diagnostics = crate::erc::run(&project);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code == "erc-duplicate-sheet-name" && d.marker_position_iu == Some((300000, 100000))),
+            "{diagnostics:#?}"
+        );
+        // the (10mm,30mm) endpoint shares dup-sheet marker's squared
+        // length: ki2's simulated equivalence scan drops it (native
+        // keeps both on this fixture — inconsistent-comparator
+        // tree-shape class); the far endpoint survives in both
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code == "erc-unconnected-wire-endpoint" && d.marker_position_iu == Some((100000, 350000))),
+            "{diagnostics:#?}"
+        );
+    }
+
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp
     // (BUS1 through OUT_1 to GND via stale bus-member replay).
     #[test]
