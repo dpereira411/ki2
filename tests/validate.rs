@@ -4748,6 +4748,55 @@ fn netlist_component_unit_pins_follow_libcpp_position_sort() {
     let _ = fs::remove_file(&output_path);
 }
 
+// upstream: SCH_IO_KICAD_SEXPR_PARSER::ParseLib version gating — files
+//   older than 20250318 convert "~" field/pin-name values to empty;
+//   the flattened-loader subset re-parse must carry the source
+//   version (issue19646 PWR_FLAG mismatch regression)
+#[test]
+fn flattened_library_load_keeps_source_version_tilde_conversion() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_lib_tilde_version_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let lib_path = dir.join("mylib.kicad_sym");
+    fs::write(
+        &lib_path,
+        r#"(kicad_symbol_lib
+  (version 20231120)
+  (generator "kicad_symbol_editor")
+  (symbol "TEST:PWR_FLAG"
+    (power)
+    (property "Reference" "#FLG" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "PWR_FLAG" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+    (property "Datasheet" "~" (id 2) (at 0 0 0) (effects (font (size 1 1))))
+    (symbol "PWR_FLAG_0_1"
+      (pin power_out line (at 0 0 0) (length 0) (name "~" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1)))))))
+)"#,
+    )
+    .expect("write lib");
+    let loaded = ki2::parser::load_flattened_symbol_library_symbol(&lib_path, "TEST", "PWR_FLAG")
+        .expect("load flattened")
+        .expect("symbol present");
+    let datasheet = loaded
+        .properties
+        .iter()
+        .find(|property| property.kind == PropertyKind::SymbolDatasheet)
+        .expect("datasheet field");
+    assert_eq!(datasheet.value, "");
+    let pin = loaded
+        .units
+        .iter()
+        .flat_map(|unit| &unit.draw_items)
+        .find(|item| item.kind == "pin")
+        .expect("pin");
+    assert_eq!(pin.name.as_deref(), Some(""));
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn erc_allows_bus_alias_member_entries() {
     let path = temp_schematic(

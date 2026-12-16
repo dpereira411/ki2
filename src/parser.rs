@@ -375,6 +375,10 @@ pub fn load_flattened_symbol_library_symbol(
             path, &raw, lib_nickname, item_name,
         ));
     }
+    // upstream: ParseLib parses the actual file with its declared
+    //   version (version-gated token conversions such as empty-tilde
+    //   depend on it); the subset re-parse must carry the same version
+    let file_version = symbol_library_file_version(&raw);
     let mut extracted = Vec::<String>::new();
     let mut current_name = Some(item_name.to_string());
     let mut visited = std::collections::BTreeSet::new();
@@ -389,7 +393,7 @@ pub fn load_flattened_symbol_library_symbol(
         };
         extracted.push(block.clone());
 
-        let subset_raw = build_symbol_library_subset_text(&extracted);
+        let subset_raw = build_symbol_library_subset_text(&extracted, file_version);
         let tokens = lex(&subset_raw).map_err(|source| Error::SExpr {
             path: path.to_path_buf(),
             location: sexpr_error_location(&subset_raw, &source),
@@ -403,7 +407,7 @@ pub fn load_flattened_symbol_library_symbol(
             .and_then(|symbol| symbol.extends.clone());
     }
 
-    let subset_raw = build_symbol_library_subset_text(&extracted);
+    let subset_raw = build_symbol_library_subset_text(&extracted, file_version);
     let tokens = lex(&subset_raw).map_err(|source| Error::SExpr {
         path: path.to_path_buf(),
         location: sexpr_error_location(&subset_raw, &source),
@@ -4421,8 +4425,20 @@ fn extract_top_level_symbol_block(raw: &str, symbol_name: &str) -> Option<String
 // without parsing the whole library file
 // replaced_by: typed symbol-library table / project source layer
 // remove_when: project/library-owned symbol loading exists
-fn build_symbol_library_subset_text(symbol_blocks: &[String]) -> String {
-    let mut out = String::from("(kicad_symbol_lib\n  (version 20251024)\n");
+fn symbol_library_file_version(raw: &str) -> i32 {
+    let header_end = raw.find("(symbol").unwrap_or(raw.len());
+    let Some(version_at) = raw[..header_end].find("(version") else {
+        return SEXPR_SCHEMATIC_FILE_VERSION;
+    };
+    let rest = raw[version_at + "(version".len()..].trim_start();
+    let digits: String = rest.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+    digits
+        .parse::<i32>()
+        .unwrap_or(SEXPR_SCHEMATIC_FILE_VERSION)
+}
+
+fn build_symbol_library_subset_text(symbol_blocks: &[String], version: i32) -> String {
+    let mut out = format!("(kicad_symbol_lib\n  (version {version})\n");
 
     for block in symbol_blocks.iter().rev() {
         out.push_str("  ");
