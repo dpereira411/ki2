@@ -1507,10 +1507,16 @@ fn symbol_to_xml_component(
 // expansion, pin-type emission, and library-field iteration order so downstream netlist consumers
 // see the same logical pin list and field order KiCad exports.
 fn lib_symbol_to_xml_libpart(lib_id: &str, lib_symbol: &crate::model::LibSymbol) -> NetlistLibPart {
-    let (lib, part) = lib_id
+    // upstream: makeLibParts uses the LIB_SYMBOL's own LibId nickname
+    //   (empty for embedded schematic copies) and GetName(), which can
+    //   differ from the placed symbol's lib_id (legacy lib_name form)
+    let _ = lib_id;
+    let lib = lib_symbol
+        .lib_id
         .split_once(':')
-        .map(|(lib, part)| (lib.to_string(), part.to_string()))
-        .unwrap_or_else(|| (String::new(), lib_id.to_string()));
+        .map(|(lib, _)| lib.to_string())
+        .unwrap_or_default();
+    let part = lib_symbol.name.clone();
     let docs = lib_symbol
         .properties
         .iter()

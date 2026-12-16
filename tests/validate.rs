@@ -1004,8 +1004,11 @@ fn cli_netlist_uses_schematic_lib_name_in_libsource() {
         report.contains("<libsource lib=\"\" part=\"LOCAL\""),
         "{report}"
     );
+    // upstream: makeLibParts names the part from the linked LIB_SYMBOL
+    //   (embedded copy: empty lib nickname, part = its name), matching
+    //   the libsource naming — native-verified
     assert!(
-        report.contains("<libpart lib=\"Device\" part=\"R\">"),
+        report.contains("<libpart lib=\"\" part=\"LOCAL\">"),
         "{report}"
     );
 
