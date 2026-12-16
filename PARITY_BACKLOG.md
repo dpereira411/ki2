@@ -2691,14 +2691,19 @@ Netclass ownership in the live connection graph:
      keep the sweep union (regression
      `netlist_export_class_falls_back_to_default_for_child_sheet_driver`,
      native-verified incl. kicadsexpr; 31/31 corpus byte-identical in
-     both formats). Remaining divergence in this family: sweep-time
-     field reads ported
+     both formats). Sweep-time field reads ported
      2026-12-15 (patterns-only effective class against the final net name via
      resolved_label_text_property_values_with_net_class, plus the upstream
      effective-class cache effect: nets whose sweep fields resolved
      ${NET_CLASS} keep the patterns-only class at export —
      sweep_netclass_token_seen in the sweep pass and net-map collect;
-     verified against kicad-cli on SIG* and /SIG* pattern probes);
+     verified against kicad-cli on SIG* and /SIG* pattern probes).
+     Cross-reference sweep tokens ported 2026-12-16
+     (`${REF:NET_CLASS(pin)}` resolves patterns-only through the pin
+     connection on any sheet and populates the cache; regression
+     `netlist_sweep_cross_reference_net_class_token_resolves_patterns_only`;
+     ki2 supplies the sweep net's resolution, so a pin on a *different*
+     net than the sweep net remains a recorded approximation);
      project-file `netclass_assignments` are likewise dropped by the
      unconditional CLI-load `Recalculate` (verified 2026-12-16: `SIG1`
      and `"<NO NET>"` assignment keys both export `Default` natively,

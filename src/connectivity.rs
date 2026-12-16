@@ -8958,8 +8958,9 @@ fn refresh_reduced_live_graph_propagation_with_handles(
 // parity_status: partial
 // local_kind: upstream-native
 // divergence: detection scans raw canonical Netclass field values for
-//   the direct ${NET_CLASS} token (cross-reference forms not tracked);
-//   child-sheet reads miss upstream and never populate the cache
+//   ${NET_CLASS} tokens (direct root-only, cross-reference pin forms on
+//   any sheet); cross-reference cache population is keyed by the sweep
+//   net name, matching upstream when the referenced pin is on that net
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -8974,9 +8975,7 @@ fn sweep_netclass_token_seen(
     else {
         return false;
     };
-    if !sheet_path.instance_path.is_empty() {
-        return false;
-    }
+    let is_root = sheet_path.instance_path.is_empty();
     let Some(schematic) = schematics
         .iter()
         .find(|schematic| schematic.path == sheet_path.schematic_path)
@@ -8988,7 +8987,14 @@ fn sweep_netclass_token_seen(
             .properties
             .iter()
             .filter(|property| property.canonical_name(true) == "Netclass")
-            .any(|property| property.value.to_ascii_uppercase().contains("${NET_CLASS}"))
+            .any(|property| {
+                let value = property.value.to_ascii_uppercase();
+                // upstream: direct ${NET_CLASS} sweep reads populate the
+                //   cache only on the root sheet (current-sheet lookup);
+                //   cross-reference NET_CLASS(pin) reads resolve through
+                //   the pin connection on any sheet
+                (is_root && value.contains("${NET_CLASS}")) || value.contains(":NET_CLASS(")
+            })
     };
     let inputs = cached_point_inputs(schematic, Some(sheet_path));
     for item_index in subgraph.source_items.keys() {
@@ -9065,10 +9071,13 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
         let rule_area_cache = &cached_inputs.rule_area_cache;
         // upstream: sweep-time ${NET_CLASS} field reads resolve through
         //   GetEffectiveNetClass(final connection name) with label
-        //   assignments cleared (patterns only); child sheets miss the
-        //   current-sheet connection lookup and keep the unresolved/empty
-        //   without-connectivity behavior
-        let net_class_resolution: Option<String> = if sheet_path.instance_path.is_empty() {
+        //   assignments cleared (patterns only); direct-token reads on
+        //   child sheets miss the current-sheet connection lookup (the
+        //   loader resolver gates those), while cross-reference
+        //   NET_CLASS(pin) reads resolve through the pin connection on
+        //   any sheet — the patterns-only resolution is therefore
+        //   supplied for every sheet and gated per token downstream
+        let net_class_resolution: Option<String> = {
             let driver_name =
                 reduced_project_effective_driver_connection(subgraph).name.clone();
             Some(
@@ -9076,8 +9085,6 @@ fn refresh_reduced_project_subgraph_classes_from_inputs(
                     .get_effective_net_class(&driver_name, &BTreeMap::new())
                     .name(),
             )
-        } else {
-            None
         };
 
         // upstream: CONNECTION_GRAPH::Recalculate netclass sweep

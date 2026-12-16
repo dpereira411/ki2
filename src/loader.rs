@@ -6230,7 +6230,29 @@ fn resolved_label_text_property_values_inner(
                 &property.value,
                 &|nested| {
                     if let Some(resolution) = net_class_resolution {
-                        if nested.to_ascii_uppercase() == "NET_CLASS" {
+                        if nested.to_ascii_uppercase() == "NET_CLASS"
+                            && loaded_path.instance_path.is_empty()
+                        {
+                            // upstream: direct ${NET_CLASS} sweep reads use
+                            //   the no-arg Connection() lookup (root only)
+                            return Some(resolution.to_string());
+                        }
+                        if nested
+                            .rsplit_once(':')
+                            .is_some_and(|(_, field)| {
+                                matches!(
+                                    parse_symbol_pin_text_var(field),
+                                    Some((SymbolPinTextVarKind::NetClass, _))
+                                )
+                            })
+                        {
+                            // upstream: cross-reference ${REF:NET_CLASS(pin)}
+                            //   sweep reads resolve through the pin's
+                            //   connection (sheet-arg lookup, any sheet)
+                            //   with assignments cleared — patterns only.
+                            //   ki2 supplies the sweep subgraph's
+                            //   patterns-only resolution, which matches
+                            //   when the pin is on the sweep net itself
                             return Some(resolution.to_string());
                         }
                     }
