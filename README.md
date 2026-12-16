@@ -1,9 +1,9 @@
 # ki2
 
-A structural Rust port of KiCad's schematic (Eeschema) pipeline, designed to power:
+A structural Rust port of KiCad's schematic (Eeschema) pipeline.
 
-1. **Compatibility lane** — `kicad-cli`-compatible schematic validation, ERC, netlist export, and BOM export.
-2. **Agent lane** (planned) — deterministic machine-facing design snapshot and edit commands sharing the same internal owners.
+- **Phase 1 (active):** `kicad-cli`-compatible `validate`, `erc`, non-SPICE `netlist`, `bom`, and `python-bom`.
+- **Phase 2+ (out of scope for Phase 1):** Agent-lane design snapshot/edit commands and PCB flows. SPICE/IBIS simulation is also out of scope for Phase 1 (existing sim code is frozen).
 
 ## Commands
 
@@ -13,7 +13,7 @@ ki2 erc <path> [--output <path>] [--format <report|json>] [--units <in|mm|mils>]
         [--severity-all] [--severity-error] [--severity-warning] [--severity-exclusions] \
         [--exit-code-violations]
 ki2 netlist <path> [--output <path>] \
-            [--format <kicad|kicadsexpr|xml|kicadxml|cadstar|pads|orcadpcb2|spice|spicemodel|allegro>] \
+            [--format <kicad|kicadsexpr|xml|kicadxml|cadstar|pads|orcadpcb2|allegro>] \
             [--variant <name>]
 ki2 bom <path> [--output <path>] [--variant <name>]... [--preset <name>] [--format-preset <name>] \
         [--fields <list>] [--labels <list>] [--group-by <list>] [--sort-field <name>] \
@@ -27,8 +27,9 @@ ki2 python-bom <path> [--output <path>]
 
 ```sh
 cargo build
-cargo test                          # hermetic suite against bundled fixtures
-cargo test -- --include-ignored     # includes tests requiring installed KiCad libraries
+just test                           # hermetic suite (scrubbed host KiCad/SPICE env)
+cargo test                          # hermetic default suite against bundled fixtures
+just test-host                      # includes #[ignore] tests requiring installed KiCad libraries
 cargo clippy --all-targets --all-features
 ```
 
@@ -40,9 +41,11 @@ python3 tests/compare_netlists.py --full kicadsexpr
 
 ## Project Docs
 
-- [SCOPE.md](SCOPE.md) — project goal and non-goals
+- [SCOPE.md](SCOPE.md) — Phase 1 scope and non-goals
+- [AGENTS.md](AGENTS.md) — parity rules, execution discipline, and workflow
 - [ARCHITECTURE_OWNERSHIP.md](ARCHITECTURE_OWNERSHIP.md) — subsystem ownership boundaries
-- [CLI_ROADMAP.md](CLI_ROADMAP.md) — compatibility lane vs. agent lane roadmap
-- [PARITY_BACKLOG.md](PARITY_BACKLOG.md) — active priorities, blockers, and sign-off criteria
+- [determinism.md](determinism.md) — C++ non-determinism ledger and semantic test-oracle strategy
+- [CLI_ROADMAP.md](CLI_ROADMAP.md) — Phase 1 compatibility lane vs. Phase 2+ roadmap
+- [PARITY_BACKLOG.md](PARITY_BACKLOG.md) — active Phase 1 priorities, blockers, and sign-off criteria
 - [PARITY_INDEX.md](PARITY_INDEX.md) — routine-level parity ledger
 - [TEST_PARITY.md](TEST_PARITY.md) — upstream KiCad test mapping

@@ -116,13 +116,13 @@ Must not become owner of:
 
 There are two command lanes sharing one engine:
 
-- compatibility lane:
-  - KiCad-compatible CLI behavior where parity is the goal
-- agent lane:
+- compatibility lane (**Phase 1 — active**):
+  - KiCad-compatible CLI behavior (`validate`, `erc`, non-SPICE `netlist`, `bom`, `python-bom`)
+- agent lane (**Phase 2+ — out of scope for Phase 1**):
   - richer machine-facing commands that intentionally go beyond KiCad CLI
 
-The engine underneath both lanes should reuse the same owners. The agent lane is allowed to expose
-more data and more operations, but it should not create parallel ownership paths.
+The engine underneath both lanes should reuse the same owners. When Phase 2+ begins, the agent
+lane may expose more data and operations, but it must not create parallel ownership paths.
 
 ## Transitional Carriers
 

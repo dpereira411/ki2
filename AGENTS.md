@@ -5,15 +5,16 @@
 This repository is building a structural Rust port of KiCad behavior, not a merely
 "KiCad-inspired" tool.
 
-Short term:
-- upstream-shaped internals for strict schematic parity
+Phase 1 (active):
+- upstream-shaped internals for strict schematic CLI parity (`validate`, `erc`, non-SPICE `netlist`,
+  `bom`, `python-bom`)
 
-Long term:
-- a KiCad-compatible CLI for agents across schematic, PCB, ERC, netlist, and BOM flows
-- agent-native CLI commands layered on the same owning internals
+Phase 2+ (out of scope for Phase 1):
+- PCB flows and agent-native CLI commands layered on the same owning internals
 
 Strategic rule:
-- short-term parity work must strengthen the long-term agent CLI foundation
+- Phase 1 parity work must preserve clean upstream ownership so Phase 2+ can layer on top without
+  parallel owners
 
 ## Core Rules
 
@@ -89,7 +90,8 @@ capture. Reuse existing captures and bound new attempts by time and breakpoint h
 
 ## Touched Function Rule
 
-Every materially touched nontrivial function should carry a short comment covering:
+Every materially touched **owning upstream routine** (`pub` / `pub(crate)`) or
+**`local-only-transitional` function** should carry a short comment covering:
 - upstream routine or branch, or `none`
 - `parity_status`: `same`, `partial`, `blocked`, or `local-only`
 - if `local-only`, whether it is transitional or permanent
@@ -97,8 +99,10 @@ Every materially touched nontrivial function should carry a short comment coveri
 - why the helper exists if it is not a 1:1 upstream routine
 - what removes it if it is transitional
 
+Small private helpers and test functions do not require full boilerplate headers.
+
 Legacy rule:
-- older parity-relevant functions without this header are undocumented debt
+- older owning or transitional functions without this header are tracked debt
 - if a patch materially touches such a function, adding the header is part of completing the work
 - if the function cannot yet be mapped confidently, mark it `local-only` or `blocked` instead of
   inventing a weak upstream mapping
@@ -153,10 +157,12 @@ upstream-shaped owner path recorded in `PARITY_BACKLOG.md`.
 
 - upstream KiCad code is the authority on parser, loader, connectivity, ERC, and export behavior
 - local upstream KiCad working tree for direct routine comparison: `/Users/Daniel/Desktop/kicad`
-- `PARITY_BACKLOG.md`: active backlog, blockers, sign-off criteria
+- `SCOPE.md`: Phase 1 scope and explicit non-goals
+- `PARITY_BACKLOG.md`: active Phase 1 backlog, blockers, sign-off criteria
+- `determinism.md`: C++ non-determinism ledger and semantic test-oracle strategy
 - `PARITY_INDEX.md`: routine ledger
 - `ARCHITECTURE_OWNERSHIP.md`: ownership boundaries
-- `CLI_ROADMAP.md`: compatibility-lane vs agent-lane command planning
+- `CLI_ROADMAP.md`: Phase 1 compatibility lane vs. Phase 2+ roadmap
 
 ## Avoid
 

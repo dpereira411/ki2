@@ -55,7 +55,7 @@ Allowed `local_kind` values:
   notes: remaining gap is narrow final diagnostic wording polish
 
 - upstream: connection-graph owning routines
-  local: reduced and evolving connectivity ownership in `src/connectivity.rs`
+  local: reduced and evolving connectivity ownership in `src/connectivity/`
   status: partial
   local_kind: local-only-transitional
   evidence:
@@ -98,7 +98,7 @@ Allowed `local_kind` values:
     marked-up text, outline font selection, and resolved field text remain unmodeled.
 
 - upstream: CONNECTION_GRAPH::buildItemSubGraphs / CONNECTION_SUBGRAPH::AddItem / Absorb + processSubGraphs merge loop
-  local: `src/connectivity.rs::{build_item_subgraphs,merge_subgraphs,merge_inputs_from_cache}`
+  local: `src/connectivity/::{build_item_subgraphs,merge_subgraphs,merge_inputs_from_cache}`
   status: partial
   local_kind: upstream-native
   evidence:
@@ -117,7 +117,7 @@ Allowed `local_kind` values:
   notes: segmented differential shows pre-merge build partitions equal DSU components on bundled fixtures and post-merge survivors are unions of build groups with name-consistent absorptions; production keeps same-name subgraphs separate by name, so post-merge partition equality against production entries is not the oracle. Graph identity/point indexes and project-level caches (net map, projected symbol inventories, symbol/sheet text states, symbol occurrences, screen traversal indexes, sheet parent/children/symbol-path indexes) are nested/borrowed-lookup structures built once at assembly or load; they change cost, not behavior, and every conversion was verified count-identical on the ERC/netlist corpora.
 
 - upstream: CONNECTION_GRAPH::GetNetMap / GetSubgraphForItem / FindSubgraphByName family
-  local: `src/connectivity.rs` shared graph-owner entrypoints
+  local: `src/connectivity/` shared graph-owner entrypoints
   status: partial
   local_kind: local-only-transitional
   evidence:
@@ -129,7 +129,7 @@ Allowed `local_kind` values:
     - `live_reduced_subgraph_exports_nodes`
     - `connectivity::tests::live_net_map_implicit_member_check_reads_live_chosen_driver`
     - `connectivity::tests::live_net_map_entries_read_live_driver_and_base_pin_owner`
-    - subgraph lookup helpers in `src/connectivity.rs`
+    - subgraph lookup helpers in `src/connectivity/`
   blocker: still reduced graph ownership; no full live `CONNECTION_SUBGRAPH` analogue
   notes: this owner boundary is comparatively well-commented already and should remain the primary
     integration point for ERC/export work; sampled comments were rechecked against upstream
@@ -146,11 +146,11 @@ Allowed `local_kind` values:
     symbol-path match probed by segment, last-in-load-order winning ties).
 
 - upstream: CONNECTION_SUBGRAPH::GetNetName / CONNECTION_GRAPH::generateBusAliasMembers
-  local: `src/connectivity.rs::reduced_subgraph_net_map_name`
+  local: `src/connectivity/connection_graph.rs::reduced_subgraph_net_map_name`
   status: partial
   local_kind: upstream-native
   evidence:
-    - `tests/validate.rs::cli_netlist_counts_implicit_bus_member_nets_without_emitting_them`
+    - `tests/netlist_export.rs::cli_netlist_counts_implicit_bus_member_nets_without_emitting_them`
     - `compare_netlists.py --full kicadsexpr` byte-identical on `bus_junctions`,
       `group_bus_matching`, and `hierarchy_aliases`
   blocker: the reduced graph marks implicit members through the reduced driver kind instead of a
@@ -199,12 +199,12 @@ Allowed `local_kind` values:
     VECTOR2_TRAITS<int>)
 
 - upstream: CONNECTION_GRAPH::ercCheckMultipleDrivers() secondary selection
-  local: `src/connectivity.rs::live_reduced_subgraph_conflict_secondary_driver`,
+  local: `src/connectivity/connection_graph.rs::live_reduced_subgraph_conflict_secondary_driver`,
     `reduced_project_conflict_secondary_driver`
   status: partial
   local_kind: upstream-native
   evidence:
-    - `tests/connectivity.rs` (in-tree unit tests
+    - `src/connectivity/tests/` (in-tree unit tests
       `*_driver_conflict_uses_first_eligible_secondary_driver`)
     - standalone bus_pci conflict marker positions now match native
       (GND/VSS secondary at the #PWR080 pin (317500,2743200), +5V/VCC at
@@ -221,21 +221,21 @@ Allowed `local_kind` values:
   status: partial
   local_kind: upstream-native
   evidence:
-    - `tests/validate.rs::erc_off_grid_reports_once_per_symbol_on_shared_fixture`
+    - `tests/erc.rs::erc_off_grid_reports_once_per_symbol_on_shared_fixture`
       (35 markers on complex_hierarchy_shared, matching native kicad-cli count)
-    - `tests/validate.rs::erc_reports_off_grid_endpoints_from_project_grid`
+    - `tests/erc.rs::erc_reports_off_grid_endpoints_from_project_grid`
   notes: per line at most one marker (start, else end), per bus-entry point, and per
     symbol at most one (first off-grid non-NC pin, then break) per unique screen.
     Grid test is integer-IU modulo; marker positions/identities are threaded so
     off-grid markers participate in the visitMarkers equivalence filter.
 
 - upstream: CONNECTION_GRAPH::ercCheckFloatingWires() + ercCheckDanglingWireEndpoints()
-  local: `src/connectivity.rs::live_reduced_subgraph_floating_wire`,
+  local: `src/connectivity/connection_graph.rs::live_reduced_subgraph_floating_wire`,
     `live_reduced_subgraph_dangling_wire_endpoints`
   status: partial
   local_kind: local-only-transitional
   evidence:
-    - `tests/validate.rs::erc_noconnects_stub_wire_matches_native_counts`
+    - `tests/erc.rs::erc_noconnects_stub_wire_matches_native_counts`
       (noconnects fixture exact at 23=23: one wire_dangling, one endpoint)
   notes: dangling state is screen-level by item type upstream
     (`SCH_LINE::UpdateDanglingState`): any pin at a wire endpoint owns it,
@@ -248,11 +248,11 @@ Allowed `local_kind` values:
     from the equivalence-filter simulation (see visitMarkers entry).
 
 - upstream: SCH_SYMBOL::UpdatePins() duplicate-number binding, altPinMap, body-style gate
-  local: `src/connectivity.rs::projected_symbol_pin_info_with_unit`
+  local: `src/connectivity/sch_connection.rs::projected_symbol_pin_info_with_unit`
   status: partial
   local_kind: local-only-transitional
   evidence:
-    - `src/connectivity.rs::tests::update_pins_alt_map_keeps_last_nonempty_alternate_and_body_style_gate`
+    - `src/connectivity/::tests::update_pins_alt_map_keeps_last_nonempty_alternate_and_body_style_gate`
       (trailing duplicate with empty alternate does not clear the earlier ALT1; alternate order
       swaps the winner; unspecified placed body style binds body-style-2 units)
     - existing alternate selection coverage in the occurrence/name tests (`NC_ALT2` last-wins)
@@ -284,13 +284,13 @@ Allowed `local_kind` values:
     floating wires, dangling endpoints, no-connects, labels)
 
 - upstream: CONNECTION_GRAPH::ercCheckLabels
-  local: `src/connectivity.rs::reduced_project_label_connectivity_diagnostics` and
+  local: `src/connectivity/connection_graph.rs::reduced_project_label_connectivity_diagnostics` and
     `src/erc.rs::check_label_connectivity`
   status: partial
   local_kind: upstream-native
   evidence:
-    - `src/connectivity.rs::tests::label_connectivity_diagnostics_are_decided_by_live_graph_owner`
-    - existing ERC label behavior regressions in `tests/validate.rs`
+    - `src/connectivity/::tests::label_connectivity_diagnostics_are_decided_by_live_graph_owner`
+    - existing ERC label behavior regressions in `tests/erc.rs`
   blocker: fuller live bus-neighbor ownership and marker attachment remain
     unported (the `SCH_TEXT_T` case in ercCheckBusToBusConflicts is dead
     upstream — SCH_TEXT is not connectable and never enters m_items;
@@ -314,10 +314,10 @@ Allowed `local_kind` values:
   status: partial
   local_kind: upstream-native
   evidence:
-    - `src/connectivity.rs::upstream_connectivity_algo_tests::upstream_similar_labels_and_power_pins_warn_by_case_pair`
+    - `src/connectivity/::upstream_connectivity_algo_tests::upstream_similar_labels_and_power_pins_warn_by_case_pair`
       (GND/gnd power pins + GnD label: 2x label-and-power + 1x power, markers at label/second
       pin matching native m_nets order; native-verified against kicad-cli 10.0.0)
-    - `tests/validate.rs::erc_reports_similar_labels_that_differ_only_by_case`,
+    - `tests/erc.rs::erc_reports_similar_labels_that_differ_only_by_case`,
       `erc_allows_similar_local_labels_on_different_sheets`
   blocker: within-net order follows subgraph sequence + screen R-tree traversal rank
     (upstream m_items order); subgraph sequence namespaces (live vs reduced) and marker
@@ -337,14 +337,14 @@ Allowed `local_kind` values:
   status: partial
   local_kind: upstream-native
   evidence:
-    - `tests/validate.rs::erc_simulation_model_issues_report_create_model_messages`
+    - `tests/sim.rs::erc_simulation_model_issues_report_create_model_messages`
       (library resolution + Sim.Pins grammar positions, probe220)
-    - `tests/validate.rs::erc_simulation_model_issues_report_library_reading_errors`
+    - `tests/sim.rs::erc_simulation_model_issues_report_library_reading_errors`
       (base-model unknown pin/param + malformed Sim.Params, probe225)
-    - `tests/validate.rs::erc_simulation_model_subckt_pin_names_match_before_index_fallback`
-    - `tests/validate.rs::erc_simulation_model_reports_unknown_type_definition`
+    - `tests/sim.rs::erc_simulation_model_subckt_pin_names_match_before_index_fallback`
+    - `tests/sim.rs::erc_simulation_model_reports_unknown_type_definition`
       (ReadTypeFromFields pair table, probe226)
-    - `tests/validate.rs::erc_simulation_model_level_selects_bjt_pin_template`
+    - `tests/sim.rs::erc_simulation_model_level_selects_bjt_pin_template`
       (.model token+level pin templates: NPN/PNP level 4 = VBIC,
       8 = HICUM2, default/1 GUMMELPOON; probes 229/229b;
       `netlist.rs::spice_ngspice_bjt_pin_template` +
@@ -362,9 +362,9 @@ Allowed `local_kind` values:
   status: partial
   local_kind: mixed
   evidence:
-    - `tests/validate.rs::erc_simulation_model_ibis_library_valid_component_silent`
+    - `tests/sim.rs::erc_simulation_model_ibis_library_valid_component_silent`
       (probe230f, native kicad-cli)
-    - `tests/validate.rs::erc_simulation_model_ibis_library_missing_component_reports_base_model`
+    - `tests/sim.rs::erc_simulation_model_ibis_library_missing_component_reports_base_model`
       (probe230g, native kicad-cli)
   notes: IBIS libraries do not run the SPICE grammar/include walk (SIM_LIBRARY::Create
     branches on the .ibs extension); a Sim.Name matching a component name is
@@ -383,15 +383,15 @@ Allowed `local_kind` values:
   status: same
   local_kind: upstream-native
   evidence:
-    - `tests/validate.rs::erc_simulation_model_include_resolves_through_env_var`
+    - `tests/sim.rs::erc_simulation_model_include_resolves_through_env_var`
       (probe230a)
-    - `tests/validate.rs::erc_simulation_model_include_resolves_through_spice_lib_dir`
+    - `tests/sim.rs::erc_simulation_model_include_resolves_through_spice_lib_dir`
       (probe230b)
-    - `tests/validate.rs::erc_simulation_model_include_not_found_reports_expanded_path`
+    - `tests/sim.rs::erc_simulation_model_include_not_found_reports_expanded_path`
       (probe230c)
-    - `tests/validate.rs::erc_simulation_model_include_not_found_keeps_unset_var_form`
+    - `tests/sim.rs::erc_simulation_model_include_not_found_keeps_unset_var_form`
       (probe230d)
-    - `tests/validate.rs::erc_simulation_model_include_resolves_beside_including_library`
+    - `tests/sim.rs::erc_simulation_model_include_resolves_beside_including_library`
       (probe230e)
   notes: relative includes join against the resolved including library's
     directory first (ResolveEmbeddedLibraryPath), then ResolveLibraryPath
@@ -414,8 +414,8 @@ Allowed `local_kind` values:
     - `src/sim.rs::tests::library_nodes_root_units_in_document_order`
     - `src/sim.rs::tests::library_nodes_skip_subckt_interior_and_keep_comment_prefix`
     - `src/sim.rs::tests::library_nodes_ignore_control_comment_and_unknown_lines`
-    - `tests/validate.rs::resolves_symbol_sim_model_in_include_document_order`
-    - `tests/validate.rs::resolves_symbol_sim_model_skipping_subckt_interior_models`
+    - `tests/sim.rs::resolves_symbol_sim_model_in_include_document_order`
+    - `tests/sim.rs::resolves_symbol_sim_model_skipping_subckt_interior_models`
   notes: root-level librarySelector node walk in document order replaced the
     former raw-text `.include` scan (`collect_spice_include_paths`, removed);
     nested `.subckt`-interior nodes are parse-tree children and never visited,
@@ -456,9 +456,9 @@ Allowed `local_kind` values:
   status: partial
   local_kind: upstream-native
   evidence:
-    - `tests/validate.rs::cli_bom_default_fields_skip_excluded_and_mark_dnp`
-    - `tests/validate.rs::cli_bom_grouped_by_value_uses_ref_ranges`
-    - `tests/validate.rs::cli_bom_exclude_dnp_drops_dnp_rows`
+    - `tests/bom_export.rs::cli_bom_default_fields_skip_excluded_and_mark_dnp`
+    - `tests/bom_export.rs::cli_bom_grouped_by_value_uses_ref_ranges`
+    - `tests/bom_export.rs::cli_bom_exclude_dnp_drops_dnp_rows`
     - byte-identical `kicad-cli sch export bom` output on `video` and `bus_connection`
       for default/group-by/format-preset/filter options
   blocker: template visible/url flags are not carried locally (BOM column presence does not read
@@ -480,8 +480,8 @@ Allowed `local_kind` values:
   status: partial
   local_kind: upstream-native
   evidence:
-    - `tests/validate.rs::cli_python_bom_excludes_excluded_from_bom_components`
-    - `tests/validate.rs::cli_python_bom_filters_excluded_stacked_pin_nodes`
+    - `tests/bom_export.rs::cli_python_bom_excludes_excluded_from_bom_components`
+    - `tests/bom_export.rs::cli_python_bom_filters_excluded_stacked_pin_nodes`
     - parsed components/nets match `kicad-cli sch export python-bom` on `bus_connection`,
       `video`, and synthetic excluded/stacked-pin fixtures
   blocker: upstream filters each owning pin/sheet occurrence during subgraph traversal
@@ -583,17 +583,17 @@ Allowed `local_kind` values:
     `src/erc.rs::shown_symbol_property_text_with_state` /
     `shown_lib_draw_text_with_state` and
     `resolved_symbol_text_property_value_with_state`;
-    `src/connectivity.rs::resolve_reduced_project_net_connection_name_for_symbol_pin`
+    `src/connectivity/connection_graph.rs::resolve_reduced_project_net_connection_name_for_symbol_pin`
     carries the `recacheName` prepend rule for NET_NAME(pin)
   status: partial
   local_kind: upstream-native
   evidence:
-    - `tests/validate.rs::erc_symbol_special_text_vars_resolve_like_upstream`
-    - `tests/validate.rs::erc_symbol_pin_function_text_vars_resolve_like_upstream`
+    - `tests/erc.rs::erc_symbol_special_text_vars_resolve_like_upstream`
+    - `tests/erc.rs::erc_symbol_pin_function_text_vars_resolve_like_upstream`
     - `loader::pin_function_compare_order_tests::pin_function_search_uses_kicad_compare_order`
-    - `tests/validate.rs::netlist_net_name_pin_function_distinguishes_local_and_global_power`
-    - `tests/validate.rs::netlist_exclude_tokens_resolve_through_containing_rule_area`
-    - `tests/validate.rs::netlist_op_tokens_resolve_to_no_data_placeholders`
+    - `tests/netlist_export.rs::netlist_net_name_pin_function_distinguishes_local_and_global_power`
+    - `tests/netlist_export.rs::netlist_exclude_tokens_resolve_through_containing_rule_area`
+    - `tests/netlist_export.rs::netlist_op_tokens_resolve_to_no_data_placeholders`
       (recacheName prepend: local-power `/LGND` + `/A/LGND`, global-power `VCC`)
     - per-token kicad-cli 10.0.0 ERC differential (special tokens resolve in
       both; unknown and lowercase `${unit}` unresolved in both) and netlist
@@ -782,7 +782,7 @@ Allowed `local_kind` values:
   evidence:
     - `src/rule_area.rs` unit tests (CollideEdge 5 IU, point/segment/rect collision)
     - `connectivity::tests::reduced_dangling_directive_label_links_attach_only_on_rule_area_border`
-    - `tests/validate.rs::erc_reports_directive_label_inside_rule_area_as_dangling`,
+    - `tests/erc.rs::erc_reports_directive_label_inside_rule_area_as_dangling`,
       `erc_allows_directive_label_on_rule_area_border`
     - native kicad-cli probes: border directive attaches (no violations), interior dangles
   blocker: caches are built fresh per (screen, sheet occurrence) instead of reset/refresh
@@ -795,7 +795,7 @@ Allowed `local_kind` values:
 - upstream: `CONNECTION_SUBGRAPH::GetNetclassesForDriver()` +
   `CONNECTION_GRAPH::Recalculate()` netclass sweep (checkNetclassDrivers),
   `SCH_RULE_AREA::GetResolvedNetclasses()`, `SCH_FIELD::GetCanonicalName()`
-  local: refresh sweep in `src/connectivity.rs` over `source_items` + rule-area cache;
+  local: refresh sweep in `src/connectivity/` over `source_items` + rule-area cache;
     `Property::canonical_name` in `src/model.rs`; all-matching shown-text helpers in
     `src/loader.rs`
   status: partial
@@ -803,8 +803,8 @@ Allowed `local_kind` values:
   evidence:
     - `tests/netlist_upstream_qa.rs::multi_netclasses_match_upstream_effective_classes`
       (upstream `test_sch_netclass.cpp::TestMultiNetclasses` expectations)
-    - `tests/validate.rs::erc_multinetclasses_matches_native_counts`
-    - `tests/validate.rs::intersheet_refs_group_global_labels_by_rule_area_net_class`
+    - `tests/erc.rs::erc_multinetclasses_matches_native_counts`
+    - `tests/loader_hierarchy.rs::intersheet_refs_group_global_labels_by_rule_area_net_class`
   blocker: subgraph items are reduced `source_items` indexes, not live
     `CONNECTION_SUBGRAPH::m_items`; symbol pin rule-area caches merge onto the symbol
     owner entry; shown text resolves through without-connectivity label tokens
@@ -815,22 +815,22 @@ Allowed `local_kind` values:
   just-Reset label connection (cached Name() `"<NO NET>"`) in `ResolveDrivers()`
   local: `src/loader.rs::resolve_label_text_token_without_connectivity` (root-sheet
     branch reading `LoadedSchematicSettings::no_net_effective_netclass`) +
-    `src/connectivity.rs::label_uses_connectivity_dependent_text` candidacy gate
+    `src/connectivity/connection_graph.rs::label_uses_connectivity_dependent_text` candidacy gate
   status: partial
   local_kind: upstream-native
   evidence:
-    - `tests/validate.rs::netlist_netclass_token_in_driver_label_names_net_before_sweep`
-    - `tests/validate.rs::netlist_child_sheet_net_class_label_names_net_no_net`
-    - `tests/validate.rs::netlist_child_sheet_net_class_global_merges_over_local_labels`
+    - `tests/netlist_export.rs::netlist_netclass_token_in_driver_label_names_net_before_sweep`
+    - `tests/netlist_export.rs::netlist_child_sheet_net_class_label_names_net_no_net`
+    - `tests/netlist_export.rs::netlist_child_sheet_net_class_global_merges_over_local_labels`
       (empty child global outranks local/hierarchical labels and merges
       "<NO NET>" subgraphs project-wide; verified against kicad-cli probes)
-    - `tests/validate.rs::netlist_cross_reference_net_class_driver_naming`
+    - `tests/netlist_export.rs::netlist_cross_reference_net_class_driver_naming`
       (found pin -> default class alone; pin/symbol misses ->
       "<Unresolved: ...>" driver names; native-verified)
-    - `tests/validate.rs::netlist_net_name_driver_tokens_resolve_at_driver_time`
+    - `tests/netlist_export.rs::netlist_net_name_driver_tokens_resolve_at_driver_time`
       (direct/cross-ref NET_NAME + SHORT_NET_NAME driver-time
       resolution incl. global-power pin names; XML value unescaping)
-    - `tests/validate.rs::netlist_sweep_net_class_token_resolves_against_final_net_name`
+    - `tests/netlist_export.rs::netlist_sweep_net_class_token_resolves_against_final_net_name`
     - kicad-cli 10.0.0 netlist differential on field/prefixed/local/pattern-* probe
       variants (net name + class all match) and the single-child empty-driver probe
   blocker: sweep-time ${NET_CLASS} reads now run through the sequential

@@ -31,8 +31,9 @@ If the answer is “it makes it harder to remove,” stop and redirect the work.
 - Does `PARITY_BACKLOG.md` need a new blocker or ordering rule?
 - Does the touched file now need a missing parity header?
 
-## Scope Check
+## Scope & Determinism Check
 
-- Is this documentation-only work?
-- If yes, avoid source behavior changes.
-- If no, keep the implementation tied to the same upstream owner described in the comment.
+- Is the routine reachable from a Phase 1 CLI entrypoint (`validate`, `erc`, non-SPICE `netlist`, `bom`, `python-bom`)?
+- Does it avoid out-of-scope Phase 1 areas (SPICE/IBIS, Agent Lane, PCB, GUI-only, third-party CAD importers)?
+- Does any mismatch trace to C++ non-determinism, stdlib tie-breaking, or UB (`determinism.md`)? If so, record it and handle it in the test oracle instead of emulating it.
+- Is this documentation-only work? If yes, avoid source behavior changes; if no, keep the implementation tied to the same upstream owner described in the comment.

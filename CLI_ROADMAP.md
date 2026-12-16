@@ -4,24 +4,26 @@ This file tracks the intended command-surface shape so parity work remains tied 
 
 The repository has two command lanes built on one upstream-shaped engine.
 
-## Compatibility Lane
+## Phase 1 (Active): Compatibility Lane
 
-These commands should stay close to KiCad CLI behavior whenever the underlying owning subsystem is
-ready:
+These commands are the active Phase 1 scope and should stay close to KiCad CLI behavior whenever
+the underlying owning subsystem is ready:
 
-- schematic ERC
-- schematic netlist export
-- BOM-related export paths
-- PCB-related commands as the owning internals become available
-- machine-readable JSON outputs where parity is an explicit goal
+- schematic validation (`validate`)
+- schematic ERC (`erc`)
+- non-SPICE schematic netlist export (`netlist`: `kicadsexpr`, `kicadxml`, `cadstar`, `pads`, `orcadpcb2`, `allegro`)
+- BOM export (`bom`, `python-bom`)
+- machine-readable JSON/report outputs where semantic parity is an explicit goal
+
+Out of scope for Phase 1: SPICE/IBIS simulation, PCB commands, and Agent Lane commands.
 
 Compatibility-lane commands should not drift just because a richer agent contract would be more
-convenient. If a richer contract is needed, put it in the agent lane instead.
+convenient. If a richer contract is needed, defer it to Phase 2+ (Agent Lane).
 
-## Agent Lane
+## Phase 2+ (Out of Scope for Phase 1): Agent Lane & PCB
 
-These commands intentionally go beyond KiCad CLI, but must still read from the same internal
-owners.
+These commands are **not part of Phase 1** and should not be started until Phase 1 is signed off
+or explicitly requested by the user. When built, they will read from the same internal owners.
 
 ### First Planned Agent-Native Read Command
 
