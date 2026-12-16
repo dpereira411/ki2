@@ -477,9 +477,12 @@ Allowed `local_kind` values:
     width — matching upstream SCH_FIELD::GetBoundingBox, whose
     EDA_TEXT::GetTextBox cache is populated with unresolved text at insert
     time (native-verified: ${TITLE} measures literal for containment even
-    though shown text resolves long). Remaining divergence is per-occurrence
-    applied values on reused screens (shared live symbol state vs upstream
-    per-occurrence field texts)
+    though shown text resolves long); shown value/footprint are the shared
+    parser field texts on every occurrence (SCH_SYMBOL_INSTANCE
+    m_Value/m_Footprint are legacy do-not-use carriers — native-verified on
+    reused screens: per-occurrence instance values do not overlay, last
+    instance token wins for all occurrences;
+    `netlist_reused_sheet_values_use_shared_last_instance_text`)
   notes: token matching is case-sensitive (IsSameAs) after the
     case-insensitive field loop, matching upstream branch order
 

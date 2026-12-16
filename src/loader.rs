@@ -3517,6 +3517,17 @@ pub(crate) fn reset_reused_screen_symbol_state(
 // the Rust loader reuses the same occurrence refresh on initial load, reused-screen switching, and
 // current-variant switching. Remaining divergence is limited to sheet occurrence variants and any
 // richer per-occurrence state beyond the current symbol model.
+// upstream: SCH_SHEET_PATH::UpdateAllScreenReferences (sch_sheet_path.cpp)
+//   — REFERENCE field text = GetRef(path), unit = GetUnitSelection(path);
+//   value/footprint fields are NOT re-applied per occurrence (shared
+//   parser texts; instance m_Value/m_Footprint are legacy do-not-use)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: variant application goes through the reduced variant state
+//   instead of live SCH_SYMBOL_VARIANT field maps
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 fn apply_selected_symbol_instance(
     symbol: &mut Symbol,
     instance: crate::model::SymbolLocalInstance,
@@ -3530,19 +3541,12 @@ fn apply_selected_symbol_instance(
         symbol.unit = Some(unit);
     }
 
-    if let Some(value) = instance
-        .value
-        .filter(|value| !value.is_empty() && value != "~")
-    {
-        symbol.set_field_text(PropertyKind::SymbolValue, value);
-    }
-
-    if let Some(footprint) = instance
-        .footprint
-        .filter(|footprint| !footprint.is_empty() && footprint != "~")
-    {
-        symbol.set_field_text(PropertyKind::SymbolFootprint, footprint);
-    }
+    // upstream: UpdateAllScreenReferences applies only reference and
+    //   unit selection per occurrence; value/footprint field texts are
+    //   the shared parser-applied texts (instance m_Value/m_Footprint
+    //   are legacy do-not-use carriers, handled by variants below).
+    let _ = &instance.value;
+    let _ = &instance.footprint;
 
     if let Some(variant_name) = current_variant {
         if let Some(variant) = instance.variants.get(variant_name) {
@@ -5368,6 +5372,15 @@ fn upsert_symbol_state_property(properties: &mut Vec<Property>, kind: PropertyKi
 // needed so cross-referenced symbol fields can follow the same occurrence/variant state as the
 // current loader. Remaining divergence is broader net/sim/cross-reference semantics outside this
 // direct field lookup slice.
+// upstream: SCH_FIELD::getUnescapedText (sch_field.cpp) — REFERENCE via
+//   GetRef(path), variant fields per path, all other fields shared text
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: occurrence state is projected through occurrence_base +
+//   instance lookup instead of live SCH_SYMBOL field objects
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 pub(crate) fn resolved_symbol_text_state(
     symbol: &Symbol,
     instance_path: &str,
@@ -5397,25 +5410,15 @@ pub(crate) fn resolved_symbol_text_state(
         );
     }
 
-    if let Some(value) = instance.value.as_ref().filter(|value| *value != "~") {
-        upsert_symbol_state_property(
-            &mut state.properties,
-            PropertyKind::SymbolValue,
-            value.clone(),
-        );
-    }
-
-    if let Some(footprint) = instance
-        .footprint
-        .as_ref()
-        .filter(|footprint| *footprint != "~")
-    {
-        upsert_symbol_state_property(
-            &mut state.properties,
-            PropertyKind::SymbolFootprint,
-            footprint.clone(),
-        );
-    }
+    // upstream: SCH_SYMBOL_INSTANCE::m_Value/m_Footprint are legacy
+    //   ("Do not use. This is now handled by variants", sch_symbol.h);
+    //   shown value/footprint come from the shared field text (the
+    //   parser applies per-symbol instance tokens to the field
+    //   directly, last entry wins) or from variant fields below.
+    //   Per-occurrence instance values must therefore NOT overlay here:
+    //   on reused screens every occurrence shows the shared field text.
+    let _ = &instance.value;
+    let _ = &instance.footprint;
 
     let Some(variant_name) = current_variant else {
         return state;

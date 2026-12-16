@@ -10058,13 +10058,16 @@ fn reuses_previously_loaded_child_schematic() {
         Some("R1")
     );
     assert_eq!(child_symbol.unit, Some(1));
+    // upstream: the shared value/footprint field texts are the parser's
+    //   last-instance-wins texts; only reference/unit seeding follows
+    //   the first occurrence until a sheet is selected
     assert_eq!(
         child_symbol
             .properties
             .iter()
             .find(|property| property.kind == PropertyKind::SymbolValue)
             .map(|property| property.value.as_str()),
-        Some("10k")
+        Some("22k")
     );
     assert_eq!(
         child_symbol
@@ -10072,7 +10075,7 @@ fn reuses_previously_loaded_child_schematic() {
             .iter()
             .find(|property| property.kind == PropertyKind::SymbolFootprint)
             .map(|property| property.value.as_str()),
-        Some("Resistor_SMD:R_0603")
+        Some("Resistor_SMD:R_0402")
     );
     assert_eq!(loaded.sheet_paths_of(&child_path).count(), 2);
     assert_eq!(loaded.parents_of(&child_path).count(), 2);
@@ -10305,7 +10308,7 @@ fn reuses_previously_loaded_child_schematic() {
             .iter()
             .find(|property| property.kind == PropertyKind::SymbolValue)
             .map(|property| property.value.as_str()),
-        Some("10k")
+        Some("22k")
     );
     assert_eq!(
         reset_child_symbol
@@ -10313,7 +10316,7 @@ fn reuses_previously_loaded_child_schematic() {
             .iter()
             .find(|property| property.kind == PropertyKind::SymbolFootprint)
             .map(|property| property.value.as_str()),
-        Some("Resistor_SMD:R_0603")
+        Some("Resistor_SMD:R_0402")
     );
 
     let project = SchematicProject::from_load_result(loaded);
@@ -10404,7 +10407,7 @@ fn reuses_previously_loaded_child_schematic() {
             .iter()
             .find(|property| property.kind == PropertyKind::SymbolValue)
             .map(|property| property.value.as_str()),
-        Some("10k")
+        Some("22k")
     );
     assert_eq!(
         project_symbol
@@ -10412,7 +10415,7 @@ fn reuses_previously_loaded_child_schematic() {
             .iter()
             .find(|property| property.kind == PropertyKind::SymbolFootprint)
             .map(|property| property.value.as_str()),
-        Some("Resistor_SMD:R_0603")
+        Some("Resistor_SMD:R_0402")
     );
     assert!(project.set_current_sheet_path(
         "/70000000-0000-0000-0000-000000000001/70000000-0000-0000-0000-000000000003"
@@ -10470,7 +10473,7 @@ fn reuses_previously_loaded_child_schematic() {
             .iter()
             .find(|property| property.kind == PropertyKind::SymbolValue)
             .map(|property| property.value.as_str()),
-        Some("10k")
+        Some("22k")
     );
     assert_eq!(
         reset_project_symbol
@@ -10478,7 +10481,7 @@ fn reuses_previously_loaded_child_schematic() {
             .iter()
             .find(|property| property.kind == PropertyKind::SymbolFootprint)
             .map(|property| property.value.as_str()),
-        Some("Resistor_SMD:R_0603")
+        Some("Resistor_SMD:R_0402")
     );
 
     let _ = fs::remove_file(root_path);
@@ -10628,7 +10631,7 @@ fn builds_sheet_paths_and_updates_legacy_symbol_instance_data_after_load() {
 }
 
 #[test]
-fn legacy_reused_screens_keep_first_instance_state_until_selected() {
+fn legacy_reused_screens_keep_shared_last_values_until_selected() {
     let dir = env::temp_dir().join(format!(
         "ki2_legacy_reuse_instances_{}",
         SystemTime::now()
@@ -10717,13 +10720,16 @@ fn legacy_reused_screens_keep_first_instance_state_until_selected() {
         Some("R1")
     );
     assert_eq!(symbol.unit, Some(1));
+    // upstream (legacy screen-level instances): values apply to the
+    //   shared field in occurrence order, so the last occurrence's
+    //   value/footprint are the shared texts until a sheet is selected
     assert_eq!(
         symbol
             .properties
             .iter()
             .find(|property| property.kind == PropertyKind::SymbolValue)
             .map(|property| property.value.as_str()),
-        Some("10k")
+        Some("22k")
     );
     assert_eq!(
         symbol
@@ -10731,7 +10737,7 @@ fn legacy_reused_screens_keep_first_instance_state_until_selected() {
             .iter()
             .find(|property| property.kind == PropertyKind::SymbolFootprint)
             .map(|property| property.value.as_str()),
-        Some("Resistor_SMD:R_0603")
+        Some("Resistor_SMD:R_0402")
     );
 
     assert!(loaded.set_current_sheet_path(
@@ -10805,7 +10811,7 @@ fn legacy_reused_screens_keep_first_instance_state_until_selected() {
             .iter()
             .find(|property| property.kind == PropertyKind::SymbolValue)
             .map(|property| property.value.as_str()),
-        Some("10k")
+        Some("22k")
     );
     assert_eq!(
         reset_symbol
@@ -10813,7 +10819,7 @@ fn legacy_reused_screens_keep_first_instance_state_until_selected() {
             .iter()
             .find(|property| property.kind == PropertyKind::SymbolFootprint)
             .map(|property| property.value.as_str()),
-        Some("Resistor_SMD:R_0603")
+        Some("Resistor_SMD:R_0402")
     );
 
     let _ = fs::remove_file(root_path);
@@ -13922,13 +13928,13 @@ fn intersheet_refs_group_global_labels_by_cross_referenced_symbol_field() {
     fs::write(&project_path, project_src).expect("write project");
 
     let mut loaded = load_schematic_tree(&root_path).expect("load tree");
-    assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("10k"),
-        Some(&BTreeSet::from([2]))
-    );
+    // upstream: ${R1:VALUE} resolves through the shared field text
+    //   (parser last-instance-wins), so both occurrences group under
+    //   "22k" (native kicad-cli netlist probe: both values 22k)
+    assert!(!loaded.intersheet_ref_pages_by_label.contains_key("10k"));
     assert_eq!(
         loaded.intersheet_ref_pages_by_label.get("22k"),
-        Some(&BTreeSet::from([3]))
+        Some(&BTreeSet::from([2, 3]))
     );
     assert!(
         !loaded
@@ -13975,7 +13981,7 @@ fn intersheet_refs_group_global_labels_by_cross_referenced_symbol_field() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[2]");
+    assert_eq!(child_property.value, "[2,3]");
 
     assert!(loaded.set_current_sheet_path(&child_b_instance_path));
     let child = loaded
@@ -13997,7 +14003,7 @@ fn intersheet_refs_group_global_labels_by_cross_referenced_symbol_field() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[3]");
+    assert_eq!(child_property.value, "[2,3]");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_path);
@@ -14069,13 +14075,13 @@ fn intersheet_refs_group_global_labels_by_parent_symbol_reference() {
     fs::write(&project_path, project_src).expect("write project");
 
     let loaded = load_schematic_tree(&root_path).expect("load tree");
-    assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("10k"),
-        Some(&BTreeSet::from([2]))
-    );
+    // upstream: ${R1:VALUE} resolves through the shared field text
+    //   (parser last-instance-wins), so both occurrences group under
+    //   "22k" (native kicad-cli netlist probe: both values 22k)
+    assert!(!loaded.intersheet_ref_pages_by_label.contains_key("10k"));
     assert_eq!(
         loaded.intersheet_ref_pages_by_label.get("22k"),
-        Some(&BTreeSet::from([3]))
+        Some(&BTreeSet::from([2, 3]))
     );
     assert!(
         !loaded
@@ -16270,7 +16276,7 @@ fn updates_symbol_references_from_loaded_sheet_paths() {
 }
 
 #[test]
-fn update_all_screen_references_refreshes_instance_value_and_footprint_after_late_properties() {
+fn update_all_screen_references_keeps_late_property_value_and_footprint() {
     let dir = env::temp_dir().join(format!(
         "ki2_update_screen_refs_value_footprint_{}",
         SystemTime::now()
@@ -16339,13 +16345,17 @@ fn update_all_screen_references_refreshes_instance_value_and_footprint_after_lat
         })
         .expect("symbol");
 
+    // upstream: property tokens after (instances) overwrite the field
+    //   text in file order, and UpdateAllScreenReferences does not
+    //   re-apply instance values (native kicad-cli netlist probe:
+    //   late-stale wins over the instance token)
     assert_eq!(
         symbol
             .properties
             .iter()
             .find(|property| property.kind == PropertyKind::SymbolValue)
             .map(|property| property.value.as_str()),
-        Some("22k")
+        Some("late-stale")
     );
     assert_eq!(
         symbol
@@ -16353,7 +16363,7 @@ fn update_all_screen_references_refreshes_instance_value_and_footprint_after_lat
             .iter()
             .find(|property| property.kind == PropertyKind::SymbolFootprint)
             .map(|property| property.value.as_str()),
-        Some("Resistor_SMD:R_0402")
+        Some("late-stale-footprint")
     );
 
     let _ = fs::remove_file(root_path);
@@ -36441,6 +36451,82 @@ fn cli_bom_keeps_symbol_with_unresolved_long_title_field_outside_rule_area() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let report = fs::read_to_string(&output_path).expect("read bom");
     assert!(report.contains("\"R1\""), "{report}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn netlist_reused_sheet_values_use_shared_last_instance_text() {
+    // upstream: SCH_SYMBOL_INSTANCE::m_Value is legacy do-not-use; the
+    //   shown Value is the shared field text, set by the parser from
+    //   per-symbol instance tokens in file order (last wins), so both
+    //   occurrences of a reused screen export the last instance value
+    //   even though their instance values differ. Native-verified with
+    //   kicad-cli 10.0.0 netlist export (probe190 both orders) and BOM
+    //   rule-area exclusion (both occurrences excluded when the shared
+    //   long value's field box enters the area).
+    let dir = env::temp_dir().join(format!(
+        "ki2_reused_shared_value_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("root.kicad_sch");
+    let output_path = dir.join("root.xml");
+    let child_src = r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "74000000-0000-0000-0000-000000000002")
+  (paper "A4")
+  (lib_symbols
+    (symbol "TEST:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 5.08 0 0) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))))))
+  (symbol (lib_id "TEST:R") (at 42 10 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a1")
+    (property "Reference" "R?" (id 0) (at 42 8 0) (effects (font (size 1 1))))
+    (property "Value" "x" (id 1) (at 45 10 0) (effects (font (size 1.27 1.27)) (justify right)))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-000000000001/74000000-0000-0000-0000-0000000000b1" (reference "R1") (unit 1) (value "y")) (path "/74000000-0000-0000-0000-000000000001/74000000-0000-0000-0000-0000000000b2" (reference "R2") (unit 1) (value "VERYLONGVALUESTRINGGGGGGGGG")))))
+)"#;
+    let root_src = r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "74000000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (sheet (at 10 10) (size 15 15) (uuid "74000000-0000-0000-0000-0000000000b1")
+    (property "Sheetname" "A" (at 10 10 0) (effects (font (size 1 1))))
+    (property "Sheetfile" "child.kicad_sch" (at 10 10 0) (effects (font (size 1 1)))))
+  (sheet (at 40 10) (size 15 15) (uuid "74000000-0000-0000-0000-0000000000b2")
+    (property "Sheetname" "B" (at 40 10 0) (effects (font (size 1 1))))
+    (property "Sheetfile" "child.kicad_sch" (at 40 10 0) (effects (font (size 1 1)))))
+  (sheet_instances (path "" (page "1")) (path "/74000000-0000-0000-0000-0000000000b1" (page "2")) (path "/74000000-0000-0000-0000-0000000000b2" (page "3")))
+)"#;
+    fs::write(dir.join("child.kicad_sch"), child_src).expect("write child");
+    fs::write(&root_path, root_src).expect("write root");
+
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "xml",
+            "--output",
+            output_path.to_str().expect("path string"),
+            root_path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let xml = fs::read_to_string(&output_path).expect("read netlist");
+    assert_eq!(
+        xml.matches("<value>VERYLONGVALUESTRINGGGGGGGGG</value>").count(),
+        2,
+        "{xml}"
+    );
+    assert!(xml.contains(r#"<comp ref="R1">"#), "{xml}");
+    assert!(xml.contains(r#"<comp ref="R2">"#), "{xml}");
 
     let _ = fs::remove_dir_all(&dir);
 }
