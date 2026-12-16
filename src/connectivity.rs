@@ -59390,6 +59390,58 @@ mod upstream_connectivity_algo_tests {
         );
     }
 
+    // Upstream: ERC_TESTER::TestDuplicateSheetNames() — case-
+    // insensitive same-screen sheet-name comparison with the
+    // ERC_ITEM default message. Native-verified with kicad-cli
+    // 10.0.0 ("Duplicate sheet names within a given sheet" at the
+    // first sheet's position).
+    #[test]
+    fn upstream_duplicate_sheet_names_case_insensitive() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let dir = env::temp_dir().join(format!(
+            "ki2_dup_sheet_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(
+            dir.join("child.kicad_sch"),
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-0000000000e1") (paper "A4"))"#,
+        )
+        .expect("write child");
+        let sheet = |name: &str, at: &str, uuid: &str| {
+            format!(
+                r#"  (sheet (at {at}) (size 20 20)
+    (uuid "{uuid}")
+    (property "Sheetname" "{name}" (id 0) (at {at} 0) (effects (font (size 1 1))))
+    (property "Sheetfile" "child.kicad_sch" (id 1) (at {at} 0) (effects (font (size 1 1)))))"#
+            )
+        };
+        let sch = format!(
+            "(kicad_sch (version 20260306) (generator \"eeschema\") (uuid \"74000000-0000-0000-0000-000000000001\") (paper \"A4\")\n{}\n{}\n)",
+            sheet("Child", "10 10", "74000000-0000-0000-0000-0000000000e1"),
+            sheet("child", "40 30", "74000000-0000-0000-0000-0000000000e2"),
+        );
+        let root = dir.join("root.kicad_sch");
+        std::fs::write(&root, sch).expect("write root");
+        let loaded = crate::loader::load_schematic_tree(&root).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let diagnostics = crate::erc::run(&project);
+        let _ = std::fs::remove_dir_all(&dir);
+        let messages: Vec<&str> = diagnostics
+            .iter()
+            .filter(|d| d.code == "erc-duplicate-sheet-name")
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(
+            messages,
+            vec!["Duplicate sheet names within a given sheet"]
+        );
+    }
+
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp
     // (BUS1 through OUT_1 to GND via stale bus-member replay).
     #[test]

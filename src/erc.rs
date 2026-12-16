@@ -2115,14 +2115,21 @@ pub fn check_duplicate_sheet_names(project: &SchematicProject) -> Vec<Diagnostic
                     severity: Severity::Error,
                     code: "erc-duplicate-sheet-name",
                     kind: crate::diagnostic::DiagnosticKind::Validation,
-                    message: format!("Duplicate sheet name: '{name}'"),
+                    // upstream: ERC_ITEM default message; marker at
+                    // the first sheet's position
+                    message: "Duplicate sheet names within a given sheet".to_string(),
                     path: Some(schematic.path.clone()),
                     span: None,
                     line: None,
                     column: None,
                     marker_subgraph_rank: None,
-                    marker_position_iu: None,
-                    marker_identity: None,
+                    marker_position_iu: Some(marker_iu(sheet.at)),
+                    marker_identity: Some(format!(
+                        "{}#{}#{}",
+                        sheet.uuid.clone().unwrap_or_default(),
+                        name,
+                        schematic.path.display()
+                    )),
                 });
             }
         }

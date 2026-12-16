@@ -3345,7 +3345,7 @@ fn erc_reports_duplicate_sheet_names_case_insensitively() {
         diagnostic.code == "erc-duplicate-sheet-name"
             && diagnostic.kind == DiagnosticKind::Validation
             && diagnostic.severity == ki2::diagnostic::Severity::Error
-            && diagnostic.message == "Duplicate sheet name: 'Child'"
+            && diagnostic.message == "Duplicate sheet names within a given sheet"
     }));
 
     let _ = fs::remove_file(path);
