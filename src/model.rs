@@ -4570,6 +4570,10 @@ pub struct SymbolPin {
     //   draw-order-sorted library pin enumeration; None until bound at
     //   link time or when the record bound no library pin
     pub bound_lib_pin_index: Option<usize>,
+    // upstream: SCH_PIN alternate selected by UpdatePins() from the
+    //   altPinMap (last non-empty alternate per number) resolved against
+    //   the bound library pin's alternates — effective (name, type)
+    pub effective_alternate: Option<(String, String)>,
 }
 
 impl SymbolPin {
@@ -4579,6 +4583,7 @@ impl SymbolPin {
             alternate: None,
             uuid: None,
             bound_lib_pin_index: None,
+            effective_alternate: None,
         }
     }
 }

@@ -9977,7 +9977,7 @@ fn projected_symbol_pin_info_with_unit(
     //   binding (placed order = record order, then unbound library pins);
     //   hand-built or externally-resolved symbols fall back to the
     //   recompute below, which mirrors the same algorithm
-    let live_bound_order: Option<Vec<usize>> = if symbol.pins_bound
+    let live_bound: Option<(Vec<usize>, Vec<Option<usize>>)> = if symbol.pins_bound
         && (symbol.pins.is_empty()
             || symbol
                 .pins
@@ -9985,27 +9985,34 @@ fn projected_symbol_pin_info_with_unit(
                 .any(|pin| pin.bound_lib_pin_index.is_some()))
     {
         let mut seen = vec![false; library_pins.len()];
+        let mut record_by_lib = vec![None; library_pins.len()];
         let mut order = Vec::new();
         let mut valid = true;
-        for pin in &symbol.pins {
+        for (record_index, pin) in symbol.pins.iter().enumerate() {
             if let Some(lib_index) = pin.bound_lib_pin_index {
                 if lib_index >= library_pins.len() || seen[lib_index] {
                     valid = false;
                     break;
                 }
                 seen[lib_index] = true;
+                record_by_lib[lib_index] = Some(record_index);
                 order.push(lib_index);
             }
         }
         if valid {
             order.extend((0..library_pins.len()).filter(|index| !seen[*index]));
-            Some(order)
+            Some((order, record_by_lib))
         } else {
             None
         }
     } else {
         None
     };
+    let live_bound_order = live_bound.as_ref().map(|(order, _)| order.clone());
+    let live_record_by_lib: Vec<Option<usize>> = live_bound
+        .as_ref()
+        .map(|(_, by_lib)| by_lib.clone())
+        .unwrap_or_default();
 
     // SCH_SYMBOL::UpdatePins() keeps the placed symbol's existing m_pins order. It binds the
     // library pins to serialized child records by number, then reuses leftover records for
@@ -10097,20 +10104,37 @@ fn projected_symbol_pin_info_with_unit(
             //   definitions and altPinDefs is empty by construction; the
             //   fallback only fires on in-session rebinding after a lib
             //   change (GUI), which this loader never performs.
-            let selected_alternate = alt_pin_map
-                .get(pin.number.as_deref().unwrap_or_default())
-                .and_then(|alternate| pin.alternates.get(*alternate));
+            // upstream: when the parser bound this record live, its
+            //   effective alternate was selected at link time; appended
+            //   library pins (no record) and fallback symbols resolve
+            //   through alt_pin_map here
+            let effective_alternate: Option<(String, String)> =
+                match live_record_by_lib.get(library_pin_index).copied().flatten() {
+                    Some(record_index) => {
+                        symbol.pins[record_index].effective_alternate.clone()
+                    }
+                    None => alt_pin_map
+                        .get(pin.number.as_deref().unwrap_or_default())
+                        .and_then(|alternate| pin.alternates.get(*alternate))
+                        .map(|alternate| {
+                            (
+                                alternate.name.clone(),
+                                alternate.electrical_type.clone(),
+                            )
+                        }),
+                };
 
             Some(ProjectedSymbolPin {
                 pin_index,
                 at: project_symbol_pin_at(symbol, pin.at.unwrap_or([0.0, 0.0])),
                 base_name: pin.name.clone(),
-                name: selected_alternate
-                    .map(|alternate| alternate.name.clone())
+                name: effective_alternate
+                    .as_ref()
+                    .map(|(name, _)| name.clone())
                     .or_else(|| pin.name.clone()),
                 number: pin.number.clone(),
-                electrical_type: selected_alternate
-                    .map(|alternate| alternate.electrical_type.clone())
+                electrical_type: effective_alternate
+                    .map(|(_, kind)| kind)
                     .or_else(|| pin.electrical_type.clone()),
                 visible: pin.visible,
             })
@@ -40619,7 +40643,7 @@ mod tests {
   (lib_symbols
     (symbol "Test:DUAL" (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1)))) (property "Value" "DUAL" (id 1) (at 0 0 0) (effects (font (size 1 1))))
       (symbol "DUAL_1_1"
-        (pin passive line (at -10 0 0) (length 5) (name "A" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1)))))
+        (pin passive line (at -10 0 0) (length 5) (name "A" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1)))) (alternate "ALT1" output line))
         (pin passive line (at 10 0 180) (length 5) (name "B" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1))))))
       (symbol "DUAL_2_1"
         (pin passive line (at -10 0 0) (length 5) (name "C" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))))))
@@ -40627,7 +40651,7 @@ mod tests {
     (property "Reference" "U1" (at 100 90 0) (effects (font (size 1 1))))
     (property "Value" "DUAL" (at 100 110 0) (effects (font (size 1 1))))
     (pin "2" (uuid "73060000-0000-0000-0000-000000000010"))
-    (pin "1" (uuid "73060000-0000-0000-0000-000000000011"))
+    (pin "1" (alternate ALT1) (uuid "73060000-0000-0000-0000-000000000011"))
     (pin "1" (uuid "73060000-0000-0000-0000-000000000012"))
     (pin "extra" (uuid "73060000-0000-0000-0000-000000000013"))
     (instances (project "probe" (path "/73060000-0000-0000-0000-000000000002" (reference "U1") (unit 1)))))
@@ -40664,10 +40688,22 @@ mod tests {
                 (Some("extra"), None),
             ]
         );
+        // Effective alternate selected at bind time from altPinMap
+        assert_eq!(
+            symbol.pins[1].effective_alternate,
+            Some(("ALT1".to_string(), "output".to_string()))
+        );
+        assert_eq!(symbol.pins[0].effective_alternate, None);
         let projected = super::projected_symbol_pin_info_all_units(symbol);
         let numbers: Vec<Option<&str>> =
             projected.iter().map(|pin| pin.number.as_deref()).collect();
         assert_eq!(numbers, vec![Some("2"), Some("1"), Some("1")]);
+        let alt_pin = projected
+            .iter()
+            .find(|pin| pin.number.as_deref() == Some("1"))
+            .expect("projected pin 1");
+        assert_eq!(alt_pin.name.as_deref(), Some("ALT1"));
+        assert_eq!(alt_pin.electrical_type.as_deref(), Some("output"));
 
         let _ = std::fs::remove_file(path);
     }

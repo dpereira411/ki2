@@ -9721,11 +9721,40 @@ fn bind_symbol_pins(symbol: &mut Symbol) {
     }
     for pin in &mut symbol.pins {
         pin.bound_lib_pin_index = None;
+        pin.effective_alternate = None;
     }
     for (lib_index, record_index) in assigned_lib.into_iter().enumerate() {
         if let Some(record_index) = record_index {
             symbol.pins[record_index].bound_lib_pin_index = Some(lib_index);
         }
+    }
+    // upstream: SCH_SYMBOL::UpdatePins() altPinMap — last placed pin (in
+    //   m_pins order) with a non-empty alternate per number wins; the
+    //   selected alternate applies when the bound library pin carries it
+    let mut alt_pin_map: std::collections::BTreeMap<&str, &str> =
+        std::collections::BTreeMap::new();
+    for pin in &symbol.pins {
+        if let Some(alternate) = pin.alternate.as_deref() {
+            if !alternate.is_empty() {
+                alt_pin_map.insert(pin.number.as_str(), alternate);
+            }
+        }
+    }
+    let effective_alternates: Vec<Option<(String, String)>> = symbol
+        .pins
+        .iter()
+        .map(|pin| {
+            let lib_index = pin.bound_lib_pin_index?;
+            let alternate_name = alt_pin_map.get(pin.number.as_str())?;
+            let alternate = library_pins[lib_index].alternates.get(*alternate_name)?;
+            Some((
+                alternate.name.clone(),
+                alternate.electrical_type.clone(),
+            ))
+        })
+        .collect();
+    for (pin, effective) in symbol.pins.iter_mut().zip(effective_alternates) {
+        pin.effective_alternate = effective;
     }
     symbol.pins_bound = true;
 }
