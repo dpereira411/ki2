@@ -403,7 +403,7 @@ pub fn load_flattened_symbol_library_symbol(
             .parse_symbol_library()?;
         current_name = subset_symbols
             .iter()
-            .find(|symbol| symbol.lib_id == symbol_name)
+            .find(|symbol| symbol.lib_id == symbol_name || symbol.name == symbol_name)
             .and_then(|symbol| symbol.extends.clone());
     }
 
@@ -419,7 +419,15 @@ pub fn load_flattened_symbol_library_symbol(
             let symbol_index = symbols
                 .iter()
                 .cloned()
-                .map(|symbol| (symbol.lib_id.clone(), symbol))
+                .map(|symbol| {
+                    let key = symbol
+                        .lib_id
+                        .rsplit(':')
+                        .next()
+                        .unwrap_or(symbol.lib_id.as_str())
+                        .to_string();
+                    (key, symbol)
+                })
                 .collect::<std::collections::HashMap<_, _>>();
             let mut cache = std::collections::HashMap::new();
             KiCadSchematicParser::flatten_local_lib_symbol(
@@ -4382,6 +4390,33 @@ fn parse_legacy_text(cursor: &mut LegacyCursor) -> Option<LegacyDrawResult> {
 // replaced_by: typed symbol-library table / project source layer
 // remove_when: project/library-owned symbol loading exists
 fn extract_top_level_symbol_block(raw: &str, symbol_name: &str) -> Option<String> {
+    // upstream: library symbol lookup is by item name within the
+    //   library buffer; stored names may carry a nickname prefix
+    //   (e.g. rescue libraries: "v_i_sources-rescue:R-Device")
+    if let Some(block) = extract_top_level_symbol_block_named(raw, symbol_name) {
+        return Some(block);
+    }
+    let mut search_from = 0usize;
+    while let Some(relative_index) = raw[search_from..].find("(symbol \"") {
+        let start = search_from + relative_index;
+        let name_start = start + "(symbol \"".len();
+        let Some(name_end) = raw[name_start..].find('"') else {
+            return None;
+        };
+        let stored_name = &raw[name_start..name_start + name_end];
+        if stored_name.rsplit(':').next() != Some(symbol_name) {
+            search_from = name_start + name_end;
+            continue;
+        }
+        if let Some(block) = extract_top_level_symbol_block_named(raw, stored_name) {
+            return Some(block);
+        }
+        search_from = name_start + name_end;
+    }
+    None
+}
+
+fn extract_top_level_symbol_block_named(raw: &str, symbol_name: &str) -> Option<String> {
     let needle = format!("(symbol \"{symbol_name}\"");
     let mut search_from = 0usize;
 

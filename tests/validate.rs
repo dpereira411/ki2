@@ -4797,6 +4797,41 @@ fn flattened_library_load_keeps_source_version_tilde_conversion() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// upstream: library symbol lookup is by item name within the library
+//   buffer; stored names may carry a nickname prefix (rescue
+//   libraries: "v_i_sources-rescue:R-Device" for item "R-Device")
+#[test]
+fn flattened_library_load_matches_rescue_prefixed_symbol_names() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_lib_rescue_prefix_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let lib_path = dir.join("rescue.kicad_sym");
+    fs::write(
+        &lib_path,
+        r##"(kicad_symbol_lib
+  (version 20231120)
+  (generator "kicad_symbol_editor")
+  (symbol "mylib-rescue:R-Device"
+    (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "R-Device" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+    (symbol "R-Device_1_1"
+      (pin passive line (at 0 0 180) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1)))))))
+)"##,
+    )
+    .expect("write lib");
+    let loaded = ki2::parser::load_flattened_symbol_library_symbol(&lib_path, "mylib", "R-Device")
+        .expect("load flattened")
+        .expect("rescue-prefixed symbol present");
+    assert_eq!(loaded.lib_id, "mylib:R-Device");
+    assert_eq!(loaded.name, "R-Device");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn erc_allows_bus_alias_member_entries() {
     let path = temp_schematic(
