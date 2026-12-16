@@ -766,6 +766,8 @@ fn footprint_probe(path: &Path, row_type: &str) -> bool {
         //   so FootprintEnumerate never throws and LoadOne always
         //   settles LOADED (existence is decided per-footprint instead)
         true
+    } else if row_type.eq_ignore_ascii_case("Altium Designer") {
+        crate::parser::altium_footprint_library_opens(path)
     } else {
         footprint_library_opens(path)
     }
@@ -2290,9 +2292,9 @@ pub(crate) enum FootprintLinkError {
 // parity_status: partial
 // local_kind: upstream-native
 // divergence: rows are flattened at load (upstream keeps per-scope
-//   LIBRARY_TABLE objects behind the row cache); KiCad, Legacy, Eagle
-//   and gEDA plugins are implemented — other known plugin types report
-//   MissingLibrary instead of dispatching
+//   LIBRARY_TABLE objects behind the row cache); KiCad, Legacy, Eagle,
+//   gEDA and Altium Designer plugins are implemented — other known
+//   plugin types report MissingLibrary instead of dispatching
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -2381,6 +2383,7 @@ impl FootprintLibraryManager {
                 && !row.row_type.eq_ignore_ascii_case("Legacy")
                 && !row.row_type.eq_ignore_ascii_case("Eagle")
                 && !row.row_type.eq_ignore_ascii_case("gEDA / Lepton EDA")
+                && !row.row_type.eq_ignore_ascii_case("Altium Designer")
             {
                 continue;
             }
@@ -2572,10 +2575,12 @@ impl FootprintLibraryManager {
     //   HasLibrary(true) (enabled) -> FootprintExists
     // parity_status: partial
     // local_kind: upstream-native
-    // divergence: KiCad, Legacy, Eagle and gEDA plugins are
-    //   implemented — other registered plugin types (Altium/...) and
-    //   unknown types report MissingLibrary here, where upstream
-    //   dispatches to the registered plugin; legacy module bodies are
+    // divergence: KiCad, Legacy, Eagle, gEDA and Altium Designer
+    //   plugins are implemented — Altium Circuit Maker/Studio rows
+    //   dispatch-fail via the base NOT_IMPLEMENTED enumerate (same
+    //   MissingLibrary outcome), other registered types and unknown
+    //   types report MissingLibrary here, where upstream dispatches
+    //   to the registered plugin; legacy module bodies are
     //   header/balance-probed only (upstream loadFOOTPRINT
     //   token-parses each module)
     // local_only_reason: none
@@ -2606,9 +2611,11 @@ impl FootprintLibraryManager {
         let is_legacy = row.row_type.eq_ignore_ascii_case("Legacy");
         let is_eagle = row.row_type.eq_ignore_ascii_case("Eagle");
         let is_geda = row.row_type.eq_ignore_ascii_case("gEDA / Lepton EDA");
+        let is_altium_designer = row.row_type.eq_ignore_ascii_case("Altium Designer");
         if !is_legacy
             && !is_eagle
             && !is_geda
+            && !is_altium_designer
             && !row.row_type.eq_ignore_ascii_case("KiCad")
         {
             return Err(FootprintLinkError::MissingLibrary(library.to_string()));
@@ -2644,6 +2651,12 @@ impl FootprintLibraryManager {
         } else if is_geda {
             geda_footprint_files(&library_path)
                 .is_some_and(|names| names.iter().any(|name| name == footprint))
+        } else if is_altium_designer {
+            // upstream FootprintLoad throws on a template miss (the ERC
+            // job aborts); ki2 reports MissingFootprint instead
+            crate::parser::altium_footprint_names(&library_path)
+                .iter()
+                .any(|name| name == footprint)
         } else if is_eagle {
             crate::parser::eagle_footprint_packages(&library_path)
                 .iter()
@@ -3693,6 +3706,197 @@ mod tests {
         // Short spelling is an unknown plugin type; missing directory,
         // garbage .fp, and a valid+garbage mix all fail enumeration.
         for identifier in ["Short:FOO", "Mixed:FOO", "Bad:FOO", "Absent:FOO"] {
+            assert!(
+                matches!(
+                    manager.check(identifier),
+                    Err(FootprintLinkError::MissingLibrary(_))
+                ),
+                "{identifier}"
+            );
+        }
+        assert!(matches!(
+            manager.check("OffGood:FOO"),
+            Err(FootprintLinkError::DisabledLibrary(_))
+        ));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: PCB_IO_ALTIUM_DESIGNER dispatch (registered name
+    //   "Altium Designer", case-insensitive) — .PcbLib compound files
+    //   enumerate via the Library/Data index over Parameters PATTERN
+    //   names; bad/missing compound files fail LoadOne, other suffixes
+    //   load empty. Circuit Maker/Studio inherit the base
+    //   NOT_IMPLEMENTED enumerate -> LOAD_ERROR. Verified against
+    //   kicad-cli 10.0.0 ERC probes (upstream Tracks.v6.PcbLib);
+    //   note upstream FootprintLoad throws on a template miss (ERC
+    //   job aborts) where ki2 reports MissingFootprint.
+    #[test]
+    fn footprint_check_dispatches_altium_designer_plugin() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("altiumdispatchfp");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+
+        fn record(text: &str) -> Vec<u8> {
+            let mut payload = text.as_bytes().to_vec();
+            payload.push(0);
+            let mut out = (payload.len() as u32).to_le_bytes().to_vec();
+            out.extend_from_slice(&payload);
+            out
+        }
+        fn dir_entry(
+            name: &str,
+            obj_type: u8,
+            start: i32,
+            size: u64,
+            left: i32,
+            right: i32,
+            child: i32,
+        ) -> Vec<u8> {
+            let mut entry = vec![0u8; 128];
+            let mut units: Vec<u8> = Vec::new();
+            for unit in name.encode_utf16().chain(std::iter::once(0)) {
+                units.extend_from_slice(&unit.to_le_bytes());
+            }
+            entry[..units.len()].copy_from_slice(&units);
+            entry[64..66].copy_from_slice(&(units.len() as u16).to_le_bytes());
+            entry[66] = obj_type;
+            entry[68..72].copy_from_slice(&left.to_le_bytes());
+            entry[72..76].copy_from_slice(&right.to_le_bytes());
+            entry[76..80].copy_from_slice(&child.to_le_bytes());
+            entry[116..120].copy_from_slice(&start.to_le_bytes());
+            entry[120..128].copy_from_slice(&size.to_le_bytes());
+            entry
+        }
+        // Minimal .PcbLib: Library/Data index (count 1 -> "FOO") and
+        // FOO/Parameters with PATTERN=FOO (mini-sector streams).
+        let write_pcblib = |path: &Path, with_data: bool| {
+            let mut data_stream = record("");
+            data_stream.extend_from_slice(&1u32.to_le_bytes());
+            data_stream.extend_from_slice(&4u32.to_le_bytes());
+            data_stream.extend_from_slice(&[3, b'F', b'O', b'O']);
+            let params_stream = record("|PATTERN=FOO|");
+            let streams: Vec<&[u8]> = if with_data {
+                vec![&data_stream, &params_stream]
+            } else {
+                vec![&params_stream]
+            };
+            let mut mini_container: Vec<u8> = Vec::new();
+            let mut mini_fat: Vec<i32> = Vec::new();
+            let mut stream_starts = Vec::new();
+            for content in &streams {
+                let start = (mini_container.len() / 64) as i32;
+                stream_starts.push(start);
+                let sectors = content.chunks(64).count().max(1);
+                for i in 0..sectors {
+                    let chunk = &content[i * 64..((i + 1) * 64).min(content.len())];
+                    mini_container.extend_from_slice(chunk);
+                    mini_container.resize(mini_container.len() + (64 - chunk.len()), 0);
+                    mini_fat.push(if i + 1 == sectors { -2 } else { start + i as i32 + 1 });
+                }
+            }
+            while mini_container.len() % 512 != 0 {
+                mini_container.push(0);
+            }
+            // Sectors: 0-1=directory (5 entries + padding), 2=mini
+            // container, 3=miniFAT, 4=FAT.
+            let mut fat = vec![0xFFFF_FFFFu32; 128];
+            fat[0] = 1;
+            fat[1] = 0xFFFF_FFFE;
+            fat[2] = 0xFFFF_FFFE;
+            fat[3] = 0xFFFF_FFFE;
+            fat[4] = 0xFFFF_FFFD;
+            let mut minifat_sector = vec![0xFFu8; 512];
+            for (i, value) in mini_fat.iter().enumerate() {
+                minifat_sector[i * 4..i * 4 + 4].copy_from_slice(&value.to_le_bytes());
+            }
+            let mut fat_sector = vec![0xFFu8; 512];
+            for (i, value) in fat.iter().enumerate() {
+                fat_sector[i * 4..i * 4 + 4].copy_from_slice(&value.to_le_bytes());
+            }
+            let no_stream: i32 = -1;
+            let (data_start, params_start) = if with_data {
+                (stream_starts[0], stream_starts[1])
+            } else {
+                (0, stream_starts[0])
+            };
+            let mut directory = Vec::new();
+            directory.extend(dir_entry("Root Entry", 5, 2, mini_container.len() as u64, no_stream, no_stream, 1));
+            directory.extend(dir_entry("Library", 1, 0, 0, no_stream, 3, 2));
+            directory.extend(dir_entry("Data", 2, data_start, if with_data { data_stream.len() as u64 } else { 0 }, no_stream, no_stream, no_stream));
+            directory.extend(dir_entry("FOO", 1, 0, 0, no_stream, no_stream, 4));
+            directory.extend(dir_entry("Parameters", 2, params_start, params_stream.len() as u64, no_stream, no_stream, no_stream));
+            directory.resize(1024, 0);
+
+            let mut header = vec![0u8; 512];
+            header[..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+            header[24..26].copy_from_slice(&0x003Eu16.to_le_bytes());
+            header[26..28].copy_from_slice(&0x0003u16.to_le_bytes());
+            header[28..30].copy_from_slice(&0xFFFEu16.to_le_bytes());
+            header[30..32].copy_from_slice(&9u16.to_le_bytes());
+            header[32..34].copy_from_slice(&6u16.to_le_bytes());
+            header[44..48].copy_from_slice(&1u32.to_le_bytes());
+            header[56..60].copy_from_slice(&4096u32.to_le_bytes());
+            header[60..64].copy_from_slice(&3u32.to_le_bytes());
+            header[64..68].copy_from_slice(&1u32.to_le_bytes());
+            header[68..72].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
+            header[76..80].copy_from_slice(&4u32.to_le_bytes());
+            for i in 1..109 {
+                header[76 + i * 4..76 + i * 4 + 4].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+            }
+            let mut file = header;
+            file.extend_from_slice(&directory);
+            file.extend_from_slice(&mini_container);
+            file.extend_from_slice(&minifat_sector);
+            file.extend_from_slice(&fat_sector);
+            std::fs::write(path, file).expect("write pcblib");
+        };
+
+        write_pcblib(&project.join("good.PcbLib"), true);
+        write_pcblib(&project.join("nodata.PcbLib"), false);
+        write_pcblib(&project.join("wrong.txt"), true);
+        write(&project.join("garbage.PcbLib"), "not a compound file\n");
+        write(
+            &project.join("fp-lib-table"),
+            &format!(
+                "(fp_lib_table (lib (name \"Good\")(type \"Altium Designer\")(uri \"{}\")) \
+                 (lib (name \"Lower\")(type \"altium designer\")(uri \"{}\")) \
+                 (lib (name \"Maker\")(type \"Altium Circuit Maker\")(uri \"{}\")) \
+                 (lib (name \"Short\")(type \"Altium\")(uri \"{}\")) \
+                 (lib (name \"NoData\")(type \"Altium Designer\")(uri \"{}\")) \
+                 (lib (name \"Garbage\")(type \"Altium Designer\")(uri \"{}\")) \
+                 (lib (name \"Absent\")(type \"Altium Designer\")(uri \"{}\")) \
+                 (lib (name \"Txt\")(type \"Altium Designer\")(uri \"{}\")) \
+                 (lib (name \"OffGood\")(type \"Altium Designer\")(uri \"{}\")(disabled)))",
+                project.join("good.PcbLib").display(),
+                project.join("good.PcbLib").display(),
+                project.join("good.PcbLib").display(),
+                project.join("good.PcbLib").display(),
+                project.join("nodata.PcbLib").display(),
+                project.join("garbage.PcbLib").display(),
+                project.join("absent.PcbLib").display(),
+                project.join("wrong.txt").display(),
+                project.join("good.PcbLib").display(),
+            ),
+        );
+        let manager = FootprintLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+
+        assert_eq!(manager.check("Good:FOO"), Ok(()));
+        assert_eq!(manager.check("Lower:FOO"), Ok(()));
+        assert!(matches!(
+            manager.check("Good:NOPE"),
+            Err(FootprintLinkError::MissingFootprint { .. })
+        ));
+        // Wrong suffix loads as an empty library -> MissingFootprint
+        assert!(matches!(
+            manager.check("Txt:FOO"),
+            Err(FootprintLinkError::MissingFootprint { .. })
+        ));
+        for identifier in ["Maker:FOO", "Short:FOO", "NoData:FOO", "Garbage:FOO", "Absent:FOO"] {
             assert!(
                 matches!(
                     manager.check(identifier),

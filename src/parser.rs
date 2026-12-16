@@ -1321,6 +1321,154 @@ pub(crate) fn altium_symbol_library_opens(path: &Path) -> bool {
     altium_header_ok(&reader)
 }
 
+// upstream: PCB_IO_ALTIUM_DESIGNER::loadAltiumLibrary() suffix dispatch
+//   (.pcblib direct compound, .intlib nested PCBLib streams decoded,
+//   anything else yields an empty library that still loads)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: .IntLib nested PCBLib decoding unported (such libraries
+//   probe as loaded-but-empty here)
+fn altium_pcb_suffix_kind(path: &Path) -> Option<bool> {
+    let lower = path.to_string_lossy().to_lowercase();
+    if lower.ends_with(".pcblib") {
+        Some(true)
+    } else if lower.ends_with(".intlib") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+// upstream: ALTIUM_PCB_COMPOUND_FILE::cacheLibFootprintNames() —
+//   depth-1 storages holding a Parameters stream; map key is the
+//   storage (dir) name case-insensitively, value is its PATTERN
+//   property (unicode form)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: PATTERN values pass through lossy UTF-8 (upstream
+//   converts the stored codepage); a malformed Parameters record
+//   fails the whole map (upstream throws CFBException during
+//   enumeration, settling LOAD_ERROR)
+fn altium_pcb_pattern_map(
+    reader: &CfbReader,
+) -> Option<std::collections::BTreeMap<String, String>> {
+    let mut map = std::collections::BTreeMap::new();
+    for entry in &reader.entries {
+        if !entry.is_stream {
+            continue;
+        }
+        let Some((storage, stream)) = entry.name.rsplit_once('/') else {
+            continue;
+        };
+        if storage.contains('/') || !stream.eq_ignore_ascii_case("Parameters") {
+            continue;
+        }
+        let mut pos = 0;
+        let props = altium_read_properties(&entry.data, &mut pos)?;
+        let pattern = props.get("PATTERN").cloned().unwrap_or_default();
+        map.insert(storage.to_lowercase(), pattern);
+    }
+    Some(map)
+}
+
+// upstream: PCB_IO_ALTIUM_DESIGNER::FootprintEnumerate() Data-stream
+//   index walk (properties, u32 count truncated to the pattern map,
+//   per-index subrecord dir-name strings resolved through the map,
+//   full-consumption check unless truncated)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: subrecord length past stream end fails the probe
+//   (upstream pointer arithmetic makes this incidental)
+fn altium_pcb_enumerate_ok(reader: &CfbReader) -> bool {
+    let Some(pattern_map) = altium_pcb_pattern_map(reader) else {
+        return false;
+    };
+    let Some(data) = reader.stream("Library/Data") else {
+        return false;
+    };
+    let mut pos = 0usize;
+    if altium_read_properties(data, &mut pos).is_none() {
+        return false;
+    }
+    if data.len() - pos < 4 {
+        return false;
+    }
+    let mut count = u32::from_le_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
+    pos += 4;
+    let truncated = count > pattern_map.len();
+    if truncated {
+        count = pattern_map.len();
+    }
+    for _ in 0..count {
+        if data.len() - pos < 4 {
+            return false;
+        }
+        let sub_len =
+            u32::from_le_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
+        pos += 4;
+        let sub_end = pos + sub_len;
+        if sub_end > data.len() || data.len() - pos < 1 {
+            return false;
+        }
+        let name_len = data[pos] as usize;
+        pos += 1;
+        if data.len() - pos < name_len {
+            return false;
+        }
+        let dir_name = String::from_utf8_lossy(&data[pos..pos + name_len]).into_owned();
+        pos += name_len;
+        if !pattern_map.contains_key(&dir_name.to_lowercase()) {
+            return false;
+        }
+        if sub_end < pos {
+            return false;
+        }
+        pos = sub_end;
+    }
+    truncated || pos == data.len()
+}
+
+// upstream: PCB_IO_ALTIUM_DESIGNER::FootprintEnumerate() via
+//   FOOTPRINT_LIBRARY_ADAPTER::LoadOne — CFB open failures, missing
+//   Library/Data streams and index/properties malformations throw
+//   (LOAD_ERROR); non-.pcblib/.intlib paths load as empty libraries
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: .IntLib nested decoding unported (see suffix helper)
+pub(crate) fn altium_footprint_library_opens(path: &Path) -> bool {
+    match altium_pcb_suffix_kind(path) {
+        None => true,
+        Some(false) => CfbReader::open(path).is_some(),
+        Some(true) => {
+            let Some(reader) = CfbReader::open(path) else {
+                return false;
+            };
+            altium_pcb_enumerate_ok(&reader)
+        }
+    }
+}
+
+// upstream: PCB_IO_ALTIUM_DESIGNER::FootprintLoad() template lookup —
+//   FootprintExists (default PCB_IO impl) resolves through
+//   FindLibFootprintDirName over the PATTERN-name cache; a miss throws
+//   IO_ERROR upstream (ki2's caller reports MissingFootprint instead
+//   of aborting the ERC job — recorded divergence)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: see pattern-map/property notes above; .IntLib nested
+//   decoding unported (always empty)
+pub(crate) fn altium_footprint_names(path: &Path) -> Vec<String> {
+    if altium_pcb_suffix_kind(path) != Some(true) {
+        return Vec::new();
+    }
+    let Some(reader) = CfbReader::open(path) else {
+        return Vec::new();
+    };
+    altium_pcb_pattern_map(&reader)
+        .map(|map| map.into_values().collect())
+        .unwrap_or_default()
+}
+
 // upstream: SCH_IO_ALTIUM::ParseLibFile() + ASCH_PIN conversion
 //   (altium_parser_sch.cpp) for the requested symbol: COMPONENT record
 //   first, PIN records become KiCad pins (connection point = root +

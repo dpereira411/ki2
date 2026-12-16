@@ -2814,7 +2814,7 @@ Footprint-link ERC issues:
     instead of dispatching), opened-library probe before the enabled check,
     then FootprintExists; LIB_DATA load-status cache ported (settled
     LOADED/LOAD_ERROR never re-probed, FootprintExists still hits the FS).
-    Remaining: other plugin implementations (Altium/...;
+    Remaining: other plugin implementations (CadStar/...;
     Legacy .mod dispatch ported 2026-12-15 with header/module-block
     probe; dispatch spelling corrected 2026-12-16 to the registered
     "Legacy" — "KiCad-Legacy" is unknown upstream, verified natively
@@ -2829,7 +2829,17 @@ Footprint-link ERC issues:
     errors failing LoadOne, native-verified incl. missing-dir and
     empty-dir cases (kicad-cli segfaults on garbage .fp in the exists
     path; ki2 reports LOAD_ERROR there — recorded divergence;
-    regression `footprint_check_dispatches_geda_plugin`), full .kicad_mod object parsing (enumerate probe is
+    regression `footprint_check_dispatches_geda_plugin`); Altium
+    Designer dispatch ported 2026-12-16 — .PcbLib compound enumeration
+    (Library/Data index over Parameters PATTERN names, count truncation,
+    full-consumption check), non-.pcblib/.intlib suffixes load empty,
+    Circuit Maker/Studio inherit the base NOT_IMPLEMENTED enumerate
+    (MissingLibrary, native-verified); upstream FootprintLoad throws
+    on template miss (ERC job aborts, verified) where ki2 reports
+    MissingFootprint — recorded divergence; regression
+    `footprint_check_dispatches_altium_designer_plugin` (synthetic CFB
+    .PcbLib; native-verified against upstream Tracks.v6.PcbLib),
+    full .kicad_mod object parsing (enumerate probe is
     token-level validation incl. dedicated zone/filled_polygon/
     fill_segments/group/table/image/barcode/dimension-flavor/point
     grammars, verified against all 155 stock .pretty dirs),
