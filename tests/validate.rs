@@ -4895,7 +4895,7 @@ fn netlist_legacy_source_migration_formats_params_and_pins() {
     assert!(report.contains("vma=10M fm=50M fc=20n"), "{report}");
     assert!(!report.contains("10meg"), "{report}");
     assert!(report.contains("(name \"Sim.Pins\") \"1=+ 2=-\")"), "{report}");
-    assert!(report.contains("type=\"I\" model=\"pwl("), "{report}");
+    assert!(report.contains("type=\\\"I\\\" model=\\\"pwl("), "{report}");
     let _ = fs::remove_file(&output_path);
 }
 
@@ -27567,13 +27567,15 @@ fn load_tree_migrates_legacy_pwl_source_fields() {
         .expect("symbol");
 
     assert!(schematic.screen.content_modified);
+    // upstream: PWL internal-model creation from the legacy token
+    //   stream fails and falls back to the raw SPICE model branch
     assert_eq!(
         symbol
             .properties
             .iter()
             .find(|property| property.key == "Sim.Device")
             .map(|property| property.value.as_str()),
-        Some("V")
+        Some("SPICE")
     );
     assert_eq!(
         symbol
@@ -27581,7 +27583,7 @@ fn load_tree_migrates_legacy_pwl_source_fields() {
             .iter()
             .find(|property| property.key == "Sim.Type")
             .map(|property| property.value.as_str()),
-        Some("PWL")
+        None
     );
     assert_eq!(
         symbol
@@ -27589,7 +27591,7 @@ fn load_tree_migrates_legacy_pwl_source_fields() {
             .iter()
             .find(|property| property.key == "Sim.Params")
             .map(|property| property.value.as_str()),
-        Some(r#"pwl="0 0 1n 5""#)
+        Some(r#"type="V" model="pwl(0 0 1n 5)" lib="""#)
     );
     assert_eq!(
         symbol
@@ -27597,21 +27599,21 @@ fn load_tree_migrates_legacy_pwl_source_fields() {
             .as_ref()
             .and_then(|sim_model| sim_model.param_values.get("pwl"))
             .map(|value| value.as_str()),
-        Some("0 0 1n 5")
+        None
     );
     assert_eq!(
         symbol
             .sim_model
             .as_ref()
             .and_then(|sim_model| sim_model.device.as_deref()),
-        Some("V")
+        Some("SPICE")
     );
     assert_eq!(
         symbol
             .sim_model
             .as_ref()
             .and_then(|sim_model| sim_model.model_type.as_deref()),
-        Some("PWL")
+        None
     );
     assert_eq!(
         symbol
@@ -27873,7 +27875,7 @@ fn load_tree_defaults_source_pin_map_for_legacy_source_models() {
             .iter()
             .find(|property| property.key == "Sim.Pins")
             .map(|property| property.value.as_str()),
-        Some("1=1 2=2")
+        Some("1=+ 2=-")
     );
     assert_eq!(
         symbol
@@ -27881,8 +27883,8 @@ fn load_tree_defaults_source_pin_map_for_legacy_source_models() {
             .as_ref()
             .map(|sim_model| sim_model.pins.clone()),
         Some(BTreeMap::from([
-            ("1".to_string(), "1".to_string()),
-            ("2".to_string(), "2".to_string()),
+            ("1".to_string(), "+".to_string()),
+            ("2".to_string(), "-".to_string()),
         ]))
     );
 
