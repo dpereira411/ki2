@@ -2769,7 +2769,22 @@ those routes.
   SPICE_LIB_DIR include resolved, set-var missing file reports the
   expanded abs path, unset-var keeps the raw ${VAR} form with the
   joined "or" alternative, nested beside-library include resolves.
-  Remaining: IBIS reporter branches are unported.
+  IBIS ERC branch structure ported 2026-12-16 (probes 230f/230g,
+  native kicad-cli): a valid .ibs library with a Sim.Name matching a
+  component name is silent, a missing component reports
+  could-not-find-base with the resolved absolute path (component names
+  are the IBIS model names upstream, matched case-insensitively by
+  FindModel); IBIS libraries no longer run the SPICE
+  grammar/include walk (SIM_LIBRARY::Create branches on the .ibs
+  extension). Remaining IBIS gap: the invalid-file branch — KIBIS
+  parse reporter messages (e.g. garbage file -> "Missing keyword." +
+  "Error on line 1") followed by "Invalid IBIS file '<abs path>'" and
+  the could-not-find-base line (probe230h) — needs the IbisParser port
+  (eeschema/sim/kibis/ibis_parser.cpp ParseFile/getNextLine/onNewLine
+  line loop plus the per-context keyword readers, ~3k lines) as a
+  subsystem; ki2's lightweight IBIS scanner
+  (sim.rs::resolve_ibis_model) covers valid-file component/model
+  resolution only.
   `SPICE_LIBRARY_PARSER::parseFile`'s root-level
   parse-tree node walk ported 2026-12-16 (`library_nodes` in
   `src/spice_grammar.rs` + document-order resolution in

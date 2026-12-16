@@ -5680,11 +5680,12 @@ struct IncludeProbe {
 
 impl IncludeProbe {
     fn build(schematic_name: &str, library_field: &str, library_text: &str) -> Self {
-        Self::build_with_extra_files(schematic_name, library_field, library_text, &[])
+        Self::build_with_extra_files(schematic_name, "rmod", library_field, library_text, &[])
     }
 
     fn build_with_extra_files(
         schematic_name: &str,
+        sim_name: &str,
         library_field: &str,
         library_text: &str,
         extra_files: &[(&str, &str)],
@@ -5709,7 +5710,7 @@ impl IncludeProbe {
     (property "Value" "R" (at 100 55 0) (effects (font (size 1.27 1.27))))
     (property "Sim.Device" "SPICE" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
     (property "Sim.Library" "{library_field}" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
-    (property "Sim.Name" "rmod" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Name" "{sim_name}" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
     (pin "1" (uuid "40000000-0000-0000-0000-0000000000d3"))
     (pin "2" (uuid "40000000-0000-0000-0000-0000000000d4")))
 )"#
@@ -5910,6 +5911,7 @@ fn erc_simulation_model_include_resolves_beside_including_library() {
     let _env_lock = env_lock();
     let probe = IncludeProbe::build_with_extra_files(
         "erc_sim_include_beside_library",
+        "rmod",
         "sub/top230e.lib.spice",
         ".include \"inc230e.spice\"\n.model rmod R(r=1)\n",
         &[("sub/inc230e.spice", ".model rmod R(r=2)\n")],
@@ -39756,4 +39758,96 @@ fn upstream_issue23058_file_loads_and_recalculates() {
             "erc-pin-not-connected"
         ]
     );
+}
+
+// upstream: SIM_LIBRARY::Create branches on the .ibs extension;
+//   SIM_LIBRARY_IBIS::ReadFile creates one KIBIS_DEVICE model per
+//   [Component], so a Sim.Name matching a component name resolves and
+//   produces no simulation-model messages (probe230f, native kicad-cli)
+#[test]
+fn erc_simulation_model_ibis_library_valid_component_silent() {
+    let _env_lock = env_lock();
+    let probe = IncludeProbe::build_with_extra_files(
+        "erc_sim_ibis_valid_component",
+        "Virtual",
+        "ibis230.ibs",
+        &fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/upstream/kicad/qa/data/eeschema/ibis_v1_1.ibs"
+        ))
+        .expect("read upstream ibis fixture"),
+        &[],
+    );
+    assert!(probe.messages.is_empty(), "unexpected messages: {:?}", probe.messages);
+}
+
+// upstream: SIM_LIBRARY::FindModel matches library model names
+//   (component names for IBIS) case-insensitively; a missing component
+//   reports the could-not-find-base error with the resolved library
+//   path (probe230g, native kicad-cli)
+#[test]
+fn erc_simulation_model_ibis_library_missing_component_reports_base_model() {
+    let _env_lock = env_lock();
+    let lib_symbol = r#"(symbol "Device:R"
+      (symbol "R_1_1"
+        (pin passive line (at 0 3.81 270) (length 1.27)
+          (name "~" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 0 -3.81 90) (length 1.27)
+          (name "~" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))))"#;
+    let src = r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "40000000-0000-0000-0000-0000000000e1")
+  (paper "A4")
+  (lib_symbols
+    {LIB})
+  (symbol (lib_id "Device:R") (at 100 50 0) (unit 1)
+    (uuid "40000000-0000-0000-0000-0000000000e2")
+    (property "Reference" "R1" (at 100 45 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "R" (at 100 55 0) (effects (font (size 1.27 1.27))))
+    (property "Sim.Device" "SPICE" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Library" "ibis230.ibs" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Name" "NoSuchComp" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
+    (pin "1" (uuid "40000000-0000-0000-0000-0000000000e3"))
+    (pin "2" (uuid "40000000-0000-0000-0000-0000000000e4")))
+)"#
+    .replace("{LIB}", lib_symbol);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("erc_sim_ibis_missing_{nanos}"));
+    fs::create_dir_all(&root).expect("create probe root");
+    let path = root.join("probe.kicad_sch");
+    fs::write(&path, &src).expect("write schematic");
+    fs::write(
+        root.join("probe.kicad_pro"),
+        r#"{"meta": {"filename": "x.kicad_pro", "version": 1}, "erc": {"rule_severities": {"simulation_model_issue": "error"}}, "sheets": [["40000000-0000-0000-0000-0000000000e1", "root"]]}"#,
+    )
+    .expect("write companion project");
+    fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/upstream/kicad/qa/data/eeschema/ibis_v1_1.ibs"
+        ),
+        root.join("ibis230.ibs"),
+    )
+    .expect("copy ibis fixture");
+    let loaded = load_schematic_tree(Path::new(&path)).expect("must load");
+    let project = SchematicProject::from_load_result(loaded);
+    let messages: Vec<String> = erc::run(&project)
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "erc-simulation-model-issue")
+        .map(|diagnostic| diagnostic.message.clone())
+        .collect();
+
+    assert_eq!(messages.len(), 1);
+    assert!(
+        messages[0].starts_with(
+            "Error loading simulation model: could not find base model 'NoSuchComp' in library '"
+        ),
+        "unexpected message: {}",
+        messages[0]
+    );
+    assert!(messages[0].ends_with("/ibis230.ibs'"));
 }

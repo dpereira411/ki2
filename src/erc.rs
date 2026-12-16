@@ -5746,20 +5746,26 @@ fn sim_model_issue_messages(
                     }
                 }
                 Some(resolved) => {
-                    // upstream: SPICE_LIBRARY_PARSER::ReadFile runs
-                    //   during SIM_LIBRARY::Create, before the
-                    //   Sim.Name/base-model checks; parseFile reports
-                    //   this file's parse error and each root-level
-                    //   include's pathResolver/read failures in
-                    //   document order
-                    if let crate::model::SimLibrarySource::Filesystem(path) = &resolved.source {
-                        let mut visited = Vec::new();
-                        collect_spice_library_reading_messages(
-                            project,
-                            path,
-                            &mut visited,
-                            &mut messages,
-                        );
+                    // upstream: SIM_LIBRARY::Create branches on the file
+                    //   extension — SPICE libraries run
+                    //   SPICE_LIBRARY_PARSER::ReadFile during
+                    //   SIM_LIBRARY::Create, before the Sim.Name/base-model
+                    //   checks; parseFile reports this file's parse error
+                    //   and each root-level include's pathResolver/read
+                    //   failures in document order. IBIS libraries run
+                    //   SIM_LIBRARY_IBIS::ReadFile (KIBIS parse) instead,
+                    //   whose invalid-file reporter messages are not
+                    //   ported yet (see PARITY_BACKLOG.md)
+                    if resolved.kind == crate::sim::SimLibraryKind::Spice {
+                        if let crate::model::SimLibrarySource::Filesystem(path) = &resolved.source {
+                            let mut visited = Vec::new();
+                            collect_spice_library_reading_messages(
+                                project,
+                                path,
+                                &mut visited,
+                                &mut messages,
+                            );
+                        }
                     }
                     if name.is_empty() {
                         messages.push(

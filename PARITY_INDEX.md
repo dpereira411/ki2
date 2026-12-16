@@ -355,6 +355,27 @@ Allowed `local_kind` values:
       (full spiceSourceGrammar via `src/spice_grammar.rs`, probe227/227b + edge cases)
   blocker: IBIS library reporter branches not ported
 
+- upstream: SIM_LIBRARY::Create extension branch + SIM_LIBRARY_IBIS::ReadFile
+    (ERC-side IBIS library handling in TestSimModelIssues)
+  local: `src/erc.rs::sim_model_issue_messages` (IBIS branch),
+    `src/sim.rs::resolve_ibis_model` (component/model resolution)
+  status: partial
+  local_kind: mixed
+  evidence:
+    - `tests/validate.rs::erc_simulation_model_ibis_library_valid_component_silent`
+      (probe230f, native kicad-cli)
+    - `tests/validate.rs::erc_simulation_model_ibis_library_missing_component_reports_base_model`
+      (probe230g, native kicad-cli)
+  notes: IBIS libraries do not run the SPICE grammar/include walk (SIM_LIBRARY::Create
+    branches on the .ibs extension); a Sim.Name matching a component name is
+    silent and a missing component reports could-not-find-base with the
+    resolved absolute path.
+  blocker: invalid-file branch — KIBIS parse reporter messages ("Missing
+    keyword.", "Error on line N") plus "Invalid IBIS file '<abs path>'"
+    (probe230h) need the IbisParser port (eeschema/sim/kibis/ibis_parser.cpp)
+    as a subsystem; ki2's lightweight IBIS scanner covers valid-file
+    component/model resolution only.
+
 - upstream: SIM_LIB_MGR::ResolveEmbeddedLibraryPath + ResolveLibraryPath
     (include-side path resolution inside SPICE_LIBRARY_PARSER::parseFile)
   local: `src/erc.rs::resolve_spice_include_path`
