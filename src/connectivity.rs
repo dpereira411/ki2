@@ -9934,16 +9934,21 @@ fn projected_symbol_pin_info_all_units(symbol: &Symbol) -> Vec<ProjectedSymbolPi
 // upstream: SCH_SYMBOL::GetPins( &sheet ) and full SCH_SYMBOL pin-vector ordering
 // parity_status: partial
 // local_kind: local-only-transitional
-// divergence: reconstructs a projected m_pins sequence from serialized records and library pins.
-// Upstream binds duplicate numbers via std::set<SCH_PIN*> pointer order
-// (pinUuidMap.begin()); for fresh parses allocation order equals serialized
-// order, verified differentially (reversed-uuid duplicate fixture: native
-// ERC marker UUID follows file order, matching the VecDeque pop-front
-// binding below). Pointer-vs-serialized divergence is only reachable via
-// in-session GUI operations, not CLI load. The altPinDefs shape/type
-// fallback is empty by construction on fresh load (see altPinMap note).
+// divergence: placed-pin binding is now live for embedded-library
+//   symbols (parser SCH_SYMBOL::UpdatePins port records
+//   bound_lib_pin_index at link time and this projection consumes it);
+//   externally-resolved or hand-built symbols still recompute the same
+//   binding here. Upstream binds duplicate numbers via
+//   std::set<SCH_PIN*> pointer order (pinUuidMap.begin()); for fresh
+//   parses allocation order equals serialized order, verified
+//   differentially (reversed-uuid duplicate fixture: native ERC marker
+//   UUID follows file order, matching the VecDeque pop-front binding).
+// Pointer-vs-serialized divergence is only reachable via in-session GUI
+// operations, not CLI load. The altPinDefs shape/type fallback is empty
+// by construction on fresh load (see altPinMap note).
 // local_only_reason: supplies both selected-unit pins and all-unit jumper lookup to the cache
-// replaced_by: live SCH_PIN children owned by SCH_SYMBOL
+// replaced_by: live SCH_PIN children owned by SCH_SYMBOL (binding landed;
+//   occurrence connection ownership remains)
 // remove_when: cache pin identity and jumper resolution use live symbol pin pointers
 fn projected_symbol_pin_info_with_unit(
     symbol: &Symbol,
@@ -9967,11 +9972,49 @@ fn projected_symbol_pin_info_with_unit(
     // LIB_SYMBOL::AddDrawItem() sorts it using SCH_PIN::compare().
     library_pins.sort_by_cached_key(|pin| pin.kicad_pin_draw_order_key());
 
+    // upstream: SCH_SYMBOL::UpdatePins() binding — when the parser bound
+    //   placed pin children at link time (pins_bound), reuse that live
+    //   binding (placed order = record order, then unbound library pins);
+    //   hand-built or externally-resolved symbols fall back to the
+    //   recompute below, which mirrors the same algorithm
+    let live_bound_order: Option<Vec<usize>> = if symbol.pins_bound
+        && (symbol.pins.is_empty()
+            || symbol
+                .pins
+                .iter()
+                .any(|pin| pin.bound_lib_pin_index.is_some()))
+    {
+        let mut seen = vec![false; library_pins.len()];
+        let mut order = Vec::new();
+        let mut valid = true;
+        for pin in &symbol.pins {
+            if let Some(lib_index) = pin.bound_lib_pin_index {
+                if lib_index >= library_pins.len() || seen[lib_index] {
+                    valid = false;
+                    break;
+                }
+                seen[lib_index] = true;
+                order.push(lib_index);
+            }
+        }
+        if valid {
+            order.extend((0..library_pins.len()).filter(|index| !seen[*index]));
+            Some(order)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     // SCH_SYMBOL::UpdatePins() keeps the placed symbol's existing m_pins order. It binds the
     // library pins to serialized child records by number, then reuses leftover records for
     // unmatched library pins before appending any remaining children.
     // Borrowed &str keys: same BTreeMap ordering as the former
     // owned String keys, without cloning each placed pin number.
+    let mut placed_library_pin_indexes: Vec<usize> = if let Some(order) = live_bound_order {
+        order
+    } else {
     let mut available_symbol_pins = BTreeMap::<&str, VecDeque<usize>>::new();
     for (symbol_pin_index, symbol_pin) in symbol.pins.iter().enumerate() {
         available_symbol_pins
@@ -10015,11 +10058,12 @@ fn projected_symbol_pin_info_with_unit(
             appended_library_pin_indexes.push(library_pin_index);
         }
     }
-    let mut placed_library_pin_indexes = placed_library_pin_indexes
+    placed_library_pin_indexes
         .into_iter()
         .flatten()
         .chain(appended_library_pin_indexes)
-        .collect::<Vec<_>>();
+        .collect::<Vec<_>>()
+    };
 
     // upstream: SCH_SYMBOL::UpdatePins() altPinMap construction over m_pins
     let mut alt_pin_map = std::collections::BTreeMap::<&str, &str>::new();
@@ -40551,6 +40595,81 @@ mod tests {
                 .any(|pin| pin.number.as_deref() == Some("2")),
             "body-style-2 pin must bind when placed body style is unspecified: {pins:?}"
         );
+    }
+
+    // upstream: SCH_SYMBOL::UpdatePins() binds placed pin children to
+    //   library pins at link time (SCH_SYMBOL::SetLibSymbol) — the
+    //   parser now records that binding live on SymbolPin instead of
+    //   only recomputing it per projection: lib pins in compare order
+    //   (unit1 "1","2", unit2 "1") bind serialized records by number in
+    //   record order, leftover records stay unbound, and the projection
+    //   consumes the live binding in record order
+    #[test]
+    fn parser_binds_placed_pins_at_link_time() {
+        let path = std::env::temp_dir().join(format!(
+            "ki2_live_pin_binding_{}.kicad_sch",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73060000-0000-0000-0000-000000000001") (paper "A4")
+  (lib_symbols
+    (symbol "Test:DUAL" (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1)))) (property "Value" "DUAL" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "DUAL_1_1"
+        (pin passive line (at -10 0 0) (length 5) (name "A" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1)))))
+        (pin passive line (at 10 0 180) (length 5) (name "B" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1))))))
+      (symbol "DUAL_2_1"
+        (pin passive line (at -10 0 0) (length 5) (name "C" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))))))
+  (symbol (lib_id "Test:DUAL") (at 100 100 0) (uuid "73060000-0000-0000-0000-000000000002")
+    (property "Reference" "U1" (at 100 90 0) (effects (font (size 1 1))))
+    (property "Value" "DUAL" (at 100 110 0) (effects (font (size 1 1))))
+    (pin "2" (uuid "73060000-0000-0000-0000-000000000010"))
+    (pin "1" (uuid "73060000-0000-0000-0000-000000000011"))
+    (pin "1" (uuid "73060000-0000-0000-0000-000000000012"))
+    (pin "extra" (uuid "73060000-0000-0000-0000-000000000013"))
+    (instances (project "probe" (path "/73060000-0000-0000-0000-000000000002" (reference "U1") (unit 1)))))
+)"#,
+        )
+        .expect("write schematic");
+
+        let loaded = load_schematic_tree(&path).expect("load tree");
+        let schematic = &loaded.schematics[0];
+        let symbol = schematic
+            .screen
+            .items
+            .iter()
+            .find_map(|item| match item {
+                SchItem::Symbol(symbol) => Some(symbol),
+                _ => None,
+            })
+            .expect("placed symbol");
+        assert!(symbol.pins_bound, "parser must bind pins at link time");
+        let bound: Vec<(Option<&str>, Option<usize>)> = symbol
+            .pins
+            .iter()
+            .map(|pin| (Some(pin.number.as_str()), pin.bound_lib_pin_index))
+            .collect();
+        // Lib enumeration (compare order): unit1 "1"=0, unit1 "2"=1,
+        // unit2 "1"=2. Records bind by number in serialized order;
+        // the excess "extra" record binds nothing.
+        assert_eq!(
+            bound,
+            vec![
+                (Some("2"), Some(1)),
+                (Some("1"), Some(0)),
+                (Some("1"), Some(2)),
+                (Some("extra"), None),
+            ]
+        );
+        let projected = super::projected_symbol_pin_info_all_units(symbol);
+        let numbers: Vec<Option<&str>> =
+            projected.iter().map(|pin| pin.number.as_deref()).collect();
+        assert_eq!(numbers, vec![Some("2"), Some("1"), Some("1")]);
+
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

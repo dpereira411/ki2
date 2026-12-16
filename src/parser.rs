@@ -9658,6 +9658,78 @@ impl KiCadSchematicParser {
         }
     }
 
+// upstream: SCH_SYMBOL::UpdatePins() placed-pin binding — library pins
+//   in SCH_PIN::compare order (LIB_SYMBOL::AddDrawItem sort) bind
+//   unassigned serialized child records by number (serialized order;
+//   upstream's std::set<SCH_PIN*> pointer order equals allocation =
+//   serialized order for fresh parses), leftover records fill unmatched
+//   library pins in ascending order, excess records stay unbound.
+//   The body-style gate skips a library pin only when both sides carry
+//   a nonzero differing body style.
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: binding runs only for embedded-copy library symbols at
+//   parse time (external-library symbols keep the projection-side
+//   recompute); pointer-order duplicate binding remains serialized
+//   order (reachable divergence only via in-session GUI ops)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn bind_symbol_pins(symbol: &mut Symbol) {
+    let Some(lib_symbol) = symbol.lib_symbol.as_ref() else {
+        return;
+    };
+    let body_style = symbol.body_style.unwrap_or(0);
+    let mut library_pins: Vec<&LibDrawItem> = lib_symbol
+        .units
+        .iter()
+        .filter(|unit| unit.body_style == 0 || body_style == 0 || unit.body_style == body_style)
+        .flat_map(|unit| unit.draw_items.iter().filter(|item| item.kind == "pin"))
+        .collect();
+    library_pins.sort_by_cached_key(|pin| pin.kicad_pin_draw_order_key());
+
+    let mut available: std::collections::BTreeMap<&str, std::collections::VecDeque<usize>> =
+        std::collections::BTreeMap::new();
+    for (index, pin) in symbol.pins.iter().enumerate() {
+        available
+            .entry(pin.number.as_str())
+            .or_default()
+            .push_back(index);
+    }
+    let mut assigned_lib: Vec<Option<usize>> = vec![None; library_pins.len()];
+    let mut record_assigned = vec![false; symbol.pins.len()];
+    let mut unassigned_lib = Vec::new();
+    for (lib_index, lib_pin) in library_pins.iter().enumerate() {
+        let assigned = lib_pin
+            .number
+            .as_ref()
+            .and_then(|number| available.get_mut(number.as_str()))
+            .and_then(std::collections::VecDeque::pop_front);
+        match assigned {
+            Some(record_index) => {
+                assigned_lib[lib_index] = Some(record_index);
+                record_assigned[record_index] = true;
+            }
+            None => unassigned_lib.push(lib_index),
+        }
+    }
+    let mut leftover = (0..symbol.pins.len()).filter(|index| !record_assigned[*index]);
+    for lib_index in unassigned_lib {
+        if let Some(record_index) = leftover.next() {
+            assigned_lib[lib_index] = Some(record_index);
+        }
+    }
+    for pin in &mut symbol.pins {
+        pin.bound_lib_pin_index = None;
+    }
+    for (lib_index, record_index) in assigned_lib.into_iter().enumerate() {
+        if let Some(record_index) = record_index {
+            symbol.pins[record_index].bound_lib_pin_index = Some(lib_index);
+        }
+    }
+    symbol.pins_bound = true;
+}
+
     fn update_local_lib_symbol_links(&mut self) {
         let lib_symbols: std::collections::HashMap<String, LibSymbol> = self
             .screen
@@ -9677,6 +9749,12 @@ impl KiCadSchematicParser {
                     &mut flattened,
                     &mut std::collections::BTreeSet::new(),
                 );
+                if symbol.lib_symbol.is_some() {
+                    // upstream: SCH_SYMBOL::SetLibSymbol() invokes
+                    //   SCH_SYMBOL::UpdatePins() to bind placed pin
+                    //   children to library pins at link time
+                    Self::bind_symbol_pins(symbol);
+                }
             }
         }
     }

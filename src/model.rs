@@ -2182,6 +2182,9 @@ pub struct Symbol {
     pub properties: Vec<Property>,
     pub instances: Vec<SymbolLocalInstance>,
     pub pins: Vec<SymbolPin>,
+    // upstream: SCH_SYMBOL::UpdatePins() has run against the attached
+    //   library symbol (placed pin children carry bound_lib_pin_index)
+    pub pins_bound: bool,
     pub occurrence_base: Option<Box<SymbolOccurrenceBase>>,
 }
 
@@ -2219,6 +2222,7 @@ impl Symbol {
             properties,
             instances: Vec::new(),
             pins: Vec::new(),
+            pins_bound: false,
             occurrence_base: None,
         }
     }
@@ -4561,6 +4565,11 @@ pub struct SymbolPin {
     pub number: String,
     pub alternate: Option<String>,
     pub uuid: Option<String>,
+    // upstream: SCH_SYMBOL::UpdatePins() binding of this placed pin child
+    //   to its library pin — index into the body-style-filtered,
+    //   draw-order-sorted library pin enumeration; None until bound at
+    //   link time or when the record bound no library pin
+    pub bound_lib_pin_index: Option<usize>,
 }
 
 impl SymbolPin {
@@ -4569,6 +4578,7 @@ impl SymbolPin {
             number,
             alternate: None,
             uuid: None,
+            bound_lib_pin_index: None,
         }
     }
 }
