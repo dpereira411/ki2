@@ -11,6 +11,16 @@ This file is the authoritative execution backlog for parity work in this reposit
   resolution, core rebuild, and connectivity all consume it instead
   of re-deriving rsplit+max scans. Regression
   `parent_loaded_sheet_path_exact_fallback_and_root`.
+- [ ] issue13431 single-pin net naming: native exports
+  `Net-(U1-NI)` for U1 pin 2 (input, dangling wire stub, no NC marker)
+  while ki2 renames to `unconnected-(U1-NI-Pad2)`. Upstream's
+  weakly-driven rename task (`updateItemConnectionsTask`,
+  connection_graph.cpp) should fire for a lone weak pin, yet native
+  keeps the plain default name — unresolved mechanism (driver/cache
+  state at task time; needs LLDB runtime fact, currently OS-blocked).
+  ki2's `live_subgraph_is_self_driven_symbol_pin` condition may be
+  over-firing (its weak-pin shortcut also triggers when strong
+  drivers exist elsewhere); do not fit without the runtime fact.
 - [ ] SCH_SYMBOL/SCH_PIN live ownership (active): pointer-ordered
   `std::set<SCH_PIN*>` child binding in `SCH_SYMBOL::UpdatePins()` vs
   ki2 serialized order (equivalent on fresh CLI parses per probes;
@@ -2595,7 +2605,12 @@ those routes.
   the `SIM_LIB_MGR`/`SIM_MODEL` creation branches (device inference,
   parameter grammar, SPICE library search) as a subsystem, not a slice;
   ki2 currently emits no `simulation_model_issue` markers (matching the
-  default-ignore state on the corpus).
+  default-ignore state on the corpus). Related netlist divergence:
+  legacy Spice_Model migration with a resolvable library generates
+  Sim.Pins from the model's own pins upstream (issue13112: BC546.lib
+  .model BC546B -> "1=C 2=B 3=E"); ki2's migration falls back to
+  index pins ("1=1 2=2 3=3") because the SPICE library model search
+  is unported.
 - Defer unrelated CLI/report schema work only when it would depend on unfinished graph ownership;
   independent parser, library, and formatting tasks remain available in parallel.
 - Do not defer discovery of upstream branches, identity semantics, or fixtures. Those are needed
