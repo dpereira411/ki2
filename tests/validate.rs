@@ -5368,6 +5368,15 @@ fn erc_simulation_model_issues_report_create_model_messages() {
     (pin "1" (uuid "40000000-0000-0000-0000-000000000140"))
     (pin "2" (uuid "40000000-0000-0000-0000-000000000240"))
   )
+  (symbol (lib_id "Device:R") (at 110 50 0) (unit 1)
+    (uuid "40000000-0000-0000-0000-000000000050")
+    (property "Reference" "U5" (at 110 48 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "10k" (at 110 52 0) (effects (font (size 1.27 1.27))))
+    (property "Sim.Library" "bad.lib.spice" (at 110 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Name" "foo" (at 110 50 0) (effects (font (size 1.27 1.27)) hide))
+    (pin "1" (uuid "40000000-0000-0000-0000-000000000150"))
+    (pin "2" (uuid "40000000-0000-0000-0000-000000000250"))
+  )
 )"#,
     );
     let pro_path = path.with_extension("kicad_pro");
@@ -5376,6 +5385,13 @@ fn erc_simulation_model_issues_report_create_model_messages() {
         r#"{"meta": {"filename": "x.kicad_pro", "version": 1}, "erc": {"rule_severities": {"simulation_model_issue": "error"}}, "sheets": [["40000000-0000-0000-0000-000000000001", "root"]]}"#,
     )
     .expect("write companion project");
+    // malformed library: upstream parseFile reports the first
+    //   grammar error and registers no models from the file
+    let bad_lib = path
+        .parent()
+        .expect("temp dir")
+        .join("bad.lib.spice");
+    fs::write(&bad_lib, ".model foo R(1)\n").expect("write bad library");
     let loaded = load_schematic_tree(Path::new(&path)).expect("must load");
     let project = SchematicProject::from_load_result(loaded);
     let diagnostics = erc::run(&project);
@@ -5391,12 +5407,11 @@ fn erc_simulation_model_issues_report_create_model_messages() {
         .expect("canonical temp dir")
         .to_string_lossy()
         .to_string();
+    // generation order follows screen R-tree traversal (upstream
+    //   OfType order), not symbol position order
     assert_eq!(
         messages,
         vec![
-            format!(
-                "Simulation model library not found at '{dir}/missing.lib.spice'\nFile 'missing.lib.spice' does not exist.\nError loading simulation model: could not find base model 'foo' in library 'missing.lib.spice'"
-            ),
             format!(
                 "Simulation model library not found at '{dir}/missing2.lib.spice'\nFile 'missing2.lib.spice' does not exist.\nError loading simulation model: no 'Sim.Name' field"
             ),
@@ -5404,10 +5419,17 @@ fn erc_simulation_model_issues_report_create_model_messages() {
                 .to_string(),
             "Error reading simulation model from symbol '':\nSim.Pins field:1:5: expected end of string"
                 .to_string(),
+            format!(
+                "Simulation model library not found at '{dir}/missing.lib.spice'\nFile 'missing.lib.spice' does not exist.\nError loading simulation model: could not find base model 'foo' in library 'missing.lib.spice'"
+            ),
+            format!(
+                "{dir}/bad.lib.spice:1:14: expected newline\nError loading simulation model: could not find base model 'foo' in library '{dir}/bad.lib.spice'"
+            ),
         ]
     );
     let _ = fs::remove_file(&path);
     let _ = fs::remove_file(&pro_path);
+    let _ = fs::remove_file(&bad_lib);
 }
 
 #[test]

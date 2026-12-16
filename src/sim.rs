@@ -728,6 +728,267 @@ fn collect_spice_include_paths(text: &str) -> Vec<String> {
         .collect()
 }
 
+// upstream: SPICE_LIBRARY_PARSER::parseFile libraryGrammar
+//   validation for `.model` statements (dotModel + paramValuePairs
+//   with PEGTL backtracking to the trailing opt<sep> + newline
+//   expectation); a grammar failure discards the whole file's
+//   models upstream (parse_tree::parse throws before any node is
+//   delivered)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: only `.model` header statements are validated
+//   (.subckt/.control/AKO/CPL bodies are not); error messages are
+//   limited to the dotModel rule set (expected newline / model
+//   name / model type / token separator)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn spice_library_grammar_error(text: &str) -> Option<(usize, usize, String)> {
+    // Flatten logical statements: join continuation lines ('+'
+    //   leaders and trailing '\\') with a single space separator
+    //   while keeping original (line, col) per char.
+    let mut statements: Vec<Vec<(char, usize, usize)>> = Vec::new();
+    let mut current: Vec<(char, usize, usize)> = Vec::new();
+    let mut continuing = false;
+    for (line_no, raw_line) in text.lines().enumerate() {
+        let line_no = line_no + 1;
+        let trimmed_start = raw_line.trim_start_matches([' ', '\t']);
+        let is_comment = trimmed_start.starts_with('*');
+        let is_continuation = trimmed_start.starts_with('+');
+        if !continuing {
+            if trimmed_start.is_empty() || is_comment {
+                continue;
+            }
+            current = Vec::new();
+        } else if is_comment {
+            continue;
+        }
+        let mut chars: Vec<(char, usize, usize)> = raw_line
+            .char_indices()
+            .map(|(byte_index, ch)| {
+                (ch, line_no, raw_line[..byte_index].chars().count() + 1)
+            })
+            .collect();
+        let ends_backslash = {
+            let trimmed = raw_line.trim_end_matches([' ', '\t']);
+            trimmed.ends_with('\\')
+                && !trimmed.ends_with("\\\\")
+        };
+        if continuing {
+            current.push((' ', line_no, 1));
+        }
+        if is_continuation && continuing {
+            // drop the leading '+' and leaders before it
+            if let Some(plus_pos) = chars.iter().position(|(ch, _, _)| *ch == '+') {
+                chars.drain(..=plus_pos);
+                current.push((' ', line_no, 1));
+            }
+        }
+        if ends_backslash {
+            if let Some(pos) = chars.iter().rposition(|(ch, _, _)| *ch == '\\') {
+                chars.remove(pos);
+            }
+        }
+        current.extend(chars);
+        if ends_backslash || is_continuation {
+            continuing = true;
+        } else {
+            continuing = false;
+            statements.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        statements.push(current);
+    }
+
+    for statement in &statements {
+        if let Some(error) = validate_dot_model_statement(statement) {
+            return Some(error);
+        }
+    }
+    None
+}
+
+fn spice_is_garbage(ch: char) -> bool {
+    matches!(ch, ' ' | '\t' | '=' | '(' | ')' | ',')
+}
+
+fn validate_dot_model_statement(
+    chars: &[(char, usize, usize)],
+) -> Option<(usize, usize, String)> {
+    let sep_error = || {
+        "expected token separator (one or more whitespace, parenthesis, '=', ',', or line continuation)"
+            .to_string()
+    };
+    let mut pos = 0usize;
+    let skip_garbage = |pos: &mut usize| {
+        while *pos < chars.len() && spice_is_garbage(chars[*pos].0) {
+            *pos += 1;
+        }
+    };
+    let at = |pos: usize| -> (usize, usize) {
+        if pos < chars.len() {
+            (chars[pos].1, chars[pos].2)
+        } else if let Some(last) = chars.last() {
+            (last.1, last.2 + 1)
+        } else {
+            (1, 1)
+        }
+    };
+    let starts_with_ci = |pos: usize, word: &str| -> bool {
+        let word_chars: Vec<char> = word.chars().collect();
+        pos + word_chars.len() <= chars.len()
+            && chars[pos..pos + word_chars.len()]
+                .iter()
+                .zip(word_chars.iter())
+                .all(|((ch, _, _), w)| ch.eq_ignore_ascii_case(w))
+    };
+
+    skip_garbage(&mut pos);
+    if !starts_with_ci(pos, ".model") {
+        return None;
+    }
+    pos += 6;
+    // dotModelAko / dotModelCPL have their own grammars; only the
+    // plain dotModel form is validated here.
+    let after_kw = pos;
+    if after_kw < chars.len() && !spice_is_garbage(chars[after_kw].0) {
+        // ".modelx" is a dotLine, not a model unit
+        return None;
+    }
+    let sep_start = pos;
+    skip_garbage(&mut pos);
+    if pos == sep_start {
+        let (line, col) = at(pos);
+        return Some((line, col, sep_error()));
+    }
+    // modelName
+    let name_start = pos;
+    while pos < chars.len() && !spice_is_garbage(chars[pos].0) {
+        pos += 1;
+    }
+    if pos == name_start {
+        let (line, col) = at(pos);
+        return Some((line, col, "expected model name".to_string()));
+    }
+    let _name: String = chars[name_start..pos].iter().map(|(ch, _, _)| *ch).collect();
+    let sep_start = pos;
+    skip_garbage(&mut pos);
+    if pos == sep_start {
+        let (line, col) = at(pos);
+        return Some((line, col, sep_error()));
+    }
+    // dotModelType (with the VDMOS special form)
+    let type_start = pos;
+    if starts_with_ci(pos, "vdmos")
+        && (pos + 5 >= chars.len() || spice_is_garbage(chars[pos + 5].0))
+    {
+        let mut probe = pos + 5;
+        let probe_sep_start = probe;
+        skip_garbage(&mut probe);
+        if probe > probe_sep_start
+            && (starts_with_ci(probe, "nchan") || starts_with_ci(probe, "pchan"))
+        {
+            let end = probe + 5;
+            if end >= chars.len() || spice_is_garbage(chars[end].0) {
+                pos = end;
+            }
+        }
+    }
+    if pos == type_start {
+        while pos < chars.len() && !spice_is_garbage(chars[pos].0) {
+            pos += 1;
+        }
+    } else if starts_with_ci(type_start, "vdmos") && pos == type_start {
+        while pos < chars.len() && !spice_is_garbage(chars[pos].0) {
+            pos += 1;
+        }
+    }
+    if pos == type_start {
+        let (line, col) = at(type_start);
+        return Some((line, col, "expected model type".to_string()));
+    }
+    let model_type: String = chars[type_start..pos].iter().map(|(ch, _, _)| *ch).collect();
+    if model_type.eq_ignore_ascii_case("cpl") || model_type.eq_ignore_ascii_case("ako") {
+        return None;
+    }
+
+    // opt<sep, paramValuePairs> then opt<sep> then newline: a pair
+    //   that fails to parse backtracks to before its separator run,
+    //   so the error lands on the first token that cannot start a
+    //   valid pair (or a valid identifier+separator+value).
+    loop {
+        let attempt_start = pos;
+        skip_garbage(&mut pos);
+        if pos >= chars.len() {
+            return None;
+        }
+        let first = chars[pos].0;
+        if first == ';' || first == '$' || starts_with_ci(pos, "//") {
+            return None;
+        }
+        let (tok_line, tok_col) = (chars[pos].1, chars[pos].2);
+        let _ = attempt_start;
+        // identifier: alpha or '_' followed by alnum or '_'
+        if !(first.is_ascii_alphabetic() || first == '_') {
+            return Some((tok_line, tok_col, "expected newline".to_string()));
+        }
+        while pos < chars.len()
+            && (chars[pos].0.is_ascii_alphanumeric() || chars[pos].0 == '_' || chars[pos].0 == '.')
+        {
+            pos += 1;
+        }
+        let sep_start = pos;
+        skip_garbage(&mut pos);
+        if pos == sep_start {
+            return Some((tok_line, tok_col, "expected newline".to_string()));
+        }
+        if pos >= chars.len() {
+            return None;
+        }
+        let value_first = chars[pos].0;
+        if value_first == ';' || value_first == '$' || starts_with_ci(pos, "//") {
+            return None;
+        }
+        match value_first {
+            '{' => {
+                match chars[pos..].iter().position(|(ch, _, _)| *ch == '}') {
+                    Some(end) => pos += end + 1,
+                    None => return Some((tok_line, tok_col, "expected newline".to_string())),
+                }
+            }
+            '[' => {
+                match chars[pos..].iter().position(|(ch, _, _)| *ch == ']') {
+                    Some(end) => pos += end + 1,
+                    None => return Some((tok_line, tok_col, "expected newline".to_string())),
+                }
+            }
+            _ => {
+                // token: opt sign, opt(number exponent), then chars
+                //   outside the separator set
+                if matches!(value_first, '+' | '-') {
+                    pos += 1;
+                }
+                while pos < chars.len() && chars[pos].0.is_ascii_digit() || (pos < chars.len() && chars[pos].0 == '.') {
+                    pos += 1;
+                }
+                if pos < chars.len() && matches!(chars[pos].0, 'e' | 'E') {
+                    pos += 1;
+                    if pos < chars.len() && matches!(chars[pos].0, '+' | '-') {
+                        pos += 1;
+                    }
+                }
+                while pos < chars.len()
+                    && !matches!(chars[pos].0, ' ' | '\t' | '=' | '(' | ')' | ',' | ';')
+                {
+                    pos += 1;
+                }
+            }
+        }
+    }
+}
+
+
 fn resolve_spice_model_from_source(
     schematic_path: &Path,
     embedded_files: &[EmbeddedFile],
@@ -746,6 +1007,12 @@ fn resolve_spice_model_from_source(
 
     let content =
         load_sim_library_content_by_source_from_embedded_files(embedded_files, symbol, source)?;
+
+    // upstream: SPICE_LIBRARY_PARSER::parseFile throws on the first
+    //   grammar error and registers no models from this file
+    if spice_library_grammar_error(&content.text).is_some() {
+        return None;
+    }
 
     if let Some(model) = resolve_spice_model(&content.text, wanted_name) {
         return Some(model);
@@ -1079,4 +1346,70 @@ fn expand_sim_library_env_vars(path: &str) -> String {
     }
 
     expanded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spice_library_grammar_error;
+
+    #[test]
+    fn dot_model_bare_param_reports_expected_newline_at_token() {
+        // ".model foo R(1)": type token "R" stops at '(' (garbage),
+        //   the trailing opt<sep> consumes '(' and newline is
+        //   expected at the '1' (col 14) — verified vs kicad-cli.
+        assert_eq!(
+            spice_library_grammar_error(".model foo R(1)\n"),
+            Some((1, 14, "expected newline".to_string()))
+        );
+    }
+
+    #[test]
+    fn dot_model_valid_forms_pass() {
+        for text in [
+            ".model foo R(r=1)\n",
+            ".model foo R ( r = 1 )\n",
+            ".model LASER D(Is=1e-22 Rs=6 N=1.5)\n",
+            ".model nmos NMOS(level=1 vto=0.5 kp=36e-6)\n",
+            ".model NMOS_MOS1 NMOS(level=1)\n",
+            ".model x VDMOS nchan r=1\n",
+            "* comment\n.model ok R(r=1k)\n",
+            ".model cont R(r=1)\n",
+            ".model cont R(\n+ r=1)\n",
+            ".subckt anything goes here\n.ends\n",
+            ".model ako_target AKO ref\n",
+        ] {
+            assert_eq!(
+                spice_library_grammar_error(text),
+                None,
+                "expected valid: {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn dot_model_bare_numeric_param_after_vdmos_channel_reports() {
+        // ".model x VDMOS nchan(0)": pairs backtrack, trailing
+        //   opt<sep> consumes '(', newline expected at '0' (col 22)
+        assert_eq!(
+            spice_library_grammar_error(".model x VDMOS nchan(0)\n"),
+            Some((1, 22, "expected newline".to_string()))
+        );
+        assert_eq!(
+            spice_library_grammar_error(".model ok R(1k)\n"),
+            Some((1, 13, "expected newline".to_string()))
+        );
+    }
+
+    #[test]
+    fn dot_model_missing_name_and_type_report() {
+        assert_eq!(
+            spice_library_grammar_error(".model\n"),
+            Some((
+                1,
+                7,
+                "expected token separator (one or more whitespace, parenthesis, '=', ',', or line continuation)"
+                    .to_string()
+            ))
+        );
+    }
 }

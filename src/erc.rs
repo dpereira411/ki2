@@ -5513,6 +5513,24 @@ fn sim_model_issue_messages(
                             "Error loading simulation model: no 'Sim.Name' field".to_string(),
                         );
                     } else if sim.is_some_and(|sim| sim.resolved_kind.is_none()) {
+                        // upstream: SPICE_LIBRARY_PARSER::parseFile
+                        //   reports the first grammar error (pegtl
+                        //   input name is the library path) and
+                        //   registers no models from the file
+                        if let crate::model::SimLibrarySource::Filesystem(path) =
+                            &resolved.source
+                        {
+                            if let Ok(text) = std::fs::read_to_string(path) {
+                                if let Some((line, col, message)) =
+                                    crate::sim::spice_library_grammar_error(&text)
+                                {
+                                    messages.push(format!(
+                                        "{}:{line}:{col}: {message}",
+                                        path.display()
+                                    ));
+                                }
+                            }
+                        }
                         let library_display = match &resolved.source {
                             crate::model::SimLibrarySource::Filesystem(path) => {
                                 path.to_string_lossy().to_string()

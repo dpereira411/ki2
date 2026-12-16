@@ -2636,8 +2636,11 @@ those routes.
   pegtl token positions, verified against kicad-cli probe220
   (U1/U3/U5/U9/U10 forms). Unknown-param/pin errors are swallowed
   by the raw fallback upstream (verified U4/U6/U7: no markers) and
-  likewise produce none in ki2. Remaining: SPICE library file parse
-  errors (pegtl positions inside .lib files) are not reproduced.
+  likewise produce none in ki2. SPICE library parse-error lines
+  ported 2026-12-16 for `.model` statements (pegtl backtracking
+  positions verified on probe220 U2 form `.model foo R(1)` ->
+  1:14 expected newline; malformed files register zero models in
+  resolution too). Remaining: `.subckt` body grammar validation.
   Legacy Spice_Model migration
   formatting ported 2026-12-16 (SI notation conversion, V/I +/- pins,
   PWL raw fallback, TRNOISE/TRRANDOM SpiceInfo mapping, BJT .model
