@@ -3930,6 +3930,35 @@ fn erc_routes_unconnected_bus_entries_to_dangling_wire_checks() {
         4,
         "{diagnostics:#?}"
     );
+    // upstream: test_erc_wire_bus_entry.cpp::ERCWireBusEntry expects 8 items
+    // with UNCONNECTED_WIRE_ENDPOINT/WIRE_DANGLING/OFF_GRID all enabled, i.e.
+    // 2 unconnected wire endpoints alongside the 2 dangling wires above.
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "erc-unconnected-wire-endpoint")
+            .count(),
+        2,
+        "{diagnostics:#?}"
+    );
+    assert_eq!(non_lib_symbol_diagnostic_count(&diagnostics), 8);
+}
+
+fn non_lib_symbol_diagnostic_count(diagnostics: &[ki2::diagnostic::Diagnostic]) -> usize {
+    diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            // Library-environment-dependent findings, excluded by the
+            // upstream QA battery the same way (severity ignores + no
+            // TestFootprintFilters call).
+            !matches!(
+                diagnostic.code,
+                "erc-lib-symbol-issues"
+                    | "erc-lib-symbol-mismatch"
+                    | "erc-footprint-link-issues"
+            )
+        })
+        .count()
 }
 
 #[test]

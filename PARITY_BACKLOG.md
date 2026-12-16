@@ -55,6 +55,22 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
   `src/junction_helpers.rs` with unit tests mirroring `test_junction_helpers.cpp`.
   Regressions: `tests/erc.rs::erc_four_way_junctions_issue17870_reports_six`,
   `junction_helpers::tests::*`. Verified native-vs-ki2 on bus/wire fixtures.
+- [x] ERC `erc/` QA-battery scoreboard closure (2026-12-16): all 27 previously unmapped
+  `erc/` upstream cases are mapped in `TEST_PARITY.md` — 23 equivalent, 3 out of scope
+  (the two `test_erc_signal_pin_to_pin.cpp` cases are orphaned upstream: unregistered in
+  `qa/tests/eeschema/CMakeLists.txt`, referencing a `GetPotentialSignals()` API and
+  fixtures that do not exist in the tree; `ERCRuleAreaItemDeletion` is an editor
+  delete-then-rerun pointer-lifetime regression unreachable from batch `JobSchErc`),
+  and 1 partial (`Issue1768_NetlistPreferUserNet_ReverseOrder`: missing ordering-flip +
+  `unconnected-(` duplicate unit for the private `create_base_pin_list` dedupe).
+  New `tests/erc_upstream_fixture_parity.rs` replays 14 previously unused bundled QA
+  fixtures through the full `erc::run` battery with upstream severity configs
+  (ground-pin matrix + rule toggle, 7-fixture no-connect table, single-global counts
+  issue13212→3 / erc_label_test→7, issue9367→13, issue16897 similar triplet,
+  label-not-connected table, erc_wire_endpoints→4, erc_multiple_pin_to_pin→2,
+  hierarchical totals 3/0/2, issue19646→5). No missing owning routine found: every
+  `ERC_TESTER::Test*` / `CONNECTION_GRAPH::ercCheck*` branch these cases exercise was
+  already ported; ki2 == kicad-cli 10.0.0 code-for-code on issue16897.
 - [ ] `test_lib_part.cpp::DefaultDrawings` — **Deferred (non-CLI internal API).**
   Upstream's ctor stores the 5 default fields as `SCH_FIELD` draw items;
   ki2's `LibSymbol::new` stores the same 5 defaults as properties. No Phase 1
