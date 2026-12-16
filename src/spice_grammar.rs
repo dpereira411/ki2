@@ -40,6 +40,29 @@ const MSG_UNTIL_ENDS: &str =
 
 pub(crate) type SpiceGrammarError = (usize, usize, String);
 
+/// One selected node of `parse_tree::parse<libraryGrammar,
+/// librarySelector>` at the root level, in document order. Nested
+/// selected nodes under a `modelUnit` (for example a `.model` or
+/// `.include` inside a `.subckt` body) are children of that unit in
+/// PEGTL's parse tree and are not visited by
+/// `SPICE_LIBRARY_PARSER::parseFile`'s root loop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LibraryNode {
+    Model { name: String, source: String },
+    Include { path: String },
+}
+
+#[derive(Clone, Copy)]
+enum RawLibraryNode {
+    Model {
+        name: (usize, usize),
+        source: (usize, usize),
+    },
+    Include {
+        path: (usize, usize),
+    },
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Active,
@@ -62,11 +85,33 @@ pub(crate) fn library_grammar_error(text: &str) -> Option<SpiceGrammarError> {
     }
 }
 
+// upstream: SIM_LIBRARY_SPICE_PARSER::parseFile's
+//   parse_tree::parse<libraryGrammar, librarySelector> root->children
+//   walk — the document-order sequence of root-level modelUnit and
+//   dotInclude selected nodes
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none for exercised inputs; upstream unknownLine nodes are
+//   selected but ignored by parseFile, so they are not represented here
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn library_nodes(
+    text: &str,
+) -> Result<Vec<LibraryNode>, SpiceGrammarError> {
+    let mut grammar = SpiceGrammar::new(text);
+    grammar.spice_source()?;
+    Ok(grammar.take_library_nodes())
+}
+
 struct SpiceGrammar<'a> {
     bytes: &'a [u8],
     pos: usize,
     line: usize,
     col: usize,
+    root_nodes: Vec<RawLibraryNode>,
+    last_model_name_span: Option<(usize, usize)>,
+    last_include_path_span: Option<(usize, usize)>,
 }
 
 impl<'a> SpiceGrammar<'a> {
@@ -76,7 +121,33 @@ impl<'a> SpiceGrammar<'a> {
             pos: 0,
             line: 1,
             col: 1,
+            root_nodes: Vec::new(),
+            last_model_name_span: None,
+            last_include_path_span: None,
         }
+    }
+
+    fn byte_slice(&self, span: (usize, usize)) -> String {
+        String::from_utf8_lossy(&self.bytes[span.0..span.1]).into_owned()
+    }
+
+    fn take_library_nodes(&mut self) -> Vec<LibraryNode> {
+        let raw = std::mem::take(&mut self.root_nodes);
+        let mut nodes = Vec::with_capacity(raw.len());
+        for node in raw {
+            match node {
+                RawLibraryNode::Model { name, source } => nodes.push(LibraryNode::Model {
+                    name: self.byte_slice(name),
+                    source: self.byte_slice(source),
+                }),
+                RawLibraryNode::Include { path } => {
+                    nodes.push(LibraryNode::Include {
+                        path: self.byte_slice(path),
+                    })
+                }
+            }
+        }
+        nodes
     }
 
     fn snapshot(&self) -> Snapshot {
@@ -658,21 +729,41 @@ impl<'a> SpiceGrammar<'a> {
 
     fn ako_cond(&mut self, mode: Mode) -> bool {
         let (saved, next) = self.seq_start(mode);
-        let ok = self.match_bytes_ci(b".model")
-            && self.sep(next)
-            && self.model_name(next)
-            && self.sep(next)
-            && self.match_bytes_ci(b"ako:");
+        let mut ok = self.match_bytes_ci(b".model") && self.sep(next);
+        let mut name_span = None;
+        if ok {
+            let name_start = self.pos;
+            ok = self.model_name(next);
+            if ok {
+                name_span = Some((name_start, self.pos));
+            }
+        }
+        if ok {
+            ok = self.sep(next) && self.match_bytes_ci(b"ako:");
+        }
+        if ok {
+            self.last_model_name_span = name_span;
+        }
         self.seq_finish(saved, ok)
     }
 
     fn cpl_cond(&mut self, mode: Mode) -> bool {
         let (saved, next) = self.seq_start(mode);
-        let ok = self.match_bytes_ci(b".model")
-            && self.sep(next)
-            && self.model_name(next)
-            && self.sep(next)
-            && self.match_bytes_ci(b"CPL");
+        let mut ok = self.match_bytes_ci(b".model") && self.sep(next);
+        let mut name_span = None;
+        if ok {
+            let name_start = self.pos;
+            ok = self.model_name(next);
+            if ok {
+                name_span = Some((name_start, self.pos));
+            }
+        }
+        if ok {
+            ok = self.sep(next) && self.match_bytes_ci(b"CPL");
+        }
+        if ok {
+            self.last_model_name_span = name_span;
+        }
         self.seq_finish(saved, ok)
     }
 
@@ -683,6 +774,7 @@ impl<'a> SpiceGrammar<'a> {
         if !self.ako_cond(next) {
             return Ok(self.seq_finish(saved, false));
         }
+        let name_span = self.last_model_name_span;
         // must<opt<sep>>, must<modelName>, must<opt<sep, dotModelType>>,
         //   must<opt<sep, paramValuePairs>>, must<opt<sep>>, must<newline>
         let _ = self.opt_sep();
@@ -695,6 +787,7 @@ impl<'a> SpiceGrammar<'a> {
         if !self.newline(Mode::DontCare) {
             return Err(self.error(MSG_NEWLINE));
         }
+        self.last_model_name_span = name_span;
         Ok(true)
     }
 
@@ -705,11 +798,13 @@ impl<'a> SpiceGrammar<'a> {
         if !self.cpl_cond(next) {
             return Ok(self.seq_finish(saved, false));
         }
+        let name_span = self.last_model_name_span;
         self.opt_sep_cpl_param_value_pairs();
         let _ = self.opt_sep();
         if !self.newline(Mode::DontCare) {
             return Err(self.error(MSG_NEWLINE));
         }
+        self.last_model_name_span = name_span;
         Ok(true)
     }
 
@@ -723,9 +818,11 @@ impl<'a> SpiceGrammar<'a> {
         if !self.sep(Mode::DontCare) {
             return Err(self.error(MSG_SEP));
         }
+        let name_start = self.pos;
         if !self.model_name(Mode::DontCare) {
             return Err(self.error(MSG_MODEL_NAME));
         }
+        let name_end = self.pos;
         if !self.sep(Mode::DontCare) {
             return Err(self.error(MSG_SEP));
         }
@@ -737,6 +834,7 @@ impl<'a> SpiceGrammar<'a> {
         if !self.newline(Mode::DontCare) {
             return Err(self.error(MSG_NEWLINE));
         }
+        self.last_model_name_span = Some((name_start, name_end));
         Ok(true)
     }
 
@@ -869,7 +967,7 @@ impl<'a> SpiceGrammar<'a> {
             } else {
                 mode
             };
-            if !self.spice_unit(next)? {
+            if !self.spice_unit(next, false)? {
                 if let Some(snapshot) = saved {
                     self.restore(snapshot);
                 }
@@ -888,9 +986,11 @@ impl<'a> SpiceGrammar<'a> {
         if !self.sep(Mode::DontCare) {
             return Err(self.error(MSG_SEP));
         }
+        let name_start = self.pos;
         if !self.model_name(Mode::DontCare) {
             return Err(self.error(MSG_MODEL_NAME));
         }
+        let name_end = self.pos;
         self.opt_sep_dot_subckt_pin_sequence();
         self.opt_sep_dot_subckt_params();
         let _ = self.opt_sep();
@@ -900,6 +1000,7 @@ impl<'a> SpiceGrammar<'a> {
         if !self.until_dot_subckt(Mode::DontCare)? {
             return Err(self.error(MSG_UNTIL_ENDS));
         }
+        self.last_model_name_span = Some((name_start, name_end));
         Ok(true)
     }
 
@@ -981,39 +1082,55 @@ impl<'a> SpiceGrammar<'a> {
         self.star_not_newline_any()
     }
 
-    fn quoted_include_path(&mut self, mode: Mode, quote: u8) -> bool {
+    /// upstream: quoted dotIncludePathWithoutQuotes /
+    ///   dotIncludePathWithoutApostrophes; returns the inner content
+    ///   span selected as the dotInclude child in the parse tree
+    fn quoted_include_path(&mut self, mode: Mode, quote: u8) -> Option<(usize, usize)> {
         let (saved, _next) = self.seq_start(mode);
-        let ok = self.match_one(&[quote])
-            && {
-                while self.match_not_one(&[quote]) {}
-                true
-            }
-            && self.match_one(&[quote]);
-        self.seq_finish(saved, ok)
+        if !self.match_one(&[quote]) {
+            self.seq_finish(saved, false);
+            return None;
+        }
+        let start = self.pos;
+        while self.match_not_one(&[quote]) {}
+        let end = self.pos;
+        let ok = self.match_one(&[quote]);
+        self.seq_finish(saved, ok);
+        ok.then_some((start, end))
     }
 
     /// upstream: sor<quoted double, quoted single, dotIncludePath>
-    fn dot_include_path_sor(&mut self, mode: Mode) -> bool {
-        if self.quoted_include_path(Mode::Required, b'"') {
-            return true;
+    fn dot_include_path_sor(&mut self, mode: Mode) -> Option<(usize, usize)> {
+        if let Some(span) = self.quoted_include_path(Mode::Required, b'"') {
+            return Some(span);
         }
-        if self.quoted_include_path(Mode::Required, b'\'') {
-            return true;
+        if let Some(span) = self.quoted_include_path(Mode::Required, b'\'') {
+            return Some(span);
         }
-        self.dot_include_path(mode)
+        let start = self.pos;
+        self.dot_include_path(mode).then_some((start, self.pos))
     }
 
     /// upstream: dotInclude
     fn dot_include(&mut self, mode: Mode) -> bool {
         let (saved, next) = self.seq_start(mode);
-        let ok = self.opt_sep()
+        let mut ok = self.opt_sep()
             && self.match_bytes_ci(b".inc")
             && self.star_not_garbage_or_eolf_any()
-            && self.sep(next)
-            && self.dot_include_path_sor(next)
-            && self.opt_sep()
-            && self.newline(next);
-        self.seq_finish(saved, ok)
+            && self.sep(next);
+        let mut path_span = None;
+        if ok {
+            path_span = self.dot_include_path_sor(next);
+            ok = path_span.is_some();
+        }
+        if ok {
+            ok = self.opt_sep() && self.newline(next);
+        }
+        self.seq_finish(saved, ok);
+        if ok {
+            self.last_include_path_span = path_span;
+        }
+        ok
     }
 
     /// upstream: dotLine
@@ -1070,8 +1187,17 @@ impl<'a> SpiceGrammar<'a> {
     }
 
     /// upstream: spiceUnit
-    fn spice_unit(&mut self, mode: Mode) -> Result<bool, SpiceGrammarError> {
+    fn spice_unit(&mut self, mode: Mode, root: bool) -> Result<bool, SpiceGrammarError> {
+        let unit_start = self.pos;
         if self.model_unit(Mode::Required)? {
+            if root {
+                if let Some(name) = self.last_model_name_span {
+                    self.root_nodes.push(RawLibraryNode::Model {
+                        name,
+                        source: (unit_start, self.pos),
+                    });
+                }
+            }
             return Ok(true);
         }
         if self.dot_control(Mode::Required) {
@@ -1081,6 +1207,12 @@ impl<'a> SpiceGrammar<'a> {
             return Ok(true);
         }
         if self.dot_include(Mode::Required) {
+            if root {
+                if let Some(path) = self.last_include_path_span {
+                    self.root_nodes
+                        .push(RawLibraryNode::Include { path });
+                }
+            }
             return Ok(true);
         }
         if self.dot_line(Mode::Required) {
@@ -1099,7 +1231,7 @@ impl<'a> SpiceGrammar<'a> {
     fn spice_source(&mut self) -> Result<bool, SpiceGrammarError> {
         loop {
             let before = self.pos;
-            if !self.spice_unit(Mode::Required)? {
+            if !self.spice_unit(Mode::Required, true)? {
                 break;
             }
             if self.pos == before {

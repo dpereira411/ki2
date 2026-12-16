@@ -2666,7 +2666,21 @@ those routes.
   and all 32 probe227/probe227b native error positions; local list
   guard avoids upstream's non-terminating star loop on `.model x CPL
   a=1`. Remaining: per-include parse-error catch semantics and IBIS
-  reporter branches.
+  reporter branches. `SPICE_LIBRARY_PARSER::parseFile`'s root-level
+  parse-tree node walk ported 2026-12-16 (`library_nodes` in
+  `src/spice_grammar.rs` + document-order resolution in
+  `resolve_spice_model_from_source`): root-level modelUnit (incl.
+  `.subckt` name enqueue and star<commentLine> source prefix) and
+  dotInclude (inner unquoted path child) nodes in document order,
+  with include recursion in place; nested `.subckt`-interior nodes
+  are parse-tree children and never visited, matching upstream. This
+  replaced the raw-text `.include` scan (`collect_spice_include_paths`
+  removed), which had wrongly followed includes inside `.subckt`
+  bodies and resolved main-file models before includes regardless of
+  document position (upstream `SIM_LIBRARY::FindModel` returns the
+  first matching queue entry). Regressions: three `library_nodes_*`
+  grammar tests plus `resolves_symbol_sim_model_in_include_document_order`
+  and `resolves_symbol_sim_model_skipping_subckt_interior_models`.
   Legacy Spice_Model migration
   formatting ported 2026-12-16 (SI notation conversion, V/I +/- pins,
   PWL raw fallback, TRNOISE/TRRANDOM SpiceInfo mapping, BJT .model

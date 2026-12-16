@@ -351,6 +351,25 @@ Allowed `local_kind` values:
   blocker: per-include catch semantics for parse errors from included files are
     approximated; IBIS library reporter branches not ported
 
+- upstream: SPICE_LIBRARY_PARSER::parseFile (+ the resolve-one-name slice of
+    SPICE_LIBRARY_PARSER::ReadFile / SIM_LIBRARY::FindModel)
+  local: `src/spice_grammar.rs::library_nodes`,
+    `src/sim.rs::resolve_spice_model_from_source`
+  status: same
+  local_kind: upstream-native
+  evidence:
+    - `src/sim.rs::tests::library_nodes_root_units_in_document_order`
+    - `src/sim.rs::tests::library_nodes_skip_subckt_interior_and_keep_comment_prefix`
+    - `src/sim.rs::tests::library_nodes_ignore_control_comment_and_unknown_lines`
+    - `tests/validate.rs::resolves_symbol_sim_model_in_include_document_order`
+    - `tests/validate.rs::resolves_symbol_sim_model_skipping_subckt_interior_models`
+  notes: root-level librarySelector node walk in document order replaced the
+    former raw-text `.include` scan (`collect_spice_include_paths`, removed);
+    nested `.subckt`-interior nodes are parse-tree children and never visited,
+    matching upstream. ki2 resolves one wanted name instead of materializing the
+    full model queue; per-include IO_ERROR/parse-error reporting is surfaced
+    through the ERC sim-model reading-error path, not the resolver.
+
 - upstream: assorted exercised `ERC_TESTER` leaf checks
   local: multiple public checks in `src/erc.rs`
   status: partial

@@ -22177,6 +22177,119 @@ fn resolves_symbol_sim_model_from_mixed_case_spice_include_chain() {
 }
 
 #[test]
+fn resolves_symbol_sim_model_in_include_document_order() {
+    // upstream: SPICE_LIBRARY_PARSER::parseFile enqueues root-level
+    //   modelUnits and recurses into dotInclude nodes in document
+    //   order, and SIM_LIBRARY::FindModel returns the first matching
+    //   queue entry — the include's MODEL precedes the later root
+    //   .model with the same name
+    let src = r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "40000000-0000-0000-0000-00000000032e")
+  (paper "A4")
+  (embedded_files
+    (file
+      (name "top.kicad_sim")
+      (type model)
+      (data |.include "child.lib"
+.model MODEL R(r=1)|))
+    (file
+      (name "child.lib")
+      (type model)
+      (data |.model MODEL C(c=1)|)))
+  (symbol
+    (lib_id "Device:R")
+    (property "Reference" "R?")
+    (property "Sim.Device" "SPICE")
+    (property "Sim.Library" "top.kicad_sim")
+    (property "Sim.Name" "MODEL")
+    (at 1 2 0))
+)"#;
+    let path = temp_schematic("resolver_spice_include_document_order", src);
+    let loaded = load_schematic_tree(Path::new(&path)).expect("must load");
+    let schematic = loaded
+        .schematics
+        .iter()
+        .find(|schematic| schematic.path == path.canonicalize().unwrap_or(path.clone()))
+        .expect("loaded schematic");
+    let symbol = schematic
+        .screen
+        .items
+        .iter()
+        .find_map(|item| match item {
+            SchItem::Symbol(symbol) => Some(symbol),
+            _ => None,
+        })
+        .expect("symbol");
+
+    let model = resolve_symbol_sim_model(&schematic.path, &schematic.screen, symbol)
+        .expect("model resolves");
+    assert_eq!(model.name, "MODEL");
+    assert_eq!(model.model_type.as_deref(), Some("C"));
+    assert_eq!(model.params, vec![("c".to_string(), Some("1".to_string()))]);
+
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn resolves_symbol_sim_model_skipping_subckt_interior_models() {
+    // upstream: selected nodes inside a dotSubckt body are children of
+    //   that unit in the parse tree and are never visited by
+    //   parseFile's root loop, so the nested .model MODEL is not in the
+    //   queue and the include's MODEL resolves
+    let src = r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "40000000-0000-0000-0000-00000000032f")
+  (paper "A4")
+  (embedded_files
+    (file
+      (name "top.kicad_sim")
+      (type model)
+      (data |.subckt other in out
+.model MODEL R(r=1)
+.ends other
+.include "child.lib"|))
+    (file
+      (name "child.lib")
+      (type model)
+      (data |.model MODEL C(c=1)|)))
+  (symbol
+    (lib_id "Device:R")
+    (property "Reference" "R?")
+    (property "Sim.Device" "SPICE")
+    (property "Sim.Library" "top.kicad_sim")
+    (property "Sim.Name" "MODEL")
+    (at 1 2 0))
+)"#;
+    let path = temp_schematic("resolver_spice_subckt_interior_skip", src);
+    let loaded = load_schematic_tree(Path::new(&path)).expect("must load");
+    let schematic = loaded
+        .schematics
+        .iter()
+        .find(|schematic| schematic.path == path.canonicalize().unwrap_or(path.clone()))
+        .expect("loaded schematic");
+    let symbol = schematic
+        .screen
+        .items
+        .iter()
+        .find_map(|item| match item {
+            SchItem::Symbol(symbol) => Some(symbol),
+            _ => None,
+        })
+        .expect("symbol");
+
+    let model = resolve_symbol_sim_model(&schematic.path, &schematic.screen, symbol)
+        .expect("model resolves");
+    assert_eq!(model.name, "MODEL");
+    assert_eq!(model.model_type.as_deref(), Some("C"));
+    assert_eq!(model.params, vec![("c".to_string(), Some("1".to_string()))]);
+
+    let _ = fs::remove_file(path);
+}
+
+#[test]
 fn resolves_symbol_sim_model_from_embedded_ibis_component() {
     let src = r#"(kicad_sch
   (version 20260306)

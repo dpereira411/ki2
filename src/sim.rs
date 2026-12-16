@@ -693,41 +693,6 @@ fn collect_spice_statements(text: &str) -> Vec<String> {
     statements
 }
 
-fn collect_spice_include_paths(text: &str) -> Vec<String> {
-    collect_spice_statements(text)
-        .into_iter()
-        .filter_map(|statement| {
-            let mut parts = statement.split_whitespace();
-            let head = parts.next()?;
-
-            if !head.eq_ignore_ascii_case(".include") {
-                return None;
-            }
-
-            let rest = statement[head.len()..].trim();
-
-            if rest.is_empty() {
-                return None;
-            }
-
-            let include = if let Some(stripped) = rest.strip_prefix('"') {
-                stripped
-                    .split_once('"')
-                    .map(|(path, _)| path)
-                    .unwrap_or(stripped)
-                    .to_string()
-            } else {
-                rest.split_whitespace()
-                    .next()
-                    .unwrap_or_default()
-                    .to_string()
-            };
-
-            (!include.is_empty()).then_some(include)
-        })
-        .collect()
-}
-
 // upstream: SPICE_LIBRARY_PARSER::parseFile libraryGrammar
 //   validation for `.model` statements (dotModel + paramValuePairs
 //   with PEGTL backtracking to the trailing opt<sep> + newline
@@ -881,6 +846,20 @@ pub(crate) fn spice_library_grammar_error(text: &str) -> Option<(usize, usize, S
     crate::spice_grammar::library_grammar_error(text)
 }
 
+// upstream: SPICE_LIBRARY_PARSER::parseFile + SIM_LIBRARY::FindModel
+//   (resolve-one-name slice of SPICE_LIBRARY_PARSER::ReadFile's queue
+//   build); visited-cycle guard is local safety (upstream recurses
+//   unguarded)
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none for exercised inputs; ki2 resolves one wanted name
+//   instead of materializing the whole model queue, so Create-time
+//   per-model reporting/ordering of unrelated queue entries is not
+//   reproduced here (ERC sim-model checks report reading errors
+//   separately)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 fn resolve_spice_model_from_source(
     schematic_path: &Path,
     embedded_files: &[EmbeddedFile],
@@ -906,30 +885,54 @@ fn resolve_spice_model_from_source(
         return None;
     }
 
-    if let Some(model) = resolve_spice_model(&content.text, wanted_name) {
-        return Some(model);
-    }
+    // upstream: SPICE_LIBRARY_PARSER::parseFile root loop over
+    //   librarySelector-selected parse-tree nodes in document order:
+    //   modelUnit enqueues (children.at(0) modelName, node string) and
+    //   dotInclude recurses in place before later siblings; nested
+    //   selected nodes under a dotSubckt body are children of that
+    //   unit and never visited
+    let nodes = match crate::spice_grammar::library_nodes(&content.text) {
+        Ok(nodes) => nodes,
+        Err(_) => return None,
+    };
 
-    for include in collect_spice_include_paths(&content.text) {
-        let Some(include_source) = resolve_relative_sim_library_source_from_embedded_files(
-            schematic_path,
-            embedded_files,
-            symbol,
-            source,
-            &include,
-        ) else {
-            continue;
-        };
+    for node in nodes {
+        match node {
+            crate::spice_grammar::LibraryNode::Model { name, source } => {
+                // upstream: SIM_LIBRARY::FindModel lower-cases both
+                //   sides when matching queue names
+                if !name.eq_ignore_ascii_case(wanted_name) {
+                    continue;
+                }
 
-        if let Some(model) = resolve_spice_model_from_source(
-            schematic_path,
-            embedded_files,
-            symbol,
-            &include_source,
-            wanted_name,
-            visited,
-        ) {
-            return Some(model);
+                if let Some(model) = resolve_spice_model(&source, wanted_name) {
+                    return Some(model);
+                }
+            }
+            crate::spice_grammar::LibraryNode::Include { path } => {
+                let Some(include_source) = resolve_relative_sim_library_source_from_embedded_files(
+                    schematic_path,
+                    embedded_files,
+                    symbol,
+                    source,
+                    &path,
+                ) else {
+                    // upstream: a failed pathResolver or nested parseFile
+                    //   is reported and the outer loop continues
+                    continue;
+                };
+
+                if let Some(model) = resolve_spice_model_from_source(
+                    schematic_path,
+                    embedded_files,
+                    symbol,
+                    &include_source,
+                    wanted_name,
+                    visited,
+                ) {
+                    return Some(model);
+                }
+            }
         }
     }
 
@@ -1659,6 +1662,108 @@ mod tests {
         assert_eq!(
             spice_library_grammar_error(".subckt foo a b\n.model bad R x=1\n+ garbage\n.ends\n"),
             newline_error(3, 3)
+        );
+    }
+
+    // upstream: SPICE_LIBRARY_PARSER::parseFile root loop — modelUnit
+    //   nodes enqueue (children.at(0) modelName, node->string()) and
+    //   dotInclude nodes carry the inner unquoted path child, all in
+    //   document order
+    #[test]
+    fn library_nodes_root_units_in_document_order() {
+        use crate::spice_grammar::{library_nodes, LibraryNode};
+
+        let text = concat!(
+            "* leading comment\n",
+            ".model d1 D(Is=1)\n",
+            ".INCLUDE \"sub/child.lib\"\n",
+            ".inc 'other.lib'\n",
+            ".subckt sub a b params: g=1\n.ends sub\n",
+        );
+
+        assert_eq!(
+            library_nodes(text).unwrap(),
+            vec![
+                LibraryNode::Model {
+                    name: "d1".to_string(),
+                    // node->string() spans the whole modelUnit match,
+                    //   including its star<commentLine> prefix
+                    source: "* leading comment\n.model d1 D(Is=1)\n".to_string(),
+                },
+                LibraryNode::Include {
+                    path: "sub/child.lib".to_string(),
+                },
+                LibraryNode::Include {
+                    path: "other.lib".to_string(),
+                },
+                LibraryNode::Model {
+                    name: "sub".to_string(),
+                    source: ".subckt sub a b params: g=1\n.ends sub\n".to_string(),
+                },
+            ]
+        );
+    }
+
+    // upstream: nested selected nodes under a dotSubckt body are
+    //   children of that unit in the parse tree and are not visited by
+    //   parseFile's root loop; a modelUnit's node string includes its
+    //   star<commentLine> prefix
+    #[test]
+    fn library_nodes_skip_subckt_interior_and_keep_comment_prefix() {
+        use crate::spice_grammar::{library_nodes, LibraryNode};
+
+        let text = concat!(
+            ".subckt other a b\n",
+            ".model nested R(r=1)\n",
+            ".include nested.lib\n",
+            ".ends other\n",
+            "* model comment\n",
+            ".model outer R(r=2)\n",
+        );
+
+        assert_eq!(
+            library_nodes(text).unwrap(),
+            vec![
+                LibraryNode::Model {
+                    name: "other".to_string(),
+                    source: concat!(
+                        ".subckt other a b\n",
+                        ".model nested R(r=1)\n",
+                        ".include nested.lib\n",
+                        ".ends other\n",
+                    )
+                    .to_string(),
+                },
+                LibraryNode::Model {
+                    name: "outer".to_string(),
+                    source: "* model comment\n.model outer R(r=2)\n".to_string(),
+                },
+            ]
+        );
+    }
+
+    // upstream: dotControl consumes everything up to .endc, and root
+    //   comment/unknown lines are unknownLine nodes parseFile ignores —
+    //   none of them contribute includes or models
+    #[test]
+    fn library_nodes_ignore_control_comment_and_unknown_lines() {
+        use crate::spice_grammar::{library_nodes, LibraryNode};
+
+        let text = concat!(
+            "* .include comment.lib\n",
+            ".control\n",
+            ".include ctrl.lib\n",
+            ".endc\n",
+            "not directive .include unknown.lib\n",
+            ".model only R(r=1)\n",
+        );
+
+        assert_eq!(
+            library_nodes(text).unwrap(),
+            vec![LibraryNode::Model {
+                name: "only".to_string(),
+                source: ".model only R(r=1)\n".to_string(),
+            }]
         );
     }
 }
