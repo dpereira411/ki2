@@ -8,7 +8,9 @@ use ki2::diagnostic::Severity;
 use ki2::erc;
 use ki2::loader::load_schematic_tree;
 use ki2::model::SchItem;
-use ki2::netlist::{render_reduced_kicad_netlist, render_reduced_xml_netlist};
+use ki2::netlist::{
+    render_reduced_cadstar_netlist, render_reduced_kicad_netlist, render_reduced_xml_netlist,
+};
 use ki2::parser::parse_schematic_file;
 use serde_json::json;
 
@@ -44,6 +46,7 @@ enum ErcReportUnits {
 enum NetlistOutputFormat {
     Xml,
     Kicad,
+    Cadstar,
 }
 
 #[derive(Debug)]
@@ -168,7 +171,7 @@ fn usage_text() -> String {
         "       ki2 erc <path> [--output <path>] [--format <report|json>] [--units <in|mm|mils>]\n",
         "               [--severity-all] [--severity-error] [--severity-warning] [--severity-exclusions]\n",
         "               [--exit-code-violations]\n",
-        "       ki2 netlist <path> [--output <path>] [--format <kicad|kicadsexpr|xml|kicadxml>] [--variant <name>]\n",
+        "       ki2 netlist <path> [--output <path>] [--format <kicad|kicadsexpr|xml|kicadxml|cadstar>] [--variant <name>]\n",
         "       ki2 bom <path> [--output <path>] [--variant <name>]... [--preset <name>] [--format-preset <name>]\n",
         "               [--fields <list>] [--labels <list>] [--group-by <list>] [--sort-field <name>]\n",
         "               [--sort-field <name>] [--sort-asc] [--filter <text>] [--exclude-dnp]\n",
@@ -577,6 +580,7 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
             format = match value.as_str() {
                 "xml" | "kicadxml" => NetlistOutputFormat::Xml,
                 "kicad" | "kicadsexpr" => NetlistOutputFormat::Kicad,
+                "cadstar" => NetlistOutputFormat::Cadstar,
                 _ => {
                     eprintln!("Invalid format");
                     return EXIT_ERR_ARGS;
@@ -602,6 +606,7 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
     let output_path = output.map(PathBuf::from).unwrap_or_else(|| match format {
         NetlistOutputFormat::Xml => path.with_extension("xml"),
         NetlistOutputFormat::Kicad => path.with_extension("net"),
+        NetlistOutputFormat::Cadstar => path.with_extension("frp"),
     });
     let loaded = match load_schematic_tree(&path) {
         Ok(loaded) => loaded,
@@ -628,6 +633,7 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
     }
 
     let content = match format {
+        NetlistOutputFormat::Cadstar => render_reduced_cadstar_netlist(&project),
         NetlistOutputFormat::Xml => render_reduced_xml_netlist(&project),
         NetlistOutputFormat::Kicad => match render_reduced_kicad_netlist(&project) {
             Ok(content) => content,

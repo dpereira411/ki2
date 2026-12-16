@@ -1881,6 +1881,169 @@ pub fn render_reduced_xml_netlist(project: &SchematicProject) -> String {
     render_reduced_netlist(project, false, false, false)
 }
 
+// upstream: NETLIST_EXPORTER_CADSTAR::WriteNetlist + writeListOfNets
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: components walk the reduced sheet/symbol carriers
+//   (UUID-sorted per sheet, multi-unit ref dedup, own excluded-from-
+//   board flag) instead of live SCH_SHEET_PATH/SCH_SYMBOL objects;
+//   nets come from the reduced net map (base pins carry shown
+//   numbers) instead of live subgraph items
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub fn render_reduced_cadstar_netlist(project: &SchematicProject) -> String {
+    let mut out = String::new();
+    out.push_str(".HEA\n");
+    out.push_str(&format!(".TIM {}\n", current_iso8601_datetime()));
+    out.push_str(&format!(
+        ".APP \"Eeschema {}\"\n",
+        env!("CARGO_PKG_VERSION")
+    ));
+    out.push_str(".TYP FULL\n\n");
+
+    let mut seen_multi_unit_refs: std::collections::BTreeSet<String> =
+        std::collections::BTreeSet::new();
+    for sheet_path in exporter_sheet_paths(project) {
+        let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
+            continue;
+        };
+        let mut symbols: Vec<&crate::model::Symbol> = schematic
+            .screen
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                SchItem::Symbol(symbol) => Some(symbol),
+                _ => None,
+            })
+            .collect();
+        symbols.sort_by(|a, b| {
+            a.uuid
+                .as_deref()
+                .unwrap_or_default()
+                .cmp(b.uuid.as_deref().unwrap_or_default())
+        });
+
+        for symbol in symbols {
+            let Some(lib_symbol) = symbol.lib_symbol.as_ref() else {
+                continue;
+            };
+            let state =
+                project.cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path);
+            let Some(reference) = crate::loader::resolved_symbol_text_property_value_with_state(
+                &project.schematics,
+                &project.sheet_paths,
+                sheet_path,
+                project.project.as_ref(),
+                project.current_variant(),
+                symbol,
+                &state,
+                "Reference",
+                None,
+            ) else {
+                continue;
+            };
+            if reference.starts_with('#') {
+                continue;
+            }
+            if lib_symbol.unit_count() > 1 && !seen_multi_unit_refs.insert(reference.clone()) {
+                continue;
+            }
+            if !symbol.on_board {
+                continue;
+            }
+            let value =
+                crate::loader::resolved_symbol_text_property_value_with_state(
+                    &project.schematics,
+                    &project.sheet_paths,
+                    sheet_path,
+                    project.project.as_ref(),
+                    project.current_variant(),
+                    symbol,
+                    &state,
+                    "Value",
+                    None,
+                )
+                .unwrap_or_default()
+                .replace(' ', "_");
+            let footprint =
+                crate::loader::resolved_symbol_text_property_value_with_state(
+                    &project.schematics,
+                    &project.sheet_paths,
+                    sheet_path,
+                    project.project.as_ref(),
+                    project.current_variant(),
+                    symbol,
+                    &state,
+                    "Footprint",
+                    None,
+                )
+                .unwrap_or_default();
+            let footprint = if footprint.is_empty() {
+                "$noname".to_string()
+            } else {
+                footprint
+            };
+            out.push_str(&format!(
+                ".ADD_COM     {}     \"{}\"     \"{}\"\n",
+                reference, value, footprint
+            ));
+        }
+    }
+
+    out.push('\n');
+
+    let entries = collect_reduced_project_net_map(project, false);
+    let mut all_nets: Vec<(String, Vec<(String, String)>)> = entries
+        .iter()
+        .map(|entry| {
+            let mut pins: Vec<(String, String)> = entry
+                .base_pins
+                .iter()
+                .map(|pin| {
+                    (
+                        pin.reference.clone().unwrap_or_default(),
+                        pin.number.clone().unwrap_or_default(),
+                    )
+                })
+                .collect();
+            pins.sort();
+            pins.dedup();
+            (format!("\"{}\"", entry.name), pins)
+        })
+        .collect();
+    all_nets.sort_by(|a, b| a.0.cmp(&b.0));
+
+    for (net_name, pins) in &all_nets {
+        let mut print_ter = 0usize;
+        let mut buffered = String::new();
+        for (reference, pin_text) in pins {
+            if reference.starts_with('#') {
+                continue;
+            }
+            let pin4: String = pin_text.chars().take(4).collect();
+            match print_ter {
+                0 => {
+                    buffered = format!("\n.ADD_TER   {}   {}     {}", reference, pin4, net_name);
+                    print_ter += 1;
+                }
+                1 => {
+                    out.push_str(&buffered);
+                    out.push('\n');
+                    out.push_str(&format!(".TER       {}   {}\n", reference, pin4));
+                    print_ter += 1;
+                }
+                _ => {
+                    out.push_str(&format!("            {}   {}\n", reference, pin4));
+                }
+            }
+        }
+    }
+
+    out.push_str("\n.END\n");
+    out
+}
+
 // upstream: NETLIST_EXPORTER_XML::WriteNetlist( out, GNL_OPT_BOM, ... ) via
 //   EESCHEMA_JOBS_HANDLER::JobExportPythonBom()
 // parity_status: partial

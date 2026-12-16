@@ -4931,6 +4931,65 @@ fn netlist_legacy_bjt_migration_uses_model_type_pin_names() {
     let _ = fs::remove_file(&output_path);
 }
 
+// upstream: NETLIST_EXPORTER_CADSTAR::WriteNetlist — UUID-ordered
+//   components, .ADD_TER/.TER terminal blocks (single-terminal nets
+//   never flush), byte-identical to kicad-cli modulo date/version
+#[test]
+fn cli_netlist_cadstar_format_matches_upstream_layout() {
+    let path = temp_schematic(
+        "cli_netlist_cadstar",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "74000000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (lib_symbols
+    (symbol "TEST:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 0 0 180) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1)))))
+        (pin passive line (at 10 0 0) (length 2.54) (name "2" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1))))))))
+  (wire (pts (xy 20 10) (xy 50 10)) (stroke (width 0) (type default)) (uuid "74000000-0000-0000-0000-0000000000aa"))
+  (label "SIG1" (at 35 10 0) (effects (font (size 1 1))))
+  (symbol (lib_id "TEST:R") (at 20 10 180) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a2")
+    (property "Reference" "R2" (id 0) (at 20 8 0) (effects (font (size 1 1))))
+    (property "Value" "10k" (id 1) (at 20 12 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-000000000001/74000000-0000-0000-0000-0000000000a2" (reference "R2") (unit 1)))))
+  (symbol (lib_id "TEST:R") (at 50 10 180) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a1")
+    (property "Reference" "R1" (id 0) (at 50 8 0) (effects (font (size 1 1))))
+    (property "Value" "4k7" (id 1) (at 50 12 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-000000000001/74000000-0000-0000-0000-0000000000a1" (reference "R1") (unit 1)))))
+)"#,
+    );
+    let output_path = Path::new(&path).with_extension("frp");
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "cadstar",
+            "--output",
+            output_path.to_str().expect("path string"),
+            path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report = fs::read_to_string(&output_path).expect("read netlist");
+    assert!(report.starts_with(".HEA\n.TIM "), "{report}");
+    assert!(report.contains(".TYP FULL\n"), "{report}");
+    // UUID order: R1 (a1) before R2 (a2) despite file order
+    let r1_at = report.find(".ADD_COM     R1").expect("R1 comp");
+    let r2_at = report.find(".ADD_COM     R2").expect("R2 comp");
+    assert!(r1_at < r2_at, "{report}");
+    assert!(report.contains(".ADD_COM     R1     \"4k7\"     \"$noname\""), "{report}");
+    assert!(report.contains(".ADD_TER   R1   1     \"/SIG1\""), "{report}");
+    assert!(report.contains(".TER       R2   1"), "{report}");
+    assert!(report.trim_end().ends_with(".END"), "{report}");
+    let _ = fs::remove_file(&path);
+    let _ = fs::remove_file(&output_path);
+}
+
 #[test]
 fn erc_allows_bus_alias_member_entries() {
     let path = temp_schematic(
