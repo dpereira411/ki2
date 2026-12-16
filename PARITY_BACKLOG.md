@@ -26,6 +26,15 @@ This file is the authoritative execution backlog for parity work in this reposit
   ki2 groups by net name (entries_by_name) while upstream groups by
   (name, netcode) m_nets entries after processSubGraphs absorption,
   so both over- and under-grouping occur for power-flag nets.
+  Update 2026-12-16: probes 214/215 used nonstandard per-symbol
+  instance paths ("/{root}/{symbol}"; real files use sheet-only
+  paths), which starved ki2's annotated-driver eligibility — with
+  corrected fixtures (probe216: flag+regulator, probe217: +power_in
+  pin on the net) ki2 matches native pin-to-pin markers exactly
+  (matrix PwrO/PwrO=ERR, ispowerNet does not suppress pairs). The
+  remaining issue19646 delta traces to net-code/absorption
+  fidelity above (and possibly comparator-class marker drops);
+  do not fit grouping to it.
 - [ ] issue13431 single-pin net naming: native exports
   `Net-(U1-NI)` for U1 pin 2 (input, dangling wire stub, no NC marker)
   while ki2 renames to `unconnected-(U1-NI-Pad2)`. Upstream's
