@@ -759,6 +759,8 @@ fn symbol_probe(path: &Path, row_type: &str) -> bool {
 fn footprint_probe(path: &Path, row_type: &str) -> bool {
     if row_type.eq_ignore_ascii_case("Legacy") {
         legacy_footprint_modules(path).is_some()
+    } else if row_type.eq_ignore_ascii_case("gEDA / Lepton EDA") {
+        geda_footprint_files(path).is_some()
     } else if row_type.eq_ignore_ascii_case("Eagle") {
         // upstream: PCB_IO_EAGLE::cacheLib() swallows every load error,
         //   so FootprintEnumerate never throws and LoadOne always
@@ -767,6 +769,149 @@ fn footprint_probe(path: &Path, row_type: &str) -> bool {
     } else {
         footprint_library_opens(path)
     }
+}
+
+// upstream: PCB_IO_GEDA GPCB_FPL_CACHE::Load()/parseFOOTPRINT() —
+//   directory of *.fp files; each file's first token list must be
+//   `Element ...` with 10..14 parameters, body lines ElementLine (8),
+//   ElementArc (10), Pad (10..13) and Pin (8..12) param counts are
+//   enforced, unknown body tokens are skipped, EOF ends the parse.
+//   Any file error aggregates and fails the whole enumeration
+//   (LoadOne -> LOAD_ERROR).
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: numeric parameter conversion (parseInt throws) is not
+//   probed; parameter lists segment at closing brackets rather than
+//   upstream's per-line reads with multi-line continuation; file
+//   extension matching is case-insensitive
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn geda_footprint_files(path: &Path) -> Option<Vec<String>> {
+    let entries = std::fs::read_dir(path).ok()?;
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.ok()?;
+        let file_path = entry.path();
+        if !file_path.is_file() {
+            continue;
+        }
+        if !file_path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("fp"))
+        {
+            continue;
+        }
+        let raw = std::fs::read_to_string(&file_path).ok()?;
+        if !geda_footprint_parses(&raw) {
+            return None;
+        }
+        names.push(
+            file_path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        );
+    }
+    Some(names)
+}
+
+fn geda_footprint_parses(raw: &str) -> bool {
+    let lists = geda_parameter_lists(raw);
+    let Some(first) = lists.first() else {
+        return false;
+    };
+    if !first
+        .first()
+        .is_some_and(|token| token.eq_ignore_ascii_case("Element"))
+        || !(10..=14).contains(&first.len())
+    {
+        return false;
+    }
+    for list in &lists[1..] {
+        let Some(head) = list.first() else {
+            continue;
+        };
+        let valid = if head.eq_ignore_ascii_case("ElementLine") {
+            list.len() == 8
+        } else if head.eq_ignore_ascii_case("ElementArc") {
+            list.len() == 10
+        } else if head.eq_ignore_ascii_case("Pad") {
+            (10..=13).contains(&list.len())
+        } else if head.eq_ignore_ascii_case("Pin") {
+            (8..=12).contains(&list.len())
+        } else {
+            true
+        };
+        if !valid {
+            return false;
+        }
+        if head == ")" {
+            break;
+        }
+    }
+    true
+}
+
+// upstream: GPCB_FPL_CACHE::parseParameters() tokenization — quotes
+//   group, brackets are standalone tokens, '#' comments to end of line,
+//   a closing bracket ends the parameter list
+fn geda_parameter_lists(raw: &str) -> Vec<Vec<String>> {
+    let mut lists: Vec<Vec<String>> = Vec::new();
+    let mut current: Vec<String> = Vec::new();
+    let mut token = String::new();
+    let mut in_quotes = false;
+    let mut chars = raw.chars().peekable();
+    let flush = |token: &mut String, current: &mut Vec<String>| {
+        if !token.is_empty() {
+            current.push(std::mem::take(token));
+        }
+    };
+    while let Some(ch) = chars.next() {
+        if in_quotes {
+            if ch == '"' {
+                in_quotes = false;
+                current.push(std::mem::take(&mut token));
+            } else {
+                token.push(ch);
+            }
+            continue;
+        }
+        match ch {
+            '"' => {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    token.clear();
+                    current.push(String::new());
+                } else {
+                    in_quotes = true;
+                }
+            }
+            '#' => {
+                for next in chars.by_ref() {
+                    if next == '\n' {
+                        break;
+                    }
+                }
+            }
+            '(' | '[' => {
+                flush(&mut token, &mut current);
+                current.push(ch.to_string());
+            }
+            ')' | ']' => {
+                flush(&mut token, &mut current);
+                current.push(ch.to_string());
+                lists.push(std::mem::take(&mut current));
+            }
+            c if c.is_whitespace() => flush(&mut token, &mut current),
+            c => token.push(c),
+        }
+    }
+    flush(&mut token, &mut current);
+    if !current.is_empty() {
+        lists.push(current);
+    }
+    lists
 }
 
 // upstream: PCB_IO_KICAD_LEGACY LP_CACHE::Load() — ReadAndVerifyHeader
@@ -2145,8 +2290,8 @@ pub(crate) enum FootprintLinkError {
 // parity_status: partial
 // local_kind: upstream-native
 // divergence: rows are flattened at load (upstream keeps per-scope
-//   LIBRARY_TABLE objects behind the row cache); KiCad, Legacy and
-//   Eagle plugins are implemented — other known plugin types report
+//   LIBRARY_TABLE objects behind the row cache); KiCad, Legacy, Eagle
+//   and gEDA plugins are implemented — other known plugin types report
 //   MissingLibrary instead of dispatching
 // local_only_reason: none
 // replaced_by: none
@@ -2235,6 +2380,7 @@ impl FootprintLibraryManager {
             if !row.row_type.eq_ignore_ascii_case("KiCad")
                 && !row.row_type.eq_ignore_ascii_case("Legacy")
                 && !row.row_type.eq_ignore_ascii_case("Eagle")
+                && !row.row_type.eq_ignore_ascii_case("gEDA / Lepton EDA")
             {
                 continue;
             }
@@ -2426,11 +2572,12 @@ impl FootprintLibraryManager {
     //   HasLibrary(true) (enabled) -> FootprintExists
     // parity_status: partial
     // local_kind: upstream-native
-    // divergence: KiCad, Legacy and Eagle plugins are implemented —
-    //   other registered plugin types (GEDA/...) and unknown types
-    //   report MissingLibrary here, where upstream dispatches to the
-    //   registered plugin; legacy module bodies are header/balance-
-    //   probed only (upstream loadFOOTPRINT token-parses each module)
+    // divergence: KiCad, Legacy, Eagle and gEDA plugins are
+    //   implemented — other registered plugin types (Altium/...) and
+    //   unknown types report MissingLibrary here, where upstream
+    //   dispatches to the registered plugin; legacy module bodies are
+    //   header/balance-probed only (upstream loadFOOTPRINT
+    //   token-parses each module)
     // local_only_reason: none
     // replaced_by: none
     // remove_when: none
@@ -2453,12 +2600,15 @@ impl FootprintLibraryManager {
         // upstream: FOOTPRINT_LIBRARY_ADAPTER::createPlugin() —
         //   EnumFromStr(row->Type()) case-insensitive plugin dispatch;
         //   PCB_FILE_UNKNOWN fails before any LIB_DATA exists, so the
-        //   tester sees NO_LIBRARY. KiCad, Legacy and Eagle plugins are
-        //   ported; other registered plugins are not.
+        //   tester sees NO_LIBRARY. KiCad, Legacy, Eagle and gEDA
+        //   ("gEDA / Lepton EDA") plugins are ported; other registered
+        //   plugins are not.
         let is_legacy = row.row_type.eq_ignore_ascii_case("Legacy");
         let is_eagle = row.row_type.eq_ignore_ascii_case("Eagle");
+        let is_geda = row.row_type.eq_ignore_ascii_case("gEDA / Lepton EDA");
         if !is_legacy
             && !is_eagle
+            && !is_geda
             && !row.row_type.eq_ignore_ascii_case("KiCad")
         {
             return Err(FootprintLinkError::MissingLibrary(library.to_string()));
@@ -2485,11 +2635,14 @@ impl FootprintLibraryManager {
         }
 
         // upstream: KiCad plugin FootprintExists() probes the filesystem
-        //   for <name>.kicad_mod; Legacy/Eagle FootprintExists() are the
-        //   default PCB_IO impl — FootprintLoad() against the plugin's
-        //   template/module map (exact name match)
+        //   for <name>.kicad_mod; Legacy/Eagle/gEDA FootprintExists()
+        //   are the default PCB_IO impl — FootprintLoad() against the
+        //   plugin's template/module map (exact name match)
         let exists = if is_legacy {
             legacy_footprint_modules(&library_path)
+                .is_some_and(|names| names.iter().any(|name| name == footprint))
+        } else if is_geda {
+            geda_footprint_files(&library_path)
                 .is_some_and(|names| names.iter().any(|name| name == footprint))
         } else if is_eagle {
             crate::parser::eagle_footprint_packages(&library_path)
@@ -3464,6 +3617,86 @@ mod tests {
                 matches!(
                     manager.check(identifier),
                     Err(FootprintLinkError::MissingFootprint { .. })
+                ),
+                "{identifier}"
+            );
+        }
+        assert!(matches!(
+            manager.check("OffGood:FOO"),
+            Err(FootprintLinkError::DisabledLibrary(_))
+        ));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: PCB_IO_GEDA dispatch (EnumFromStr "gEDA / Lepton EDA",
+    //   case-insensitive) — FootprintEnumerate over a directory of .fp
+    //   files via GPCB_FPL_CACHE::Load (any parse error aggregates and
+    //   fails enumeration -> LOAD_ERROR); FootprintExists via the cache
+    //   map keyed by filename stem. Short spelling "gEDA" is unknown.
+    //   Note: kicad-cli 10.0.0 segfaults on a garbage .fp during ERC
+    //   (uncaught throw from validateCache in the exists path); ki2
+    //   reports the LoadOne LOAD_ERROR instead — recorded divergence.
+    #[test]
+    fn footprint_check_dispatches_geda_plugin() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("gedadispatchfp");
+        let project = dir.join("project");
+        let good = project.join("goodlib");
+        let mixed = project.join("mixedlib");
+        let bad = project.join("badlib");
+        let empty = project.join("emptylib");
+        for lib in [&good, &mixed, &bad, &empty] {
+            std::fs::create_dir_all(lib).expect("mkdir");
+        }
+        let fp_ok = "Element [\"test desc\" \"FOO\" \"VAL**\" 0 0 0 100 0 0]\n)\n";
+        write(&good.join("FOO.fp"), fp_ok);
+        write(&mixed.join("FOO.fp"), fp_ok);
+        write(&mixed.join("BAD.fp"), "garbage line\n");
+        write(&bad.join("FOO.fp"), "garbage line\n");
+        write(
+            &project.join("fp-lib-table"),
+            &format!(
+                "(fp_lib_table (lib (name \"Good\")(type \"gEDA / Lepton EDA\")(uri \"{}\")) \
+                 (lib (name \"Upper\")(type \"GEDA / LEPTON EDA\")(uri \"{}\")) \
+                 (lib (name \"Short\")(type \"gEDA\")(uri \"{}\")) \
+                 (lib (name \"Mixed\")(type \"gEDA / Lepton EDA\")(uri \"{}\")) \
+                 (lib (name \"Bad\")(type \"gEDA / Lepton EDA\")(uri \"{}\")) \
+                 (lib (name \"Empty\")(type \"gEDA / Lepton EDA\")(uri \"{}\")) \
+                 (lib (name \"Absent\")(type \"gEDA / Lepton EDA\")(uri \"{}\")) \
+                 (lib (name \"OffGood\")(type \"gEDA / Lepton EDA\")(uri \"{}\")(disabled)))",
+                good.display(),
+                good.display(),
+                good.display(),
+                mixed.display(),
+                bad.display(),
+                empty.display(),
+                project.join("absentlib").display(),
+                good.display(),
+            ),
+        );
+        let manager = FootprintLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+
+        assert_eq!(manager.check("Good:FOO"), Ok(()));
+        assert_eq!(manager.check("Upper:FOO"), Ok(()));
+        assert!(matches!(
+            manager.check("Good:NOPE"),
+            Err(FootprintLinkError::MissingFootprint { .. })
+        ));
+        assert!(matches!(
+            manager.check("Empty:FOO"),
+            Err(FootprintLinkError::MissingFootprint { .. })
+        ));
+        // Short spelling is an unknown plugin type; missing directory,
+        // garbage .fp, and a valid+garbage mix all fail enumeration.
+        for identifier in ["Short:FOO", "Mixed:FOO", "Bad:FOO", "Absent:FOO"] {
+            assert!(
+                matches!(
+                    manager.check(identifier),
+                    Err(FootprintLinkError::MissingLibrary(_))
                 ),
                 "{identifier}"
             );

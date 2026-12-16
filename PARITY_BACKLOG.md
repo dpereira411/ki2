@@ -2814,7 +2814,7 @@ Footprint-link ERC issues:
     instead of dispatching), opened-library probe before the enabled check,
     then FootprintExists; LIB_DATA load-status cache ported (settled
     LOADED/LOAD_ERROR never re-probed, FootprintExists still hits the FS).
-    Remaining: other plugin implementations (GEDA/Altium/...;
+    Remaining: other plugin implementations (Altium/...;
     Legacy .mod dispatch ported 2026-12-15 with header/module-block
     probe; dispatch spelling corrected 2026-12-16 to the registered
     "Legacy" — "KiCad-Legacy" is unknown upstream, verified natively
@@ -2823,7 +2823,13 @@ Footprint-link ERC issues:
     settles LOADED and missing/garbage/layerless libraries report
     MissingFootprint, verified against kicad-cli ERC probes incl.
     EAGLE/eagle spellings and a layered minimal .lbr; regression
-    `footprint_check_dispatches_eagle_plugin`), full .kicad_mod object parsing (enumerate probe is
+    `footprint_check_dispatches_eagle_plugin`); gEDA dispatch ported
+    2026-12-16 — registered name "gEDA / Lepton EDA" (short "gEDA" is
+    unknown), directory-of-.fp enumeration with aggregated parse
+    errors failing LoadOne, native-verified incl. missing-dir and
+    empty-dir cases (kicad-cli segfaults on garbage .fp in the exists
+    path; ki2 reports LOAD_ERROR there — recorded divergence;
+    regression `footprint_check_dispatches_geda_plugin`), full .kicad_mod object parsing (enumerate probe is
     token-level validation incl. dedicated zone/filled_polygon/
     fill_segments/group/table/image/barcode/dimension-flavor/point
     grammars, verified against all 155 stock .pretty dirs),
