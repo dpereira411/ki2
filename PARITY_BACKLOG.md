@@ -2582,6 +2582,20 @@ those routes.
   bounded deferral: do not add new reduced ownership to those consumers, and revisit immediately
   when the relevant graph gate passes or an active parity issue requires the consumer.
 - Defer simulation-model parity; it does not currently unblock ERC, net naming, or export.
+  Probe evidence 2026-12-16 (kicad-cli 10.0.0): `TestSimModelIssues` is
+  gated by `ERCE_SIMULATION_MODEL` (rule key `simulation_model_issue`,
+  default IGNORE — it appears in the ignored-checks list unless the
+  project enables it via top-level `erc.rule_severities`). When enabled,
+  markers carry the trimmed multi-line `SIM_LIB_MGR::CreateModel`
+  reporter text at the symbol position, e.g. a missing `Sim.Library`
+  produces "Simulation model library not found at '...'. File ...
+  does not exist. Error loading simulation model: could not find base
+  model '...' in library '...'" plus `Sim.Pins` grammar errors
+  ("Sim.Pins field:1:1: expected end of string"). Porting this requires
+  the `SIM_LIB_MGR`/`SIM_MODEL` creation branches (device inference,
+  parameter grammar, SPICE library search) as a subsystem, not a slice;
+  ki2 currently emits no `simulation_model_issue` markers (matching the
+  default-ignore state on the corpus).
 - Defer unrelated CLI/report schema work only when it would depend on unfinished graph ownership;
   independent parser, library, and formatting tasks remain available in parallel.
 - Do not defer discovery of upstream branches, identity semantics, or fixtures. Those are needed

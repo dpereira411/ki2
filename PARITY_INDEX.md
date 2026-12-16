@@ -473,11 +473,13 @@ Allowed `local_kind` values:
       value differential for pin functions
   blocker: real operating-point data unported (OP branches port the
     no-operating-point-data placeholders only, symbol and label sides);
-    rule-area containment uses live (instance-applied) field texts at raw
-    width — matching upstream SCH_FIELD::GetBoundingBox, whose
-    EDA_TEXT::GetTextBox cache is populated with unresolved text at insert
-    time (native-verified: ${TITLE} measures literal for containment even
-    though shown text resolves long); shown value/footprint are the shared
+    rule-area containment measures field boxes at insert-time shown text
+    (upstream SCH_FIELD::GetBoundingBox caches EDA_TEXT::GetTextBox when
+    the symbol is appended during parsing: own EXCLUDE_FROM_*/DNP flags
+    and field-name tokens resolve, pin-connection tokens are empty, and
+    schematic-level tokens such as ${TITLE} stay literal because the
+    title block is not on the screen yet — native-verified both poles);
+    shown value/footprint are the shared
     parser field texts on every occurrence (SCH_SYMBOL_INSTANCE
     m_Value/m_Footprint are legacy do-not-use carriers — native-verified on
     reused screens: per-occurrence instance values do not overlay, last

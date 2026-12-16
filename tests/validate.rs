@@ -36532,6 +36532,85 @@ fn netlist_reused_sheet_values_use_shared_last_instance_text() {
 }
 
 #[test]
+fn rule_area_containment_uses_insert_time_shown_field_text() {
+    // upstream: SCH_FIELD::GetBoundingBox caches EDA_TEXT::GetTextBox at
+    //   parse-insert time with the then-resolvable shown text: own
+    //   EXCLUDE_FROM_*/DNP tokens resolve from the symbol's own flags
+    //   (rule areas are not yet in any cache), so an outside symbol whose
+    //   raw token text is long does NOT enter the area. Native-verified
+    //   with kicad-cli 10.0.0: inside symbol resolves
+    //   "DNP|Excluded from board|Excluded from BOM|" and is excluded;
+    //   outside symbol resolves "|||" and stays.
+    let dir = env::temp_dir().join(format!(
+        "ki2_rule_area_insert_time_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("root.kicad_sch");
+    let token_value = "${DNP}|${EXCLUDE_FROM_BOARD}|${EXCLUDE_FROM_BOM}|${EXCLUDE_FROM_SIM}";
+    let symbol = |reference: &str, uuid: &str, x: i32| {
+        format!(
+            r#"  (symbol (lib_id "TEST:R") (at {x} 10 0) (unit 1) (uuid "{uuid}")
+    (property "Reference" "{reference}" (id 0) (at {x} 8 0) (effects (font (size 1 1))))
+    (property "Value" "{token_value}" (id 1) (at {x} 12 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-000000000001/{uuid}" (reference "{reference}") (unit 1)))))"#
+        )
+    };
+    let src = format!(
+        r##"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "74000000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (lib_symbols
+    (symbol "TEST:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 5.08 0 0) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))))))
+  (rule_area (polyline (pts (xy 0 0) (xy 30 0) (xy 30 20) (xy 0 20)) (stroke (width 0) (type dash)) (fill (type none)) (uuid "74000000-0000-0000-0000-0000000000aa")) (in_bom no) (on_board no) (dnp yes))
+{}
+{}
+)"##,
+        symbol("R1", "74000000-0000-0000-0000-0000000000a1", 10),
+        symbol("R2", "74000000-0000-0000-0000-0000000000a2", 60),
+    );
+    fs::write(&root_path, src).expect("write root");
+
+    let xml_path = dir.join("root.xml");
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "xml",
+            "--output",
+            xml_path.to_str().expect("path string"),
+            root_path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let xml = fs::read_to_string(&xml_path).expect("read netlist");
+    assert!(xml.contains("<value>DNP|Excluded from board|Excluded from BOM|</value>"), "{xml}");
+    assert!(xml.contains("<value>|||</value>"), "{xml}");
+
+    let csv_path = root_path.with_extension("csv");
+    let output = Command::new(ki2_binary())
+        .args(["bom", root_path.to_str().expect("path string")])
+        .output()
+        .expect("run ki2 bom");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let csv = fs::read_to_string(&csv_path).expect("read bom");
+    assert!(!csv.contains("\"R1\""), "{csv}");
+    assert!(csv.contains("\"R2\",\"|||\""), "{csv}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn cli_python_bom_filters_excluded_stacked_pin_nodes() {
     let path = temp_schematic(
         "cli_python_bom_stacked",

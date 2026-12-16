@@ -1983,14 +1983,165 @@ pub(crate) fn symbol_bounding_box_iu(
     Some(([min_x, min_y], [max_x, max_y]))
 }
 
-// upstream: SCH_SYMBOL::GetBoundingBox() over live field texts at
-//   rule-area refresh time (instance-applied values, not the file
-//   values restored for the initial R-tree index replay)
+// upstream: SCH_FIELD::GetBoundingBox() -> EDA_TEXT::GetTextBox()
+//   insert-time cache: the field box is first measured when the symbol
+//   is appended to the screen during parsing, with the shown text
+//   resolvable at that moment (own exclusion/DNP flags, own field
+//   texts, pin names; no connections yet, no screen title block yet),
+//   and the cache (keyed by draw position) is reused afterwards.
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: text-variable tokens ({...}) still measure at their
-//   literal width; shown-text resolution needs project context the
-//   rule-area cache builders do not all carry
+// divergence: cross-reference tokens and schematic-level tokens
+//   (TITLE/SHEETNAME/FILENAME/PROJECTNAME/#) stay literal, matching
+//   the parse-time state only approximately (upstream resolves
+//   cross-references to already-parsed symbols, still with no
+//   connection); PIN_BASE_NAME/PIN_ALT_LIST stay literal
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn insert_time_field_text(symbol: &Symbol, text: &str) -> String {
+    crate::loader::resolve_text_variables(
+        text,
+        &|token| insert_time_token(symbol, token),
+        0,
+    )
+}
+
+fn insert_time_token(symbol: &Symbol, token: &str) -> Option<String> {
+    let base = symbol.occurrence_base.as_deref();
+    let in_bom = base.map_or(symbol.in_bom, |base| base.in_bom);
+    let on_board = base.map_or(symbol.on_board, |base| base.on_board);
+    let excluded_from_sim =
+        base.map_or(symbol.excluded_from_sim, |base| base.excluded_from_sim);
+    let dnp = base.map_or(symbol.dnp, |base| base.dnp);
+
+    match token {
+        "EXCLUDE_FROM_BOM" => {
+            return Some(if in_bom {
+                String::new()
+            } else {
+                "Excluded from BOM".to_string()
+            });
+        }
+        "EXCLUDE_FROM_BOARD" => {
+            return Some(if on_board {
+                String::new()
+            } else {
+                "Excluded from board".to_string()
+            });
+        }
+        "EXCLUDE_FROM_SIM" => {
+            return Some(if excluded_from_sim {
+                "Excluded from simulation".to_string()
+            } else {
+                String::new()
+            });
+        }
+        "DNP" => {
+            return Some(if dnp {
+                "DNP".to_string()
+            } else {
+                String::new()
+            });
+        }
+        "UNIT" => {
+            let unit = base
+                .and_then(|base| base.unit)
+                .or(symbol.unit)
+                .unwrap_or(1);
+            return Some(crate::model::letter_sub_reference(unit, 'A'));
+        }
+        "REFERENCE" => {
+            return Some(
+                symbol
+                    .properties
+                    .iter()
+                    .find(|property| {
+                        property.kind == crate::model::PropertyKind::SymbolReference
+                    })
+                    .map(|property| property.value.clone())
+                    .unwrap_or_default(),
+            );
+        }
+        _ => {}
+    }
+
+    if token.starts_with("OP(") {
+        // upstream: OP branch with no operating-point data yields "?"
+        return Some("?".to_string());
+    }
+
+    if !token.contains(':') {
+        if let Some((kind, pin_number)) =
+            crate::loader::parse_symbol_pin_text_var(token)
+        {
+            let pin_exists = symbol
+                .pins
+                .iter()
+                .any(|pin| pin.number == pin_number);
+            return Some(match kind {
+                crate::loader::SymbolPinTextVarKind::NetName
+                | crate::loader::SymbolPinTextVarKind::ShortNetName
+                | crate::loader::SymbolPinTextVarKind::NetClass => {
+                    if pin_exists {
+                        // no connection exists at parse-insert time
+                        String::new()
+                    } else {
+                        format!("<Unresolved: pin {pin_number}>")
+                    }
+                }
+                crate::loader::SymbolPinTextVarKind::PinName => symbol
+                    .lib_symbol
+                    .as_ref()
+                    .and_then(|lib_symbol| {
+                        lib_symbol
+                            .units
+                            .iter()
+                            .flat_map(|unit| &unit.draw_items)
+                            .find(|item| {
+                                item.kind == "pin" && item.number.as_deref() == Some(pin_number)
+                            })
+                            .and_then(|item| item.name.clone())
+                    })
+                    .unwrap_or_default(),
+            });
+        }
+    }
+
+    // upstream: field-name loop (case-insensitive) resolves to the
+    //   field's own raw text
+    for property in &symbol.properties {
+        if property
+            .canonical_name(false)
+            .eq_ignore_ascii_case(token)
+        {
+            return Some(property.value.clone());
+        }
+    }
+
+    None
+}
+
+fn symbol_with_insert_time_field_texts(symbol: &Symbol) -> Symbol {
+    let mut symbol = symbol.clone();
+    let texts: Vec<String> = symbol
+        .properties
+        .iter()
+        .map(|property| insert_time_field_text(&symbol, &property.value.clone()))
+        .collect();
+    for (property, text) in symbol.properties.iter_mut().zip(texts) {
+        property.value = text;
+    }
+    symbol
+}
+
+// upstream: SCH_SYMBOL::GetBoundingBox() over the insert-time field
+//   boxes (see insert_time_field_text), used by rule-area refresh
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: insert-time resolution is approximated from the loaded
+//   symbol state (see insert_time_token); the initial R-tree index
+//   bounds keep the raw-text projection (symbol_bounding_box_iu)
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -1998,7 +2149,8 @@ pub(crate) fn symbol_bounding_box_iu_live(
     symbol: &Symbol,
     unit: i32,
 ) -> Option<([i32; 2], [i32; 2])> {
-    let bounds = symbol_bounds_with_unit(symbol, false, Some(unit))?;
+    let symbol = symbol_with_insert_time_field_texts(symbol);
+    let bounds = symbol_bounds_with_unit(&symbol, false, Some(unit))?;
     let (min_x, min_y, max_x, max_y) = bounds.integer_edges();
     Some(([min_x, min_y], [max_x, max_y]))
 }
