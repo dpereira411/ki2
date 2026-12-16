@@ -20,23 +20,37 @@ that aspect of the output is **non-deterministic upstream** (even if it appears 
 
 The table below catalogs every location where `ki2` currently emulates upstream C++ non-determinism, stdlib internals, or UB.
 
-### 1. `libc++` `std::unordered_map` (`std::__1::__hash_table` + `CityHash64`)
-- **Local code:**
-  - `src/erc.rs:3795-4191` (`cityhash64`, `LibcppHashTable`, `simulate_m_nets_*`)
-  - Consumers: `src/erc.rs:3471` (`TestPinToPin`), `src/erc.rs:4458` (`TestSimilarLabels`), `src/connectivity/connection_subgraph.rs:5192-5258` (`refresh_reduced_project_subgraph_classes_from_inputs`)
+### 1. `libc++` `std::unordered_map` (`std::__1::__hash_table` + `CityHash64`) — **RETIRED 2026-12-16**
+- **Local code:** removed. `src/erc.rs` (`cityhash64`, `LibcxxHashTableSim`, `simulate_m_nets_*`) and
+  `src/connectivity/connection_subgraph.rs` (`refresh_reduced_project_subgraph_classes_from_inputs`
+  sweep table) were deleted; the `m_nets` / sweep iterations now walk deterministic sorted
+  driver-name (`BTreeMap`) order in `TestPinToPin`, `TestMultUnitPinConflicts`, `TestSimilarLabels`,
+  and the netclass sweep.
 - **Upstream cause:** KiCad iterates `std::unordered_map<wxString, ...>` (`CONNECTION_GRAPH::m_nets`, `m_net_name_to_subgraphs_map`). Iteration order is unspecified by the C++ standard.
-- **Why it is non-portable:** Locked to macOS arm64 `libc++` bucket growth and `std::hash<std::wstring>` over UTF-32LE (`sizeof(wchar_t) == 4`). It already differs from Linux KiCad (`libstdc++`) and Windows KiCad (MSVC STL, `sizeof(wchar_t) == 2`).
-- **Affected tests:** `tests/netlist_export.rs:4235` (`netlist_sweep_cross_reference_net_class_other_net_populates_cache`), `src/connectivity/upstream_connectivity_algo_tests.rs` (similar-label marker direction tests).
-- **Retirement path:** Replace with deterministic `BTreeMap` iteration once differential tests compare equivalence classes (for similar-label marker pairs and sweep-order-dependent cache edge cases).
+- **Why it was non-portable:** Locked to macOS arm64 `libc++` bucket growth and `std::hash<std::wstring>` over UTF-32LE (`sizeof(wchar_t) == 4`). It already differs from Linux KiCad (`libstdc++`) and Windows KiCad (MSVC STL, `sizeof(wchar_t) == 2`).
+- **Resolution:** Deterministic sorted-name iteration everywhere the map order was consumed.
+  Order-dependent marker sides (similar-label direction) and sweep-cache netclass variants
+  (cross-reference `NET_CLASS` reads) are upstream hash-order equivalence classes; tests assert
+  the deterministic-order outcome and keep the finding multisets strict. Full QA corpus stays
+  31/31 under `tests/compare_netlists.py --semantic` and `--full kicadsexpr`.
+- **Affected tests (migrated):** `tests/netlist_export.rs` (`netlist_sweep_cross_reference_net_class_other_net_populates_cache`),
+  `src/connectivity/upstream_connectivity_algo_tests.rs` (similar-label marker direction tests).
 
-### 2. `libc++` `__introsort` (`std::sort` Instability on Equal Keys)
-- **Local code:**
-  - `src/bom.rs:871-1250` (`libcpp_sort`, ~380 lines matching macOS `libc++` `__algorithm/sort.h` verified by disassembly)
-  - Consumers: `src/bom.rs:1387` (`--sort-field Value` row sorting), `src/model.rs:364-386` (`LIB_SYMBOL::unit_pin_info` equal-position pin ties)
+### 2. `libc++` `__introsort` (`std::sort` Instability on Equal Keys) — **RETIRED 2026-12-16**
+- **Local code:** removed. `src/bom.rs` (`libcpp_sort`, ~380 lines matching macOS `libc++`
+  `__algorithm/sort.h`) and its callers are deleted; `--sort-field` row sorting uses
+  `sort_by` with the upstream comparator plus an explicit deterministic tie-breaker (first
+  reference, natural str-num order) inside equal-sort-key classes, and
+  `LIB_SYMBOL::unit_pin_info` breaks equal-position (stacked) pin ties by pin number.
 - **Upstream cause:** KiCad calls unstable `std::sort` with comparators that do not distinguish equal-key records (e.g., `22uF` vs `22uH` in BOM numeric value sort, or stacked pins at identical `(x, y)` in `GetUnitPinInfo`).
-- **Why it is non-portable:** Relative order of equal elements under `std::sort` is implementation-defined across C++ standard libraries and sensitive to input permutation.
-- **Affected tests:** `tests/bom_export.rs:176` (`cli_bom_sort_by_value_matches_native_equivalence_class_order`), `tests/netlist_export.rs:3139`, `src/bom.rs:1693` (`libcpp_sort_tests`).
-- **Retirement path:** Replace `libcpp_sort` with standard deterministic Rust `sort_by` (with explicit tie-breaker) once BOM and pin-info tests assert **order across distinct keys + set equality within equal-key equivalence classes**.
+- **Why it was non-portable:** Relative order of equal elements under `std::sort` is implementation-defined across C++ standard libraries and sensitive to input permutation.
+- **Resolution:** Semantic oracles own the contract: `assert_bom_equivalence_class_order` in
+  `tests/support/integration.rs` asserts strict order between distinct sort keys and multiset
+  membership within equal-sort-key classes; the test1243 unit-pin test asserts strict position
+  order, deterministic pin-number tie order, and multiset preservation. Full QA corpus stays
+  31/31 byte-identical under `--full kicadsexpr`.
+- **Affected tests (migrated):** `tests/bom_export.rs` (`cli_bom_sort_by_value_asserts_semantic_equivalence_classes`),
+  `tests/netlist_export.rs` (`netlist_component_unit_pins_follow_deterministic_position_sort`).
 
 ### 3. `CompareMarkers` UB (Non-Strict-Weak-Ordering `std::set` Squared-Length Drops)
 - **Local code:**
@@ -45,7 +59,13 @@ The table below catalogs every location where `ki2` currently emulates upstream 
   - Unrelated markers at distinct positions with equal `x² + y²` (e.g., `(195.58, 194.31)` and `(38.10, 273.05)`) compare equivalent, silently dropping whichever marker is inserted later.
   - Worse, when two markers occupy the exact same position (distinguished by serialized text) *and* share a squared-length class with a third marker, `CompareMarkers` violates **strict weak ordering (C++ UB)** — causing native `kicad-cli` to drop markers layout-dependently (observed natively on standalone `bus_pci`: `SYSRST-` dropped 12/12 runs, `PTBE/PTWR/PTBURST-` present in 2/12 runs and absent in 10/12 runs).
 - **Affected tests:** `tests/erc_lib_symbol_mismatch.rs:166-203` (`cli_erc_bus_pci_standalone_matches_native_lib_issue_count`), `tests/erc.rs:3979` (`erc_multinetclasses_matches_native_counts`), `src/connectivity/upstream_connectivity_algo_tests.rs:1459, 1570`.
-- **Retirement path:** Never expand `apply_marker_equivalence_filter` further. In differential tests, compare ERC findings *aware* of upstream `CompareMarkers` collisions (either comparing pre-filter sets or marking colliding squared-length pairs as upstream-UB-optional). Once tests are migrated, evaluate whether compatibility-lane ERC should drop this UB emulation or gate it behind an explicit compat flag.
+- **Oracle support (in place):** `assert_erc_semantic_multiset` in `tests/support/integration.rs`
+  compares the canonical `(code, severity, sheet, position_iu)` multiset and takes explicit
+  `len2_collision_classes` annotations for documented `CompareMarkers` squared-length collisions.
+- **Retirement path:** Never expand `apply_marker_equivalence_filter` further. Once tests are
+  migrated onto the annotated multiset comparator, evaluate whether compatibility-lane ERC
+  should drop this UB emulation or gate it behind an explicit compat flag (separate decision;
+  the filter itself is intentionally **not** retired yet).
 
 ### 4. Raw Heap-Pointer Ordering (`std::set<T*>`, `std::vector<T*>`)
 - **Local code:**
@@ -102,12 +122,18 @@ Raw byte-diffing treats every incidental order or UB drop as a bug and pressures
 | **ERC (`report`, `json`)** | Diagnostic `(code, severity, sheet_path, position_iu)` multiset for all deterministic checks; message templates for semantic errors. | Markers dropped by upstream's `CompareMarkers` squared-length collision (`x₁² + y₁² == x₂² + y₂²` on the same sheet); pointer-order choice of which equivalent wire/secondary-driver position is reported in multi-item markers; similar-label marker side chosen by `unordered_map` order. |
 
 ### Concrete Test-Oracle Implementation Guidelines
-1. **Upgrade `tests/compare_netlists.py`** to support a `--semantic` mode (default for parity gates) alongside `--full` (diagnostic only):
-   - Parse `kicadsexpr` / `kicadxml` into canonical structs (components map, nets map with sorted pins + classes, libparts map) and diff semantically.
-   - Emit an explicit note if `--full` differs *only* in documented non-deterministic ordering, rather than counting it as a parity failure.
-2. **Add a BOM equivalence comparator** in `tests/support/integration.rs`:
-   - Group output rows by primary sort key, assert the sequence of keys is identical, and compare rows inside each key group as sorted multisets.
-3. **Add an ERC equivalence helper** in `tests/support/integration.rs`:
-   - Compare `(code, severity, sheet, position_iu)` multisets directly.
-   - For fixtures with known upstream `CompareMarkers` collisions, annotate the colliding `len²` group explicitly in the test so the test verifies the deterministic findings strictly and explicitly allows the documented upstream-UB drop envelope.
+1. **`tests/compare_netlists.py --semantic`** (done 2026-12-16; the parity gate for differential netlist checks) alongside `--full` (diagnostic only):
+   - Parses `kicadsexpr` / `kicadxml` into canonical structs (components map keyed by
+     (ref, sheet path), libparts map, nets map with sorted pins + netclass sets) and diffs
+     semantically; net codes are checked only for name-to-code bijection.
+   - `--full` remains available to *explain* a semantic mismatch, but a `--full` mismatch that
+     reduces to a documented non-deterministic ordering is not by itself a parity failure.
+2. **BOM equivalence comparator** in `tests/support/integration.rs` (done 2026-12-16):
+   `assert_bom_equivalence_class_order` groups rows by sort-key equivalence, asserts the strict
+   comparator order between distinct keys, and compares rows inside each class as sorted multisets.
+3. **ERC equivalence helper** in `tests/support/integration.rs` (done 2026-12-16):
+   `assert_erc_semantic_multiset` compares `(code, severity, sheet, position_iu)` multisets
+   directly, with explicit `len2_collision_classes` annotations for fixtures with known upstream
+   `CompareMarkers` collisions so the test verifies deterministic findings strictly and explicitly
+   allows the documented upstream-UB drop envelope.
 4. **Never write new tests that lock in `libc++` `CityHash64`, `libcpp_sort`, or `CompareMarkers` UB behavior** — test the deterministic semantic contract instead.

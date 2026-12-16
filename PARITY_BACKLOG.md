@@ -90,9 +90,13 @@ Filter against `tools/phase1_reachability.py` to skip GUI/editor/save-as/SPICE-o
   `top_level_sheets`, `BuildSheetList` over multiple roots — 15 upstream cases).
 - [ ] CLI-reachable `SCH_PIN` / `SCH_SYMBOL` / `SCH_SHEET` / `SCH_SHEET_PATH` / `SCH_SCREEN` /
   `LIB_SYMBOL` methods needed by load, ERC, netlist, and BOM.
-- [ ] Non-determinism test-oracle migration (see `determinism.md`): upgrade differential tests to
-  semantic equivalence and retire `cityhash64`/`__hash_table`, `libcpp_sort`, and
-  `apply_marker_equivalence_filter`.
+- [x] Non-determinism test-oracle migration, part 1 (see `determinism.md`) — done 2026-12-16:
+  semantic oracles shipped (`compare_netlists.py --semantic` 31/31; `assert_bom_equivalence_class_order`
+  and `assert_erc_semantic_multiset` in `tests/support/integration.rs`), differential tests
+  migrated, and `cityhash64`/`LibcxxHashTableSim`/`simulated_net_map_order` plus `libcpp_sort`
+  retired (deterministic `BTreeMap` / tie-broken `sort_by` replacements). Remaining:
+  `apply_marker_equivalence_filter` (CompareMarkers UB emulation) — kept, documented in
+  `determinism.md` #3 for a separate gate/flag decision.
 
 ### Explicit Non-Priorities (Do Not Pick Up Unprompted)
 - SPICE / IBIS simulation and simulation netlists (out of scope for Phase 1).
