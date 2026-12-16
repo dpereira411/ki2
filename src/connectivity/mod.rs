@@ -57,6 +57,14 @@ pub(in crate::connectivity) const IU_PER_MM: f64 = 10_000.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct PointKey(pub(crate) u64, pub(crate) u64);
 
+pub(super) fn point_key_matches(key: PointKey, at: [f64; 2]) -> bool {
+    points_equal([f64::from_bits(key.0), f64::from_bits(key.1)], at)
+}
+
+pub(super) fn point_key_set_contains(points: &BTreeSet<PointKey>, at: [f64; 2]) -> bool {
+    points.iter().copied().any(|key| point_key_matches(key, at))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ConnectionMemberKind {
     SymbolPin,
@@ -226,6 +234,26 @@ pub(crate) enum ReducedProjectConnectionType {
     Net,
     Bus,
     BusGroup,
+}
+
+pub(super) fn reduced_connection_is_bus(connection_type: ReducedProjectConnectionType) -> bool {
+    matches!(
+        connection_type,
+        ReducedProjectConnectionType::Bus | ReducedProjectConnectionType::BusGroup
+    )
+}
+
+pub(super) fn reduced_connection_is_net(connection_type: ReducedProjectConnectionType) -> bool {
+    matches!(connection_type, ReducedProjectConnectionType::Net)
+}
+
+pub(super) fn reduced_connection_kind_mismatch(
+    driver_connection: ReducedProjectConnectionType,
+    item_connection: ReducedProjectConnectionType,
+) -> bool {
+    (reduced_connection_is_bus(driver_connection) && reduced_connection_is_net(item_connection))
+        || (reduced_connection_is_net(driver_connection)
+            && reduced_connection_is_bus(item_connection))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

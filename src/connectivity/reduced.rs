@@ -11,13 +11,6 @@ pub(crate) struct ReducedProjectGraphInputs<'a> {
     pub(crate) current_variant: Option<&'a str>,
 }
 
-pub(super) fn point_key_matches(key: PointKey, at: [f64; 2]) -> bool {
-    points_equal([f64::from_bits(key.0), f64::from_bits(key.1)], at)
-}
-
-pub(super) fn point_key_set_contains(points: &BTreeSet<PointKey>, at: [f64; 2]) -> bool {
-    points.iter().copied().any(|key| point_key_matches(key, at))
-}
 
 // upstream: CONNECTION_GRAPH::updateItemConnectivity() bus-entry endpoint attachment branch
 // parity_status: partial
@@ -556,26 +549,6 @@ pub(super) fn reduced_bus_conflict_name_matches_member(name: &str, member: &str)
 
     let short_member = reduced_short_net_name(member);
     short_name == short_member || name == short_member
-}
-
-pub(super) fn reduced_connection_is_bus(connection_type: ReducedProjectConnectionType) -> bool {
-    matches!(
-        connection_type,
-        ReducedProjectConnectionType::Bus | ReducedProjectConnectionType::BusGroup
-    )
-}
-
-pub(super) fn reduced_connection_is_net(connection_type: ReducedProjectConnectionType) -> bool {
-    matches!(connection_type, ReducedProjectConnectionType::Net)
-}
-
-pub(super) fn reduced_connection_kind_mismatch(
-    driver_connection: ReducedProjectConnectionType,
-    item_connection: ReducedProjectConnectionType,
-) -> bool {
-    (reduced_connection_is_bus(driver_connection) && reduced_connection_is_net(item_connection))
-        || (reduced_connection_is_net(driver_connection)
-            && reduced_connection_is_bus(item_connection))
 }
 
 
