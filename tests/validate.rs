@@ -4769,9 +4769,7 @@ fn erc_reports_invalid_stacked_pin_notation() {
     assert!(diagnostics.iter().any(|diagnostic| {
         diagnostic.code == "erc-stacked-pin-syntax"
             && diagnostic.severity == ki2::diagnostic::Severity::Warning
-            && diagnostic
-                .message
-                .contains("Pin number resembles stacked pin notation but is invalid")
+            && diagnostic.message == "Pin name resembles stacked pin"
     }));
 
     let _ = fs::remove_file(path);

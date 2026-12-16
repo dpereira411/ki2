@@ -59031,6 +59031,57 @@ mod upstream_connectivity_algo_tests {
         assert_eq!(messages, vec!["Pin AGND not connected to ground net"]);
     }
 
+    // Upstream: ERC_TESTER::TestStackedPinNotation() emits one
+    // warning per invalid pin with the ERC_ITEM default message
+    // "Pin name resembles stacked pin" (valid "[1-3]" pins are
+    // silent). Native-verified with kicad-cli 10.0.0.
+    #[test]
+    fn upstream_stacked_pin_notation_warns_per_invalid_pin() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let path = env::temp_dir().join(format!(
+            "ki2_stacked_notation_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (lib_symbols
+    (symbol "TEST:stk"
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "stk" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "stk_1_1"
+        (pin passive line (at -5.08 0 180) (length 2.54) (name "A" (effects (font (size 1 1)))) (number "[1-]" (effects (font (size 1 1)))))
+        (pin passive line (at 0 30.48 270) (length 2.54) (name "B" (effects (font (size 1 1)))) (number "[3-1]" (effects (font (size 1 1)))))
+        (pin passive line (at 5.08 0 0) (length 2.54) (name "C" (effects (font (size 1 1)))) (number "[1-3]" (effects (font (size 1 1))))))))
+  (symbol (lib_id "TEST:stk") (at 20 20 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a1")
+    (property "Reference" "U1" (id 0) (at 20 20 0) (effects (font (size 1 1))))
+    (property "Value" "stk" (id 1) (at 20 20 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-0000000000a1" (reference "U1") (unit 1)))))
+)"#,
+        )
+        .expect("write schematic");
+        let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let diagnostics = crate::erc::run(&project);
+        let _ = std::fs::remove_file(&path);
+        let messages: Vec<&str> = diagnostics
+            .iter()
+            .filter(|d| d.code == "erc-stacked-pin-syntax")
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(
+            messages,
+            vec![
+                "Pin name resembles stacked pin",
+                "Pin name resembles stacked pin"
+            ]
+        );
+    }
+
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp
     // (BUS1 through OUT_1 to GND via stale bus-member replay).
     #[test]

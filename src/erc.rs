@@ -4540,23 +4540,26 @@ pub fn check_stacked_pin_notation(project: &SchematicProject) -> Vec<Diagnostic>
                 continue;
             }
 
+            // upstream: one marker per invalid pin (no break), default
+            // ERC_ITEM message, marker at the pin's position
             diagnostics.push(Diagnostic {
                 severity: Severity::Warning,
                 code: "erc-stacked-pin-syntax",
                 kind: crate::diagnostic::DiagnosticKind::Validation,
-                message: format!(
-                    "Pin number resembles stacked pin notation but is invalid: '{}'",
-                    number
-                ),
+                message: "Pin name resembles stacked pin".to_string(),
                 path: Some(pin.schematic_path.clone()),
                 span: None,
                 line: None,
                 column: None,
                 marker_subgraph_rank: None,
-                marker_position_iu: None,
-                marker_identity: None,
+                marker_position_iu: Some(marker_iu_from_point_key(pin.at)),
+                marker_identity: Some(format!(
+                    "{}#{}#{}",
+                    pin.symbol_uuid.clone().unwrap_or_default(),
+                    number,
+                    pin.schematic_path.display()
+                )),
             });
-            break;
         }
     }
 
