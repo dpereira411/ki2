@@ -2640,7 +2640,10 @@ those routes.
   ported 2026-12-16 for `.model` statements (pegtl backtracking
   positions verified on probe220 U2 form `.model foo R(1)` ->
   1:14 expected newline; malformed files register zero models in
-  resolution too). Remaining: `.subckt` body grammar validation.
+  resolution too). `.subckt` header validation ported 2026-12-16
+  (probe219 shapes: params-as-pin backtracking, committed
+  if_must separator, missing-.ends EOF message; bodies only
+  scanned for the terminating `.ends` line).
   Legacy Spice_Model migration
   formatting ported 2026-12-16 (SI notation conversion, V/I +/- pins,
   PWL raw fallback, TRNOISE/TRRANDOM SpiceInfo mapping, BJT .model

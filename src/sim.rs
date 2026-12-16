@@ -743,15 +743,36 @@ fn collect_spice_include_paths(text: &str) -> Vec<String> {
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
+// upstream: SPICE_LIBRARY_PARSER::parseFile libraryGrammar
+//   validation for `.model` and `.subckt` statements (dotModel /
+//   dotSubckt + paramValuePairs with PEGTL backtracking to the
+//   trailing opt<sep> + newline expectation); a grammar failure
+//   discards the whole file's models upstream (parse_tree::parse
+//   throws before any node is delivered)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: `.subckt` bodies are only scanned for their
+//   terminating `.ends` line (inner spiceUnit lines are not
+//   validated beyond the until<dotSubcktEnd> expectation);
+//   AKO/CPL model forms are skipped
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 pub(crate) fn spice_library_grammar_error(text: &str) -> Option<(usize, usize, String)> {
     // Flatten logical statements: join continuation lines ('+'
-    //   leaders and trailing '\\') with a single space separator
-    //   while keeping original (line, col) per char.
-    let mut statements: Vec<Vec<(char, usize, usize)>> = Vec::new();
+    //   leaders and trailing '\\') with a sentinel separator
+    //   (U+0001, treated as garbage) while keeping original
+    //   (line, col) per char. Statement = (chars, first_line,
+    //   last_line) with 1-based physical line indices.
+    const JOIN: char = '\u{1}';
+    let physical_lines: Vec<&str> = text.lines().collect();
+    let mut statements: Vec<(Vec<(char, usize, usize)>, usize, usize)> = Vec::new();
     let mut current: Vec<(char, usize, usize)> = Vec::new();
+    let mut stmt_first = 0usize;
+    let mut stmt_last = 0usize;
     let mut continuing = false;
-    for (line_no, raw_line) in text.lines().enumerate() {
-        let line_no = line_no + 1;
+    for (index, raw_line) in physical_lines.iter().enumerate() {
+        let line_no = index + 1;
         let trimmed_start = raw_line.trim_start_matches([' ', '\t']);
         let is_comment = trimmed_start.starts_with('*');
         let is_continuation = trimmed_start.starts_with('+');
@@ -760,6 +781,7 @@ pub(crate) fn spice_library_grammar_error(text: &str) -> Option<(usize, usize, S
                 continue;
             }
             current = Vec::new();
+            stmt_first = line_no;
         } else if is_comment {
             continue;
         }
@@ -771,17 +793,14 @@ pub(crate) fn spice_library_grammar_error(text: &str) -> Option<(usize, usize, S
             .collect();
         let ends_backslash = {
             let trimmed = raw_line.trim_end_matches([' ', '\t']);
-            trimmed.ends_with('\\')
-                && !trimmed.ends_with("\\\\")
+            trimmed.ends_with('\\') && !trimmed.ends_with("\\\\")
         };
         if continuing {
-            current.push((' ', line_no, 1));
-        }
-        if is_continuation && continuing {
-            // drop the leading '+' and leaders before it
-            if let Some(plus_pos) = chars.iter().position(|(ch, _, _)| *ch == '+') {
-                chars.drain(..=plus_pos);
-                current.push((' ', line_no, 1));
+            current.push((JOIN, line_no, 1));
+            if is_continuation {
+                if let Some(plus_pos) = chars.iter().position(|(ch, _, _)| *ch == '+') {
+                    chars.drain(..=plus_pos);
+                }
             }
         }
         if ends_backslash {
@@ -790,77 +809,181 @@ pub(crate) fn spice_library_grammar_error(text: &str) -> Option<(usize, usize, S
             }
         }
         current.extend(chars);
+        stmt_last = line_no;
         if ends_backslash || is_continuation {
             continuing = true;
         } else {
             continuing = false;
-            statements.push(std::mem::take(&mut current));
+            statements.push((std::mem::take(&mut current), stmt_first, stmt_last));
         }
     }
     if !current.is_empty() {
-        statements.push(current);
+        statements.push((current, stmt_first, stmt_last));
     }
 
-    for statement in &statements {
+    for (statement, _first, last_line) in &statements {
         if let Some(error) = validate_dot_model_statement(statement) {
             return Some(error);
+        }
+        if let Some(error) = validate_dot_subckt_header(statement) {
+            return Some(error);
+        }
+        if is_dot_subckt_header(statement) {
+            // until<dotSubcktEnd, spiceUnit>: a terminating .ends
+            //   line must exist before EOF
+            let has_ends = physical_lines[*last_line..].iter().any(|line| {
+                let trimmed = line.trim_start_matches([' ', '\t', '=', '(', ')', ',']);
+                trimmed.len() >= 5
+                    && trimmed[..5].eq_ignore_ascii_case(".ends")
+                    && trimmed[5..]
+                        .chars()
+                        .next()
+                        .is_none_or(|ch| spice_is_garbage(ch) || ch == JOIN)
+            });
+            if !has_ends {
+                let eof_line = text.matches('\n').count() + 1;
+                let eof_col = text.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+                return Some((
+                    eof_line,
+                    eof_col,
+                    "expected (possibly empty) sequence of Spice lines followed by an .ends line"
+                        .to_string(),
+                ));
+            }
         }
     }
     None
 }
 
 fn spice_is_garbage(ch: char) -> bool {
-    matches!(ch, ' ' | '\t' | '=' | '(' | ')' | ',')
+    matches!(ch, ' ' | '\t' | '=' | '(' | ')' | ',' | '\u{1}')
+}
+
+fn spice_at(
+    chars: &[(char, usize, usize)],
+    pos: usize,
+) -> (usize, usize) {
+    if pos < chars.len() {
+        (chars[pos].1, chars[pos].2)
+    } else if let Some(last) = chars.last() {
+        (last.1, last.2 + 1)
+    } else {
+        (1, 1)
+    }
+}
+
+fn spice_starts_with_ci(chars: &[(char, usize, usize)], pos: usize, word: &str) -> bool {
+    let word_chars: Vec<char> = word.chars().collect();
+    pos + word_chars.len() <= chars.len()
+        && chars[pos..pos + word_chars.len()]
+            .iter()
+            .zip(word_chars.iter())
+            .all(|((ch, _, _), w)| ch.eq_ignore_ascii_case(w))
+}
+
+fn spice_skip_garbage(chars: &[(char, usize, usize)], pos: &mut usize) {
+    while *pos < chars.len() && spice_is_garbage(chars[*pos].0) {
+        *pos += 1;
+    }
+}
+
+fn spice_at_comment_start(chars: &[(char, usize, usize)], pos: usize) -> bool {
+    if pos >= chars.len() {
+        return false;
+    }
+    matches!(chars[pos].0, ';' | '$') || spice_starts_with_ci(chars, pos, "//")
+}
+
+fn spice_sep_error() -> String {
+    "expected token separator (one or more whitespace, parenthesis, '=', ',', or line continuation)"
+        .to_string()
+}
+
+// paramValue: bracedExpr | vectorExpr | token (token may be empty
+//   only at end/comment, handled by callers)
+fn spice_parse_param_value(
+    chars: &[(char, usize, usize)],
+    pos: &mut usize,
+) -> bool {
+    if *pos >= chars.len() {
+        return true;
+    }
+    match chars[*pos].0 {
+        '{' => match chars[*pos..].iter().position(|(ch, _, _)| *ch == '}') {
+            Some(end) => {
+                *pos += end + 1;
+                true
+            }
+            None => false,
+        },
+        '[' => match chars[*pos..].iter().position(|(ch, _, _)| *ch == ']') {
+            Some(end) => {
+                *pos += end + 1;
+                true
+            }
+            None => false,
+        },
+        _ => {
+            if matches!(chars[*pos].0, '+' | '-') {
+                *pos += 1;
+            }
+            while *pos < chars.len()
+                && (chars[*pos].0.is_ascii_digit() || chars[*pos].0 == '.')
+            {
+                *pos += 1;
+            }
+            if *pos < chars.len() && matches!(chars[*pos].0, 'e' | 'E') {
+                *pos += 1;
+                if *pos < chars.len() && matches!(chars[*pos].0, '+' | '-') {
+                    *pos += 1;
+                }
+            }
+            while *pos < chars.len()
+                && !matches!(chars[*pos].0, ' ' | '\t' | '=' | '(' | ')' | ',' | ';' | '\u{1}')
+            {
+                *pos += 1;
+            }
+            true
+        }
+    }
+}
+
+fn spice_parse_identifier(chars: &[(char, usize, usize)], pos: &mut usize) -> bool {
+    if *pos >= chars.len() {
+        return false;
+    }
+    let first = chars[*pos].0;
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return false;
+    }
+    while *pos < chars.len()
+        && (chars[*pos].0.is_ascii_alphanumeric()
+            || chars[*pos].0 == '_'
+            || chars[*pos].0 == '.')
+    {
+        *pos += 1;
+    }
+    true
 }
 
 fn validate_dot_model_statement(
     chars: &[(char, usize, usize)],
 ) -> Option<(usize, usize, String)> {
-    let sep_error = || {
-        "expected token separator (one or more whitespace, parenthesis, '=', ',', or line continuation)"
-            .to_string()
-    };
     let mut pos = 0usize;
-    let skip_garbage = |pos: &mut usize| {
-        while *pos < chars.len() && spice_is_garbage(chars[*pos].0) {
-            *pos += 1;
-        }
-    };
-    let at = |pos: usize| -> (usize, usize) {
-        if pos < chars.len() {
-            (chars[pos].1, chars[pos].2)
-        } else if let Some(last) = chars.last() {
-            (last.1, last.2 + 1)
-        } else {
-            (1, 1)
-        }
-    };
-    let starts_with_ci = |pos: usize, word: &str| -> bool {
-        let word_chars: Vec<char> = word.chars().collect();
-        pos + word_chars.len() <= chars.len()
-            && chars[pos..pos + word_chars.len()]
-                .iter()
-                .zip(word_chars.iter())
-                .all(|((ch, _, _), w)| ch.eq_ignore_ascii_case(w))
-    };
-
-    skip_garbage(&mut pos);
-    if !starts_with_ci(pos, ".model") {
+    spice_skip_garbage(chars, &mut pos);
+    if !spice_starts_with_ci(chars, pos, ".model") {
         return None;
     }
     pos += 6;
-    // dotModelAko / dotModelCPL have their own grammars; only the
-    // plain dotModel form is validated here.
-    let after_kw = pos;
-    if after_kw < chars.len() && !spice_is_garbage(chars[after_kw].0) {
+    if pos < chars.len() && !spice_is_garbage(chars[pos].0) {
         // ".modelx" is a dotLine, not a model unit
         return None;
     }
     let sep_start = pos;
-    skip_garbage(&mut pos);
+    spice_skip_garbage(chars, &mut pos);
     if pos == sep_start {
-        let (line, col) = at(pos);
-        return Some((line, col, sep_error()));
+        let (line, col) = spice_at(chars, pos);
+        return Some((line, col, spice_sep_error()));
     }
     // modelName
     let name_start = pos;
@@ -868,26 +991,26 @@ fn validate_dot_model_statement(
         pos += 1;
     }
     if pos == name_start {
-        let (line, col) = at(pos);
+        let (line, col) = spice_at(chars, pos);
         return Some((line, col, "expected model name".to_string()));
     }
-    let _name: String = chars[name_start..pos].iter().map(|(ch, _, _)| *ch).collect();
     let sep_start = pos;
-    skip_garbage(&mut pos);
+    spice_skip_garbage(chars, &mut pos);
     if pos == sep_start {
-        let (line, col) = at(pos);
-        return Some((line, col, sep_error()));
+        let (line, col) = spice_at(chars, pos);
+        return Some((line, col, spice_sep_error()));
     }
     // dotModelType (with the VDMOS special form)
     let type_start = pos;
-    if starts_with_ci(pos, "vdmos")
+    if spice_starts_with_ci(chars, pos, "vdmos")
         && (pos + 5 >= chars.len() || spice_is_garbage(chars[pos + 5].0))
     {
         let mut probe = pos + 5;
         let probe_sep_start = probe;
-        skip_garbage(&mut probe);
+        spice_skip_garbage(chars, &mut probe);
         if probe > probe_sep_start
-            && (starts_with_ci(probe, "nchan") || starts_with_ci(probe, "pchan"))
+            && (spice_starts_with_ci(chars, probe, "nchan")
+                || spice_starts_with_ci(chars, probe, "pchan"))
         {
             let end = probe + 5;
             if end >= chars.len() || spice_is_garbage(chars[end].0) {
@@ -899,13 +1022,9 @@ fn validate_dot_model_statement(
         while pos < chars.len() && !spice_is_garbage(chars[pos].0) {
             pos += 1;
         }
-    } else if starts_with_ci(type_start, "vdmos") && pos == type_start {
-        while pos < chars.len() && !spice_is_garbage(chars[pos].0) {
-            pos += 1;
-        }
     }
     if pos == type_start {
-        let (line, col) = at(type_start);
+        let (line, col) = spice_at(chars, type_start);
         return Some((line, col, "expected model type".to_string()));
     }
     let model_type: String = chars[type_start..pos].iter().map(|(ch, _, _)| *ch).collect();
@@ -918,76 +1037,176 @@ fn validate_dot_model_statement(
     //   so the error lands on the first token that cannot start a
     //   valid pair (or a valid identifier+separator+value).
     loop {
-        let attempt_start = pos;
-        skip_garbage(&mut pos);
-        if pos >= chars.len() {
-            return None;
-        }
-        let first = chars[pos].0;
-        if first == ';' || first == '$' || starts_with_ci(pos, "//") {
+        spice_skip_garbage(chars, &mut pos);
+        if pos >= chars.len() || spice_at_comment_start(chars, pos) {
             return None;
         }
         let (tok_line, tok_col) = (chars[pos].1, chars[pos].2);
-        let _ = attempt_start;
-        // identifier: alpha or '_' followed by alnum or '_'
-        if !(first.is_ascii_alphabetic() || first == '_') {
+        if !spice_parse_identifier(chars, &mut pos) {
             return Some((tok_line, tok_col, "expected newline".to_string()));
         }
-        while pos < chars.len()
-            && (chars[pos].0.is_ascii_alphanumeric() || chars[pos].0 == '_' || chars[pos].0 == '.')
-        {
-            pos += 1;
-        }
         let sep_start = pos;
-        skip_garbage(&mut pos);
+        spice_skip_garbage(chars, &mut pos);
         if pos == sep_start {
             return Some((tok_line, tok_col, "expected newline".to_string()));
         }
-        if pos >= chars.len() {
+        if pos >= chars.len() || spice_at_comment_start(chars, pos) {
             return None;
         }
-        let value_first = chars[pos].0;
-        if value_first == ';' || value_first == '$' || starts_with_ci(pos, "//") {
-            return None;
-        }
-        match value_first {
-            '{' => {
-                match chars[pos..].iter().position(|(ch, _, _)| *ch == '}') {
-                    Some(end) => pos += end + 1,
-                    None => return Some((tok_line, tok_col, "expected newline".to_string())),
-                }
-            }
-            '[' => {
-                match chars[pos..].iter().position(|(ch, _, _)| *ch == ']') {
-                    Some(end) => pos += end + 1,
-                    None => return Some((tok_line, tok_col, "expected newline".to_string())),
-                }
-            }
-            _ => {
-                // token: opt sign, opt(number exponent), then chars
-                //   outside the separator set
-                if matches!(value_first, '+' | '-') {
-                    pos += 1;
-                }
-                while pos < chars.len() && chars[pos].0.is_ascii_digit() || (pos < chars.len() && chars[pos].0 == '.') {
-                    pos += 1;
-                }
-                if pos < chars.len() && matches!(chars[pos].0, 'e' | 'E') {
-                    pos += 1;
-                    if pos < chars.len() && matches!(chars[pos].0, '+' | '-') {
-                        pos += 1;
-                    }
-                }
-                while pos < chars.len()
-                    && !matches!(chars[pos].0, ' ' | '\t' | '=' | '(' | ')' | ',' | ';')
-                {
-                    pos += 1;
-                }
-            }
+        if !spice_parse_param_value(chars, &mut pos) {
+            return Some((tok_line, tok_col, "expected newline".to_string()));
         }
     }
 }
 
+fn is_dot_subckt_header(chars: &[(char, usize, usize)]) -> bool {
+    let mut pos = 0usize;
+    spice_skip_garbage(chars, &mut pos);
+    spice_starts_with_ci(chars, pos, ".subckt")
+        && (pos + 7 >= chars.len() || spice_is_garbage(chars[pos + 7].0) || chars[pos + 7].0 == '\u{1}')
+}
+
+// Tries dotSubcktParams at pos; on success returns the end
+//   position (after the last complete pair, before any trailing
+//   separator the failed next pair backtracked over).
+fn spice_try_subckt_params(chars: &[(char, usize, usize)], mut pos: usize) -> Option<usize> {
+    if spice_starts_with_ci(chars, pos, "params:") {
+        pos += 7;
+    } else if pos < chars.len()
+        && chars[pos].0 == '\u{1}'
+        && spice_starts_with_ci(chars, pos + 1, ".param")
+        && (pos + 7 >= chars.len() || spice_is_garbage(chars[pos + 7].0))
+    {
+        pos += 7;
+    } else {
+        return None;
+    }
+    spice_skip_garbage(chars, &mut pos);
+    let mut pairs = 0usize;
+    let mut end = pos;
+    loop {
+        if spice_at_comment_start(chars, pos) || !spice_parse_identifier(chars, &mut pos) {
+            break;
+        }
+        while pos < chars.len() && matches!(chars[pos].0, ' ' | '\t') {
+            pos += 1;
+        }
+        if pos < chars.len() && chars[pos].0 == '\u{1}' {
+            pos += 1;
+            while pos < chars.len() && matches!(chars[pos].0, ' ' | '\t') {
+                pos += 1;
+            }
+        }
+        if pos >= chars.len() || chars[pos].0 != '=' {
+            break;
+        }
+        pos += 1;
+        if pos < chars.len() && chars[pos].0 == '\u{1}' {
+            pos += 1;
+        }
+        while pos < chars.len() && matches!(chars[pos].0, ' ' | '\t') {
+            pos += 1;
+        }
+        if pos >= chars.len() || spice_at_comment_start(chars, pos) {
+            pairs += 1;
+            end = pos;
+            break;
+        }
+        match chars[pos].0 {
+            '{' | '[' => {
+                let close = if chars[pos].0 == '{' { '}' } else { ']' };
+                match chars[pos..].iter().position(|(ch, _, _)| *ch == close) {
+                    Some(offset) => pos += offset + 1,
+                    None => break,
+                }
+            }
+            _ => {
+                if !spice_parse_param_value(chars, &mut pos) {
+                    break;
+                }
+            }
+        }
+        pairs += 1;
+        end = pos;
+        spice_skip_garbage(chars, &mut pos);
+        if pos >= chars.len() || spice_at_comment_start(chars, pos) {
+            break;
+        }
+        // next pair attempted at pos; on failure the loop breaks
+        //   with `end` still pointing after the last good pair
+    }
+    if pairs == 0 {
+        return None;
+    }
+    Some(end)
+}
+
+fn validate_dot_subckt_header(
+    chars: &[(char, usize, usize)],
+) -> Option<(usize, usize, String)> {
+    let mut pos = 0usize;
+    spice_skip_garbage(chars, &mut pos);
+    if !spice_starts_with_ci(chars, pos, ".subckt") {
+        return None;
+    }
+    pos += 7;
+    // if_must<".subckt", sep, modelName, ...>: committed once the
+    //   keyword matches, so separator/name failures are errors
+    let sep_start = pos;
+    spice_skip_garbage(chars, &mut pos);
+    if pos == sep_start {
+        let (line, col) = spice_at(chars, pos);
+        return Some((line, col, spice_sep_error()));
+    }
+    let name_start = pos;
+    while pos < chars.len() && !spice_is_garbage(chars[pos].0) {
+        pos += 1;
+    }
+    if pos == name_start {
+        let (line, col) = spice_at(chars, pos);
+        return Some((line, col, "expected model name".to_string()));
+    }
+
+    // opt<sep, dotSubcktPinSequence>: pin tokens run to `space`
+    //   (not garbage); a pin is refused when dotSubcktParams
+    //   parses at its position (not_at guard).
+    loop {
+        let before_sep = pos;
+        spice_skip_garbage(chars, &mut pos);
+        if pos >= chars.len() || spice_at_comment_start(chars, pos) {
+            pos = before_sep;
+            break;
+        }
+        if spice_try_subckt_params(chars, pos).is_some() {
+            pos = before_sep;
+            break;
+        }
+        // pin name: plus<not_at<space>, any>
+        let pin_start = pos;
+        while pos < chars.len() && !matches!(chars[pos].0, ' ' | '\t' | '\u{1}') {
+            pos += 1;
+        }
+        if pos == pin_start {
+            pos = before_sep;
+            break;
+        }
+    }
+
+    // opt<sep, dotSubcktParams>
+    let before_params_sep = pos;
+    spice_skip_garbage(chars, &mut pos);
+    match spice_try_subckt_params(chars, pos) {
+        Some(end) => pos = end,
+        None => pos = before_params_sep,
+    }
+    // opt<sep> then newline
+    spice_skip_garbage(chars, &mut pos);
+    if pos < chars.len() && !spice_at_comment_start(chars, pos) {
+        let (line, col) = spice_at(chars, pos);
+        return Some((line, col, "expected newline".to_string()));
+    }
+    None
+}
 
 fn resolve_spice_model_from_source(
     schematic_path: &Path,
@@ -1397,6 +1616,62 @@ mod tests {
         assert_eq!(
             spice_library_grammar_error(".model ok R(1k)\n"),
             Some((1, 13, "expected newline".to_string()))
+        );
+    }
+
+    #[test]
+    fn dot_subckt_header_grammar_matches_native_probes() {
+        // no pins is valid (pin sequence is optional)
+        assert_eq!(spice_library_grammar_error(".subckt foo\n.ends\n"), None);
+        // "params:" consumed as a pin when params themselves fail
+        //   (dotSubcktPinName not_at<dotSubcktParams> guard)
+        assert_eq!(
+            spice_library_grammar_error(".subckt foo a b params: x\n.ends\n"),
+            None
+        );
+        // second param without '=': backtrack to after first pair,
+        //   trailing separator eaten, newline expected at 'y' (col 29)
+        assert_eq!(
+            spice_library_grammar_error(".subckt foo a b params: x=1 y\n.ends\n"),
+            Some((1, 29, "expected newline".to_string()))
+        );
+        // missing .ends: EOF position
+        assert_eq!(
+            spice_library_grammar_error(".subckt foo a b\n"),
+            Some((
+                2,
+                1,
+                "expected (possibly empty) sequence of Spice lines followed by an .ends line"
+                    .to_string()
+            ))
+        );
+        // committed if_must separator after .subckt
+        for text in [".subckt\n.ends\n", ".subcktfoo a b\n.ends\n"] {
+            assert_eq!(
+                spice_library_grammar_error(text),
+                Some((
+                    1,
+                    8,
+                    "expected token separator (one or more whitespace, parenthesis, '=', ',', or line continuation)"
+                        .to_string()
+                )),
+                "text: {text:?}"
+            );
+        }
+        // body garbage lines are tolerated (unknownLine)
+        assert_eq!(
+            spice_library_grammar_error(".subckt foo a b\nqqq garbage line\n.ends\n"),
+            None
+        );
+        // '=' is a valid pin name token (pins run to space only)
+        assert_eq!(
+            spice_library_grammar_error(".subckt foo a = b\n.ends\n"),
+            None
+        );
+        // .param form on the following line
+        assert_eq!(
+            spice_library_grammar_error(".subckt foo a b\n.param x=1\n.ends\n"),
+            None
         );
     }
 
