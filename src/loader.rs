@@ -43,6 +43,34 @@ pub struct HierarchyLink {
     pub reused_existing_child: bool,
 }
 
+// upstream: TOP_LEVEL_SHEET_INFO (include/project/project_file.h:49-68)
+// parity_status: same
+// local_kind: upstream-native
+// divergence: `uuid: None` models the upstream niluuid used for the
+//   migrated default first sheet (PROJECT_FILE::LoadFromFile); ki2 models
+//   KIIDs as optional strings throughout the loader
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TopLevelSheetInfo {
+    pub uuid: Option<String>,
+    pub name: String,
+    pub filename: String,
+}
+
+// upstream: SCHEMATIC::GetTopLevelSheets() entries under the virtual root
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: upstream returns live `SCH_SHEET*` objects parented to the
+//   virtual root; ki2 records the loaded root occurrence identity (canonical
+//   path + root-sheet uuid). `name` is the loaded root sheet's file stem, as
+//   upstream's root `SCH_SHEET` has no SHEET_NAME field text (see
+//   `root_sheet_fields`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedTopLevelSheet {
+    pub schematic_path: PathBuf,
+    pub uuid: Option<String>,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadedSheetPath {
     pub schematic_path: PathBuf,
@@ -278,6 +306,9 @@ pub struct LoadedSchematicSettings {
     //   naming-time ${NET_CLASS} resolution reads this instead of
     //   recomputing the pattern merge per label
     pub no_net_effective_netclass: String,
+    // upstream: PROJECT_FILE param "schematic.top_level_sheets"
+    //   (PARAM_LIST<TOP_LEVEL_SHEET_INFO>, project_file.cpp:58-60)
+    pub top_level_sheets: Vec<TopLevelSheetInfo>,
 }
 
 impl Default for LoadedSchematicSettings {
@@ -298,6 +329,7 @@ impl Default for LoadedSchematicSettings {
             template_field_names: Vec::new(),
             text_offset_ratio: 0.15,
             no_net_effective_netclass: "Default".to_string(),
+            top_level_sheets: Vec::new(),
         }
     }
 }
@@ -538,6 +570,34 @@ impl LoadedProjectSettings {
         }
 
         if let Some(schematic_json) = json.get("schematic").and_then(Value::as_object) {
+            // upstream: PARAM_LIST<TOP_LEVEL_SHEET_INFO>::from_json reads each
+            //   key only when present (project_file.cpp:854-874)
+            if let Some(entries) = schematic_json
+                .get("top_level_sheets")
+                .and_then(Value::as_array)
+            {
+                schematic.top_level_sheets = entries
+                    .iter()
+                    .filter_map(|entry| entry.as_object())
+                    .map(|entry| TopLevelSheetInfo {
+                        uuid: entry
+                            .get("uuid")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                        name: entry
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        filename: entry
+                            .get("filename")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                    })
+                    .collect();
+            }
+
             schematic.page_layout_descr_file = schematic_json
                 .get("page_layout_descr_file")
                 .and_then(Value::as_str)
@@ -989,6 +1049,18 @@ impl LoadResult {
     fn schematic_settings(&self) -> ActiveSchematicSettings {
         ActiveSchematicSettings::from_project_settings(self.project.as_ref())
     }
+
+    // upstream: SCHEMATIC::RootScreen() — the first top-level sheet's screen
+    //   (eeschema/schematic.cpp:407-415)
+    pub fn root_screen(&self) -> Option<&Schematic> {
+        self.top_level_sheets
+            .first()
+            .and_then(|sheet| {
+                self.schematics
+                    .iter()
+                    .find(|schematic| schematic.path == sheet.schematic_path)
+            })
+    }
 }
 
 impl LoadedProjectSettings {
@@ -1005,6 +1077,7 @@ pub struct LoadResult {
     pub schematics: Vec<Schematic>,
     pub links: Vec<HierarchyLink>,
     pub sheet_paths: Vec<LoadedSheetPath>,
+    pub top_level_sheets: Vec<LoadedTopLevelSheet>,
     pub current_sheet_instance_path: String,
     pub current_variant: Option<String>,
     pub intersheet_ref_values: HashMap<String, String>,
@@ -1494,12 +1567,58 @@ pub fn load_schematic_tree(root: &Path) -> Result<LoadResult, Error> {
     // `.kicad_prl` JSON documents so later ERC/project work can consult real settings sources.
     // Remaining divergence is limited to controller-level behavior and project settings not yet
     // modeled.
-    let project = load_companion_project_settings(root)?;
-    let project_local_settings = load_companion_project_local_settings(root)?;
+    load_schematic_trees(std::slice::from_ref(&root))
+}
+
+// upstream: EESCHEMA_HELPERS::LoadSchematic + SCHEMATIC::SetTopLevelSheets over
+//   multiple roots (eeschema/eeschema_helpers.cpp:67-135,
+//   eeschema/schematic.cpp:342-405)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: upstream's batch jobs path always loads exactly one root from
+//   the CLI-named file (`SetTopLevelSheets({rootSheet})`); multi-root
+//   assembly is the editor-facing owning model the batch path shares
+//   (BuildSheetList over `m_topLevelSheets`, `RootScreen()` = first
+//   top-level sheet's screen, `IsTopLevelSheet()` in
+//   `CONNECTION_GRAPH::ercCheckHierSheets`). ki2 mirrors the combination
+//   semantics (virtual root contributes no path segment: the first root
+//   keeps the empty instance path, additional roots take `/{root_uuid}`),
+//   while the CLI entrypoints keep calling the single-root
+//   `load_schematic_tree`, matching upstream's single-root batch load.
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub fn load_schematic_trees(roots: &[&Path]) -> Result<LoadResult, Error> {
+    let Some(primary_root) = roots.first() else {
+        // upstream: SetTopLevelSheets wxCHECK_RET(!aSheets.empty()); the
+        // editor additionally refuses to remove the last top-level sheet.
+        return Err(Error::Validation {
+            path: PathBuf::new(),
+            diagnostic: Diagnostic::validation(
+                "load_input_invalid",
+                "at least one top-level schematic is required".to_string(),
+            ),
+        });
+    };
+    let project = load_companion_project_settings(primary_root)?;
+    let project_local_settings = load_companion_project_local_settings(primary_root)?;
     let schematic_settings = ActiveSchematicSettings::from_project_settings(project.as_ref());
     let mut loader = SchematicLoader::new(project.clone());
-    let root_path = loader.load_schematic_file(root)?;
-    let mut sheet_paths = loader.build_sheet_list_sorted_by_page_numbers(&root_path);
+    let mut root_paths: Vec<PathBuf> = Vec::new();
+    for root in roots {
+        let canonical = loader.load_schematic_file(root)?;
+        // upstream: SetTopLevelSheets registers each requested sheet once
+        // under the virtual root; repeated registrations of the same file
+        // collapse onto the first occurrence.
+        if !root_paths.contains(&canonical) {
+            root_paths.push(canonical);
+        }
+    }
+    let root_path = root_paths
+        .first()
+        .cloned()
+        .expect("root paths checked non-empty above");
+    let mut sheet_paths = loader.build_sheet_list_sorted_by_page_numbers(&root_paths);
     loader.update_symbol_instance_data(&root_path, &sheet_paths);
     loader.update_sheet_instance_data(&root_path, &mut sheet_paths);
     loader.fix_legacy_power_symbol_mismatches(&root_path);
@@ -1548,10 +1667,37 @@ pub fn load_schematic_tree(root: &Path) -> Result<LoadResult, Error> {
         schematic.screen.text_offset_ratio = text_offset_ratio;
         schematic.screen.default_wire_width_iu = default_wire_width_iu;
         schematic.screen.default_bus_width_iu = default_bus_width_iu;
-        schematic.screen.is_root_screen = schematic.path == root_path;
+        // upstream: every top-level sheet's screen is a root screen under
+        //   the virtual root (SCHEMATIC::RootScreen() returns the first).
+        schematic.screen.is_root_screen = root_paths.contains(&schematic.path);
         schematic.screen.sheet_path_occurrences =
             occurrence_counts.get(index).copied().unwrap_or(0).max(1);
     }
+    // upstream: SCHEMATIC::GetTopLevelSheets() — one entry per registered
+    //   root, in registration order.
+    let top_level_sheets = root_paths
+        .iter()
+        .map(|root_path| LoadedTopLevelSheet {
+            uuid: loader
+                .loaded_by_canonical
+                .get(root_path)
+                .and_then(|index| loader.schematics.get(*index))
+                .and_then(|schematic| {
+                    schematic
+                        .root_sheet
+                        .uuid
+                        .as_ref()
+                        .or(schematic.screen.uuid.as_ref())
+                })
+                .cloned(),
+            name: root_path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or_default()
+                .to_string(),
+            schematic_path: root_path.clone(),
+        })
+        .collect();
     let mut sheet_paths_by_instance: HashMap<String, usize> = HashMap::new();
     let mut sheet_paths_by_symbol_path: HashMap<String, Vec<usize>> = HashMap::new();
     let mut sheet_parent_by_instance: HashMap<String, String> = HashMap::new();
@@ -1591,6 +1737,7 @@ pub fn load_schematic_tree(root: &Path) -> Result<LoadResult, Error> {
         schematics: loader.schematics,
         links: loader.links,
         sheet_paths,
+        top_level_sheets,
         current_sheet_instance_path: String::new(),
         current_variant: None,
         intersheet_ref_values: loader.intersheet_ref_values,
@@ -1641,7 +1788,58 @@ fn load_companion_project_json(
 // object; it exists so loader work can consult companion `.kicad_pro` state without inventing a
 // second parser.
 fn load_companion_project_settings(root: &Path) -> Result<Option<LoadedProjectSettings>, Error> {
-    load_companion_project_json(root, "kicad_pro")
+    let settings = load_companion_project_json(root, "kicad_pro")?;
+    if let Some(mut settings) = settings {
+        apply_top_level_sheets_load_migration(&mut settings);
+        Ok(Some(settings))
+    } else {
+        Ok(None)
+    }
+}
+
+// upstream: PROJECT_FILE::LoadFromFile top_level_sheets migration + stale-reference fix
+//   (common/project/project_file.cpp:688-752)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: upstream runs inside PROJECT_FILE::LoadFromFile on the live
+//   PROJECT and persists `m_wasMigrated` on the next save; ki2 applies the
+//   same two passes to the loaded companion settings only (ki2 does not write
+//   .kicad_pro files), keyed by the .kicad_pro stem as the project name.
+fn apply_top_level_sheets_load_migration(settings: &mut LoadedProjectSettings) {
+    let project_name = settings
+        .path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default()
+        .to_string();
+    let project_dir = settings.path.parent().map(Path::to_path_buf);
+
+    // Migrate from old single-root format to top_level_sheets format: an
+    // empty list gets one default entry with the niluuid.
+    if settings.schematic.top_level_sheets.is_empty() {
+        settings.schematic.top_level_sheets.push(TopLevelSheetInfo {
+            uuid: None,
+            name: project_name.clone(),
+            filename: format!("{project_name}.kicad_sch"),
+        });
+        return;
+    }
+
+    // Template-copy case: entries may still reference the template's
+    // schematic filenames; rewrite them when the project-named file exists.
+    let Some(project_dir) = project_dir else {
+        return;
+    };
+    for sheet in &mut settings.schematic.top_level_sheets {
+        if project_dir.join(&sheet.filename).exists() {
+            continue;
+        }
+        let expected = format!("{project_name}.kicad_sch");
+        if project_dir.join(&expected).exists() {
+            sheet.filename = expected;
+            sheet.name = project_name.clone();
+        }
+    }
 }
 
 // Upstream parity: local helper for project-local settings discovery. This is not a 1:1 upstream
@@ -1917,45 +2115,63 @@ impl SchematicLoader {
     // split out locally, but this routine owns root sheet-path seeding, root-page capture, and the
     // final sorted loaded-sheet list. Direct re-audit plus current tests leave no active mismatch
     // here in the present `LoadedSheetPath` model.
-    fn build_sheet_list_sorted_by_page_numbers(&self, root_path: &Path) -> Vec<LoadedSheetPath> {
-        let Some(root_index) = self.loaded_by_canonical.get(root_path) else {
-            return Vec::new();
-        };
-        let root = &self.schematics[*root_index];
-        let Some(root_uuid) = root
-            .root_sheet
-            .uuid
-            .as_ref()
-            .or(root.screen.uuid.as_ref())
-            .cloned()
-        else {
-            return Vec::new();
-        };
+    fn build_sheet_list_sorted_by_page_numbers(&self, root_paths: &[PathBuf]) -> Vec<LoadedSheetPath> {
+        // upstream: SCHEMATIC::BuildSheetListSortedByPageNumbers builds one
+        //   SCH_SHEET_LIST per top-level sheet (registration order) and sorts
+        //   the concatenation once by page number
+        //   (eeschema/schematic.cpp:2127-2162, sch_sheet_path.cpp:1112-1144).
+        let mut sheet_paths = Vec::new();
+        for (position, root_path) in root_paths.iter().enumerate() {
+            let Some(root_index) = self.loaded_by_canonical.get(root_path) else {
+                continue;
+            };
+            let root = &self.schematics[*root_index];
+            let Some(root_uuid) = root
+                .root_sheet
+                .uuid
+                .as_ref()
+                .or(root.screen.uuid.as_ref())
+                .cloned()
+            else {
+                continue;
+            };
 
-        let mut sheet_paths = vec![LoadedSheetPath {
-            schematic_path: root_path.to_path_buf(),
-            instance_path: String::new(),
-            symbol_path: format!("/{root_uuid}"),
-            sheet_uuid: Some(root_uuid.clone()),
-            sheet_name: None,
-            page: root.screen.root_sheet_page.clone().or_else(|| {
-                root.screen
-                    .sheet_instances
-                    .iter()
-                    .find(|instance| {
-                        // upstream: parser maps the root instance path "/"
-                        //   to the empty KIID path (parseSheetInstanceData)
-                        instance.path.is_empty()
-                            || instance.path == "/"
-                            || instance.path == format!("/{root_uuid}")
-                    })
-                    .and_then(|instance| instance.page.clone())
-            }),
-            sheet_number: 0,
-            sheet_count: 0,
-        }];
+            // upstream: SCH_SHEET_PATH::Path() strips the virtual root
+            //   (niluuid) from instance paths; ki2 folds the first root's
+            //   uuid into its children's paths and keeps the root occurrence
+            //   itself on the empty instance path. Additional top-level
+            //   sheets keep their own uuid as the first path segment, exactly
+            //   like a non-root sheet under the stripped virtual root.
+            let instance_path = if position == 0 {
+                String::new()
+            } else {
+                format!("/{root_uuid}")
+            };
+            sheet_paths.push(LoadedSheetPath {
+                schematic_path: root_path.clone(),
+                instance_path,
+                symbol_path: format!("/{root_uuid}"),
+                sheet_uuid: Some(root_uuid.clone()),
+                sheet_name: None,
+                page: root.screen.root_sheet_page.clone().or_else(|| {
+                    root.screen
+                        .sheet_instances
+                        .iter()
+                        .find(|instance| {
+                            // upstream: parser maps the root instance path "/"
+                            //   to the empty KIID path (parseSheetInstanceData)
+                            instance.path.is_empty()
+                                || instance.path == "/"
+                                || instance.path == format!("/{root_uuid}")
+                        })
+                        .and_then(|instance| instance.page.clone())
+                }),
+                sheet_number: 0,
+                sheet_count: 0,
+            });
 
-        self.build_child_sheet_paths(root_path, &format!("/{root_uuid}"), &mut sheet_paths);
+            self.build_child_sheet_paths(root_path, &format!("/{root_uuid}"), &mut sheet_paths);
+        }
         sort_loaded_sheet_paths(&mut sheet_paths);
         sheet_paths
     }
@@ -5377,6 +5593,17 @@ pub(crate) fn parent_loaded_sheet_path<'a>(
     sheet_paths: &'a [LoadedSheetPath],
     loaded_path: &LoadedSheetPath,
 ) -> Option<&'a LoadedSheetPath> {
+    // A one-segment symbol path is a top-level occurrence under the virtual
+    // root (upstream `SCH_SHEET_PATH::Path()` strips the niluuid virtual
+    // root, so a top-level sheet's path is exactly its own uuid); it has no
+    // parent occurrence.
+    if !loaded_path
+        .symbol_path
+        .trim_start_matches('/')
+        .contains('/')
+    {
+        return None;
+    }
     let parent_symbol_path = loaded_path
         .symbol_path
         .rsplit_once('/')

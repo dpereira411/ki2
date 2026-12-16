@@ -558,6 +558,38 @@ Allowed `local_kind` values:
   blocker: still reduced controller/settings model rather than KiCad's full controller object graph
   notes: this is the main loader owner boundary and is already documented at the right level
 
+- upstream: `SCHEMATIC` virtual root / multi-top-level-sheet model
+  (`SCHEMATIC::SetTopLevelSheets`, `GetTopLevelSheets`, `RootScreen()`,
+  `PROJECT_FILE::LoadFromFile` top_level_sheets migration +
+  `PARAM_LIST<TOP_LEVEL_SHEET_INFO>` json, `SCH_SHEET_LIST::BuildSheetList`
+  over multiple roots via `BuildSheetListSortedByPageNumbers`)
+  local: `src/loader.rs::{load_schematic_trees, TopLevelSheetInfo,
+    LoadedTopLevelSheet, apply_top_level_sheets_load_migration,
+    build_sheet_list_sorted_by_page_numbers (multi-root seeding),
+    parent_loaded_sheet_path root guard}`, `src/core.rs::SchematicProject
+    top_level_sheets accessors`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - `tests/loader_hierarchy.rs::multi_top_level_sheets_build_combined_hierarchy_over_multiple_roots`
+      (2 roots + 1 child each = 4 paths, registration order, RootScreen() =
+      first root, per-root instance-path encoding, root occurrence keeps its
+      own file's root-instance page, combined page sort, contiguous numbering)
+    - `tests/loader_hierarchy.rs::multi_top_level_sheets_reorder_and_shrink_rebuild_hierarchy`
+      (reorder changes first top-level sheet; shrunk root list rebuilds;
+      empty root list errors)
+    - `tests/loader_hierarchy.rs::top_level_sheet_info_serialization_matches_project_file_param`
+      (struct eq/neq, 3-entry round-trip, missing-uuid-key → None, migration
+      default with niluuid, stale-reference filename rewrite)
+  blocker: batch CLI path keeps single-root loading exactly like upstream
+    `EESCHEMA_HELPERS::LoadSchematic` (`SetTopLevelSheets({rootSheet})`);
+    multi-root assembly is editor-only upstream, so `load_schematic_trees` is
+    the owning model port exercised by tests, not by a Phase 1 CLI entrypoint
+    yet; runtime `AddTopLevelSheet`/`RemoveTopLevelSheet` mutation APIs remain
+    editor-only and unported
+  notes: mapped against the 13 active cases in test_multi_top_level_sheets.cpp
+    and test_flat_hierarchy.cpp in TEST_PARITY.md
+
 - upstream: hierarchy expansion / path construction
   local: `SchematicLoader::{load_hierarchy, load_child_sheet, build_sheet_list_sorted_by_page_numbers, update_sheet_instance_data}`
   status: partial

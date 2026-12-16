@@ -102,8 +102,13 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
 Filter against `tools/phase1_reachability.py` to skip GUI/editor/save-as/SPICE-only cases:
 - [ ] `JUNCTION_HELPERS::AnalyzePoint(EE_RTREE)` / `POINT_INFO` (14 upstream cases; unblocks
   `ERCFourWayJunctions` above).
-- [ ] Multi-top-level-sheet loading (`SCHEMATIC` virtual root, `TOP_LEVEL_SHEET_INFO`,
-  `top_level_sheets`, `BuildSheetList` over multiple roots — 15 upstream cases).
+- [x] Multi-top-level-sheet loading (`SCHEMATIC` virtual root, `TOP_LEVEL_SHEET_INFO`,
+  `top_level_sheets`, `BuildSheetList` over multiple roots — 15 upstream cases) — done
+  2026-12-16: `load_schematic_trees` multi-root load + `TopLevelSheetInfo` project-file
+  parsing/migration landed; 13 active cases mapped in TEST_PARITY.md (10 equivalent,
+  2 partial editor-only mutation, 1 skipped-upstream/commented-out); runtime
+  `AddTopLevelSheet`/`RemoveTopLevelSheet` editor mutation APIs remain unported
+  (no CLI-reachable caller).
 - [ ] CLI-reachable `SCH_PIN` / `SCH_SYMBOL` / `SCH_SHEET` / `SCH_SHEET_PATH` / `SCH_SCREEN` /
   `LIB_SYMBOL` methods needed by load, ERC, netlist, and BOM.
 - [x] Non-determinism test-oracle migration, part 1 (see `determinism.md`) — done 2026-12-16:

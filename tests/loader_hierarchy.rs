@@ -20,7 +20,7 @@ use ki2::core::SchematicProject;
 use ki2::diagnostic::{DiagnosticKind, Severity};
 use ki2::erc;
 use ki2::error::Error;
-use ki2::loader::{DrawingSheetSource, load_schematic_tree};
+use ki2::loader::{DrawingSheetSource, load_schematic_tree, load_schematic_trees};
 use ki2::model::{
     EmbeddedFileType, FieldAutoplacement, FillType, Group, LabelKind, LabelShape, LabelSpin,
     LineKind, MirrorAxis, PropertyKind, ResolvedSimLibrary, ResolvedSimModelKind, SchItem,
@@ -12270,3 +12270,442 @@ fn sheet_rule_area_containment_uses_insert_time_field_text() {
     assert!(!tokens.contains("SHEETCLASS"), "{tokens}");
 }
 
+
+// upstream: qa/tests/eeschema/test_multi_top_level_sheets.cpp::TestAddTopLevelSheet
+//   ::TestAddMultipleTopLevelSheets ::TestBuildSheetListWithMultipleRoots and
+//   test_flat_hierarchy.cpp::TestAddTopLevelSheets ::TestBuildSheetList
+//   (SCHEMATIC::SetTopLevelSheets / BuildSheetListSortedByPageNumbers over
+//   multiple roots; see TEST_PARITY.md)
+#[test]
+fn multi_top_level_sheets_build_combined_hierarchy_over_multiple_roots() {
+    let dir = std::env::temp_dir().join(format!(
+        "ki2_multi_top_level_sheets_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("mkdir");
+
+    const ROOT1_UUID: &str = "10000000-0000-0000-0000-000000000001";
+    const CHILD_A_UUID: &str = "10000000-0000-0000-0000-000000000002";
+    const ROOT2_UUID: &str = "20000000-0000-0000-0000-000000000001";
+    const CHILD_B_UUID: &str = "20000000-0000-0000-0000-000000000002";
+
+    let root1_path = dir.join("root_one.kicad_sch");
+    let root2_path = dir.join("root_two.kicad_sch");
+    let child_a_path = dir.join("child_a.kicad_sch");
+    let child_b_path = dir.join("child_b.kicad_sch");
+
+    fs::write(
+        &root1_path,
+        format!(
+            r#"(kicad_sch
+  (version 20231120)
+  (generator "ki2")
+  (uuid "{ROOT1_UUID}")
+  (paper "A4")
+  (sheet (at 0 0) (size 10 10) (uuid "{CHILD_A_UUID}")
+    (property "Sheetname" "ChildA")
+    (property "Sheetfile" "child_a.kicad_sch"))
+  (sheet_instances
+    (path "" (page "1"))
+    (path "/{ROOT1_UUID}/{CHILD_A_UUID}" (page "2"))))
+"#
+        ),
+    )
+    .expect("write root1");
+    fs::write(
+        &root2_path,
+        format!(
+            r#"(kicad_sch
+  (version 20231120)
+  (generator "ki2")
+  (uuid "{ROOT2_UUID}")
+  (paper "A4")
+  (sheet (at 0 0) (size 10 10) (uuid "{CHILD_B_UUID}")
+    (property "Sheetname" "ChildB")
+    (property "Sheetfile" "child_b.kicad_sch"))
+  (sheet_instances
+    (path "" (page "3"))
+    (path "/{ROOT2_UUID}/{CHILD_B_UUID}" (page "4"))))
+"#
+        ),
+    )
+    .expect("write root2");
+    fs::write(
+        &child_a_path,
+        format!(
+            r#"(kicad_sch
+  (version 20231120)
+  (generator "ki2")
+  (uuid "{CHILD_A_UUID}")
+  (paper "A4"))"#
+        ),
+    )
+    .expect("write child a");
+    fs::write(
+        &child_b_path,
+        format!(
+            r#"(kicad_sch
+  (version 20231120)
+  (generator "ki2")
+  (uuid "{CHILD_B_UUID}")
+  (paper "A4"))"#
+        ),
+    )
+    .expect("write child b");
+
+    // The loader canonicalizes fixture paths (macOS /private/var prefix).
+    let root1_path = root1_path.canonicalize().expect("canonicalize root1");
+    let root2_path = root2_path.canonicalize().expect("canonicalize root2");
+    let child_a_path = child_a_path.canonicalize().expect("canonicalize child a");
+    let child_b_path = child_b_path.canonicalize().expect("canonicalize child b");
+
+    let loaded =
+        load_schematic_trees(&[&root1_path, &root2_path]).expect("load both roots");
+
+    // Two top-level sheets plus one child each: 4 sheet paths, matching the
+    // upstream TestBuildSheetListWithMultipleRoots count of
+    // 2 top-level + 2 children.
+    assert_eq!(loaded.schematics.len(), 4);
+    assert_eq!(loaded.sheet_paths.len(), 4);
+
+    // upstream: GetTopLevelSheets() keeps registration order; RootScreen()
+    // is the first top-level sheet's screen.
+    assert_eq!(loaded.top_level_sheets.len(), 2);
+    assert_eq!(loaded.top_level_sheets[0].schematic_path, root1_path);
+    assert_eq!(loaded.top_level_sheets[0].uuid.as_deref(), Some(ROOT1_UUID));
+    assert_eq!(loaded.top_level_sheets[0].name, "root_one");
+    assert_eq!(loaded.top_level_sheets[1].schematic_path, root2_path);
+    assert_eq!(loaded.top_level_sheets[1].uuid.as_deref(), Some(ROOT2_UUID));
+    assert_eq!(
+        loaded.root_screen().map(|schematic| schematic.path.as_path()),
+        Some(root1_path.as_path())
+    );
+
+    // The first root keeps the empty instance path (upstream: the virtual
+    // root is stripped from SCH_SHEET_PATH::Path() and the root occurrence
+    // carries the root instance); the second root keeps its own uuid as the
+    // first path segment.
+    let root1_occurrence = loaded
+        .sheet_paths
+        .iter()
+        .find(|sheet_path| sheet_path.schematic_path == root1_path)
+        .expect("root1 occurrence");
+    assert_eq!(root1_occurrence.instance_path, "");
+    assert_eq!(root1_occurrence.page.as_deref(), Some("1"));
+    let root2_occurrence = loaded
+        .sheet_paths
+        .iter()
+        .find(|sheet_path| sheet_path.schematic_path == root2_path)
+        .expect("root2 occurrence");
+    assert_eq!(root2_occurrence.instance_path, format!("/{ROOT2_UUID}"));
+    // upstream: the root occurrence of each top-level sheet keeps its own
+    // file's root sheet instance (parseSheetInstanceData maps the file-level
+    // root instance to the empty KIID path), so root2's `(path "" (page
+    // "3"))` gives its occurrence page "3" even though
+    // UpdateSheetInstanceData reads only RootScreen()'s sheet_instances for
+    // child pages.
+    assert_eq!(root2_occurrence.page.as_deref(), Some("3"));
+
+    let child_a_occurrence = loaded
+        .sheet_paths
+        .iter()
+        .find(|sheet_path| sheet_path.schematic_path == child_a_path)
+        .expect("child a occurrence");
+    assert_eq!(
+        child_a_occurrence.instance_path,
+        format!("/{ROOT1_UUID}/{CHILD_A_UUID}")
+    );
+    assert_eq!(child_a_occurrence.page.as_deref(), Some("2"));
+    let child_b_occurrence = loaded
+        .sheet_paths
+        .iter()
+        .find(|sheet_path| sheet_path.schematic_path == child_b_path)
+        .expect("child b occurrence");
+    assert_eq!(
+        child_b_occurrence.instance_path,
+        format!("/{ROOT2_UUID}/{CHILD_B_UUID}")
+    );
+    assert_eq!(child_b_occurrence.page, None);
+
+    // Page ordering sorts the concatenated per-root lists once
+    // (upstream SortByPageNumbers over the combined list).
+    let ordered_paths: Vec<String> = loaded
+        .sheet_paths
+        .iter()
+        .map(|sheet_path| sheet_path.instance_path.clone())
+        .collect();
+    assert_eq!(
+        ordered_paths,
+        vec![
+            "".to_string(),
+            format!("/{ROOT1_UUID}/{CHILD_A_UUID}"),
+            format!("/{ROOT2_UUID}"),
+            format!("/{ROOT2_UUID}/{CHILD_B_UUID}"),
+        ]
+    );
+
+    // Contiguous sheet numbering across the combined hierarchy
+    // (upstream SetSheetNumberAndCount runs over the full list).
+    assert_eq!(
+        loaded
+            .sheet_paths
+            .iter()
+            .map(|sheet_path| sheet_path.sheet_number)
+            .collect::<Vec<_>>(),
+        vec![1, 2, 3, 4]
+    );
+    assert!(loaded
+        .sheet_paths
+        .iter()
+        .all(|sheet_path| sheet_path.sheet_count == 4));
+
+    // Parent ownership: each child's parent is its own root occurrence, and
+    // both root occurrences are parentless (upstream IsTopLevelSheet()).
+    let project = SchematicProject::from_load_result(loaded);
+    assert_eq!(
+        project
+            .parent_sheet_path(&format!("/{ROOT1_UUID}/{CHILD_A_UUID}"))
+            .map(|sheet_path| sheet_path.instance_path.as_str()),
+        Some("")
+    );
+    assert_eq!(
+        project
+            .parent_sheet_path(&format!("/{ROOT2_UUID}/{CHILD_B_UUID}"))
+            .map(|sheet_path| sheet_path.instance_path.as_str()),
+        Some(format!("/{ROOT2_UUID}").as_str())
+    );
+    assert!(project
+        .parent_sheet_path(&format!("/{ROOT2_UUID}"))
+        .is_none());
+    assert!(project.is_top_level_schematic(&root1_path));
+    assert!(project.is_top_level_schematic(&root2_path));
+    assert!(!project.is_top_level_schematic(&child_a_path));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// upstream: qa/tests/eeschema/test_multi_top_level_sheets.cpp
+//   ::TestHierarchyUpdatesOnSheetOperations ::TestRemoveTopLevelSheet and
+//   test_flat_hierarchy.cpp::TestRemoveTopLevelSheet (root reordering /
+//   removal rebuild the hierarchy; the final top-level sheet cannot be
+//   removed). See TEST_PARITY.md.
+#[test]
+fn multi_top_level_sheets_reorder_and_shrink_rebuild_hierarchy() {
+    let dir = std::env::temp_dir().join(format!(
+        "ki2_multi_top_level_reorder_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("mkdir");
+
+    let base_path = dir.join("base.kicad_sch");
+    let copy_path = dir.join("copy.kicad_sch");
+    for (path, uuid) in [
+        (&base_path, "30000000-0000-0000-0000-000000000001"),
+        (&copy_path, "30000000-0000-0000-0000-000000000002"),
+    ] {
+        fs::write(
+            path,
+            format!(
+                r#"(kicad_sch
+  (version 20231120)
+  (generator "ki2")
+  (uuid "{uuid}")
+  (paper "A4"))"#
+            ),
+        )
+        .expect("write root");
+    }
+    let base_path = base_path.canonicalize().expect("canonicalize base");
+    let copy_path = copy_path.canonicalize().expect("canonicalize copy");
+
+    // Reordering the requested roots moves RootScreen() to the new first
+    // entry while the combined hierarchy keeps both trees.
+    let reordered = load_schematic_trees(&[&copy_path, &base_path]).expect("load reordered");
+    assert_eq!(reordered.sheet_paths.len(), 2);
+    assert_eq!(
+        reordered
+            .top_level_sheets
+            .first()
+            .map(|sheet| sheet.name.as_str()),
+        Some("copy")
+    );
+    assert_eq!(
+        reordered
+            .root_screen()
+            .map(|schematic| schematic.path.as_path()),
+        Some(copy_path.as_path())
+    );
+
+    // Removing one top-level sheet keeps the remaining hierarchy valid;
+    // the single remaining entry backs RootScreen().
+    let removed = load_schematic_trees(&[&copy_path]).expect("load single root");
+    assert_eq!(removed.sheet_paths.len(), 1);
+    assert_eq!(
+        removed
+            .top_level_sheets
+            .first()
+            .map(|sheet| sheet.name.as_str()),
+        Some("copy")
+    );
+
+    // upstream: RemoveTopLevelSheet refuses to remove the final remaining
+    // sheet and SetTopLevelSheets rejects an empty list (wxCHECK_RET).
+    assert!(load_schematic_trees(&[]).is_err());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// upstream: qa/tests/eeschema/test_multi_top_level_sheets.cpp
+//   ::TestTopLevelSheetInfoSerialization and
+//   test_flat_hierarchy.cpp::TestProjectFileSerialization
+//   (TOP_LEVEL_SHEET_INFO equality + PROJECT_FILE
+//   "schematic.top_level_sheets" param with the LoadFromFile migration and
+//   stale-reference fixing). See TEST_PARITY.md.
+#[test]
+fn top_level_sheet_info_serialization_matches_project_file_param() {
+    // Struct equality over all three fields (upstream operator==/!=).
+    let info = ki2::loader::TopLevelSheetInfo {
+        uuid: Some("40000000-0000-0000-0000-000000000001".to_string()),
+        name: "TestSheet".to_string(),
+        filename: "test_sheet.kicad_sch".to_string(),
+    };
+    assert_eq!(
+        info,
+        ki2::loader::TopLevelSheetInfo {
+            uuid: info.uuid.clone(),
+            name: "TestSheet".to_string(),
+            filename: "test_sheet.kicad_sch".to_string(),
+        }
+    );
+    assert_ne!(
+        info,
+        ki2::loader::TopLevelSheetInfo {
+            uuid: None,
+            name: "OtherSheet".to_string(),
+            filename: "other_sheet.kicad_sch".to_string(),
+        }
+    );
+
+    let dir = std::env::temp_dir().join(format!(
+        "ki2_top_level_sheet_info_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("proj.kicad_sch");
+    fs::write(
+        &root_path,
+        r#"(kicad_sch (version 20231120) (generator "ki2"))"#,
+    )
+    .expect("write schematic");
+    let root_path = root_path.canonicalize().expect("canonicalize root");
+
+    // Explicit entries round-trip uuid/name/filename exactly. The referenced
+    // files must exist, otherwise upstream's stale-reference fix
+    // (project_file.cpp:727-745) would rewrite them to proj.kicad_sch.
+    for name in ["main.kicad_sch", "power.kicad_sch", "interface.kicad_sch"] {
+        fs::write(
+            dir.join(name),
+            r#"(kicad_sch (version 20231120) (generator "ki2"))"#,
+        )
+        .expect("write referenced sheet");
+    }
+    let project_path = dir.join("proj.kicad_pro");
+    fs::write(
+        &project_path,
+        r#"{
+  "schematic": {
+    "top_level_sheets": [
+      {"uuid": "40000000-0000-0000-0000-000000000001", "name": "Main Sheet", "filename": "main.kicad_sch"},
+      {"uuid": "40000000-0000-0000-0000-000000000002", "name": "Power Sheet", "filename": "power.kicad_sch"},
+      {"name": "Interface Sheet", "filename": "interface.kicad_sch"}
+    ]
+  }
+}"#,
+    )
+    .expect("write project");
+    let loaded = load_schematic_tree(&root_path).expect("load tree");
+    let project = loaded.project.as_ref().expect("companion project");
+    let sheets = &project.schematic.top_level_sheets;
+    assert_eq!(sheets.len(), 3);
+    assert_eq!(sheets[0].name, "Main Sheet");
+    assert_eq!(sheets[0].filename, "main.kicad_sch");
+    assert_eq!(
+        sheets[0].uuid.as_deref(),
+        Some("40000000-0000-0000-0000-000000000001")
+    );
+    assert_eq!(sheets[1].name, "Power Sheet");
+    assert_eq!(sheets[1].filename, "power.kicad_sch");
+    // upstream from_json reads each key only when present.
+    assert_eq!(sheets[2].uuid, None);
+    assert_eq!(sheets[2].name, "Interface Sheet");
+
+    // Migration: a .kicad_pro without top_level_sheets gets the default
+    // single entry keyed by the project name with the niluuid.
+    let migration_dir = dir.join("migration");
+    fs::create_dir_all(&migration_dir).expect("mkdir");
+    let migrated_root = migration_dir.join("myproj.kicad_sch");
+    fs::write(
+        &migrated_root,
+        r#"(kicad_sch (version 20231120) (generator "ki2"))"#,
+    )
+    .expect("write schematic");
+    let migrated_root = migrated_root.canonicalize().expect("canonicalize migrated root");
+    fs::write(
+        migration_dir.join("myproj.kicad_pro"),
+        r#"{ "meta": {} }"#,
+    )
+    .expect("write project");
+    let migrated = load_schematic_tree(&migrated_root).expect("load migrated tree");
+    let migrated_sheets = &migrated
+        .project
+        .as_ref()
+        .expect("companion project")
+        .schematic
+        .top_level_sheets;
+    assert_eq!(
+        migrated_sheets,
+        &vec![ki2::loader::TopLevelSheetInfo {
+            uuid: None,
+            name: "myproj".to_string(),
+            filename: "myproj.kicad_sch".to_string(),
+        }]
+    );
+
+    // Stale-reference fixing: a template-copied .kicad_pro referencing a
+    // filename that does not exist is rewritten to the project-named file.
+    let stale_dir = dir.join("stale");
+    fs::create_dir_all(&stale_dir).expect("mkdir");
+    let stale_root = stale_dir.join("renamed.kicad_sch");
+    fs::write(
+        &stale_root,
+        r#"(kicad_sch (version 20231120) (generator "ki2"))"#,
+    )
+    .expect("write schematic");
+    let stale_root = stale_root.canonicalize().expect("canonicalize stale root");
+    fs::write(
+        stale_dir.join("renamed.kicad_pro"),
+        r#"{
+  "schematic": {
+    "top_level_sheets": [
+      {"uuid": "40000000-0000-0000-0000-000000000003", "name": "Template", "filename": "template.kicad_sch"}
+    ]
+  }
+}"#,
+    )
+    .expect("write project");
+    let stale = load_schematic_tree(&stale_root).expect("load stale tree");
+    let stale_sheets = &stale
+        .project
+        .as_ref()
+        .expect("companion project")
+        .schematic
+        .top_level_sheets;
+    assert_eq!(stale_sheets.len(), 1);
+    assert_eq!(stale_sheets[0].name, "renamed");
+    assert_eq!(stale_sheets[0].filename, "renamed.kicad_sch");
+
+    let _ = fs::remove_dir_all(&dir);
+}

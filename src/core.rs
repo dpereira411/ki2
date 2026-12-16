@@ -28,6 +28,9 @@ pub struct SchematicProject {
     pub schematics: Vec<Schematic>,
     pub links: Vec<HierarchyLink>,
     pub sheet_paths: Vec<LoadedSheetPath>,
+    // upstream: SCHEMATIC::GetTopLevelSheets() — the roots registered under
+    //   the virtual root, in registration order; entry 0 backs RootScreen().
+    pub top_level_sheets: Vec<crate::loader::LoadedTopLevelSheet>,
     pub current_sheet_instance_path: String,
     pub current_variant: Option<String>,
     intersheet_ref_values: HashMap<String, String>,
@@ -133,6 +136,7 @@ impl SchematicProject {
             schematics: load.schematics,
             links: load.links,
             sheet_paths: load.sheet_paths,
+            top_level_sheets: load.top_level_sheets,
             current_sheet_instance_path: load.current_sheet_instance_path,
             current_variant: load.current_variant,
             intersheet_ref_values: load.intersheet_ref_values,
@@ -162,6 +166,28 @@ impl SchematicProject {
 
     pub fn root(&self) -> Option<&Schematic> {
         self.schematic(&self.root_path)
+    }
+
+    // upstream: SCHEMATIC::RootScreen() — the virtual root's screen is only a
+    //   container; callers want the first top-level sheet's screen
+    //   (eeschema/schematic.cpp:407-415).
+    pub fn root_screen(&self) -> Option<&Schematic> {
+        self.top_level_sheets
+            .first()
+            .and_then(|sheet| self.schematic(&sheet.schematic_path))
+    }
+
+    // upstream: SCHEMATIC::GetTopLevelSheets() (eeschema/schematic.cpp:2050)
+    pub fn top_level_sheets(&self) -> &[crate::loader::LoadedTopLevelSheet] {
+        &self.top_level_sheets
+    }
+
+    // upstream: SCHEMATIC::IsTopLevelSheet() membership test
+    //   (eeschema/schematic.cpp:2123-2125)
+    pub fn is_top_level_schematic(&self, schematic_path: &Path) -> bool {
+        self.top_level_sheets
+            .iter()
+            .any(|sheet| sheet.schematic_path == schematic_path)
     }
 
     pub fn root_sheet_path(&self) -> Option<&LoadedSheetPath> {
