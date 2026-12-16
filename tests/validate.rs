@@ -5433,6 +5433,175 @@ fn erc_simulation_model_issues_report_create_model_messages() {
 }
 
 #[test]
+fn erc_simulation_model_issues_report_library_reading_errors() {
+    // upstream: with a base model present, ReadDataFields throws
+    //   for unknown pins/params and malformed Sim.Params are
+    //   reported (Create(baseModel) catch); without a library the
+    //   raw fallback swallows them. Verified vs kicad-cli probe225.
+    let lib_symbol = r#"(symbol "Device:NMOS"
+      (symbol "NMOS_1_1"
+        (pin passive line (at 0 5.08 0) (length 2.54) (name "D" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at -2.54 0 0) (length 2.54) (name "G" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 0 -5.08 0) (length 2.54) (name "S" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 2.54 0 0) (length 2.54) (name "B" (effects (font (size 1.27 1.27)))) (number "4" (effects (font (size 1.27 1.27))))))))"#;
+    let symbol = |reference: &str, x: i32, extra: &str| {
+        format!(
+            r#"  (symbol (lib_id "Device:NMOS") (at {x} 50 0) (unit 1)
+    (uuid "40000000-0000-0000-0000-0000000000{reference}0")
+    (property "Reference" "{reference}" (at {x} 48 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "NMOS" (at {x} 52 0) (effects (font (size 1.27 1.27))))
+    (property "Sim.Library" "good.lib.spice" (at {x} 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Name" "nmos1" (at {x} 50 0) (effects (font (size 1.27 1.27)) hide))
+{extra}    (pin "1" (uuid "40000000-0000-0000-0000-0000000001{reference}0"))
+    (pin "2" (uuid "40000000-0000-0000-0000-0000000002{reference}0"))
+    (pin "3" (uuid "40000000-0000-0000-0000-0000000003{reference}0"))
+    (pin "4" (uuid "40000000-0000-0000-0000-0000000004{reference}0"))
+  )"#
+        )
+    };
+    let src = format!(
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "40000000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (lib_symbols
+    {lib_symbol}
+{symbol_v1}
+{symbol_v2}
+{symbol_v3}
+)"#,
+        symbol_v1 = symbol(
+            "V1",
+            30,
+            "    (property \"Sim.Device\" \"NMOS\" (at 30 50 0) (effects (font (size 1.27 1.27)) hide))\n    (property \"Sim.Pins\" \"1=Foo 2=G 3=S 4=B\" (at 30 50 0) (effects (font (size 1.27 1.27)) hide))\n"
+        ),
+        symbol_v2 = symbol(
+            "V2",
+            50,
+            "    (property \"Sim.Device\" \"NMOS\" (at 50 50 0) (effects (font (size 1.27 1.27)) hide))\n    (property \"Sim.Params\" \"bogus=1\" (at 50 50 0) (effects (font (size 1.27 1.27)) hide))\n"
+        ),
+        symbol_v3 = symbol(
+            "V3",
+            70,
+            "    (property \"Sim.Device\" \"NMOS\" (at 70 50 0) (effects (font (size 1.27 1.27)) hide))\n    (property \"Sim.Params\" \"vto\" (at 70 50 0) (effects (font (size 1.27 1.27)) hide))\n"
+        ),
+    );
+    let path = temp_schematic("erc_sim_model_reading_errors", &src);
+    let good_lib = path.parent().expect("temp dir").join("good.lib.spice");
+    fs::write(
+        &good_lib,
+        ".model nmos1 NMOS(level=1 vto=0.5 kp=1e-4)\n",
+    )
+    .expect("write good library");
+    let pro_path = path.with_extension("kicad_pro");
+    fs::write(
+        &pro_path,
+        r#"{"meta": {"filename": "x.kicad_pro", "version": 1}, "erc": {"rule_severities": {"simulation_model_issue": "error"}}, "sheets": [["40000000-0000-0000-0000-000000000001", "root"]]}"#,
+    )
+    .expect("write companion project");
+    let loaded = load_schematic_tree(Path::new(&path)).expect("must load");
+    let project = SchematicProject::from_load_result(loaded);
+    let diagnostics = erc::run(&project);
+    let mut messages: Vec<String> = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "erc-simulation-model-issue")
+        .map(|diagnostic| diagnostic.message.clone())
+        .collect();
+    messages.sort();
+    let mut expected = vec![
+        "Error reading simulation model from symbol '':\nSim.Params field:1:4: expected '='"
+            .to_string(),
+        "Error reading simulation model from symbol '':\nUnknown simulation model parameter 'bogus'"
+            .to_string(),
+        "Error reading simulation model from symbol '':\nUnknown simulation model pin 'Foo'"
+            .to_string(),
+    ];
+    expected.sort();
+    assert_eq!(messages, expected);
+    let _ = fs::remove_file(&path);
+    let _ = fs::remove_file(&pro_path);
+    let _ = fs::remove_file(&good_lib);
+}
+
+#[test]
+fn erc_simulation_model_subckt_pin_names_match_before_index_fallback() {
+    // upstream: SIM_MODEL::AssignSymbolPinNumberToModelPin matches
+    //   the exact model pin name first ("99" is a subckt formal pin
+    //   name, not an out-of-range index) and only then falls back
+    //   to a 1-based strtol index; verified against native fixtures
+    //   legacy_sallen_key/legacy_laser_driver (0 unknown-pin markers)
+    let lib_symbol = r#"(symbol "Device:NMOS"
+      (symbol "NMOS_1_1"
+        (pin passive line (at 0 5.08 0) (length 2.54) (name "D" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at -2.54 0 0) (length 2.54) (name "G" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 0 -5.08 0) (length 2.54) (name "S" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 2.54 0 0) (length 2.54) (name "B" (effects (font (size 1.27 1.27)))) (number "4" (effects (font (size 1.27 1.27))))))))"#;
+    let symbol = |reference: &str, x: i32, pins: &str| {
+        format!(
+            r#"  (symbol (lib_id "Device:NMOS") (at {x} 50 0) (unit 1)
+    (uuid "40000000-0000-0000-0000-0000000000{reference}0")
+    (property "Reference" "{reference}" (at {x} 48 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "NMOS" (at {x} 52 0) (effects (font (size 1.27 1.27))))
+    (property "Sim.Library" "pins.lib.spice" (at {x} 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Name" "q" (at {x} 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Device" "NMOS" (at {x} 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Pins" "{pins}" (at {x} 50 0) (effects (font (size 1.27 1.27)) hide))
+    (pin "1" (uuid "40000000-0000-0000-0000-0000000001{reference}0"))
+    (pin "2" (uuid "40000000-0000-0000-0000-0000000002{reference}0"))
+    (pin "3" (uuid "40000000-0000-0000-0000-0000000003{reference}0"))
+    (pin "4" (uuid "40000000-0000-0000-0000-0000000004{reference}0"))
+  )"#
+        )
+    };
+    let src = format!(
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "40000000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (lib_symbols
+    {lib_symbol}
+{symbol_u1}
+{symbol_u2}
+)"#,
+        symbol_u1 = symbol("U1", 30, "1=1 2=2 3=99 4=45"),
+        symbol_u2 = symbol("U2", 50, "1=1 2=foo 3=3 4=4"),
+    );
+    let path = temp_schematic("erc_sim_model_subckt_pin_names", &src);
+    let lib_path = path.parent().expect("temp dir").join("pins.lib.spice");
+    fs::write(
+        &lib_path,
+        ".subckt q 1 2 99 45\nR1 1 2 1\n.ends\n",
+    )
+    .expect("write subckt library");
+    let pro_path = path.with_extension("kicad_pro");
+    fs::write(
+        &pro_path,
+        r#"{"meta": {"filename": "x.kicad_pro", "version": 1}, "erc": {"rule_severities": {"simulation_model_issue": "error"}}, "sheets": [["40000000-0000-0000-0000-000000000001", "root"]]}"#,
+    )
+    .expect("write companion project");
+    let loaded = load_schematic_tree(Path::new(&path)).expect("must load");
+    let project = SchematicProject::from_load_result(loaded);
+    let diagnostics = erc::run(&project);
+    let mut messages: Vec<String> = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "erc-simulation-model-issue")
+        .map(|diagnostic| diagnostic.message.clone())
+        .collect();
+    messages.sort();
+    assert_eq!(
+        messages,
+        vec![
+            "Error reading simulation model from symbol '':\nUnknown simulation model pin 'foo'".to_string()
+        ]
+    );
+    let _ = fs::remove_file(&path);
+    let _ = fs::remove_file(&pro_path);
+    let _ = fs::remove_file(&lib_path);
+}
+
+#[test]
 fn cli_netlist_spice_ngspice_model_lines_use_definition_order() {
     // upstream: SPICE_GENERATOR::ModelLine emits field-created
     //   NGSPICE model params in ModelInfo definition order with

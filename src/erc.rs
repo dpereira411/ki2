@@ -5467,6 +5467,97 @@ fn sim_pins_grammar_error(text: &str) -> Option<(usize, usize)> {
     check_token(line, line_start, token_start, token_pair_valid)
 }
 
+// upstream: SIM_MODEL_SERIALIZER fieldParamValuePairsGrammar
+//   first-error position for the malformed-params branch of
+//   ParseParams (identifier failures surface as
+//   "expected end of string" after opt backtracking; a missing
+//   '=' surfaces as "expected '='")
+fn sim_params_reading_error(text: &str) -> Option<(usize, usize, &'static str)> {
+    let chars: Vec<(char, usize, usize)> = text
+        .char_indices()
+        .map(|(byte_index, ch)| {
+            let before = &text[..byte_index];
+            let line = before.matches('\n').count() + 1;
+            let col = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+            (ch, line, col)
+        })
+        .collect();
+    let eof_pos = {
+        let line = text.matches('\n').count() + 1;
+        let col = text.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+        (line, col)
+    };
+    let is_space = |ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r' | '\u{b}' | '\u{c}');
+    let mut pos = 0usize;
+    let skip_spaces = |pos: &mut usize| {
+        while *pos < chars.len() && is_space(chars[*pos].0) {
+            *pos += 1;
+        }
+    };
+    skip_spaces(&mut pos);
+    while pos < chars.len() {
+        // flagParam words
+        let rest: String = chars[pos..].iter().take(9).map(|(ch, _, _)| *ch).collect::<String>().to_ascii_lowercase();
+        let mut is_flag = false;
+        for flag in ["off", "thermal", "xpart"] {
+            if rest.starts_with(flag)
+                && chars
+                    .get(pos + flag.len())
+                    .is_none_or(|(ch, _, _)| !ch.is_ascii_alphanumeric())
+            {
+                pos += flag.len();
+                is_flag = true;
+                break;
+            }
+        }
+        if is_flag {
+            skip_spaces(&mut pos);
+            continue;
+        }
+        let (tok_line, tok_col) = (chars[pos].1, chars[pos].2);
+        let first = chars[pos].0;
+        if !(first.is_ascii_alphabetic() || first == '_') {
+            return Some((tok_line, tok_col, "expected end of string"));
+        }
+        while pos < chars.len()
+            && (chars[pos].0.is_ascii_alphanumeric() || chars[pos].0 == '_')
+        {
+            pos += 1;
+        }
+        skip_spaces(&mut pos);
+        if pos >= chars.len() || chars[pos].0 != '=' {
+            let (line, col) = if pos < chars.len() {
+                (chars[pos].1, chars[pos].2)
+            } else {
+                eof_pos
+            };
+            return Some((line, col, "expected '='"));
+        }
+        pos += 1;
+        skip_spaces(&mut pos);
+        if pos >= chars.len() {
+            break;
+        }
+        if chars[pos].0 == '"' {
+            match chars[pos + 1..].iter().position(|(ch, _, _)| *ch == '"') {
+                Some(end) => pos += end + 2,
+                None => {
+                    // unterminated quote falls back to unquotedString
+                    while pos < chars.len() && !is_space(chars[pos].0) {
+                        pos += 1;
+                    }
+                }
+            }
+        } else {
+            while pos < chars.len() && !is_space(chars[pos].0) {
+                pos += 1;
+            }
+        }
+        skip_spaces(&mut pos);
+    }
+    None
+}
+
 fn sim_model_issue_messages(
     project: &SchematicProject,
     sheet_path: &crate::loader::LoadedSheetPath,
@@ -5477,9 +5568,11 @@ fn sim_model_issue_messages(
         .properties
         .iter()
         .any(|property| property.key == "Sim.Library");
+    let mut library_path_nonempty = false;
     if has_library_field {
         let library_path = sim_model_shown_field(project, sheet_path, symbol, "Sim.Library");
         if !library_path.is_empty() {
+            library_path_nonempty = true;
             let name = sim_model_shown_field(project, sheet_path, symbol, "Sim.Name");
             let sim = symbol.sim_model.as_ref();
             // upstream: SIM_LIB_MGR::ResolveLibraryPath reports when
@@ -5548,13 +5641,118 @@ fn sim_model_issue_messages(
             }
         }
     }
+    // upstream: SIM_MODEL::ReadDataFields order — ParsePins
+    //   (grammar, then assignments) before ParseParams (grammar,
+    //   then sequential SetParamValue); the first throw wins. With
+    //   a Sim.Library the Create(baseModel) overload reports it;
+    //   without one the raw fallback swallows everything after
+    //   the pins-grammar double failure.
     let pins_text = sim_model_shown_field(project, sheet_path, symbol, "Sim.Pins");
     if let Some((line, col)) = sim_pins_grammar_error(&pins_text) {
         messages.push(format!(
             "Error reading simulation model from symbol '':\nSim.Pins field:{line}:{col}: expected end of string"
         ));
+        return messages;
+    }
+    if library_path_nonempty {
+        if let Some(message) =
+            sim_library_reading_message(project, sheet_path, symbol, &pins_text)
+        {
+            messages.push(message);
+        }
     }
     messages
+}
+
+// upstream: SIM_MODEL::Create(baseModel, ...) ReadDataFields
+//   throws reported for library-based models (unknown pin,
+//   malformed Sim.Params, unknown parameter — in that order)
+fn sim_library_reading_message(
+    project: &SchematicProject,
+    sheet_path: &crate::loader::LoadedSheetPath,
+    symbol: &crate::model::Symbol,
+    pins_text: &str,
+) -> Option<String> {
+    let sim = symbol.sim_model.as_ref()?;
+    let device = sim.device.as_deref().unwrap_or_default();
+    let model_type = sim.model_type.as_deref().unwrap_or_default();
+    let resolved_token = sim.resolved_model_type.as_deref().unwrap_or_default();
+
+    // unknown model pin (only when a base model was found; the
+    //   fallback model appends unknown pins instead of throwing)
+    if sim.resolved_kind.is_some() {
+        let template: Vec<String> = match sim.resolved_kind {
+            Some(crate::model::ResolvedSimModelKind::SpiceSubckt) => {
+                sim.generated_pin_names.clone()
+            }
+            Some(crate::model::ResolvedSimModelKind::SpiceModel) => {
+                crate::netlist::spice_ngspice_template(resolved_token, model_type, device)
+                    .map(|(_, pins)| pins.iter().map(|p| p.to_string()).collect())
+                    .unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
+        if !template.is_empty() {
+            let template_refs: Vec<&str> = template.iter().map(String::as_str).collect();
+            for token in pins_text.split_whitespace() {
+                let Some((_, model_pin)) = token.split_once('=') else {
+                    continue;
+                };
+                let model_pin = model_pin.trim();
+                let known =
+                    crate::netlist::spice_model_pin_known(&template_refs, model_pin);
+                if !known {
+                    return Some(format!(
+                        "Error reading simulation model from symbol '':\nUnknown simulation model pin '{model_pin}'"
+                    ));
+                }
+            }
+        }
+    }
+
+    let params_text = sim_model_shown_field(project, sheet_path, symbol, "Sim.Params");
+    if let Some((line, col, message)) = sim_params_reading_error(&params_text) {
+        return Some(format!(
+            "Error reading simulation model from symbol '':\nSim.Params field:{line}:{col}: {message}"
+        ));
+    }
+
+    // unknown parameter: first name (in Sim.Params order) that the
+    //   model definition does not know; a library .model whose own
+    //   params are unknown to the NGSPICE definitions degraded to
+    //   a zero-param fallback model upstream, making every user
+    //   parameter unknown
+    let key = crate::netlist::spice_ngspice_key(sim, resolved_token, model_type);
+    let defs = key.and_then(crate::ngspice_model_params::ngspice_param_defs);
+    // upstream: level/version in a .model line are consumed by
+    //   ReadTypeFromSpiceStrings, not model parameters, so they do
+    //   not indicate a fallback base model
+    let base_is_fallback = defs.is_some_and(|defs| {
+        sim.generated_param_pairs.iter().any(|(name, _)| {
+            !name.eq_ignore_ascii_case("level")
+                && !name.eq_ignore_ascii_case("version")
+                && !crate::netlist::spice_def_name_known(defs, name)
+        })
+    });
+    for (name, _) in &sim.param_pairs {
+        let known = if sim.resolved_kind
+            == Some(crate::model::ResolvedSimModelKind::SpiceSubckt)
+        {
+            sim.generated_param_pairs
+                .iter()
+                .any(|(known_name, _)| known_name.eq_ignore_ascii_case(name))
+        } else {
+            defs.is_some_and(|defs| {
+                !base_is_fallback && crate::netlist::spice_def_name_known(defs, name)
+            })
+        };
+        if !known {
+            return Some(format!(
+                "Error reading simulation model from symbol '':\nUnknown simulation model parameter '{name}'"
+            ));
+        }
+    }
+    None
 }
 
 pub fn check_field_name_whitespace(project: &SchematicProject) -> Vec<Diagnostic> {

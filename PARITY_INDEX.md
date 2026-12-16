@@ -332,6 +332,19 @@ Allowed `local_kind` values:
   blocker: fuller bus/power subgraph coverage and exact marker attachment
   notes: documented and aligned with the current graph-owned direction
 
+- upstream: ERC_TESTER::TestSimModelIssues / SIM_LIB_MGR::CreateModel + SIM_MODEL::ReadDataFields
+  local: `src/erc.rs::check_sim_model_issues` (`sim_model_issue_messages`, `sim_library_reading_message`)
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - `tests/validate.rs::erc_simulation_model_issues_report_create_model_messages`
+      (library resolution + Sim.Pins grammar positions, probe220)
+    - `tests/validate.rs::erc_simulation_model_issues_report_library_reading_errors`
+      (base-model unknown pin/param + malformed Sim.Params, probe225)
+    - `tests/validate.rs::erc_simulation_model_subckt_pin_names_match_before_index_fallback`
+  blocker: `.subckt` body `spiceUnit` validation beyond `.ends` presence; per-include
+    catch semantics for parse errors from included files are approximated
+
 - upstream: assorted exercised `ERC_TESTER` leaf checks
   local: multiple public checks in `src/erc.rs`
   status: partial

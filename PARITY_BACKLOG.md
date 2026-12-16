@@ -2635,8 +2635,14 @@ those routes.
   Sim.Name, could-not-find-base) and Sim.Pins grammar errors with
   pegtl token positions, verified against kicad-cli probe220
   (U1/U3/U5/U9/U10 forms). Unknown-param/pin errors are swallowed
-  by the raw fallback upstream (verified U4/U6/U7: no markers) and
-  likewise produce none in ki2. SPICE library parse-error lines
+  by the raw fallback upstream when no base model exists (verified
+  U4/U6/U7: no markers); with a Sim.Library present the
+  Create(baseModel) catch reports them (probe225: unknown pin,
+  malformed Sim.Params "Sim.Params field:1:4: expected '='",
+  unknown parameter), ported 2026-12-16 with pin matching in
+  upstream order (exact model pin name before strtol 1-based
+  index fallback — subckt formal pin "99" matches by name, fixing
+  false markers on legacy_sallen_key/legacy_laser_driver). SPICE library parse-error lines
   ported 2026-12-16 for `.model` statements (pegtl backtracking
   positions verified on probe220 U2 form `.model foo R(1)` ->
   1:14 expected newline; malformed files register zero models in

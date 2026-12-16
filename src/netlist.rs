@@ -3229,7 +3229,7 @@ fn spice_param_lookup<'a>(sim: &'a crate::model::SimModel, name: &str) -> Option
 //   .model type token + level (library models) or the Sim.Type
 //   field (field-created models) to MODEL_TYPE keys of the
 //   generated param tables
-fn spice_ngspice_key(
+pub(crate) fn spice_ngspice_key(
     sim: &crate::model::SimModel,
     resolved_token: &str,
     model_type: &str,
@@ -3355,7 +3355,7 @@ fn spice_ngspice_field_level(field: &str) -> Option<i32> {
     })
 }
 
-fn spice_def_name_known(defs: &crate::ngspice_model_params::NgspiceParamDef, name: &str) -> bool {
+pub(crate) fn spice_def_name_known(defs: &crate::ngspice_model_params::NgspiceParamDef, name: &str) -> bool {
     // upstream: doFindParam first pass exact (case-insensitive)
     //   name match, second pass escaped trailing-underscore names
     let matches_def = |def_name: &str| {
@@ -3483,21 +3483,38 @@ fn sim_params_grammar_malformed(text: &str) -> bool {
     false
 }
 
-fn spice_has_unknown_pin(sim: &crate::model::SimModel, template: &[&str]) -> bool {
-    fn strip(name: &str) -> &str {
-        name.strip_prefix('<')
-            .and_then(|s| s.strip_suffix('>'))
-            .unwrap_or(name)
+// upstream: SIM_MODEL::AssignSymbolPinNumberToModelPin — exact
+//   model pin name match first, then strtol 1-based index fallback
+//   (strtol consumes leading whitespace/sign/digits without
+//   requiring full consumption; out-of-range throws)
+pub(crate) fn spice_model_pin_known(template: &[&str], model_pin: &str) -> bool {
+    if template.iter().any(|name| *name == model_pin) {
+        return true;
     }
+    let trimmed = model_pin.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
+    let (negative, rest) = match trimmed.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, trimmed.strip_prefix('+').unwrap_or(trimmed)),
+    };
+    let mut value: i128 = 0;
+    let mut any_digit = false;
+    for ch in rest.chars() {
+        let Some(digit) = ch.to_digit(10) else {
+            break;
+        };
+        any_digit = true;
+        value = value.saturating_mul(10).saturating_add(i128::from(digit));
+    }
+    if !any_digit || negative {
+        return false;
+    }
+    value >= 1 && value <= template.len() as i128
+}
+
+fn spice_has_unknown_pin(sim: &crate::model::SimModel, template: &[&str]) -> bool {
     for (_, model_pin) in &sim.pin_pairs {
         let model_pin = model_pin.trim();
-        if let Ok(index) = model_pin.parse::<usize>() {
-            if index == 0 || index > template.len() {
-                return true;
-            }
-            continue;
-        }
-        if !template.iter().any(|name| strip(name) == model_pin) {
+        if !spice_model_pin_known(template, model_pin) {
             return true;
         }
     }
@@ -3507,7 +3524,7 @@ fn spice_has_unknown_pin(sim: &crate::model::SimModel, template: &[&str]) -> boo
 // upstream: SIM_MODEL_NGSPICE ModelInfo pinNames templates and
 //   SIM_MODEL::SpiceInfo itemType/modelType tables, keyed by the
 //   .model type token / Sim.Type field / Sim.Device field
-fn spice_ngspice_template(
+pub(crate) fn spice_ngspice_template(
     token: &str,
     field_type: &str,
     device: &str,
