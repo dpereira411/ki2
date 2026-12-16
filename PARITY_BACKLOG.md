@@ -11,6 +11,15 @@ This file is the authoritative execution backlog for parity work in this reposit
   resolution, core rebuild, and connectivity all consume it instead
   of re-deriving rsplit+max scans. Regression
   `parent_loaded_sheet_path_exact_fallback_and_root`.
+- [ ] issue19646 full-project residuals (broad differential 2026-12-16):
+  net codes shift vs native (ki2 +3V3=8 vs native 2; implicit-entry
+  count/order in bus-heavy projects, same class as issue18606), one
+  extra ki2 pin-to-pin marker (PWR_FLAG #FLG03/#FLG04 power-out pair
+  on +3V3 — native emits none; mechanism unresolved: pair collection
+  or stacked/power-pin handling in TestPinToPin differs), one extra
+  ki2 bus-entry-conflict (`/MCU/RES.PWM` vs bus `RES{RESOLVER}`).
+  Lib-symbol-mismatch extras on this fixture are FIXED (flattened
+  library subset now carries the source file version).
 - [ ] issue13431 single-pin net naming: native exports
   `Net-(U1-NI)` for U1 pin 2 (input, dangling wire stub, no NC marker)
   while ki2 renames to `unconnected-(U1-NI-Pad2)`. Upstream's
