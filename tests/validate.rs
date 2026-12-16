@@ -4765,7 +4765,7 @@ fn flattened_library_load_keeps_source_version_tilde_conversion() {
     let lib_path = dir.join("mylib.kicad_sym");
     fs::write(
         &lib_path,
-        r#"(kicad_symbol_lib
+        r##"(kicad_symbol_lib
   (version 20231120)
   (generator "kicad_symbol_editor")
   (symbol "TEST:PWR_FLAG"
@@ -4775,7 +4775,7 @@ fn flattened_library_load_keeps_source_version_tilde_conversion() {
     (property "Datasheet" "~" (id 2) (at 0 0 0) (effects (font (size 1 1))))
     (symbol "PWR_FLAG_0_1"
       (pin power_out line (at 0 0 0) (length 0) (name "~" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1)))))))
-)"#,
+)"##,
     )
     .expect("write lib");
     let loaded = ki2::parser::load_flattened_symbol_library_symbol(&lib_path, "TEST", "PWR_FLAG")
