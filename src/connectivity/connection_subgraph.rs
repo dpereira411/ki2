@@ -4471,7 +4471,7 @@ pub(super) fn build_live_reduced_subgraph_handles(
                 }
             }
             let live_driver_connection = Rc::new(RefCell::new(
-                reduced_subgraph_driver_connection(subgraph).into(),
+                subgraph.driver_connection.clone().into(),
             ));
             Rc::new(RefCell::new(LiveReducedSubgraph {
                 source_index: _index,
@@ -5744,5 +5744,99 @@ impl PartialEq for LiveReducedLabelLink {
             && live_connection_snapshot_eq(&self.connection, &other.connection)
             && live_connection_snapshot_eq(&self.driver_connection, &other.driver_connection)
             && live_optional_driver_snapshot_eq(&self.driver, &other.driver)
+    }
+}
+
+// Upstream parity: reduced local analogue for `assignNewNetCode()` / `assignNetCodesToBus()`.
+// This is not a 1:1 live `SCH_CONNECTION` mutation because the Rust tree still assigns onto
+// reduced snapshot connections after propagation settles, but it moves netcode ownership onto the
+// shared reduced connection objects and their non-bus bus members instead of keeping it only on
+// detached whole-net entries. Bus members are walked in KiCad's queue order rather than recursive
+// depth-first order so first-seen net-code assignment matches `assignNetCodesToBus()`. Remaining
+// divergence is the still-missing in-place live clone/update timing on real connection objects
+// during propagation.
+pub(super) fn assign_reduced_connection_net_codes(
+    connection: &mut ReducedProjectConnection,
+    net_codes: &mut BTreeMap<String, usize>,
+) {
+    if !connection.name.is_empty() {
+        connection.net_code = match net_codes.get(connection.name.as_str()) {
+            Some(&code) => code,
+            None => {
+                let code = net_codes.len() + 1;
+                net_codes.insert(connection.name.clone(), code);
+                code
+            }
+        };
+    } else {
+        connection.net_code = 0;
+    }
+
+    assign_reduced_bus_member_net_codes(&mut connection.members, net_codes);
+}
+
+pub(super) fn assign_reduced_bus_member_net_codes(
+    members: &mut [ReducedBusMember],
+    net_codes: &mut BTreeMap<String, usize>,
+) {
+    fn member_at_path_mut<'a>(
+        members: &'a mut [ReducedBusMember],
+        path: &[usize],
+    ) -> Option<&'a mut ReducedBusMember> {
+        let (index, rest) = path.split_first()?;
+        let member = members.get_mut(*index)?;
+
+        if rest.is_empty() {
+            Some(member)
+        } else {
+            member_at_path_mut(&mut member.members, rest)
+        }
+    }
+
+    let mut queue = (0..members.len())
+        .map(|index| vec![index])
+        .collect::<Vec<_>>();
+    let mut cursor = 0;
+
+    while cursor < queue.len() {
+        let path = queue[cursor].clone();
+        cursor += 1;
+        let Some(member) = member_at_path_mut(members, &path) else {
+            continue;
+        };
+
+        if member.kind == ReducedBusMemberKind::Bus {
+            member.net_code = 0;
+            for index in 0..member.members.len() {
+                let mut child_path = path.clone();
+                child_path.push(index);
+                queue.push(child_path);
+            }
+        } else if !member.full_local_name.is_empty() {
+            member.net_code = match net_codes.get(member.full_local_name.as_str()) {
+                Some(&code) => code,
+                None => {
+                    let code = net_codes.len() + 1;
+                    net_codes.insert(member.full_local_name.clone(), code);
+                    code
+                }
+            };
+        } else {
+            member.net_code = 0;
+        }
+    }
+}
+
+// Upstream parity: reduced instance-path depth helper for hierarchical
+// subgraph ownership comparisons; upstream derives the same depth from live
+// `SCH_SHEET_PATH` size rather than a parsed instance-path string.
+pub(super) fn reduced_sheet_path_depth(sheet_instance_path: &str) -> usize {
+    if sheet_instance_path.is_empty() {
+        0
+    } else {
+        sheet_instance_path
+            .split('/')
+            .filter(|segment| !segment.is_empty())
+            .count()
     }
 }
