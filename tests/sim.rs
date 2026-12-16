@@ -6,8 +6,8 @@ mod support;
 mod integration;
 
 use integration::{
-    bom_fixture, env_lock, fixture, init_git_repo_with_head, ki2_binary, temp_dir_path,
-    temp_schematic,
+    bom_fixture, env_lock, fixture, init_git_repo_with_head, ki2_binary, ki2_command,
+    temp_dir_path, temp_schematic, without_env_var,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -130,7 +130,7 @@ fn netlist_keeps_existing_sim_pins_field_without_duplicating() {
             .expect("clock")
             .as_nanos()
     ));
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -212,7 +212,7 @@ fn cli_netlist_spice_format_matches_upstream_layout() {
 )"#,
     );
     let output_path = Path::new(&path).with_extension("cir");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -235,9 +235,8 @@ fn cli_netlist_spice_format_matches_upstream_layout() {
 
 #[test]
 fn erc_simulation_model_issues_report_create_model_messages() {
-    // env_lock: the sim resolution reads SPICE_LIB_DIR/env vars that
-    //   env-mutating tests set and restore under the same lock
-    let _env_lock = env_lock();
+    // Isolate from any host SPICE_LIB_DIR while holding env_lock.
+    let _env_guard = without_env_var("SPICE_LIB_DIR");
     // upstream: ERC_TESTER::TestSimModelIssues() (rule
     //   simulation_model_issue, default IGNORE) — library
     //   resolution failures and Sim.Pins grammar failures surface;
@@ -927,9 +926,8 @@ fn erc_simulation_model_subckt_pin_names_match_before_index_fallback() {
 
 #[test]
 fn erc_simulation_model_reports_unknown_type_definition() {
-    // env_lock: the sim resolution reads SPICE_LIB_DIR/env vars that
-    //   env-mutating tests set and restore under the same lock
-    let _env_lock = env_lock();
+    // Isolate from any host SPICE_LIB_DIR while holding env_lock.
+    let _env_guard = without_env_var("SPICE_LIB_DIR");
     // upstream: SIM_MODEL::ReadTypeFromFields reports when a
     //   non-empty Sim.Type matches no (Sim.Device, Sim.Type) pair;
     //   a Sim.Library path routes through CreateModel(libraryPath)
@@ -1067,7 +1065,7 @@ fn cli_netlist_spice_ngspice_model_lines_use_definition_order() {
 )"#,
     );
     let output_path = Path::new(&path).with_extension("cir");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",

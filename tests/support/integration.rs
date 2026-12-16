@@ -27,6 +27,23 @@ pub(crate) fn ki2_binary() -> &'static str {
     env!("CARGO_BIN_EXE_ki2")
 }
 
+/// Returns a `Command` for the `ki2` binary isolated from the host machine's
+/// KiCad configuration, documents, and library environment variables.
+/// Individual tests can still override any env var via `.env(...)`.
+pub(crate) fn ki2_command() -> Command {
+    let empty_root = env::temp_dir().join("ki2-hermetic-empty-host-env");
+    let mut cmd = Command::new(ki2_binary());
+    cmd.env("KICAD_CONFIG_HOME", &empty_root)
+        .env("KICAD_DOCUMENTS_HOME", &empty_root)
+        .env_remove("KICAD10_SYMBOL_DIR")
+        .env_remove("KICAD10_FOOTPRINT_DIR")
+        .env_remove("KICAD10_3DMODEL_DIR")
+        .env_remove("KICAD10_3RD_PARTY")
+        .env_remove("KISYS3DMOD")
+        .env_remove("SPICE_LIB_DIR");
+    cmd
+}
+
 pub(crate) fn init_git_repo_with_head(dir: &Path) -> (String, String) {
     let run = |args: &[&str]| {
         let status = Command::new("git")
@@ -86,7 +103,34 @@ pub(crate) fn env_lock() -> MutexGuard<'static, ()> {
     ENV_LOCK
         .get_or_init(|| Mutex::new(()))
         .lock()
-        .expect("env lock")
+        .unwrap_or_else(|err| err.into_inner())
+}
+
+pub(crate) struct ScrubbedEnvVar {
+    _lock: MutexGuard<'static, ()>,
+    key: &'static str,
+    previous: Option<std::ffi::OsString>,
+}
+
+impl Drop for ScrubbedEnvVar {
+    fn drop(&mut self) {
+        if let Some(prev) = &self.previous {
+            unsafe { env::set_var(self.key, prev) };
+        } else {
+            unsafe { env::remove_var(self.key) };
+        }
+    }
+}
+
+pub(crate) fn without_env_var(key: &'static str) -> ScrubbedEnvVar {
+    let lock = env_lock();
+    let previous = env::var_os(key);
+    unsafe { env::remove_var(key) };
+    ScrubbedEnvVar {
+        _lock: lock,
+        key,
+        previous,
+    }
 }
 
 pub(crate) fn temp_dir_path(name: &str) -> PathBuf {

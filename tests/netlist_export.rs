@@ -6,7 +6,7 @@ mod support;
 mod integration;
 
 use integration::{
-    bom_fixture, env_lock, fixture, init_git_repo_with_head, ki2_binary, temp_dir_path,
+    bom_fixture, env_lock, fixture, init_git_repo_with_head, ki2_binary, ki2_command, temp_dir_path,
     temp_schematic,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,7 +61,7 @@ fn cli_netlist_defaults_to_kicad_output() {
     );
     let report_path = path.with_extension("net");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args(["netlist", path.to_str().expect("path string")])
         .output()
         .expect("run ki2 netlist");
@@ -109,7 +109,7 @@ fn cli_netlist_accepts_kicad_format_aliases() {
     let xml_path = path.with_extension("xml");
     let net_path = path.with_extension("net");
 
-    let xml_output = Command::new(ki2_binary())
+    let xml_output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -126,7 +126,7 @@ fn cli_netlist_accepts_kicad_format_aliases() {
         String::from_utf8_lossy(&xml_output.stderr)
     );
 
-    let net_output = Command::new(ki2_binary())
+    let net_output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -222,7 +222,7 @@ fn cli_netlist_applies_selected_variant() {
     fs::write(&root_path, root_src).expect("write root");
     fs::write(&child_path, child_src).expect("write child");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             root_path.to_str().expect("path string"),
@@ -307,7 +307,7 @@ fn cli_netlist_warns_on_duplicate_sheet_names() {
     fs::write(&root_path, root_src).expect("write root");
     fs::write(&child_path, child_src).expect("write child");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args(["netlist", root_path.to_str().expect("path string")])
         .output()
         .expect("run ki2 netlist");
@@ -354,7 +354,7 @@ fn cli_netlist_warns_on_annotation_errors() {
     );
     let report_path = path.with_extension("net");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args(["netlist", path.to_str().expect("path string")])
         .output()
         .expect("run ki2 netlist");
@@ -428,7 +428,7 @@ fn cli_netlist_annotation_warning_uses_selected_variant_values() {
     );
     let report_path = path.with_extension("xml");
 
-    let base_output = Command::new(ki2_binary())
+    let base_output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -448,7 +448,7 @@ fn cli_netlist_annotation_warning_uses_selected_variant_values() {
         "{base_stderr}"
     );
 
-    let variant_output = Command::new(ki2_binary())
+    let variant_output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -541,7 +541,7 @@ fn cli_netlist_writes_reduced_xml_when_requested() {
     )
     .expect("write project");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -691,7 +691,7 @@ fn cli_netlist_uses_schematic_lib_name_in_libsource() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -748,7 +748,7 @@ fn cli_netlist_writes_tilde_for_blank_component_value() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -793,7 +793,7 @@ fn cli_netlist_sorts_libpart_pins_by_str_num_cmp() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -850,7 +850,7 @@ fn cli_netlist_prefers_sorted_connected_label_name() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -915,7 +915,7 @@ fn cli_netlist_uses_power_symbol_value_as_net_name() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -984,7 +984,7 @@ fn cli_netlist_skips_power_only_nets_without_renumbering_remaining_codes() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -1041,7 +1041,7 @@ fn cli_netlist_omits_unannotated_pin_nets_without_consuming_codes() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -1147,7 +1147,7 @@ fn cli_netlist_counts_implicit_bus_member_nets_without_emitting_them() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -1211,7 +1211,7 @@ fn cli_netlist_uses_default_symbol_pin_net_name() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -1261,7 +1261,7 @@ fn cli_netlist_prefers_user_net_for_duplicate_pin_numbers() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -1313,7 +1313,7 @@ fn cli_netlist_expands_stacked_pin_notation() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -1375,7 +1375,7 @@ fn cli_netlist_marks_single_no_connect_nodes() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -1447,7 +1447,7 @@ fn cli_netlist_keeps_interior_bus_pin_unconnected_without_junction() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -1499,7 +1499,7 @@ fn cli_netlist_marks_stacked_no_connect_nodes() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -1554,7 +1554,7 @@ fn cli_netlist_emits_pinfunction_for_tilde_named_pins() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -1613,7 +1613,7 @@ fn cli_netlist_sorts_components_and_nets_with_strnumcmp_ordering() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -1678,7 +1678,7 @@ fn cli_netlist_exports_component_metadata_properties() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -1852,7 +1852,7 @@ fn cli_netlist_sorts_jumper_group_pins() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -1909,7 +1909,7 @@ fn cli_netlist_collapses_multi_unit_components() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -2001,7 +2001,7 @@ fn cli_netlist_exports_component_variant_diffs() {
     )
     .expect("write schematic");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             schematic_path.to_str().expect("path string"),
@@ -2089,7 +2089,7 @@ fn cli_netlist_preserves_library_unit_order_on_components() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -2119,7 +2119,7 @@ fn cli_netlist_rejects_unknown_formats() {
   (paper "A4"))"#,
     );
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -2195,7 +2195,7 @@ fn cli_netlist_supports_reduced_kicad_format() {
     )
     .expect("write schematic");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             schematic_path.to_str().expect("path string"),
@@ -2281,7 +2281,7 @@ fn cli_netlist_exports_component_classes() {
     );
 
     let report_path = path.with_extension("xml");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -2358,7 +2358,7 @@ fn cli_netlist_ignores_symbol_child_netclass_field() {
     );
 
     let report_path = path.with_extension("xml");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -2433,7 +2433,7 @@ fn cli_kicad_netlist_filters_excluded_board_symbols() {
     )
     .expect("write schematic");
 
-    let xml_output = Command::new(ki2_binary())
+    let xml_output = ki2_command()
         .args([
             "netlist",
             schematic_path.to_str().expect("path string"),
@@ -2448,7 +2448,7 @@ fn cli_kicad_netlist_filters_excluded_board_symbols() {
         String::from_utf8_lossy(&xml_output.stderr)
     );
 
-    let kicad_output = Command::new(ki2_binary())
+    let kicad_output = ki2_command()
         .args([
             "netlist",
             schematic_path.to_str().expect("path string"),
@@ -2540,7 +2540,7 @@ fn cli_netlist_uses_human_readable_component_sheet_paths() {
     )
     .expect("write child schematic");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             root_path.to_str().expect("path string"),
@@ -2626,7 +2626,7 @@ fn cli_netlist_exports_parent_sheet_properties_on_components() {
     )
     .expect("write child schematic");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             root_path.to_str().expect("path string"),
@@ -2703,7 +2703,7 @@ fn cli_netlist_merges_multi_unit_fields_by_unit_order() {
     );
 
     let report_path = path.with_extension("xml");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -2773,7 +2773,7 @@ fn cli_netlist_keeps_lowest_unit_empty_user_field() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -2835,7 +2835,7 @@ fn cli_netlist_prefers_non_pad_default_driver_names() {
     );
 
     let report_path = path.with_extension("xml");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -2892,7 +2892,7 @@ fn cli_netlist_groups_same_named_subgraphs_under_one_net() {
     );
     let report_path = path.with_extension("xml");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -2943,7 +2943,7 @@ fn netlist_libpart_includes_lib_user_fields() {
 )"#,
     );
     let output_path = Path::new(&path).with_extension("xml");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -2985,7 +2985,7 @@ fn netlist_stacked_pin_nodes_keep_expanded_number_order() {
             .expect("clock")
             .as_nanos()
     ));
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -3045,7 +3045,7 @@ fn netlist_driver_name_quality_prefers_plain_name_over_pad_name() {
 )"#,
     );
     let output_path = Path::new(&path).with_extension("xml");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -3078,7 +3078,7 @@ fn netlist_xml_self_closes_empty_unit_pins() {
             .expect("clock")
             .as_nanos()
     ));
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -3116,7 +3116,7 @@ fn netlist_xml_self_closes_empty_sections() {
 )"#,
     );
     let output_path = Path::new(&path).with_extension("xml");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -3150,7 +3150,7 @@ fn netlist_component_unit_pins_follow_libcpp_position_sort() {
             .expect("clock")
             .as_nanos()
     ));
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -3196,7 +3196,7 @@ fn netlist_legacy_source_migration_formats_params_and_pins() {
             .expect("clock")
             .as_nanos()
     ));
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -3231,7 +3231,7 @@ fn netlist_legacy_bjt_migration_uses_model_type_pin_names() {
             .expect("clock")
             .as_nanos()
     ));
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -3280,7 +3280,7 @@ fn cli_netlist_cadstar_format_matches_upstream_layout() {
 )"#,
     );
     let output_path = Path::new(&path).with_extension("frp");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -3339,7 +3339,7 @@ fn cli_netlist_pads_format_matches_upstream_layout() {
 )"#,
     );
     let output_path = Path::new(&path).with_extension("asc");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -3395,7 +3395,7 @@ fn cli_netlist_orcadpcb2_format_matches_upstream_layout() {
 )"#,
     );
     let output_path = Path::new(&path).with_extension("net");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -3486,7 +3486,7 @@ fn cli_netlist_allegro_format_matches_upstream_layout() {
 )"#,
     );
     let output_path = Path::new(&path).with_extension("txt");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -3661,7 +3661,7 @@ fn netlist_cross_reference_uses_instance_unit_selection_on_reused_sheets() {
     )
     .expect("write project");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -3723,7 +3723,7 @@ fn netlist_net_name_pin_function_distinguishes_local_and_global_power() {
   (sheet_instances (path "" (page "1")) (path "/73910000-0000-0000-0000-000000000002" (page "2"))))"##).expect("write root");
     fs::write(&project_path, r##"{ "meta": { "filename": "root.kicad_pro", "version": 1 }, "net_settings": { "classes": [{ "name": "Default", "priority": 2147483647 }], "meta": { "version": 3 }, "netclass_assignments": {}, "netclass_patterns": [] }, "sheets": [["73910000-0000-0000-0000-000000000001", "root"]] }"##).expect("write project");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -3772,7 +3772,7 @@ fn netlist_exclude_tokens_resolve_through_containing_rule_area() {
 )"##).expect("write root");
     fs::write(&project_path, r##"{ "meta": { "filename": "root.kicad_pro", "version": 1 }, "net_settings": { "classes": [{ "name": "Default", "priority": 2147483647 }], "meta": { "version": 3 }, "netclass_assignments": {}, "netclass_patterns": [] }, "sheets": [["73a00000-0000-0000-0000-000000000001", "root"]] }"##).expect("write project");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -3834,7 +3834,7 @@ fn netlist_child_sheet_net_class_label_names_net_no_net() {
   (sheet_instances (path "" (page "1")) (path "/73b00000-0000-0000-0000-000000000002" (page "2"))))"##).expect("write root");
     fs::write(&project_path, r##"{ "meta": { "filename": "root.kicad_pro", "version": 1 }, "net_settings": { "classes": [{ "name": "Default", "priority": 2147483647 }], "meta": { "version": 3 }, "netclass_assignments": {}, "netclass_patterns": [] }, "sheets": [["73b00000-0000-0000-0000-000000000001", "root"]] }"##).expect("write project");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -3945,7 +3945,7 @@ fn netlist_child_sheet_net_class_global_merges_over_local_labels() {
   (sheet_instances (path "" (page "1")) (path "/73d00000-0000-0000-0000-000000000002" (page "2")) (path "/73d00000-0000-0000-0000-000000000007" (page "3"))))"##).expect("write root");
     fs::write(&project_path, r##"{ "meta": { "filename": "root.kicad_pro", "version": 1 }, "net_settings": { "classes": [{ "name": "Default", "priority": 2147483647 }], "meta": { "version": 3 }, "netclass_assignments": {}, "netclass_patterns": [] }, "sheets": [["73d00000-0000-0000-0000-000000000001", "root"]] }"##).expect("write project");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -4009,7 +4009,7 @@ fn netlist_op_tokens_resolve_to_no_data_placeholders() {
 )"##).expect("write root");
     fs::write(&project_path, r##"{ "meta": { "filename": "root.kicad_pro", "version": 1 }, "net_settings": { "classes": [{ "name": "Default", "priority": 2147483647 }], "meta": { "version": 3 }, "netclass_assignments": {}, "netclass_patterns": [] }, "sheets": [["73c00000-0000-0000-0000-000000000001", "root"]] }"##).expect("write project");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -4078,7 +4078,7 @@ fn netlist_label_op_tokens_resolve_by_current_sheet_lookup() {
   (sheet_instances (path "" (page "1")) (path "/73d00000-0000-0000-0000-000000000002" (page "2"))))"##).expect("write root");
     fs::write(&project_path, r##"{ "meta": { "filename": "root.kicad_pro", "version": 1 }, "net_settings": { "classes": [{ "name": "Default", "priority": 2147483647 }], "meta": { "version": 3 }, "netclass_assignments": {}, "netclass_patterns": [] }, "sheets": [["73d00000-0000-0000-0000-000000000001", "root"]] }"##).expect("write project");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -4140,7 +4140,7 @@ fn netlist_sweep_net_class_token_resolves_against_final_net_name() {
 )"##).expect("write root");
     fs::write(&project_path, r##"{"meta": {"filename": "root.kicad_pro", "version": 1}, "net_settings": {"classes": [{"name": "Default", "priority": 2147483647}, {"name": "FAST", "priority": 1}], "meta": {"version": 3}, "netclass_assignments": {}, "netclass_patterns": [{"netclass": "FAST", "pattern": "SIG*"}]}, "sheets": [["73e00000-0000-0000-0000-000000000001", "root"]]}"##).expect("write project");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -4190,7 +4190,7 @@ fn netlist_sweep_cross_reference_net_class_token_resolves_patterns_only() {
         )
         .expect("write project");
         let report_path = dir.join("root.xml");
-        let output = Command::new(ki2_binary())
+        let output = ki2_command()
             .args([
                 "netlist",
                 "--format",
@@ -4271,7 +4271,7 @@ fn netlist_sweep_cross_reference_net_class_other_net_populates_cache() {
     )
     .expect("write project");
     let report_path = dir.join("root.xml");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -4333,7 +4333,7 @@ fn netlist_cross_reference_net_class_driver_naming() {
         )
         .expect("write project");
         let report_path = dir.join("root.xml");
-        let output = Command::new(ki2_binary())
+        let output = ki2_command()
             .args([
                 "netlist",
                 "--format",
@@ -4404,7 +4404,7 @@ fn netlist_net_name_driver_tokens_resolve_at_driver_time() {
     };
     let export = |dir: &std::path::Path| -> String {
         let report_path = dir.join("root.xml");
-        let output = Command::new(ki2_binary())
+        let output = ki2_command()
             .args([
                 "netlist",
                 "--format",
@@ -4533,7 +4533,7 @@ fn netlist_net_class_global_wins_on_bus_entry_wire_side() {
     let run = |dir: &std::path::Path| -> String {
         let root_path = dir.join("root.kicad_sch");
         let report_path = dir.join("root.xml");
-        let output = Command::new(ki2_binary())
+        let output = ki2_command()
             .args([
                 "netlist",
                 "--format",
@@ -4732,7 +4732,7 @@ fn netlist_export_class_falls_back_to_default_for_child_sheet_driver() {
     .expect("write root");
     fs::write(&project_path, r##"{ "meta": { "filename": "root.kicad_pro", "version": 1 }, "net_settings": { "classes": [{ "name": "Default", "priority": 2147483647 }, { "name": "FAST", "priority": 10 }, { "name": "SLOW", "priority": 11 }], "meta": { "version": 3 }, "netclass_assignments": {}, "netclass_patterns": [] }, "sheets": [["71600000-0000-0000-0000-000000000331", "root"]] }"##).expect("write project");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -4846,7 +4846,7 @@ fn netlist_netclass_token_in_driver_label_names_net_before_sweep() {
             ),
         )
         .expect("write project");
-        let output = Command::new(ki2_binary())
+        let output = ki2_command()
             .args([
                 "netlist",
                 "--format",
@@ -4967,7 +4967,7 @@ fn netlist_reused_sheet_values_use_shared_last_instance_text() {
     fs::write(dir.join("child.kicad_sch"), child_src).expect("write child");
     fs::write(&root_path, root_src).expect("write root");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -5014,7 +5014,7 @@ fn cli_netlist_root_sheetfile_is_relative_to_cwd_without_project() {
     (property "Value" "10k" (at 0 0 0) (effects (font (size 1 1))))))"#,
     );
     let report_path = path.with_extension("xml");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             path.to_str().expect("path string"),
@@ -5100,7 +5100,7 @@ fn netlist_explicit_jumper_selects_first_pin_by_number() {
     )
     .expect("write schematic");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             sch_path.to_str().expect("path string"),

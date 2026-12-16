@@ -339,27 +339,7 @@ impl Default for LoadedIntersheetRefsSettings {
 // replaced_by: none
 // remove_when: none
 fn global_eeschema_settings_path() -> Option<PathBuf> {
-    let base = match std::env::var_os("KICAD_CONFIG_HOME") {
-        Some(value) if !value.is_empty() => PathBuf::from(value),
-        _ => {
-            if cfg!(target_os = "macos") {
-                let home = std::env::var_os("HOME")?;
-                PathBuf::from(home).join("Library/Preferences/kicad")
-            } else if cfg!(windows) {
-                let appdata = std::env::var_os("APPDATA")?;
-                PathBuf::from(appdata).join("kicad")
-            } else {
-                let config_home = std::env::var_os("XDG_CONFIG_HOME")
-                    .filter(|value| !value.is_empty())
-                    .map(PathBuf::from)
-                    .or_else(|| {
-                        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
-                    })?;
-                config_home.join("kicad")
-            }
-        }
-    };
-    Some(base.join("10.0").join("eeschema.json"))
+    Some(crate::symbol_library::user_settings_path()?.join("eeschema.json"))
 }
 
 // upstream: TEMPLATES::AddTemplateFieldNames / TEMPLATE_FIELDNAME::Parse over the

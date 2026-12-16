@@ -151,6 +151,11 @@ pub(crate) fn user_settings_path() -> Option<PathBuf> {
     if let Some(home) = std::env::var_os("KICAD_CONFIG_HOME").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(home).join(KICAD_MAJOR_MINOR_VERSION));
     }
+    // Keep unit tests hermetic: never read the host user's KiCad preferences
+    // unless a test explicitly points `KICAD_CONFIG_HOME` at a fixture dir.
+    if cfg!(test) {
+        return None;
+    }
 
     let config_dir = if cfg!(target_os = "macos") {
         std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Preferences"))
@@ -179,6 +184,8 @@ fn default_3rdparty_path() -> Option<PathBuf> {
         std::env::var_os("KICAD_DOCUMENTS_HOME").filter(|value| !value.is_empty())
     {
         PathBuf::from(home)
+    } else if cfg!(test) {
+        return None;
     } else if cfg!(target_os = "macos") {
         std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Documents"))?
     } else if cfg!(target_os = "windows") {
@@ -372,6 +379,9 @@ fn pcm_packages_path() -> Option<PathBuf> {
         if !value.is_empty() {
             return Some(PathBuf::from(value));
         }
+    }
+    if cfg!(test) {
+        return None;
     }
     std::env::var_os("HOME")
         .filter(|home| !home.is_empty())

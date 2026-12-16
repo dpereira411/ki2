@@ -6,7 +6,7 @@ mod support;
 mod integration;
 
 use integration::{
-    bom_fixture, env_lock, fixture, init_git_repo_with_head, ki2_binary, temp_dir_path,
+    bom_fixture, env_lock, fixture, init_git_repo_with_head, ki2_binary, ki2_command, temp_dir_path,
     temp_schematic,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -139,7 +139,7 @@ fn cli_exit_codes_match_kicad_cli() {
     let bad_path = dir.join("bad.kicad_sch");
     fs::write(&bad_path, "(kicad_sch (bogus_token 1 2))").expect("write bad schematic");
     let run = |args: &[&str]| {
-        let output = Command::new(ki2_binary())
+        let output = ki2_command()
             .args(args)
             .output()
             .expect("run ki2");
@@ -12161,7 +12161,7 @@ fn rule_area_containment_uses_insert_time_shown_field_text() {
     fs::write(&root_path, src).expect("write root");
 
     let xml_path = dir.join("root.xml");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",
@@ -12178,7 +12178,7 @@ fn rule_area_containment_uses_insert_time_shown_field_text() {
     assert!(xml.contains("<value>|||</value>"), "{xml}");
 
     let csv_path = root_path.with_extension("csv");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args(["bom", root_path.to_str().expect("path string")])
         .output()
         .expect("run ki2 bom");
@@ -12243,7 +12243,7 @@ fn sheet_rule_area_containment_uses_insert_time_field_text() {
         fs::write(dir.join("child.kicad_sch"), child_src).expect("write child");
         fs::write(&root_path, root_src).expect("write root");
         let xml_path = dir.join("root.xml");
-        let output = Command::new(ki2_binary())
+        let output = ki2_command()
             .args([
                 "netlist",
                 "--format",

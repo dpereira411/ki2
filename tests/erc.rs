@@ -6,7 +6,7 @@ mod support;
 mod integration;
 
 use integration::{
-    bom_fixture, env_lock, fixture, init_git_repo_with_head, ki2_binary, temp_dir_path,
+    bom_fixture, env_lock, fixture, init_git_repo_with_head, ki2_binary, ki2_command, temp_dir_path,
     temp_schematic,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,7 +52,7 @@ fn cli_erc_reports_clean_schematic() {
             .expect("report stem")
     ));
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args(["erc", path.to_str().expect("path string")])
         .output()
         .expect("run ki2 erc");
@@ -90,7 +90,7 @@ fn cli_erc_reports_violations() {
     );
     let report_path = path.with_extension("erc.txt");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "erc",
             path.to_str().expect("path string"),
@@ -141,7 +141,7 @@ fn cli_erc_writes_json_report() {
     );
     let report_path = path.with_extension("erc.json");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "erc",
             path.to_str().expect("path string"),
@@ -196,7 +196,7 @@ fn cli_erc_exit_code_violations_matches_flag() {
     );
     let report_path = path.with_extension("erc.rpt");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "erc",
             path.to_str().expect("path string"),
@@ -229,7 +229,7 @@ fn cli_erc_filters_reported_severities() {
     );
     let report_path = path.with_extension("erc.rpt");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "erc",
             path.to_str().expect("path string"),
@@ -2624,7 +2624,7 @@ fn erc_symbol_pin_function_text_vars_resolve_like_upstream() {
     // graph (NET_CLASS(1) -> Default, NET_NAME(2) -> "/<NO NET>"), matching
     // the kicad-cli export verified during development.
     let xml_path = path.with_extension("xml");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "netlist",
             "--format",

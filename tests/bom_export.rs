@@ -6,7 +6,7 @@ mod support;
 mod integration;
 
 use integration::{
-    bom_fixture, env_lock, fixture, init_git_repo_with_head, ki2_binary, temp_dir_path,
+    bom_fixture, env_lock, fixture, init_git_repo_with_head, ki2_binary, ki2_command, temp_dir_path,
     temp_schematic,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -117,7 +117,7 @@ fn parses_bom_prefixed_schematic_header() {
 fn cli_bom_default_fields_skip_excluded_and_mark_dnp() {
     let path = temp_schematic("cli_bom_default", &bom_fixture());
     let output_path = path.with_extension("csv");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args(["bom", path.to_str().expect("path string")])
         .output()
         .expect("run ki2 bom");
@@ -144,7 +144,7 @@ fn cli_bom_default_fields_skip_excluded_and_mark_dnp() {
 fn cli_bom_grouped_by_value_uses_ref_ranges() {
     let path = temp_schematic("cli_bom_grouped", &bom_fixture());
     let output_path = path.with_extension("csv");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "bom",
             path.to_str().expect("path string"),
@@ -180,7 +180,7 @@ fn cli_bom_sort_by_value_matches_native_equivalence_class_order() {
     // (UpdateAllScreenReferences churn) that determines input order.
     let path = support::upstream_fixture("netlists/video/video.kicad_sch");
     let output_path = std::env::temp_dir().join("ki2_video_bom_value_sort.csv");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "bom",
             path.to_str().expect("path string"),
@@ -230,7 +230,7 @@ fn cli_bom_sort_by_value_matches_native_equivalence_class_order() {
 fn cli_bom_exclude_dnp_drops_dnp_rows() {
     let path = temp_schematic("cli_bom_exclude_dnp", &bom_fixture());
     let output_path = path.with_extension("csv");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "bom",
             path.to_str().expect("path string"),
@@ -252,7 +252,7 @@ fn cli_python_bom_excludes_excluded_from_bom_components() {
         "{}-bom.xml",
         path.file_stem().expect("stem").to_string_lossy()
     ));
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args(["python-bom", path.to_str().expect("path string")])
         .output()
         .expect("run ki2 python-bom");
@@ -334,7 +334,7 @@ fn cli_bom_variant_excludes_variant_excluded_from_bom() {
     fs::write(&root_path, root_src).expect("write root");
     fs::write(&child_path, child_src).expect("write child");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args(["bom", root_path.to_str().expect("path string")])
         .output()
         .expect("run ki2 bom default");
@@ -342,7 +342,7 @@ fn cli_bom_variant_excludes_variant_excluded_from_bom() {
     let report = fs::read_to_string(&output_path).expect("read default bom");
     assert!(report.contains("\"R1\",\"10k\""), "{report}");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "bom",
             root_path.to_str().expect("path string"),
@@ -398,7 +398,7 @@ fn cli_bom_excludes_symbol_contained_in_excluded_rule_area() {
 )"#;
     fs::write(&root_path, src).expect("write root");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args(["bom", root_path.to_str().expect("path string")])
         .output()
         .expect("run ki2 bom");
@@ -447,7 +447,7 @@ fn cli_bom_keeps_symbol_with_unresolved_long_title_field_outside_rule_area() {
 )"#;
     fs::write(&root_path, src).expect("write root");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args(["bom", root_path.to_str().expect("path string")])
         .output()
         .expect("run ki2 bom");
@@ -503,7 +503,7 @@ fn cli_python_bom_filters_excluded_stacked_pin_nodes() {
     (path "/" (page "1"))))"#,
     );
     let output_path = path.with_extension("xml");
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "python-bom",
             path.to_str().expect("path string"),
@@ -534,7 +534,7 @@ fn cli_bom_creates_missing_output_directory() {
             .expect("clock")
             .as_nanos()
     ));
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "bom",
             path.to_str().expect("path string"),
@@ -556,7 +556,7 @@ fn cli_bom_creates_missing_output_directory() {
 #[test]
 fn cli_bom_help_succeeds() {
     for command in ["bom", "python-bom", "netlist"] {
-        let output = Command::new(ki2_binary())
+        let output = ki2_command()
             .args([command, "--help"])
             .output()
             .expect("run ki2 --help");
@@ -646,7 +646,7 @@ fn cli_bom_uses_schematic_settings_presets() {
     )
     .expect("write project");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "bom",
             sch_path.to_str().expect("path string"),
@@ -725,7 +725,7 @@ fn cli_bom_wildcard_includes_template_field_names() {
     )
     .expect("write project");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "bom",
             sch_path.to_str().expect("path string"),
@@ -747,7 +747,7 @@ fn cli_bom_wildcard_includes_template_field_names() {
         "\"Reference\",\"Tolerance\"\n\"R1\",\"1%\"\n"
     );
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .args([
             "bom",
             sch_path.to_str().expect("path string"),
@@ -832,7 +832,7 @@ fn cli_bom_wildcard_merges_global_app_settings_template_fields() {
     )
     .expect("write project");
 
-    let output = Command::new(ki2_binary())
+    let output = ki2_command()
         .env("KICAD_CONFIG_HOME", dir.join("cfg"))
         .args([
             "bom",

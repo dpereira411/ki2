@@ -95,7 +95,10 @@ fn cli_erc_reports_missing_configured_library_file() {
     );
     let report_path = std::env::temp_dir().join(format!("ki2-erc-{}.json", uuid::Uuid::new_v4()));
 
+    let empty_root = std::env::temp_dir().join("ki2-hermetic-empty-host-env");
     let output = Command::new(ki2_binary())
+        .env("KICAD_CONFIG_HOME", &empty_root)
+        .env("KICAD_DOCUMENTS_HOME", &empty_root)
         .arg("erc")
         .arg(path)
         .args(["--format", "json", "--output"])

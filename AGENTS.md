@@ -39,27 +39,40 @@ Strategic rule:
     duplicating owned facts, accumulating major downstream consumers, or requiring expanded
     ownership for new work.
 
-## Strict Mode
+## Execution Discipline (Replaces Open-Ended Strict Mode)
 
-1. Do not stop while meaningful executable parity work remains in `PARITY_BACKLOG.md`.
-2. Stay in execution mode, not reporting mode.
-3. Prefer whole routines or tightly related routine clusters over micro-patches.
-4. Do not treat passing tests, a clean tree, or a successful commit as completion.
-5. After a completed work unit, continue directly into the next backlog item unless the backlog is
-   exhausted or a real blocker exists.
-6. If a blocker is real, record the concrete unblock path in `PARITY_BACKLOG.md`. When the
-   active goal includes resolving that blocker, execute the next authorized unblock step.
-7. When strict ERC/net naming/export parity is the active goal, connection-graph parity is a
-   primary workstream, not a side task.
-8. If the current direction is becoming transitional churn, change course toward the cleaner
-   upstream-shaped path.
-9. After a successful work-unit commit, push that commit upstream before continuing unless a real
-   blocker prevents pushing.
-10. Use the upstream test baseline (`TEST_PARITY.md` and the priority code-areas in
-    `PARITY_BACKLOG.md`) to sequence work: prefer code-areas that flip a `baseline-fail` case or
-    unblock `blocked` cases over cosmetic or unmeasured performance work. Do not retune test
-    expectations or add production structure only to satisfy a test; port the owning upstream
-    routine from source.
+Autonomous loops must stay high-signal and bounded instead of grinding through low-leverage filler
+when core items are hard or blocked.
+
+1. **Phase 1 Scope Gate:** Every work unit must be reachable from a Phase 1 CLI entrypoint
+   (`validate`, `erc`, non-SPICE `netlist`, `bom`, `python-bom`). Unless explicitly requested by
+   the user, do **not** work on SPICE/IBIS simulation, Agent Lane, PCB, GUI/editor-only flows,
+   or third-party non-KiCad importers (Altium, EasyEDA, EAGLE, gEDA, CADSTAR).
+2. **Value-Bearing Work-Unit Gate:** Before writing code, name the exact CLI-reachable upstream
+   routine(s) and the concrete semantic parity gap or transitional carrier being retired.
+   Prefer whole routines or tightly related routine clusters over micro-patches.
+3. **No Filler / Churn Work:** Never substitute unmeasured performance work (micro-caches,
+   nested indexes, borrow refactors), cosmetic wording polish, or C++ non-determinism/stdlib/UB
+   emulation (see `determinism.md`) for real parity work.
+4. **Mandatory Stop & Checkpoint Rules:** Stop and report to the user (do not invent side quests)
+   when any of the following holds:
+   - the requested goal or milestone is complete;
+   - the remaining Phase 1 queue is exhausted or blocked on a real prerequisite/decision;
+   - proceeding would extend a `local-only-transitional` carrier past a transition threshold;
+   - a diff traces to C++ non-determinism, stdlib implementation quirks, or UB (`determinism.md`);
+   - an autonomous run reaches a checkpoint budget (at most 3–5 substantial work units without
+     human review).
+5. **Blocker Handling:** If a blocker is real, record the concrete unblock path in
+   `PARITY_BACKLOG.md` and stop or switch only to another verified Phase 1 priority item.
+6. **Prioritization:** Use the CLI call-graph reachability map and the non-GUI upstream test
+   baseline (`TEST_PARITY.md` and `PARITY_BACKLOG.md`) to sequence work. Treat failing/blocked
+   upstream tests as prioritization evidence, not as a TDD design driver; port the owning
+   upstream routine from source and never retune test expectations to fit a shortcut.
+7. **Connection-Graph Priority:** When strict ERC, net naming, or netlist/export parity is the
+   active goal, retiring transitional connectivity scaffolding in `src/connectivity/reduced.rs`
+   in favor of upstream-shaped graph ownership is a primary workstream, not a side task.
+8. **Commit & Push Discipline:** Commit coherent, verified work units (`cargo check` 0 warnings,
+   `cargo test` green). Push only at verified checkpoints or when requested by the user.
 
 ## Native Evidence
 
