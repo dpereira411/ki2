@@ -2688,6 +2688,13 @@ those routes.
   initial/linked R-tree passes project from it, so fields removed
   by sim migration (e.g. visible Spice_Model) keep their
   insert-time boxes upstream-style; broad corpus unchanged.
+  Bitmap rects 2026-12-16: BITMAP_BASE::GetBoundingBox is
+  origin-centered (position never applied); empty bitmaps now
+  index at the origin. legacy_sources variant search exhausted
+  in the validated Python R-tree simulator (text-as-point,
+  wire-pen-0, label-point, body-only, no-Spice-fields variants
+  all screened against the native order; none matches) —
+  remaining delta needs native rectangles (LLDB-blocked).
   Broad corpus unchanged
   (84 OK, same 4 recorded DIFFs). Allegro exporter ported 2026-12-16
   (last CLI netlist format): main file + devices/*.txt
