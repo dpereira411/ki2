@@ -249,6 +249,31 @@ pub fn parse_schematic_file(path: &Path) -> Result<Schematic, Error> {
     KiCadSchematicParser::new(path.to_path_buf(), raw, tokens).parse_schematic()
 }
 
+// upstream: SCH_IO_KICAD_SEXPR::loadHierarchy per-subsheet catch —
+//   items parsed before the exception stay on the child screen
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: whole-file lexing means lex-phase errors produce no
+//   partial screen (the caller falls back to an empty screen);
+//   parser-end fixups run best-effort on the partial screen
+pub fn parse_schematic_file_partial(
+    path: &Path,
+) -> Result<(Schematic, Option<Error>), Error> {
+    let raw = std::fs::read_to_string(path).map_err(|source| Error::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let tokens = lex(&raw).map_err(|source| Error::SExpr {
+        path: path.to_path_buf(),
+        location: sexpr_error_location(&raw, &source),
+        source,
+    })?;
+    Ok(
+        KiCadSchematicParser::new(path.to_path_buf(), raw, tokens)
+            .parse_schematic_partial(),
+    )
+}
+
 // upstream: SCH_IO_KICAD_SEXPR_PARSER::ParseLib and LIB_SYMBOL::Flatten
 // parity_status: partial
 // local_kind: upstream-native
@@ -4523,6 +4548,43 @@ impl KiCadSchematicParser {
     // end-of-file validation. Remaining divergence is the missing controller/copyable-only path
     // and narrower diagnostic/rendering exactness.
     fn parse_schematic(mut self) -> Result<Schematic, Error> {
+        self.parse_schematic_head()?;
+        self.parse_schematic_body()?;
+        let version = self
+            .version
+            .ok_or_else(|| self.error_here("missing version"))?;
+        self.fixup_legacy_lib_symbol_alternate_body_styles();
+        self.update_local_lib_symbol_links();
+        self.fixup_embedded_data();
+
+        self.resolve_groups();
+        self.need_right()?;
+        if !matches!(self.current().kind, TokKind::Eof) {
+            return Err(self.expecting("end of file"));
+        }
+
+        // Upstream: if file has no uuid, auto-generate one regardless of version.
+        // (The C++ code at the end of ParseSchematic always fills in root UUID from
+        // the screen's auto-generated UUID when fileHasUuid is false.)
+        if self.root_uuid.is_none() {
+            let generated = Uuid::new_v4().to_string();
+            self.screen.uuid = Some(generated.clone());
+            self.root_uuid = Some(generated);
+        }
+
+        Ok(Schematic {
+            path: self.path,
+            version,
+            generator: self.generator.unwrap_or_default(),
+            generator_version: self.generator_version,
+            root_sheet: RootSheet {
+                uuid: self.root_uuid.clone(),
+            },
+            screen: self.screen,
+        })
+    }
+
+    fn parse_schematic_head(&mut self) -> Result<(), Error> {
         self.need_left()?;
         if self.need_unquoted_symbol_atom("kicad_sch")? != "kicad_sch" {
             return Err(self.expecting("kicad_sch"));
@@ -4574,39 +4636,46 @@ impl KiCadSchematicParser {
             check_future_version(self.version.unwrap_or(SEXPR_SCHEMATIC_FILE_VERSION))?;
         }
 
-        self.parse_schematic_body()?;
-        let version = self
-            .version
-            .ok_or_else(|| self.error_here("missing version"))?;
+        Ok(())
+    }
+
+    // upstream: SCH_IO_KICAD_SEXPR::loadHierarchy catches IO_ERROR
+    //   per subsheet and keeps the partially parsed screen (items
+    //   appended before the exception remain, recursion continues
+    //   over parsed sheet items); the root sheet rethrows
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: ki2 lexes the whole file up front, so a lex-phase
+    //   error yields no partial screen here (loader falls back to
+    //   an empty screen); parser-end fixups still run best-effort
+    fn parse_schematic_partial(mut self) -> (Schematic, Option<Error>) {
+        let mut error = self.parse_schematic_head().err();
+        if error.is_none() {
+            error = self.parse_schematic_body().err();
+        }
+        let version = self.version.unwrap_or(SEXPR_SCHEMATIC_FILE_VERSION);
         self.fixup_legacy_lib_symbol_alternate_body_styles();
         self.update_local_lib_symbol_links();
         self.fixup_embedded_data();
-
         self.resolve_groups();
-        self.need_right()?;
-        if !matches!(self.current().kind, TokKind::Eof) {
-            return Err(self.expecting("end of file"));
-        }
-
-        // Upstream: if file has no uuid, auto-generate one regardless of version.
-        // (The C++ code at the end of ParseSchematic always fills in root UUID from
-        // the screen's auto-generated UUID when fileHasUuid is false.)
         if self.root_uuid.is_none() {
             let generated = Uuid::new_v4().to_string();
             self.screen.uuid = Some(generated.clone());
             self.root_uuid = Some(generated);
         }
-
-        Ok(Schematic {
-            path: self.path,
-            version,
-            generator: self.generator.unwrap_or_default(),
-            generator_version: self.generator_version,
-            root_sheet: RootSheet {
-                uuid: self.root_uuid.clone(),
+        (
+            Schematic {
+                path: self.path,
+                version,
+                generator: self.generator.unwrap_or_default(),
+                generator_version: self.generator_version,
+                root_sheet: RootSheet {
+                    uuid: self.root_uuid.clone(),
+                },
+                screen: self.screen,
             },
-            screen: self.screen,
-        })
+            error,
+        )
     }
 
     // upstream: SCH_IO_KICAD_SEXPR_PARSER::ParseLib

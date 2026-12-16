@@ -1788,8 +1788,13 @@ impl SchematicLoader {
                     let schematic = match self.load_file(&canonical) {
                         Ok(schematic) => schematic,
                         Err(error) if canonical != canonical_root => {
+                            // upstream retains items parsed before the
+                            // exception on the child screen
                             let _ = error;
-                            Self::empty_missing_child_schematic(&canonical)
+                            match crate::parser::parse_schematic_file_partial(&canonical) {
+                                Ok((schematic, _partial_error)) => schematic,
+                                Err(_) => Self::empty_missing_child_schematic(&canonical),
+                            }
                         }
                         Err(error) => return Err(error),
                     };
@@ -1862,10 +1867,10 @@ impl SchematicLoader {
     //   try block; a failed child load keeps that empty screen
     // parity_status: partial
     // local_kind: upstream-native
-    // divergence: items parsed before a mid-file child parse error are
-    //   retained upstream (recursion continues over them); ki2's
-    //   all-or-nothing file parse drops them to this empty screen.
-    //   The queued m_error text has no ki2 carrier (CLI load succeeds).
+    // divergence: mid-file parse errors retain earlier items via
+    //   parse_schematic_file_partial; only read/lex-phase failures
+    //   reach this empty fallback. The queued m_error text has no
+    //   ki2 carrier (CLI load succeeds).
     fn empty_missing_child_schematic(path: &Path) -> Schematic {
         Schematic {
             path: path.to_path_buf(),
