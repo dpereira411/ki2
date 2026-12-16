@@ -1185,12 +1185,27 @@ fn collect_symbol_occurrences(
 // before `LIB_SYMBOL::Compare()` inside `ERC_TESTER::TestLibSymbolIssues()`. This is not a 1:1
 // KiCad message builder because the Rust tree only needs the exercised skip/no-skip branch here,
 // but it preserves the important "don't compare duplicate-pin symbols directly" gate.
+// upstream: SYMBOL_CHECKER CheckDuplicatePins (symbol_checker.cpp:38) as
+// consumed by ERC_TESTER::TestLibSymbolIssues (erc/erc.cpp:1735-1751), where
+// the messages are discarded and only the has-duplicates verdict gates the
+// lib-symbol mismatch comparison.
+// parity_status: same
+// local_kind: upstream-native
+// divergence: the C++ sort's final pointer tie-break is not reproduced
+// (determinism.md); it cannot change the verdict because same-number
+// detection depends only on the (number, body-style, unit) grouping.
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 fn lib_symbol_has_nonjumper_duplicate_pins(lib_symbol: &LibSymbol) -> bool {
     if lib_symbol.duplicate_pin_numbers_are_jumpers {
         return false;
     }
 
-    let mut seen = BTreeSet::new();
+    // Upstream builds LOGICAL_PINs from each pin's expanded stacked numbers
+    // when the notation is valid and non-empty, else from the raw number.
+    let mut logical_pins: Vec<(String, i32, i32, usize)> = Vec::new();
+    let mut pin_index = 0usize;
 
     for unit in &lib_symbol.units {
         for draw_item in &unit.draw_items {
@@ -1198,14 +1213,47 @@ fn lib_symbol_has_nonjumper_duplicate_pins(lib_symbol: &LibSymbol) -> bool {
                 continue;
             }
 
-            let Some(number) = draw_item.number.as_deref() else {
-                continue;
-            };
+            let raw_number = draw_item.number.as_deref().unwrap_or("");
+            let (numbers, valid) = crate::string_utils::expand_stacked_pin_notation(raw_number);
 
-            if !seen.insert(number) {
-                return true;
+            if !valid || numbers.is_empty() {
+                logical_pins.push((
+                    raw_number.to_string(),
+                    draw_item.body_style,
+                    draw_item.unit_number,
+                    pin_index,
+                ));
+            } else {
+                for number in numbers {
+                    logical_pins.push((
+                        number,
+                        draw_item.body_style,
+                        draw_item.unit_number,
+                        pin_index,
+                    ));
+                }
             }
+
+            pin_index += 1;
         }
+    }
+
+    logical_pins.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+
+    for pair in logical_pins.windows(2) {
+        let (prev, next) = (&pair[0], &pair[1]);
+
+        if prev.0 != next.0 || prev.3 == next.3 {
+            continue;
+        }
+
+        // Pins are not duplicated only if they are in different body styles
+        // (but body style 0 means common to all body styles).
+        if prev.1 != 0 && next.1 != 0 && prev.1 != next.1 {
+            continue;
+        }
+
+        return true;
     }
 
     false

@@ -257,10 +257,10 @@ test_design_block_duplicate.cpp	TestDesignBlockDuplicateUuidHandling	out-of-scop
 test_eagle_plugin.cpp	FindPlugin	out-of-scope	out-of-scope: third-party CAD importer	
 test_eagle_plugin.cpp	Load	out-of-scope	out-of-scope: third-party CAD importer	
 test_ee_grid_helper.cpp	ItemGridClassification	out-of-scope	out-of-scope: GUI grid helper	SCH_JUNCTION,SCH_LINE,SCH_TEXT
-test_ee_item.cpp	Move	gap	model_and_rtree	LIB_SYMBOL,SCH_BITMAP,SCH_BUS_WIRE_ENTRY,SCH_DIRECTIVE_LABEL,SCH_FIELD,SCH_GLOBALLABEL,SCH_GROUP,SCH_HIERLABEL
-test_ee_item.cpp	Rotate	gap	model_and_rtree	LIB_SYMBOL,SCH_BITMAP,SCH_BUS_WIRE_ENTRY,SCH_DIRECTIVE_LABEL,SCH_FIELD,SCH_GLOBALLABEL,SCH_GROUP,SCH_HIERLABEL
-test_ee_item.cpp	MirrorHorizontally	gap	model_and_rtree	LIB_SYMBOL,SCH_BITMAP,SCH_BUS_WIRE_ENTRY,SCH_DIRECTIVE_LABEL,SCH_FIELD,SCH_GLOBALLABEL,SCH_GROUP,SCH_HIERLABEL
-test_ee_item.cpp	MirrorVertically	gap	model_and_rtree	LIB_SYMBOL,SCH_BITMAP,SCH_BUS_WIRE_ENTRY,SCH_DIRECTIVE_LABEL,SCH_FIELD,SCH_GLOBALLABEL,SCH_GROUP,SCH_HIERLABEL
+test_ee_item.cpp	Move	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_BITMAP,SCH_BUS_WIRE_ENTRY,SCH_DIRECTIVE_LABEL,SCH_FIELD,SCH_GLOBALLABEL,SCH_GROUP,SCH_HIERLABEL
+test_ee_item.cpp	Rotate	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_BITMAP,SCH_BUS_WIRE_ENTRY,SCH_DIRECTIVE_LABEL,SCH_FIELD,SCH_GLOBALLABEL,SCH_GROUP,SCH_HIERLABEL
+test_ee_item.cpp	MirrorHorizontally	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_BITMAP,SCH_BUS_WIRE_ENTRY,SCH_DIRECTIVE_LABEL,SCH_FIELD,SCH_GLOBALLABEL,SCH_GROUP,SCH_HIERLABEL
+test_ee_item.cpp	MirrorVertically	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_BITMAP,SCH_BUS_WIRE_ENTRY,SCH_DIRECTIVE_LABEL,SCH_FIELD,SCH_GLOBALLABEL,SCH_GROUP,SCH_HIERLABEL
 test_flat_hierarchy.cpp	TestCreateDefaultScreens	partial	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET
 test_flat_hierarchy.cpp	TestAddTopLevelSheets	covered	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET
 test_flat_hierarchy.cpp	TestRemoveTopLevelSheet	partial	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET
@@ -327,32 +327,32 @@ test_junction_helpers.cpp	WireTeeToBusEntry	covered	connectivity	EE_RTREE,SCH_BU
 test_junction_helpers.cpp	SheetPinToOneWire	covered	connectivity	EE_RTREE,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
 test_junction_helpers.cpp	SheetPinToTwoWires	covered	connectivity	EE_RTREE,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
 test_junction_place.cpp	CrossingSegmentsKeepJunction	out-of-scope	out-of-scope: GUI junction placement	SCHEMATIC,SCH_JUNCTION,SCH_LINE,SCH_SCREEN
-test_label_bounding_box.cpp	TextBoundingBoxStrokeFont	gap	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL_BASE,SCH_TEXT
-test_label_bounding_box.cpp	TextBoundingBoxOutlineFont	gap	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL_BASE,SCH_TEXT
-test_label_bounding_box.cpp	TextBoundingBoxVariousStrings	gap	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL_BASE,SCH_TEXT
-test_label_bounding_box.cpp	LabelBodyBoundingBoxStrokeFont	gap	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL_BASE,SCH_TEXT
-test_label_bounding_box.cpp	LabelBodyBoundingBoxOutlineFont	gap	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL_BASE,SCH_TEXT
-test_label_bounding_box.cpp	GlobalLabelBodyBoundingBoxStrokeFont	gap	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL_BASE,SCH_TEXT
-test_label_bounding_box.cpp	GlobalLabelBodyBoundingBoxOutlineFont	gap	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL_BASE,SCH_TEXT
-test_label_bounding_box.cpp	HierLabelBodyBoundingBoxStrokeFont	gap	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL_BASE,SCH_TEXT
-test_label_bounding_box.cpp	HierLabelBodyBoundingBoxOutlineFont	gap	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL_BASE,SCH_TEXT
+test_label_bounding_box.cpp	TextBoundingBoxStrokeFont	covered	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL_BASE,SCH_TEXT
+test_label_bounding_box.cpp	TextBoundingBoxOutlineFont	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL_BASE,SCH_TEXT
+test_label_bounding_box.cpp	TextBoundingBoxVariousStrings	covered	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL_BASE,SCH_TEXT
+test_label_bounding_box.cpp	LabelBodyBoundingBoxStrokeFont	covered	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL_BASE,SCH_TEXT
+test_label_bounding_box.cpp	LabelBodyBoundingBoxOutlineFont	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL_BASE,SCH_TEXT
+test_label_bounding_box.cpp	GlobalLabelBodyBoundingBoxStrokeFont	covered	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL_BASE,SCH_TEXT
+test_label_bounding_box.cpp	GlobalLabelBodyBoundingBoxOutlineFont	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL_BASE,SCH_TEXT
+test_label_bounding_box.cpp	HierLabelBodyBoundingBoxStrokeFont	covered	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL_BASE,SCH_TEXT
+test_label_bounding_box.cpp	HierLabelBodyBoundingBoxOutlineFont	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL_BASE,SCH_TEXT
 test_label_bus_connectivity.cpp	LabelNetToBusConnectivity	covered	connectivity	SCHEMATIC,SCH_CONNECTION,SCH_LINE,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
 test_label_bus_connectivity.cpp	BusLabelFullRecalculation	covered	connectivity	SCHEMATIC,SCH_CONNECTION,SCH_LINE,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
 test_legacy_load.cpp	TestLoadWithLogging	covered	loader_hierarchy	SCHEMATIC,SCH_IO_KICAD_SEXPR,SCH_ITEM,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
 test_legacy_power_symbols.cpp	LegacyPowerFixup	covered	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SYMBOL
 test_legacy_power_symbols.cpp	LegacyPower4Fixup	covered	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SYMBOL
-test_lib_part.cpp	DefaultProperties	gap	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
+test_lib_part.cpp	DefaultProperties	covered	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
 test_lib_part.cpp	DefaultDrawings	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
-test_lib_part.cpp	DefaultFields	gap	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
-test_lib_part.cpp	AddedFields	gap	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
-test_lib_part.cpp	AddedDrawItems	gap	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
-test_lib_part.cpp	SubReference	gap	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
-test_lib_part.cpp	Compare	gap	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
-test_lib_part.cpp	GetUnitItems	gap	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
-test_lib_part.cpp	GetUnitDrawItems	gap	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
-test_lib_part.cpp	Inheritance	gap	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
-test_lib_part.cpp	CopyConstructor	gap	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
-test_lib_part.cpp	IsPowerTest	gap	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
+test_lib_part.cpp	DefaultFields	covered	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
+test_lib_part.cpp	AddedFields	covered	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
+test_lib_part.cpp	AddedDrawItems	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
+test_lib_part.cpp	SubReference	covered	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
+test_lib_part.cpp	Compare	covered	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
+test_lib_part.cpp	GetUnitItems	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
+test_lib_part.cpp	GetUnitDrawItems	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
+test_lib_part.cpp	Inheritance	covered	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
+test_lib_part.cpp	CopyConstructor	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
+test_lib_part.cpp	IsPowerTest	covered	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
 test_multi_top_level_sheets.cpp	TestVirtualRootCreation	covered	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET
 test_multi_top_level_sheets.cpp	TestAddTopLevelSheet	covered	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET
 test_multi_top_level_sheets.cpp	TestAddMultipleTopLevelSheets	covered	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET
@@ -391,7 +391,7 @@ test_netlist_exporter_kicad.cpp	ComponentClasses	covered	netlist
 test_netlist_exporter_kicad.cpp	HierarchicalComponentClasses	covered	netlist	
 test_netlist_exporter_kicad.cpp	Jumpers	covered	netlist	
 test_netlist_exporter_xml_stacked.cpp	NetlistExporterXML_StackedPinNomenclature	covered	netlist	SCHEMATIC
-test_pin_numbers.cpp	ComparePinNumbers	gap	symbol_and_library	
+test_pin_numbers.cpp	ComparePinNumbers	out-of-scope	out-of-scope: marked in TEST_PARITY.md	
 test_pin_stacked_layout.cpp	PinNumbersNoOverlapAllRotations	out-of-scope	out-of-scope: GUI pin layout	LIB_SYMBOL,PIN_LAYOUT_CACHE,SCH_ITEM,SCH_PIN
 test_pin_stacked_layout.cpp	PinTextConsistentSidePlacement	out-of-scope	out-of-scope: GUI pin layout	LIB_SYMBOL,PIN_LAYOUT_CACHE,SCH_ITEM,SCH_PIN
 test_pin_stacked_layout.cpp	PinTextSameBottomCoordinate	out-of-scope	out-of-scope: GUI pin layout	LIB_SYMBOL,PIN_LAYOUT_CACHE,SCH_ITEM,SCH_PIN
@@ -418,42 +418,42 @@ test_save_load_schematic.cpp	TestLoadLegacyHierarchicalSchematic	out-of-scope	ou
 test_saveas_copy_subsheets.cpp	CopyInternalReferenceExternal	out-of-scope	out-of-scope: schematic writer / save-as	SCH_SCREEN,SCH_SHEET_PATH
 test_saveas_copy_subsheets.cpp	CopyIncludingExternal	out-of-scope	out-of-scope: schematic writer / save-as	SCH_SCREEN,SCH_SHEET_PATH
 test_saveas_copy_subsheets.cpp	NoCopyKeepsOriginalPaths	out-of-scope	out-of-scope: schematic writer / save-as	SCH_SCREEN,SCH_SHEET_PATH
-test_sch_biu.cpp	ConvertToInternalUnits	gap	model_and_rtree	
-test_sch_biu.cpp	ConvertFromInternalUnits	gap	model_and_rtree	
+test_sch_biu.cpp	ConvertToInternalUnits	covered	model_and_rtree	
+test_sch_biu.cpp	ConvertFromInternalUnits	covered	model_and_rtree	
 test_sch_commit.cpp	RecursesThroughGroups	out-of-scope	out-of-scope: editor undo/commit	SCH_GROUP,SCH_TEXT
 test_sch_commit.cpp	ClearsSelectedByDragFlag	out-of-scope	out-of-scope: editor undo/commit	SCH_GROUP,SCH_TEXT
-test_sch_group.cpp	Default	gap	model_and_rtree	EE_RTREE,LIB_SYMBOL,SCHEMATIC,SCH_GROUP,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
-test_sch_group.cpp	CreateGroup	gap	model_and_rtree	EE_RTREE,LIB_SYMBOL,SCHEMATIC,SCH_GROUP,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
-test_sch_group.cpp	LoadSchGroups	gap	model_and_rtree	EE_RTREE,LIB_SYMBOL,SCHEMATIC,SCH_GROUP,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
+test_sch_group.cpp	Default	out-of-scope	out-of-scope: marked in TEST_PARITY.md	EE_RTREE,LIB_SYMBOL,SCHEMATIC,SCH_GROUP,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
+test_sch_group.cpp	CreateGroup	out-of-scope	out-of-scope: marked in TEST_PARITY.md	EE_RTREE,LIB_SYMBOL,SCHEMATIC,SCH_GROUP,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
+test_sch_group.cpp	LoadSchGroups	covered	model_and_rtree	EE_RTREE,LIB_SYMBOL,SCHEMATIC,SCH_GROUP,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
 test_sch_netclass.cpp	TestSubsheetNetclass	covered	netclass	SCH_HIERLABEL,SCH_ITEM,SCH_SCREEN,SCH_SHEET_PATH
 test_sch_netclass.cpp	TestMultiNetclasses	covered	netclass	SCH_HIERLABEL,SCH_ITEM,SCH_SCREEN,SCH_SHEET_PATH
-test_sch_pin.cpp	DefaultProperties	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_pin.cpp	Assign	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_pin.cpp	Copy	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_pin.cpp	PinDangling	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_pin.cpp	PinNumbering	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_pin.cpp	PinNumberingPower	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_pin.cpp	AlternatePinRenameUpdates	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_pin.cpp	AlternatePinTypeReturnsCorrectType	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_pin.cpp	AlternatePinTypePersistsThroughSymbolUpdate	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_pin.cpp	ParserCreatedPinWithAlternate	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_pin.cpp	LibraryPinAlternatesPreservedThroughCopy	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_pin.cpp	GetTypeBeforeLibPinSet	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_pin.cpp	ChangeSymbolFewerPinsNoCrash	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_pin.cpp	HasConnectivityChangesForPowerPinVisibility	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_pin.cpp	HasConnectivityChangesForPinTypeChange	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_pin.cpp	DefaultProperties	covered	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_pin.cpp	Assign	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_pin.cpp	Copy	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_pin.cpp	PinDangling	covered	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_pin.cpp	PinNumbering	covered	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_pin.cpp	PinNumberingPower	covered	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_pin.cpp	AlternatePinRenameUpdates	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_pin.cpp	AlternatePinTypeReturnsCorrectType	covered	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_pin.cpp	AlternatePinTypePersistsThroughSymbolUpdate	covered	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_pin.cpp	ParserCreatedPinWithAlternate	covered	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_pin.cpp	LibraryPinAlternatesPreservedThroughCopy	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_pin.cpp	GetTypeBeforeLibPinSet	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_pin.cpp	ChangeSymbolFewerPinsNoCrash	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_pin.cpp	HasConnectivityChangesForPowerPinVisibility	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_pin.cpp	HasConnectivityChangesForPinTypeChange	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
 test_sch_reference_list.cpp	Reannotate	out-of-scope	out-of-scope: interactive annotation	SCH_ITEM,SCH_SHEET_PATH,SCH_SYMBOL
 test_sch_reference_list.cpp	ReannotateDuplicates	out-of-scope	out-of-scope: interactive annotation	SCH_ITEM,SCH_SHEET_PATH,SCH_SYMBOL
 test_sch_reference_list.cpp	ReferenceListDoesNotMutateEmptyValue	out-of-scope	out-of-scope: interactive annotation	SCH_ITEM,SCH_SHEET_PATH,SCH_SYMBOL
 test_sch_reference_list.cpp	ReannotateSameValueMultiUnitPreservesGrouping	out-of-scope	out-of-scope: interactive annotation	SCH_ITEM,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_rtree.cpp	Default	gap	model_and_rtree	EE_RTREE,SCH_ITEM,SCH_JUNCTION,SCH_NO_CONNECT
-test_sch_rtree.cpp	Junctions	gap	model_and_rtree	EE_RTREE,SCH_ITEM,SCH_JUNCTION,SCH_NO_CONNECT
-test_sch_rtree.cpp	MixedElements	gap	model_and_rtree	EE_RTREE,SCH_ITEM,SCH_JUNCTION,SCH_NO_CONNECT
-test_sch_rtree.cpp	SingleElementTree	gap	model_and_rtree	EE_RTREE,SCH_ITEM,SCH_JUNCTION,SCH_NO_CONNECT
+test_sch_rtree.cpp	Default	covered	model_and_rtree	EE_RTREE,SCH_ITEM,SCH_JUNCTION,SCH_NO_CONNECT
+test_sch_rtree.cpp	Junctions	covered	model_and_rtree	EE_RTREE,SCH_ITEM,SCH_JUNCTION,SCH_NO_CONNECT
+test_sch_rtree.cpp	MixedElements	covered	model_and_rtree	EE_RTREE,SCH_ITEM,SCH_JUNCTION,SCH_NO_CONNECT
+test_sch_rtree.cpp	SingleElementTree	covered	model_and_rtree	EE_RTREE,SCH_ITEM,SCH_JUNCTION,SCH_NO_CONNECT
 test_sch_rule_area_destruction.cpp	RuleAreaDestroyedBeforeContainedItems	out-of-scope	out-of-scope: GUI object-lifetime	SCH_LINE,SCH_RULE_AREA
 test_sch_rule_area_destruction.cpp	ContainedItemsDestroyedBeforeRuleArea	out-of-scope	out-of-scope: GUI object-lifetime	SCH_LINE,SCH_RULE_AREA
-test_sch_screen.cpp	TestInProjectPath	gap	other	SCH_SCREEN
-test_sch_screen.cpp	TestSharedByMultipleProjects	gap	other	SCH_SCREEN
+test_sch_screen.cpp	TestInProjectPath	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_SCREEN
+test_sch_screen.cpp	TestSharedByMultipleProjects	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_SCREEN
 test_sch_sheet.cpp	Default	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PIN
 test_sch_sheet.cpp	SchematicParent	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PIN
 test_sch_sheet.cpp	AddPins	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PIN
@@ -467,37 +467,37 @@ test_sch_sheet_path.cpp	Compare	out-of-scope	out-of-scope: marked in TEST_PARITY
 test_sch_sheet_path.cpp	SheetListGetOrdinalPath	covered	loader_hierarchy	SCHEMATIC,SCH_SHEET,SCH_SHEET_PATH
 test_sch_sheet_path.cpp	SheetPathPageProperties	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCHEMATIC,SCH_SHEET,SCH_SHEET_PATH
 test_sch_sheet_path.cpp	PathHumanReadableWithSlashes	covered	loader_hierarchy	SCHEMATIC,SCH_SHEET,SCH_SHEET_PATH
-test_sch_symbol.cpp	DefaultProperties	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	Orientation	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	SchSymbolVariantTest	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	FieldAdditionByName	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	VariantDescription	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	TextVariableVARIANT	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	TextVariableVARIANT_DESC	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	RenameVariantPreservesData	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	CopyVariantCreatesIndependentCopy	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	VariantFieldDifferenceDetection	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	VariantDNPFiltering	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	GetVariantNamesForUI	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	SetValueFieldTextPersistsVariantValue	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	SetFieldTextAndSetValueFieldTextConsistency	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	VariantNameHandling	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	VariantDeletionCascade	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	VariantFieldUnicodeAndSpecialChars	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	VariantSpecificFieldDereferencing	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	FootprintFieldVariantSupport	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	FootprintFieldVariantNoOpWhenSame	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	VariantSwitchInvalidatesBoundingBoxCache	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_symbol.cpp	VariantAttributeInitFromSymbol	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
-test_sch_table.cpp	TableCompareByPosition	gap	model_and_rtree	SCH_TABLE,SCH_TABLECELL
-test_sch_table.cpp	TableCompareOrdering	gap	model_and_rtree	SCH_TABLE,SCH_TABLECELL
-test_sch_table.cpp	TableCompareByCellCount	gap	model_and_rtree	SCH_TABLE,SCH_TABLECELL
-test_sch_textbox.cpp	GetMinSizeReturnsHeightOnly	gap	model_and_rtree	SCH_TEXTBOX
-test_sch_textbox.cpp	GetMinSizeGrowsWithMoreText	gap	model_and_rtree	SCH_TEXTBOX
-test_sch_textbox.cpp	GetMinSizeIncludesMargins	gap	model_and_rtree	SCH_TEXTBOX
-test_sch_textbox.cpp	GetMinSizeEmptyText	gap	model_and_rtree	SCH_TEXTBOX
-test_sch_textbox.cpp	GetMinSizeVerticalText	gap	model_and_rtree	SCH_TEXTBOX
-test_sch_textbox.cpp	GetMinSizeAllowsWidthReduction	gap	model_and_rtree	SCH_TEXTBOX
+test_sch_symbol.cpp	DefaultProperties	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	Orientation	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	SchSymbolVariantTest	covered	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	FieldAdditionByName	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	VariantDescription	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	TextVariableVARIANT	covered	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	TextVariableVARIANT_DESC	covered	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	RenameVariantPreservesData	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	CopyVariantCreatesIndependentCopy	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	VariantFieldDifferenceDetection	covered	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	VariantDNPFiltering	covered	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	GetVariantNamesForUI	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	SetValueFieldTextPersistsVariantValue	covered	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	SetFieldTextAndSetValueFieldTextConsistency	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	VariantNameHandling	covered	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	VariantDeletionCascade	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	VariantFieldUnicodeAndSpecialChars	covered	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	VariantSpecificFieldDereferencing	covered	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	FootprintFieldVariantSupport	covered	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	FootprintFieldVariantNoOpWhenSame	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	VariantSwitchInvalidatesBoundingBoxCache	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	VariantAttributeInitFromSymbol	covered	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_table.cpp	TableCompareByPosition	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_TABLE,SCH_TABLECELL
+test_sch_table.cpp	TableCompareOrdering	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_TABLE,SCH_TABLECELL
+test_sch_table.cpp	TableCompareByCellCount	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_TABLE,SCH_TABLECELL
+test_sch_textbox.cpp	GetMinSizeReturnsHeightOnly	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_TEXTBOX
+test_sch_textbox.cpp	GetMinSizeGrowsWithMoreText	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_TEXTBOX
+test_sch_textbox.cpp	GetMinSizeIncludesMargins	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_TEXTBOX
+test_sch_textbox.cpp	GetMinSizeEmptyText	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_TEXTBOX
+test_sch_textbox.cpp	GetMinSizeVerticalText	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_TEXTBOX
+test_sch_textbox.cpp	GetMinSizeAllowsWidthReduction	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_TEXTBOX
 test_schematic.cpp	TestSchematicSharedByMultipleProjects	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_SCREEN
 test_schematic.cpp	TestSchematicIsComplexHierarchy	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCH_SCREEN
 test_schematic_clipboard_export.cpp	ElementCreation_Wires	out-of-scope	out-of-scope: GUI clipboard export	SCH_BUS_WIRE_ENTRY,SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_ITEM,SCH_JUNCTION,SCH_LINE,SCH_NO_CONNECT,SCH_SHAPE
@@ -516,20 +516,20 @@ test_schematic_clipboard_export.cpp	PngExport_AlphaComputation_Opaque	out-of-sco
 test_schematic_clipboard_export.cpp	PngExport_AlphaComputation_Transparent	out-of-scope	out-of-scope: GUI clipboard export	SCH_BUS_WIRE_ENTRY,SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_ITEM,SCH_JUNCTION,SCH_LINE,SCH_NO_CONNECT,SCH_SHAPE
 test_schematic_clipboard_export.cpp	ComplexSchematic_MultipleLayers	out-of-scope	out-of-scope: GUI clipboard export	SCH_BUS_WIRE_ENTRY,SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_ITEM,SCH_JUNCTION,SCH_LINE,SCH_NO_CONNECT,SCH_SHAPE
 test_shape_corner_radius.cpp	SCHShapeCornerRadius	out-of-scope	out-of-scope: GUI shape geometry	SCH_SHAPE
-test_stacked_pin_conversion.cpp	TestStackedPinExpansion	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN
-test_stacked_pin_conversion.cpp	TestStackedPinValidity	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN
-test_stacked_pin_conversion.cpp	TestPinCreation	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN
-test_stacked_pin_conversion.cpp	TestStackedPinNetNaming	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN
-test_stacked_pin_conversion.cpp	TestConvertMultiplePinsToStacked	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN
-test_stacked_pin_conversion.cpp	TestRangeCollapsingConversion	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN
-test_stacked_pin_conversion.cpp	TestRoundTripConversion	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN
-test_stacked_pin_conversion.cpp	TestVisibilityHandling	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN
-test_stacked_pin_conversion.cpp	TestAlphanumericRangeCollapsing	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN
-test_stacked_pin_conversion.cpp	TestDuplicatePinDetectionWithStackedNotation	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN
-test_stacked_pin_conversion.cpp	TestStackedPinCountEfficiency	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN
-test_stacked_pin_conversion.cpp	TestExplodePowerInputDemotesToPassive	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN
-test_stacked_pin_conversion.cpp	TestExplodeNonPowerPinPreservesType	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN
-test_stacked_pin_nomenclature.cpp	StackedPinNomenclature_ExpandsCorrectly	gap	symbol_and_library	SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SYMBOL
+test_stacked_pin_conversion.cpp	TestStackedPinExpansion	covered	symbol_and_library	LIB_SYMBOL,SCH_PIN
+test_stacked_pin_conversion.cpp	TestStackedPinValidity	covered	symbol_and_library	LIB_SYMBOL,SCH_PIN
+test_stacked_pin_conversion.cpp	TestPinCreation	covered	symbol_and_library	LIB_SYMBOL,SCH_PIN
+test_stacked_pin_conversion.cpp	TestStackedPinNetNaming	covered	symbol_and_library	LIB_SYMBOL,SCH_PIN
+test_stacked_pin_conversion.cpp	TestConvertMultiplePinsToStacked	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_PIN
+test_stacked_pin_conversion.cpp	TestRangeCollapsingConversion	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_PIN
+test_stacked_pin_conversion.cpp	TestRoundTripConversion	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_PIN
+test_stacked_pin_conversion.cpp	TestVisibilityHandling	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_PIN
+test_stacked_pin_conversion.cpp	TestAlphanumericRangeCollapsing	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_PIN
+test_stacked_pin_conversion.cpp	TestDuplicatePinDetectionWithStackedNotation	covered	symbol_and_library	LIB_SYMBOL,SCH_PIN
+test_stacked_pin_conversion.cpp	TestStackedPinCountEfficiency	covered	symbol_and_library	LIB_SYMBOL,SCH_PIN
+test_stacked_pin_conversion.cpp	TestExplodePowerInputDemotesToPassive	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_PIN
+test_stacked_pin_conversion.cpp	TestExplodeNonPowerPinPreservesType	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCH_PIN
+test_stacked_pin_nomenclature.cpp	StackedPinNomenclature_ExpandsCorrectly	covered	symbol_and_library	SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SYMBOL
 test_symbol_clipboard_export.cpp	SvgExport_ContainsPins	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
 test_symbol_clipboard_export.cpp	SvgExport_ContainsRectangle	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
 test_symbol_clipboard_export.cpp	SvgExport_ContainsCircle	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
@@ -543,9 +543,9 @@ test_symbol_clipboard_export.cpp	PngExport_AlphaComputation_OpaquePixel	out-of-s
 test_symbol_clipboard_export.cpp	PngExport_AlphaComputation_TransparentPixel	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
 test_symbol_clipboard_export.cpp	PngExport_AlphaComputation_SemiTransparentPixel	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
 test_symbol_clipboard_export.cpp	SvgExport_EmptySymbol	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
-test_symbol_embedded_files.cpp	DerivedSymbolEmbeddedFiles	gap	symbol_and_library	LIB_SYMBOL,SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-test_symbol_embedded_files.cpp	CopySymbolPreservesEmbeddedFiles	gap	symbol_and_library	LIB_SYMBOL,SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-test_symbol_embedded_files.cpp	AssignmentPreservesEmbeddedFiles	gap	symbol_and_library	LIB_SYMBOL,SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
+test_symbol_embedded_files.cpp	DerivedSymbolEmbeddedFiles	covered	symbol_and_library	LIB_SYMBOL,SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
+test_symbol_embedded_files.cpp	CopySymbolPreservesEmbeddedFiles	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
+test_symbol_embedded_files.cpp	AssignmentPreservesEmbeddedFiles	out-of-scope	out-of-scope: marked in TEST_PARITY.md	LIB_SYMBOL,SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
 test_symbol_import_manager.cpp	LoadKiCadSymbolLibrary	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
 test_symbol_import_manager.cpp	LoadLegacyLibrary	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
 test_symbol_import_manager.cpp	DependencyMapKiCadSym	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
@@ -562,9 +562,9 @@ test_symbol_import_manager.cpp	ConflictDetection	out-of-scope	out-of-scope: thir
 test_symbol_import_manager.cpp	FilterMatching	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
 test_symbol_import_manager.cpp	SelectionCounts	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
 test_symbol_import_manager.cpp	ClearResetsState	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
-test_symbol_library.cpp	ProjectLibraryTable	gap	symbol_and_library	LIB_SYMBOL,SYMBOL
-test_symbol_library.cpp	AsyncLoad	gap	symbol_and_library	LIB_SYMBOL,SYMBOL
-test_symbol_library.cpp	ProjectChangeDuringAsyncLoad	gap	symbol_and_library	LIB_SYMBOL,SYMBOL
+test_symbol_library.cpp	ProjectLibraryTable	covered	symbol_and_library	LIB_SYMBOL,SYMBOL
+test_symbol_library.cpp	AsyncLoad	covered	symbol_and_library	LIB_SYMBOL,SYMBOL
+test_symbol_library.cpp	ProjectChangeDuringAsyncLoad	covered	symbol_and_library	LIB_SYMBOL,SYMBOL
 test_symbol_library_manager.cpp	SymbolBuffer	out-of-scope	out-of-scope: symbol editor buffer	LIB_SYMBOL,SCH_FIELD,SCH_IO_KICAD_SEXPR,SCH_SCREEN
 test_symbol_library_manager.cpp	LibBuffer	out-of-scope	out-of-scope: symbol editor buffer	LIB_SYMBOL,SCH_FIELD,SCH_IO_KICAD_SEXPR,SCH_SCREEN
 test_symbol_library_manager.cpp	NewSymbolCreation	out-of-scope	out-of-scope: symbol editor buffer	LIB_SYMBOL,SCH_FIELD,SCH_IO_KICAD_SEXPR,SCH_SCREEN

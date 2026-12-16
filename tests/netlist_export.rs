@@ -5230,3 +5230,163 @@ fn netlist_explicit_jumper_selects_first_pin_by_number() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// upstream: qa/tests/eeschema/test_sch_symbol.cpp
+//   ::VariantFieldUnicodeAndSpecialChars — variant field values are raw
+//   quoted-atom strings and must export verbatim under --variant.
+#[test]
+fn cli_netlist_variant_field_values_export_verbatim_with_unicode() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_netlist_variant_unicode_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("root.kicad_sch");
+    let report_path = root_path.with_extension("xml");
+
+    let root_src = r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "73000000-0000-0000-0000-000000000111")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "~" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1))))))))
+  (symbol
+    (lib_id "Device:R")
+    (uuid "73000000-0000-0000-0000-000000000112")
+    (property "Reference" "R1")
+    (property "Value" "seed")
+    (property "MPN" "seed-mpn")
+    (instances
+      (project "demo"
+        (path "/73000000-0000-0000-0000-000000000111"
+          (reference "R1")
+          (unit 1)
+          (variant
+            (name "ALT")
+            (field (name "MPN") (value "Ω-μC 10% [1-3]")))))))
+)"#;
+
+    fs::write(&root_path, root_src).expect("write root");
+
+    let output = ki2_command()
+        .args([
+            "netlist",
+            root_path.to_str().expect("path string"),
+            "--format",
+            "xml",
+            "--variant",
+            "ALT",
+            "--output",
+            report_path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "{output:#?}");
+
+    let xml = fs::read_to_string(&report_path).expect("read report");
+    assert!(
+        xml.contains("Ω-μC 10% [1-3]"),
+        "variant field value must export verbatim: {xml}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// upstream: qa/tests/eeschema/test_sch_symbol.cpp
+//   ::VariantSpecificFieldDereferencing — ${REF:FIELD:VARIANT} resolves the
+//   field value as seen under the named variant, falling back to the base
+//   value for unknown variants.
+#[test]
+fn cli_netlist_cross_reference_with_explicit_variant_resolves_variant_value() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_netlist_xref_variant_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("root.kicad_sch");
+    let report_path = root_path.with_extension("xml");
+
+    let root_src = r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "74000000-0000-0000-0000-000000000111")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "~" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1))))))))
+  (symbol
+    (lib_id "Device:R")
+    (uuid "74000000-0000-0000-0000-000000000112")
+    (property "Reference" "R1")
+    (property "Value" "seed")
+    (property "MPN" "seed-mpn")
+    (instances
+      (project "demo"
+        (path "/74000000-0000-0000-0000-000000000111"
+          (reference "R1")
+          (unit 1)
+          (value "10k")
+          (variant
+            (name "ALT")
+            (field (name "MPN") (value "ALT-MPN")))))))
+  (symbol
+    (lib_id "Device:R")
+    (uuid "74000000-0000-0000-0000-000000000113")
+    (property "Reference" "R2")
+    (property "Value" "${R1:MPN:ALT}")
+    (property "MPN" "${R1:MPN:NOPE}")
+    (instances
+      (project "demo"
+        (path "/74000000-0000-0000-0000-000000000111"
+          (reference "R2")
+          (unit 1)))))
+)"#;
+
+    fs::write(&root_path, root_src).expect("write root");
+
+    let output = ki2_command()
+        .args([
+            "netlist",
+            root_path.to_str().expect("path string"),
+            "--format",
+            "xml",
+            "--variant",
+            "ALT",
+            "--output",
+            report_path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "{output:#?}");
+
+    let xml = fs::read_to_string(&report_path).expect("read report");
+    // Explicit-variant suffix resolves the variant value; unknown variant
+    // names fall back to the base field value.
+    assert!(
+        xml.contains("ALT-MPN"),
+        "explicit-variant cross reference must resolve the variant value: {xml}"
+    );
+    assert!(
+        xml.contains("seed-mpn"),
+        "unknown-variant cross reference must fall back to the base value: {xml}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -5009,3 +5009,96 @@ fn erc_stacked_nc_pins_on_separate_symbols_report_no_findings() {
 
     let _ = fs::remove_file(path);
 }
+// upstream: qa/tests/eeschema/test_stacked_pin_conversion.cpp
+//   ::TestDuplicatePinDetectionWithStackedNotation — CheckDuplicatePins
+//   (symbol_checker.cpp:38) expands stacked notation before its duplicate
+//   verdict, and ERC_TESTER::TestLibSymbolIssues (erc/erc.cpp:1735-1751)
+//   skips the schematic-vs-library comparison while duplicates exist.
+#[test]
+fn erc_lib_symbol_mismatch_skipped_when_stacked_numbers_duplicate() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_stacked_dup_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+
+    // Deliberately different library copy (pin names "A" vs the schematic
+    // copy's "~"): the comparison would report a mismatch unless the
+    // duplicate-pin gate skips it.
+    let legacy_def = "#\n# SD\n#\nDEF SD SD 0 0 N Y 1 F N\nF0 \"SD\" 80 0 50 V V C CNN\nF1 \"SD\" 0 0 50 V V C CNN\nDRAW\nS -40 -100 40 100 0 1 10 N\nX A 1 0 150 50 D 60 60 1 1 P\nX A 2 0 -150 50 U 60 60 1 1 P\nENDDRAW\nENDDEF\n";
+    fs::write(
+        dir.join("test.lib"),
+        format!(
+            "EESchema-LIBRARY Version 2.4\n#encoding utf-8\n{}#\n#End Library\n",
+            legacy_def
+        ),
+    )
+    .expect("write legacy lib");
+    fs::write(
+        dir.join("sym-lib-table"),
+        "(sym_lib_table (lib (name \"testlib\")(type Legacy)(uri ${KIPRJMOD}/test.lib)(options \"\")(descr \"\")))",
+    )
+    .expect("write sym lib table");
+
+    let schematic_for = |second_number: &str| {
+        format!(
+            r#"(kicad_sch
+  (version 20230121)
+  (generator "eeschema")
+  (uuid "22222222-2222-2222-2222-222222222222")
+  (paper "A4")
+  (lib_symbols
+    (symbol "testlib:SD" (pin_numbers hide)
+      (property "Reference" "SD" (id 0) (at 0 4 0) (effects (font (size 1.27 1.27))))
+      (property "Value" "SD" (id 1) (at 0 -4 0) (effects (font (size 1.27 1.27))))
+      (symbol "SD_0_1"
+        (rectangle (start -1.016 -2.54) (end 1.016 2.54)
+          (stroke (width 0.254) (type solid)) (fill (type none))))
+      (symbol "SD_1_1"
+        (pin passive line (at 0 3.81 270) (length 1.27)
+          (name "~" (effects (font (size 1.524 1.524))))
+          (number "[1-3]" (effects (font (size 1.524 1.524)))))
+        (pin passive line (at 0 -3.81 90) (length 1.27)
+          (name "~" (effects (font (size 1.524 1.524))))
+          (number "{second_number}" (effects (font (size 1.524 1.524))))))))
+  (symbol (lib_id "testlib:SD") (at 20 50 0) (unit 1)
+    (property "Reference" "SD1" (at 20 48 0) (effects (font (size 1 1))))
+    (property "Value" "SD" (at 20 52 0) (effects (font (size 1 1)))))
+  (sheet_instances
+    (path "/" (page "1"))))
+"#
+        )
+    };
+
+    // Stacked "[1-3]" expanded contains "2": upstream finds duplicate logical
+    // pin 2 and skips the library comparison entirely.
+    let stacked_path = dir.join("stacked.kicad_sch");
+    fs::write(&stacked_path, schematic_for("2")).expect("write stacked schematic");
+    let loaded = load_schematic_tree(&stacked_path).expect("load stacked schematic");
+    let project = SchematicProject::from_load_result(loaded);
+    let mismatches: Vec<_> = erc::run(&project)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "erc-lib-symbol-mismatch")
+        .collect();
+    assert!(
+        mismatches.is_empty(),
+        "stacked duplicate numbers must skip the library comparison: {mismatches:#?}"
+    );
+
+    // Control: "[1-3]" + "4" has no duplicate logical pin, so the comparison
+    // runs and the mismatch is reported.
+    let disjoint_path = dir.join("disjoint.kicad_sch");
+    fs::write(&disjoint_path, schematic_for("4")).expect("write disjoint schematic");
+    let loaded = load_schematic_tree(&disjoint_path).expect("load disjoint schematic");
+    let project = SchematicProject::from_load_result(loaded);
+    let mismatches: Vec<_> = erc::run(&project)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "erc-lib-symbol-mismatch")
+        .collect();
+    assert_eq!(mismatches.len(), 1, "{mismatches:#?}");
+
+    let _ = fs::remove_dir_all(&dir);
+}

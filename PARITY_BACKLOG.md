@@ -25,6 +25,9 @@ Out of scope for Phase 1 (see `SCOPE.md` and `AGENTS.md` Phase 1 Scope Gate):
 - **Cache-derived components:** sole production path (0 DSU fallbacks across 119 measured inputs before the gate was removed; DSU oracle is `#[cfg(test)]`-only).
 - **Hermetic test suite:** `just test` / `cargo test` passes 100% hermetically (1,328 tests);
   `just test-host` (`--include-ignored`) covers the 11 stock-KiCad-library tests.
+- **Test scoreboard (2026-12-17):** 0 `gap` rows across all 577 rows of
+  `PHASE1_TEST_SCOREBOARD.tsv` — every upstream QA case is `covered`, `partial` (with concrete
+  blocker), or out-of-scope with upstream caller evidence in `TEST_PARITY.md`.
 
 ## Active Phase 1 Queue
 
@@ -159,6 +162,13 @@ Filter against `tools/phase1_reachability.py` to skip GUI/editor/save-as/SPICE-o
    - Standalone `bus_pci`: `pin_not_connected` (22 deterministic vs native 18–21 run-variant from
      `CompareMarkers` UB) and run-variant stub-marker wire order (ASLR pointer order). Classified
      non-deterministic in `determinism.md` — do not fit.
+   - `ERCE_UNRESOLVED_VARIABLE` marker position for text/text-box children *inside* symbols:
+     upstream (erc.cpp:300/321) places the marker at the transformed text bounding-box centre
+     (`transform(bbox.Centre()) + symbol pos`); ki2 (erc.rs:2025-2040) uses the transformed
+     symbol anchor (`project_symbol_pin_at`). Diverges only for rotated/mirrored symbols or
+     text whose box centre ≠ anchor. Found in the test_sch_symbol/label-bounding-box audit
+     (2026-12-17); unblock path: port the `GetBoundingBox()`-centre branch in the
+     unresolved-variable marker pass with a focused rotated-symbol regression.
 
 ## Sign-Off Criteria (Phase 1)
 
