@@ -6720,6 +6720,15 @@ impl KiCadSchematicParser {
         Ok(())
     }
 
+    // upstream: SCH_IO_KICAD_SEXPR_PARSER::parseBusAlias — overbar
+    //   conversion, then BUS_ALIAS::SetName/AddMember (both strip
+    //   leading/trailing whitespace; empty members are rejected)
+    // parity_status: same
+    // local_kind: upstream-native
+    // divergence: none
+    // local_only_reason: none
+    // replaced_by: none
+    // remove_when: none
     fn parse_bus_alias(&mut self) -> Result<(), Error> {
         let _ = self.need_unquoted_symbol_atom("bus_alias")?;
         let mut alias = BusAlias {
@@ -6730,6 +6739,7 @@ impl KiCadSchematicParser {
         if version < VERSION_NEW_OVERBAR_NOTATION {
             alias.name = self.convert_old_overbar_notation(alias.name);
         }
+        alias.name = alias.name.trim().to_string();
 
         self.need_left()?;
         let members_head = match &self.current().kind {
@@ -6750,7 +6760,10 @@ impl KiCadSchematicParser {
             if version < VERSION_NEW_OVERBAR_NOTATION {
                 member = self.convert_old_overbar_notation(member);
             }
-            alias.members.push(member);
+            let member = member.trim().to_string();
+            if !member.is_empty() {
+                alias.members.push(member);
+            }
         }
         self.need_right()?;
         self.screen.bus_aliases.push(alias);

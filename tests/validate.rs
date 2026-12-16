@@ -4458,6 +4458,28 @@ fn erc_allows_prefixed_bus_group_member_entries() {
     let _ = fs::remove_file(path);
 }
 
+// upstream: qa/tests/eeschema/test_bus_alias_whitespace.cpp
+//   (BUS_ALIAS::SetName/AddMember trim whitespace and reject empty
+//   members; parseBusAlias applies them after overbar conversion)
+#[test]
+fn parse_bus_alias_trims_whitespace_and_rejects_empty_members() {
+    let path = temp_schematic(
+        "bus_alias_whitespace",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (paper "A4")
+  (bus_alias " DATA " (members " SDA " "SCL " "  MOSI  " "" "   "))
+)"#,
+    );
+    let schematic = parse_schematic_file(Path::new(&path)).expect("must parse");
+    assert_eq!(schematic.screen.bus_aliases.len(), 1);
+    let alias = &schematic.screen.bus_aliases[0];
+    assert_eq!(alias.name, "DATA");
+    assert_eq!(alias.members, vec!["SDA", "SCL", "MOSI"]);
+    let _ = fs::remove_file(path);
+}
+
 #[test]
 fn erc_allows_bus_alias_member_entries() {
     let path = temp_schematic(
