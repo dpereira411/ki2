@@ -757,7 +757,7 @@ fn symbol_probe(path: &Path, row_type: &str) -> bool {
 }
 
 fn footprint_probe(path: &Path, row_type: &str) -> bool {
-    if row_type.eq_ignore_ascii_case("KiCad-Legacy") {
+    if row_type.eq_ignore_ascii_case("Legacy") {
         legacy_footprint_modules(path).is_some()
     } else {
         footprint_library_opens(path)
@@ -2228,7 +2228,7 @@ impl FootprintLibraryManager {
                 &self.global_rows[nickname]
             };
             if !row.row_type.eq_ignore_ascii_case("KiCad")
-                && !row.row_type.eq_ignore_ascii_case("KiCad-Legacy")
+                && !row.row_type.eq_ignore_ascii_case("Legacy")
             {
                 continue;
             }
@@ -2420,7 +2420,7 @@ impl FootprintLibraryManager {
     //   HasLibrary(true) (enabled) -> FootprintExists
     // parity_status: partial
     // local_kind: upstream-native
-    // divergence: KiCad and KiCad-Legacy plugins are implemented — other
+    // divergence: KiCad and Legacy plugins are implemented — other
     //   registered plugin types (Eagle/GEDA/...) and unknown types report
     //   MissingLibrary here, where upstream dispatches to the registered
     //   plugin; legacy module bodies are header/balance-probed only
@@ -2447,9 +2447,9 @@ impl FootprintLibraryManager {
         // upstream: FOOTPRINT_LIBRARY_ADAPTER::createPlugin() —
         //   EnumFromStr(row->Type()) case-insensitive plugin dispatch;
         //   PCB_FILE_UNKNOWN fails before any LIB_DATA exists, so the
-        //   tester sees NO_LIBRARY. KiCad and KiCad-Legacy plugins are
+        //   tester sees NO_LIBRARY. KiCad and Legacy plugins are
         //   ported; other registered plugins are not.
-        let is_legacy = row.row_type.eq_ignore_ascii_case("KiCad-Legacy");
+        let is_legacy = row.row_type.eq_ignore_ascii_case("Legacy");
         if !is_legacy && !row.row_type.eq_ignore_ascii_case("KiCad") {
             return Err(FootprintLinkError::MissingLibrary(library.to_string()));
         }
@@ -2826,7 +2826,7 @@ mod tests {
                     (lib (name "Off")(type "KiCad")(uri "{}")(disabled))
                     (lib (name "OffGone")(type "KiCad")(uri "{}")(disabled))
                     (lib (name "Bogus")(type "BogusType")(uri "{}"))
-                    (lib (name "Legacy")(type "Legacy")(uri "{}")))"#,
+                    (lib (name "Legacy")(type "KiCad-Legacy")(uri "{}")))"#,
                 lib_dir.display(),
                 missing_dir.display(),
                 lib_dir.display(),
@@ -2866,8 +2866,9 @@ mod tests {
             manager.check("Bogus:R_0805"),
             Err(FootprintLinkError::MissingLibrary(_))
         ));
-        // Legacy type name is "KiCad-Legacy" upstream; bare "Legacy" is an
-        //   unknown PCB plugin spelling -> dispatch failure.
+        // The registered PCB legacy plugin name is "Legacy" (EnumFromStr
+        //   CmpNoCase); "KiCad-Legacy" is unknown upstream -> dispatch
+        //   failure -> NO_LIBRARY (native-verified 2026-12-15).
         assert!(matches!(
             manager.check("Legacy:R_0805"),
             Err(FootprintLinkError::MissingLibrary(_))
@@ -3308,7 +3309,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    // upstream: PCB_IO_KICAD_LEGACY dispatch (EnumFromStr "KiCad-Legacy",
+    // upstream: PCB_IO_KICAD_LEGACY dispatch (EnumFromStr "Legacy",
     //   case-insensitive) — FootprintEnumerate via LP_CACHE::Load
     //   (PCBNEW-LibModule-V1 header + $MODULE blocks; EOF inside a module
     //   throws -> LOAD_ERROR), FootprintExists via the module map.
@@ -3330,10 +3331,10 @@ mod tests {
         write(
             &project.join("fp-lib-table"),
             &format!(
-                "(fp_lib_table (lib (name \"Old\")(type \"KiCad-Legacy\")(uri \"{}\")) \
-                 (lib (name \"Trunc\")(type \"KiCad-Legacy\")(uri \"{}\")) \
-                 (lib (name \"Bad\")(type \"kicad-legacy\")(uri \"{}\")) \
-                 (lib (name \"OffOld\")(type \"KiCad-Legacy\")(uri \"{}\")(disabled)))",
+                "(fp_lib_table (lib (name \"Old\")(type \"Legacy\")(uri \"{}\")) \
+                 (lib (name \"Trunc\")(type \"Legacy\")(uri \"{}\")) \
+                 (lib (name \"Bad\")(type \"legacy\")(uri \"{}\")) \
+                 (lib (name \"OffOld\")(type \"Legacy\")(uri \"{}\")(disabled)))",
                 project.join("legacy.mod").display(),
                 project.join("truncated.mod").display(),
                 project.join("badheader.mod").display(),

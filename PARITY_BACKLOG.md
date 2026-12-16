@@ -2757,8 +2757,10 @@ Footprint-link ERC issues:
     then FootprintExists; LIB_DATA load-status cache ported (settled
     LOADED/LOAD_ERROR never re-probed, FootprintExists still hits the FS).
     Remaining: other plugin implementations (Eagle/GEDA/Altium/...;
-    KiCad-Legacy .mod dispatch ported 2026-12-15 with header/module-block
-    probe), full .kicad_mod object parsing (enumerate probe is
+    Legacy .mod dispatch ported 2026-12-15 with header/module-block
+    probe; dispatch spelling corrected 2026-12-16 to the registered
+    "Legacy" — "KiCad-Legacy" is unknown upstream, verified natively
+    with kicad-cli on a two-row probe), full .kicad_mod object parsing (enumerate probe is
     token-level validation incl. dedicated zone/filled_polygon/
     fill_segments/group/table/image/barcode/dimension-flavor/point
     grammars, verified against all 155 stock .pretty dirs),
