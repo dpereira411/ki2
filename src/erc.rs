@@ -518,7 +518,7 @@ fn apply_configured_rule_severity(
             configured_rule_severity(project, "no_connect_dangling", Some(Severity::Warning))
         }
         "erc-stacked-pin-syntax" => {
-            configured_rule_severity(project, "stacked_pin_syntax", Some(Severity::Warning))
+            configured_rule_severity(project, "stacked_pin_name", Some(Severity::Warning))
         }
         "erc-duplicate-pin-nets" => {
             configured_rule_severity(project, "duplicate_pins", Some(Severity::Error))
