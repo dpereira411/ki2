@@ -58984,6 +58984,53 @@ mod upstream_connectivity_algo_tests {
         );
     }
 
+    // Upstream: ERC_TESTER::TestGroundPins() — a GND-named power pin
+    // on an unnamed (unconnected) net still mismatches when another
+    // power pin of the symbol sits on a real ground net; the marker
+    // sits at the mismatched pin. Native-verified with kicad-cli
+    // 10.0.0 (both wired-to-other-net and unconnected variants).
+    #[test]
+    fn upstream_ground_pin_mismatch_includes_unconnected_gnd_pin() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let path = env::temp_dir().join(format!(
+            "ki2_gnd_pin_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (lib_symbols
+    (symbol "TEST:gndsym"
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "gndsym" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "gndsym_1_1"
+        (pin power_in line (at -5.08 0 180) (length 2.54) (name "GND" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1)))))
+        (pin power_in line (at 5.08 0 0) (length 2.54) (name "AGND" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1))))))))
+  (symbol (lib_id "TEST:gndsym") (at 20 20 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a1")
+    (property "Reference" "U1" (id 0) (at 20 20 0) (effects (font (size 1 1))))
+    (property "Value" "gndsym" (id 1) (at 20 20 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-0000000000a1" (reference "U1") (unit 1)))))
+  (wire (pts (xy 14.92 20) (xy 12 20)) (stroke (width 0) (type default)) (uuid "74000000-0000-0000-0000-0000000000b1"))
+  (label "GND" (at 13 20 0) (effects (font (size 1 1)) (justify left bottom)) (uuid "74000000-0000-0000-0000-0000000000c1"))
+)"#,
+        )
+        .expect("write schematic");
+        let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let diagnostics = crate::erc::run(&project);
+        let _ = std::fs::remove_file(&path);
+        let messages: Vec<&str> = diagnostics
+            .iter()
+            .filter(|d| d.code == "erc-ground-pin-not-ground")
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(messages, vec!["Pin AGND not connected to ground net"]);
+    }
+
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp
     // (BUS1 through OUT_1 to GND via stale bus-member replay).
     #[test]

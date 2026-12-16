@@ -4613,6 +4613,9 @@ pub fn check_ground_pins(project: &SchematicProject) -> Vec<Diagnostic> {
                 mismatched_pins.push((
                     pin.name.clone().unwrap_or_default(),
                     [f64::from_bits(pin.at.0), f64::from_bits(pin.at.1)],
+                    pin.symbol_uuid.clone().unwrap_or_default(),
+                    pin.number.clone().unwrap_or_default(),
+                    pin.schematic_path.display().to_string(),
                 ));
             }
         }
@@ -4621,7 +4624,7 @@ pub fn check_ground_pins(project: &SchematicProject) -> Vec<Diagnostic> {
             continue;
         }
 
-        for (pin_name, _pin_at) in mismatched_pins {
+        for (pin_name, pin_at, pin_symbol_uuid, pin_number, pin_path) in mismatched_pins {
             diagnostics.push(Diagnostic {
                 severity: Severity::Error,
                 code: "erc-ground-pin-not-ground",
@@ -4635,8 +4638,12 @@ pub fn check_ground_pins(project: &SchematicProject) -> Vec<Diagnostic> {
                 line: None,
                 column: None,
                 marker_subgraph_rank: None,
-                marker_position_iu: None,
-                marker_identity: None,
+                // upstream: marker at the mismatched pin's position
+                marker_position_iu: Some(marker_iu(pin_at)),
+                marker_identity: Some(format!(
+                    "{}#{}#{}",
+                    pin_symbol_uuid, pin_number, pin_path
+                )),
             });
         }
     }
