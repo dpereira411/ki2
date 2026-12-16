@@ -60103,6 +60103,60 @@ mod upstream_connectivity_algo_tests {
         assert_eq!(dangling_positions, vec![(120000, 100000), (180000, 100000)]);
     }
 
+    // Upstream: the streaming lexer retains items before a
+    // lex-phase error (unterminated string) in a child sheet;
+    // items after the error are lost. Native-verified with
+    // kicad-cli 10.0.0.
+    #[test]
+    fn upstream_lex_error_child_items_before_error_survive() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let dir = env::temp_dir().join(format!(
+            "ki2_lex_partial_child_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(
+            dir.join("child.kicad_sch"),
+            "(kicad_sch (version 20260306) (generator \"eeschema\") (uuid \"74000000-0000-0000-0000-0000000000e1\") (paper \"A4\")\n  (wire (pts (xy 10 15) (xy 15 15)) (stroke (width 0) (type default)) (uuid \"74000000-0000-0000-0000-0000000000b1\"))\n  (label \"CHILDNET\" (at 15 15 0) (effects (font (size 1 1)) (justify left bottom)) (uuid \"74000000-0000-0000-0000-0000000000c1\"))\n  (label \"BROKEN (at 30 15 0) (effects (font (size 1 1)))\n  (hierarchical_label \"IN1\" (shape input) (at 30 15 0) (effects (font (size 1 1)) (justify left bottom)) (uuid \"74000000-0000-0000-0000-0000000000c2\"))\n)",
+        )
+        .expect("write child");
+        std::fs::write(
+            dir.join("root.kicad_sch"),
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (sheet (at 40 10) (size 20 20)
+    (uuid "74000000-0000-0000-0000-0000000000e1")
+    (property "Sheetname" "Child" (id 0) (at 40 10 0) (effects (font (size 1 1))))
+    (property "Sheetfile" "child.kicad_sch" (id 1) (at 40 10 0) (effects (font (size 1 1))))
+    (pin "IN1" input (at 40 15 0) (effects (font (size 1 1)))))
+)"#,
+        )
+        .expect("write root");
+        let loaded =
+            crate::loader::load_schematic_tree(&dir.join("root.kicad_sch")).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let diagnostics = crate::erc::run(&project);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code == "erc-label-dangling"
+                    && d.path
+                        .as_ref()
+                        .is_some_and(|path| path.ends_with("child.kicad_sch"))),
+            "pre-error child items must survive: {diagnostics:#?}"
+        );
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code == "erc-hier-label-mismatch"),
+            "post-error hier label must not survive: {diagnostics:#?}"
+        );
+    }
+
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp
     // (BUS1 through OUT_1 to GND via stale bus-member replay).
     #[test]

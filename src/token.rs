@@ -486,6 +486,37 @@ fn decode_quoted_escape(bytes: &[u8], i: &mut usize) -> Result<Vec<u8>, ParseErr
 }
 
 fn lex_with_bar(input: &str, knows_bar: bool) -> Result<Vec<Token>, ParseError> {
+    let (tokens, error) = lex_with_bar_partial(input, knows_bar);
+    match error {
+        Some(error) => Err(error),
+        None => Ok(tokens),
+    }
+}
+
+/// Lexing with recovery for partial-parse consumers: tokens before
+/// the first lex error plus the error itself. The returned stream
+/// always ends with the EOF token so parsers can consume it safely.
+pub fn lex_partial(input: &str) -> (Vec<Token>, Option<ParseError>) {
+    let knows_bar = prescan_version(input).unwrap_or(0) >= VERSION_KNOWS_BAR;
+    let (mut tokens, error) = lex_with_bar_partial(input, knows_bar);
+    if !matches!(tokens.last().map(|token| &token.kind), Some(TokKind::Eof)) {
+        tokens.push(Token {
+            kind: TokKind::Eof,
+            atom_class: None,
+            is_keyword: false,
+            span: Span {
+                start: input.len(),
+                end: input.len(),
+            },
+        });
+    }
+    (tokens, error)
+}
+
+fn lex_with_bar_partial(
+    input: &str,
+    knows_bar: bool,
+) -> (Vec<Token>, Option<ParseError>) {
     let bytes = input.as_bytes();
     let mut i = 0usize;
     let mut tokens = Vec::new();
@@ -533,12 +564,19 @@ fn lex_with_bar(input: &str, knows_bar: bool) -> Result<Vec<Token>, ParseError> 
                 while i < bytes.len() {
                     match bytes[i] {
                         b'\\' => {
-                            out.extend(decode_quoted_escape(bytes, &mut i)?);
+                            match decode_quoted_escape(bytes, &mut i) {
+                                Ok(decoded) => out.extend(decoded),
+                                Err(error) => return (tokens, Some(error)),
+                            }
                         }
                         b'"' => {
                             i += 1;
-                            let text = String::from_utf8(out)
-                                .map_err(|_| ParseError::UnexpectedToken(start))?;
+                            let text = match String::from_utf8(out) {
+                                Ok(text) => text,
+                                Err(_) => {
+                                    return (tokens, Some(ParseError::UnexpectedToken(start)))
+                                }
+                            };
                             tokens.push(Token {
                                 kind: TokKind::Atom(text),
                                 atom_class: Some(AtomClass::Quoted),
@@ -549,7 +587,7 @@ fn lex_with_bar(input: &str, knows_bar: bool) -> Result<Vec<Token>, ParseError> 
                             break;
                         }
                         b'\n' | b'\r' => {
-                            return Err(ParseError::UnexpectedEof);
+                            return (tokens, Some(ParseError::UnexpectedEof));
                         }
                         other => {
                             out.push(other);
@@ -558,7 +596,7 @@ fn lex_with_bar(input: &str, knows_bar: bool) -> Result<Vec<Token>, ParseError> 
                     }
                 }
                 if !closed {
-                    return Err(ParseError::UnexpectedEof);
+                    return (tokens, Some(ParseError::UnexpectedEof));
                 }
             }
             b'|' if knows_bar => {
@@ -583,10 +621,12 @@ fn lex_with_bar(input: &str, knows_bar: bool) -> Result<Vec<Token>, ParseError> 
                     i += 1;
                 }
                 if start == i {
-                    return Err(ParseError::UnexpectedToken(i));
+                    return (tokens, Some(ParseError::UnexpectedToken(i)));
                 }
-                let text = String::from_utf8(bytes[start..i].to_vec())
-                    .map_err(|_| ParseError::UnexpectedToken(start))?;
+                let text = match String::from_utf8(bytes[start..i].to_vec()) {
+                    Ok(text) => text,
+                    Err(_) => return (tokens, Some(ParseError::UnexpectedToken(start))),
+                };
                 let atom_class = if is_dsn_number(&text) {
                     AtomClass::Number
                 } else {
@@ -612,12 +652,25 @@ fn lex_with_bar(input: &str, knows_bar: bool) -> Result<Vec<Token>, ParseError> 
             end: input.len(),
         },
     });
-    Ok(tokens)
+    (tokens, None)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{AtomClass, ParseError, TokKind, is_dsn_number, lex, prescan_version};
+    use super::{
+        AtomClass, ParseError, TokKind, is_dsn_number, lex, lex_partial, prescan_version,
+    };
+
+    #[test]
+    fn lex_partial_returns_tokens_before_error_with_eof() {
+        let (tokens, error) = lex_partial("(a \"ok\" \"unterminated\n(b)");
+        assert!(error.is_some());
+        assert!(matches!(tokens.last().map(|token| &token.kind), Some(TokKind::Eof)));
+        assert!(tokens
+            .iter()
+            .any(|token| token.kind == TokKind::Atom("ok".to_string())));
+        assert!(lex("(a \"unterminated\n").is_err());
+    }
 
     #[test]
     fn prescan_version_skips_fake_version_text_inside_quotes() {

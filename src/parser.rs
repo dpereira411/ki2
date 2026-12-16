@@ -253,9 +253,9 @@ pub fn parse_schematic_file(path: &Path) -> Result<Schematic, Error> {
 //   items parsed before the exception stay on the child screen
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: whole-file lexing means lex-phase errors produce no
-//   partial screen (the caller falls back to an empty screen);
-//   parser-end fixups run best-effort on the partial screen
+// divergence: recovery is at token granularity (the streaming
+//   upstream lexer also retains a partially lexed item's earlier
+//   tokens); parser-end fixups run best-effort on the partial screen
 pub fn parse_schematic_file_partial(
     path: &Path,
 ) -> Result<(Schematic, Option<Error>), Error> {
@@ -263,15 +263,18 @@ pub fn parse_schematic_file_partial(
         path: path.to_path_buf(),
         source,
     })?;
-    let tokens = lex(&raw).map_err(|source| Error::SExpr {
-        path: path.to_path_buf(),
-        location: sexpr_error_location(&raw, &source),
-        source,
-    })?;
-    Ok(
-        KiCadSchematicParser::new(path.to_path_buf(), raw, tokens)
-            .parse_schematic_partial(),
-    )
+    let (tokens, lex_error) = crate::token::lex_partial(&raw);
+    let (schematic, parse_error) =
+        KiCadSchematicParser::new(path.to_path_buf(), raw.clone(), tokens)
+            .parse_schematic_partial();
+    let combined_error = parse_error.or_else(|| {
+        lex_error.map(|source| Error::SExpr {
+            path: path.to_path_buf(),
+            location: sexpr_error_location(&raw, &source),
+            source,
+        })
+    });
+    Ok((schematic, combined_error))
 }
 
 // upstream: SCH_IO_KICAD_SEXPR_PARSER::ParseLib and LIB_SYMBOL::Flatten

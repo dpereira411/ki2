@@ -1867,8 +1867,8 @@ impl SchematicLoader {
     //   try block; a failed child load keeps that empty screen
     // parity_status: partial
     // local_kind: upstream-native
-    // divergence: mid-file parse errors retain earlier items via
-    //   parse_schematic_file_partial; only read/lex-phase failures
+    // divergence: mid-file parse and lex errors retain earlier
+    //   items via parse_schematic_file_partial; only read failures
     //   reach this empty fallback. The queued m_error text has no
     //   ki2 carrier (CLI load succeeds).
     fn empty_missing_child_schematic(path: &Path) -> Schematic {
