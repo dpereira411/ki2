@@ -943,24 +943,51 @@ pub fn collect_xml_nets_for_bom(
                         None => true,
                     }
                 })
-                .map(|node| NetlistNode {
-                    reference: node.reference,
-                    pin: node.pin,
-                    pinfunction: node.pinfunction,
-                    pintype: node.pintype,
+                .map(|node| {
+                    // upstream: node sort keys on the owning pin's shown
+                    //   number (stacked expansions share one notation)
+                    let shown_number = crate::connectivity::reduced_export_node_owner(
+                        &node,
+                        &net.base_pins,
+                    )
+                    .and_then(|owner| owner.number.clone())
+                    .unwrap_or_else(|| node.pin.clone());
+                    (
+                        NetlistNode {
+                            reference: node.reference,
+                            pin: node.pin,
+                            pinfunction: node.pinfunction,
+                            pintype: node.pintype,
+                        },
+                        shown_number,
+                    )
                 })
                 .collect::<Vec<_>>();
 
             // Netlist ordering: ref des, then pin; then alg::remove_duplicates.
-            nodes.sort_by(|lhs, rhs| {
+            // upstream: wxString ref compare, then GetShownNumber()
+            //   lexicographic; stacked expansions of one pin share the
+            //   shown notation and keep their GetUnitPinInfo insertion
+            //   order (StrNumCmp by expanded number)
+            nodes.sort_by(|(lhs, lhs_shown), (rhs, rhs_shown)| {
                 let ordering = lhs.reference.cmp(&rhs.reference);
 
                 if ordering == std::cmp::Ordering::Equal {
-                    lhs.pin.cmp(&rhs.pin)
+                    let ordering = lhs_shown.cmp(rhs_shown);
+
+                    if ordering == std::cmp::Ordering::Equal {
+                        str_num_cmp(&lhs.pin, &rhs.pin, true)
+                    } else {
+                        ordering
+                    }
                 } else {
                     ordering
                 }
             });
+            let mut nodes = nodes
+                .into_iter()
+                .map(|(node, _shown)| node)
+                .collect::<Vec<_>>();
             nodes.dedup_by(|lhs, rhs| lhs.reference == rhs.reference && lhs.pin == rhs.pin);
 
             let all_net_pins_stacked = net.base_pins.first().is_some_and(|first| {

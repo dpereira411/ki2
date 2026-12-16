@@ -4534,6 +4534,52 @@ fn netlist_libpart_includes_lib_user_fields() {
     let _ = fs::remove_file(&output_path);
 }
 
+// upstream: qa/tests/eeschema/test_netlist_exporter_xml_stacked.cpp
+//   (bundled stacked_pin_nomenclature fixture): makeListOfNets sorts
+//   nodes by ref, then shown number; stacked expansions of one pin
+//   share the shown notation and keep expanded-number order
+#[test]
+fn netlist_stacked_pin_nodes_keep_expanded_number_order() {
+    let schematic = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/upstream/kicad/qa/data/eeschema/stacked_pin_nomenclature.kicad_sch");
+    let output_path = env::temp_dir().join(format!(
+        "ki2_stacked_nodes_{}.xml",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "xml",
+            "--output",
+            output_path.to_str().expect("path string"),
+            schematic.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let xml = fs::read_to_string(&output_path).expect("read netlist");
+    let vcc_at = xml.find("name=\"VCC\"").expect("VCC net");
+    let vcc_section = &xml[vcc_at..];
+    let expected_order = [
+        "<node ref=\"R1\" pin=\"6\"",
+        "<node ref=\"R1\" pin=\"7\"",
+        "<node ref=\"R1\" pin=\"9\"",
+        "<node ref=\"R1\" pin=\"10\"",
+        "<node ref=\"R1\" pin=\"11\"",
+    ];
+    let mut previous = 0;
+    for expected in expected_order {
+        let at = vcc_section.find(expected).expect(expected);
+        assert!(at > previous, "{xml}");
+        previous = at;
+    }
+    let _ = fs::remove_file(&output_path);
+}
+
 #[test]
 fn erc_allows_bus_alias_member_entries() {
     let path = temp_schematic(
