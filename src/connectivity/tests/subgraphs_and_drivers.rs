@@ -529,7 +529,6 @@ fn apply_live_reduced_driver_connections_preserves_live_link_connections() {
 fn reduced_item_queries_use_ranked_primary_names_when_chosen_missing() {
     let reduced = crate::connectivity::ReducedProjectNetGraph {
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -688,7 +687,6 @@ fn reduced_item_queries_use_ranked_primary_names_when_chosen_missing() {
 fn reduced_same_name_lookup_uses_ranked_primary_when_chosen_missing() {
     let graph = crate::connectivity::ReducedProjectNetGraph {
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -3357,7 +3355,6 @@ fn reduced_project_driver_name_for_symbol_pin_prefers_resolved_driver_over_seede
     };
     let graph = crate::connectivity::ReducedProjectNetGraph {
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -5779,7 +5776,6 @@ fn reduced_parent_indexes_prefer_live_parent_handles_over_stale_reduced_indexes(
         subgraphs: reduced,
         live_subgraphs: handles,
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),

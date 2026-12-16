@@ -4,6 +4,7 @@ pub mod core;
 pub mod diagnostic;
 pub mod erc;
 pub mod error;
+pub(crate) mod junction_helpers;
 pub mod kicad_format;
 pub mod loader;
 pub mod model;

@@ -47,8 +47,14 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
   (expected `/OUT`, got `/IN`). Ranking already matched upstream in all paths; locked in with
   `connectivity::tests::subgraphs_and_drivers::resolve_drivers_sheet_pin_output_bias`
   (plus existing merge-path G5).
-- [ ] `erc/test_erc_four_way.cpp::ERCFourWayJunctions` — `issue17870` four-way junction count
-  (4 locally vs upstream 6; shares point classification with `JUNCTION_HELPERS::AnalyzePoint`).
+- [x] `erc/test_erc_four_way.cpp::ERCFourWayJunctions` — `issue17870` now reports the
+  upstream 6 findings. `check_four_way_junction` ports
+  `ERC_TESTER::TestFourWayJunction`'s connMap (per-occurrence symbol pins deduped
+  per pin stack + non-graphic lines incl. buses, count ≥ 4) instead of graph
+  component counting; `JUNCTION_HELPERS::AnalyzePoint`/`POINT_INFO` ported to
+  `src/junction_helpers.rs` with unit tests mirroring `test_junction_helpers.cpp`.
+  Regressions: `tests/erc.rs::erc_four_way_junctions_issue17870_reports_six`,
+  `junction_helpers::tests::*`. Verified native-vs-ki2 on bus/wire fixtures.
 - [ ] `test_lib_part.cpp::DefaultDrawings` — **Deferred (non-CLI internal API).**
   Upstream's ctor stores the 5 default fields as `SCH_FIELD` draw items;
   ki2's `LibSymbol::new` stores the same 5 defaults as properties. No Phase 1

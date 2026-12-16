@@ -468,7 +468,7 @@ pub(super) fn normalized_point_coord(coord: f64) -> f64 {
 // projections do not split ownership buckets
 // replaced_by: integer schematic coordinate ownership on loaded items and graph members
 // remove_when: graph point keys can be formed directly from shared integer item coordinates
-pub(super) fn point_key(at: [f64; 2]) -> PointKey {
+pub(crate) fn point_key(at: [f64; 2]) -> PointKey {
     PointKey(
         normalized_point_coord(at[0]).to_bits(),
         normalized_point_coord(at[1]).to_bits(),
@@ -2577,43 +2577,6 @@ pub(super) fn member_kind_for_line(item: &SchItem) -> ConnectionMemberKind {
         _ => unreachable!("line member identity requires a wire or bus item"),
     }
 }
-
-// Upstream parity: reduced local analogue for the connectable-item counting branch in
-// `ERC_TESTER::TestFourWayJunction()`. This is not a 1:1 marker/source-item pass because the Rust
-// graph still uses reduced connection-point snapshots instead of live item sets, but it keeps the
-// four-way item-kind filter on the connectivity owner instead of making ERC inspect connection
-// snapshot internals. Remaining divergence is fuller live item ownership and exact marker
-// attachment.
-// Upstream parity: per-component analogue for the connectable-item
-// counting branch in `ERC_TESTER::TestFourWayJunction()` (per sheet
-// occurrence connMap over symbol pins, sheet pins, and wire/bus lines).
-// Counts component members at each point over the graph builder's final
-// per-occurrence components instead of a per-schematic snapshot scan.
-pub(super) fn collect_reduced_subgraph_four_way_junction_points(
-    schematic: &Schematic,
-    connected_component: &ConnectionComponent,
-) -> Vec<ReducedFourWayJunctionPoint> {
-    let mut counts: BTreeMap<PointKey, usize> = BTreeMap::new();
-    for member in &connected_component.members {
-        if matches!(
-            member.kind,
-            ConnectionMemberKind::SymbolPin
-                | ConnectionMemberKind::SheetPin
-                | ConnectionMemberKind::Wire
-        ) {
-            *counts.entry(point_key(member.at)).or_default() += 1;
-        }
-    }
-    counts
-        .into_iter()
-        .filter(|(_, count)| *count >= 4)
-        .map(|(at, _)| ReducedFourWayJunctionPoint {
-            schematic_path: schematic.path.clone(),
-            at,
-        })
-        .collect()
-}
-
 // Junction members of a final graph-builder component, deduped by point
 // (consumers are existence queries for wire-endpoint ownership).
 pub(super) fn collect_reduced_subgraph_junction_endpoints(
@@ -3917,7 +3880,6 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         >,
     >::new();
     let mut dangling_directive_label_links = Vec::new();
-    let mut four_way_junction_points = Vec::new();
     let mut junction_endpoints: BTreeMap<std::path::PathBuf, BTreeSet<PointKey>> =
         BTreeMap::new();
     let mut nc_pin_connected_points: BTreeMap<String, BTreeSet<PointKey>> = BTreeMap::new();
@@ -4199,10 +4161,6 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     &wire_segments,
                     &line_overlap_segments,
                     &directive_rule_area_cache,
-                ));
-            four_way_junction_points
-                .extend(collect_reduced_subgraph_four_way_junction_points(
-                    schematic, component,
                 ));
             for junction_endpoint in
                 collect_reduced_subgraph_junction_endpoints(schematic, component)
@@ -5689,7 +5647,6 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         subgraphs: reduced_subgraphs,
         live_subgraphs,
         dangling_directive_label_links,
-        four_way_junction_points,
         junction_endpoints,
         nc_pin_connected_points,
         named_label_entries,

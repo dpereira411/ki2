@@ -1581,7 +1581,7 @@ fn erc_reports_one_bus_entry_conflict_from_driver_name() {
 }
 
 #[test]
-fn erc_does_not_count_buses_as_four_way_junction_items() {
+fn erc_counts_buses_as_four_way_junction_items() {
     let path = temp_schematic(
         "erc_four_way_excludes_bus",
         r#"(kicad_sch
@@ -1597,10 +1597,12 @@ fn erc_does_not_count_buses_as_four_way_junction_items() {
 
     let loaded = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(loaded);
-    let diagnostics = erc::run(&project);
+    // upstream TestFourWayJunction connMap counts SCH_LINE items
+    // including buses: 3 wires + 1 bus at the origin is four items.
+    let diagnostics = erc::check_four_way_junction(&project);
 
     assert!(
-        !diagnostics
+        diagnostics
             .iter()
             .any(|diagnostic| diagnostic.code == "erc-four-way-junction"),
         "{diagnostics:#?}"
@@ -3337,14 +3339,30 @@ fn erc_reports_four_way_junctions() {
 
     let load = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(load);
-    let diagnostics = erc::run(&project)
+    // Four wire endpoints at the origin: upstream connMap size 4.
+    let diagnostics = erc::check_four_way_junction(&project)
         .into_iter()
         .filter(|diagnostic| diagnostic.code == "erc-four-way-junction")
         .collect::<Vec<_>>();
 
-    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
 
     let _ = fs::remove_file(path);
+}
+
+// upstream: qa/tests/eeschema/erc/test_erc_four_way.cpp::ERCFourWayJunctions
+//   (issue17870 expects 6 findings with the rule at error severity)
+#[test]
+fn erc_four_way_junctions_issue17870_reports_six() {
+    let path = Path::new("tests/upstream/kicad/qa/data/eeschema/issue17870.kicad_sch");
+    let loaded = load_schematic_tree(path).expect("load tree");
+    let project = SchematicProject::from_load_result(loaded);
+    let diagnostics = erc::check_four_way_junction(&project)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "erc-four-way-junction")
+        .collect::<Vec<_>>();
+
+    assert_eq!(diagnostics.len(), 6, "{diagnostics:#?}");
 }
 
 #[test]

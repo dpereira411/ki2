@@ -61,7 +61,6 @@ fn reduced_project_net_identity_covers_non_anchor_label_points() {
 fn reduced_project_label_identity_can_differ_from_generic_point_identity() {
     let reduced = crate::connectivity::ReducedProjectNetGraph {
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -817,7 +816,6 @@ fn reduced_wire_endpoint_owner_uses_same_name_neighbor_wire_segment() {
         ],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -1313,7 +1311,6 @@ fn reduced_project_driver_name_by_location_distinguishes_stacked_pin_numbers() {
         .expect("symbol");
     let graph = crate::connectivity::ReducedProjectNetGraph {
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),

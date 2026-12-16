@@ -1145,7 +1145,6 @@ fn reduced_bus_entry_owner_ignores_stale_connected_bus_index() {
         subgraphs: reduced.clone(),
         live_subgraphs: handles,
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -1348,7 +1347,6 @@ fn reduced_bus_entry_owner_uses_source_index_when_handles_reorder() {
         subgraphs: reduced.clone(),
         live_subgraphs: handles,
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -1907,7 +1905,6 @@ fn live_bus_entry_attachment_skips_bus_touching_wire_side_of_entry() {
 fn reduced_project_sheet_pin_identity_uses_child_sheet_uuid() {
     let reduced = crate::connectivity::ReducedProjectNetGraph {
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -2060,7 +2057,6 @@ fn reduced_project_sheet_pin_identity_uses_child_sheet_uuid() {
 fn shown_sheet_pin_text_prefers_sheet_pin_identity_over_generic_point_identity() {
     let reduced = crate::connectivity::ReducedProjectNetGraph {
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),

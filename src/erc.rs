@@ -1,9 +1,9 @@
 use crate::connectivity::{
-    collect_reduced_project_net_map, reduced_project_bus_entry_conflicts,
+    collect_reduced_project_net_map, point_key, reduced_project_bus_entry_conflicts,
     reduced_project_bus_to_bus_conflicts, reduced_project_bus_to_net_conflicts,
     reduced_project_dangling_directive_label_links, reduced_project_dangling_wire_endpoint_events,
     reduced_project_driver_conflicts, reduced_project_floating_wire_events,
-    reduced_project_four_way_junction_points, reduced_project_hierarchical_sheet_events,
+    reduced_project_hierarchical_sheet_events,
     reduced_project_label_connectivity_diagnostics, reduced_project_label_multiple_wire_events,
     reduced_project_named_label_entries, reduced_project_no_connect_events,
     reduced_project_same_local_global_label_conflicts, reduced_project_single_global_labels,
@@ -2850,37 +2850,123 @@ pub fn check_label_multiple_wires(project: &SchematicProject) -> Vec<Diagnostic>
     diagnostics
 }
 
-// Upstream parity: reduced local analogue for `ERC_TESTER::TestFourWayJunction()`. This is not a
-// 1:1 KiCad marker pass because the Rust tree still lacks `SCH_MARKER` / `ERC_ITEM` and the full
-// connection graph, but it now consumes project-graph-owned four-way points instead of inspecting
-// schematics inside ERC. Remaining divergence is fuller connection-graph ownership and broader
-// item-class participation beyond the exercised ERC slice.
+// upstream: ERC_TESTER::TestFourWayJunction() — per sheet occurrence, a
+//   connection map from each point to its items: symbol pins (one per
+//   pin stack per parent symbol, visible pin preferred) plus every
+//   non-graphic SCH_LINE connection point (wires and buses both count).
+//   Four or more items at a point is an error. (Upstream does not call
+//   JUNCTION_HELPERS::AnalyzePoint here; that port lives in
+//   crate::junction_helpers for its PreviewJunctions-side semantics.)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: markers are reduced diagnostics instead of live
+//   SCH_MARKER/ERC_ITEM owners; marker item selection (first four
+//   entries) is not carried on the diagnostic. Pin iteration uses the
+//   occurrence-projected pin list in screen order.
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 pub fn check_four_way_junction(project: &SchematicProject) -> Vec<Diagnostic> {
-    let mut diagnostics = Vec::new();
-    let graph = project.reduced_project_net_graph(false);
+    #[derive(Clone, Copy)]
+    enum ConnItem {
+        Pin { parent: usize, visible: bool },
+        Line,
+    }
 
-    for point in reduced_project_four_way_junction_points(&graph) {
-        // upstream: message carries IU integer coordinates (%d, %d)
-        let (report_x, report_y) = marker_iu_from_point_key(point.at);
-        diagnostics.push(Diagnostic {
-            severity: Severity::Error,
-            code: "erc-four-way-junction",
-            kind: crate::diagnostic::DiagnosticKind::Validation,
-            message: format!("Four items connected at {}, {}", report_x, report_y),
-            path: Some(point.schematic_path.clone()),
-            span: None,
-            line: None,
-            column: None,
-            marker_subgraph_rank: None,
-            // upstream: marker at the junction point
-            marker_position_iu: Some((report_x, report_y)),
-            marker_identity: Some(format!(
-                "four-way:{}:{},{}",
-                point.schematic_path.display(),
-                report_x,
-                report_y
-            )),
-        });
+    let mut diagnostics = Vec::new();
+
+    for sheet_path in &project.sheet_paths {
+        let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
+            continue;
+        };
+
+        let mut conn_map: std::collections::BTreeMap<
+            crate::connectivity::PointKey,
+            Vec<ConnItem>,
+        > = std::collections::BTreeMap::new();
+
+        for (index, item) in schematic.screen.items.iter().enumerate() {
+            let SchItem::Symbol(symbol) = item else {
+                continue;
+            };
+            for pin in crate::connectivity::projected_symbol_pin_info_for_sheet(symbol, sheet_path) {
+                let entry = conn_map.entry(point_key(pin.at)).or_default();
+                // Only one pin per pin stack (per parent symbol); an
+                // invisible incumbent is replaced by a visible pin.
+                if let Some(existing) = entry.iter_mut().find(|existing| {
+                    matches!(existing, ConnItem::Pin { parent, .. } if *parent == index)
+                }) {
+                    if let ConnItem::Pin { visible, .. } = existing
+                        && !*visible
+                        && pin.visible
+                    {
+                        *visible = true;
+                    }
+                    continue;
+                }
+                entry.push(ConnItem::Pin {
+                    parent: index,
+                    visible: pin.visible,
+                });
+            }
+        }
+
+        for item in &schematic.screen.items {
+            let points: &[Vec<[f64; 2]>] = match item {
+                SchItem::Wire(line) => std::slice::from_ref(&line.points),
+                SchItem::Bus(line) => std::slice::from_ref(&line.points),
+                _ => continue,
+            };
+            for points in points {
+                if points.len() == 1 {
+                    // upstream SCH_LINE connection points are {start, end}
+                    // even for a degenerate segment.
+                    conn_map
+                        .entry(point_key(points[0]))
+                        .or_default()
+                        .push(ConnItem::Line);
+                    conn_map
+                        .entry(point_key(points[0]))
+                        .or_default()
+                        .push(ConnItem::Line);
+                    continue;
+                }
+                for pair in points.windows(2) {
+                    for point in pair {
+                        conn_map
+                            .entry(point_key(*point))
+                            .or_default()
+                            .push(ConnItem::Line);
+                    }
+                }
+            }
+        }
+
+        for (at, items) in &conn_map {
+            if items.len() >= 4 {
+                // upstream: message carries IU integer coordinates (%d, %d)
+                let (report_x, report_y) = marker_iu_from_point_key(*at);
+                diagnostics.push(Diagnostic {
+                    severity: Severity::Error,
+                    code: "erc-four-way-junction",
+                    kind: crate::diagnostic::DiagnosticKind::Validation,
+                    message: format!("Four items connected at {}, {}", report_x, report_y),
+                    path: Some(sheet_path.schematic_path.clone()),
+                    span: None,
+                    line: None,
+                    column: None,
+                    marker_subgraph_rank: None,
+                    // upstream: marker at the junction point
+                    marker_position_iu: Some((report_x, report_y)),
+                    marker_identity: Some(format!(
+                        "four-way:{}:{},{}",
+                        sheet_path.schematic_path.display(),
+                        report_x,
+                        report_y
+                    )),
+                });
+            }
+        }
     }
 
     diagnostics

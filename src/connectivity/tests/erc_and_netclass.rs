@@ -95,7 +95,6 @@ fn reduced_pin_not_connected_candidates_honor_ranked_same_name_no_connect_siblin
         subgraphs: vec![pin_subgraph, nc_subgraph],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -173,7 +172,6 @@ fn reduced_pin_not_connected_candidates_honor_cross_sheet_no_connect_sibling() {
         subgraphs: vec![pin_subgraph, nc_subgraph],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -312,7 +310,6 @@ fn reduced_pin_not_connected_candidates_keep_both_isolated_power_symbol_pins() {
         subgraphs: vec![subgraph],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -615,7 +612,6 @@ fn reduced_label_connectivity_subgraphs_aggregate_ranked_primary_name_when_chose
         subgraphs: vec![label_subgraph, same_name_subgraph],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -812,7 +808,6 @@ fn reduced_no_connect_parent_chain_includes_additional_hierarchy_parent() {
         subgraphs: vec![label_subgraph, bus_parent, additional_parent],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -899,7 +894,6 @@ fn reduced_label_connectivity_subgraphs_inherit_bus_parent_local_hierarchy() {
         subgraphs: vec![label_subgraph, parent_subgraph],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -985,7 +979,6 @@ fn reduced_label_connectivity_subgraphs_do_not_inherit_bus_parent_local_hierarch
         subgraphs: vec![label_subgraph, parent_subgraph],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -1053,7 +1046,6 @@ fn reduced_label_connectivity_subgraphs_do_not_treat_direct_local_hierarchy_as_s
         subgraphs: vec![label_subgraph],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -1265,7 +1257,6 @@ fn reduced_project_sheet_pin_dangling_allows_stacked_same_point_pins() {
         }],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -1562,7 +1553,6 @@ fn reduced_sheet_pin_dangling_counts_hier_port_owner() {
         }],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -1724,7 +1714,6 @@ fn reduced_label_connectivity_subgraphs_aggregate_cross_sheet_no_connect() {
         subgraphs: vec![label_subgraph, same_name_subgraph],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -1844,7 +1833,6 @@ fn reduced_label_connectivity_subgraphs_do_not_aggregate_neighbor_parent_chain_n
         subgraphs: vec![label_subgraph, same_name_subgraph, parent_subgraph],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -2016,7 +2004,6 @@ fn reduced_label_connectivity_subgraphs_aggregate_neighbor_direct_local_hierarch
         subgraphs: vec![label_subgraph, same_name_subgraph],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -2178,7 +2165,6 @@ fn reduced_label_connectivity_subgraphs_flag_bus_member_hierarchy_route() {
         subgraphs: vec![label_subgraph, root_bus, child_bus, child_member],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -2390,7 +2376,6 @@ fn reduced_no_connect_outcome_skips_hier_pin_overlap_even_with_other_pins() {
         }],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -3533,7 +3518,6 @@ fn reduced_no_connect_outcome_uses_cross_sheet_same_name_pin() {
         ],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -3684,7 +3668,6 @@ fn live_no_connect_outcome_uses_cross_sheet_same_name_pin() {
         subgraphs: Vec::new(),
         live_subgraphs,
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -3801,7 +3784,6 @@ fn reduced_no_connect_outcome_uses_cross_sheet_same_name_hier_port() {
         ],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -3934,7 +3916,6 @@ fn live_no_connect_outcome_uses_cross_sheet_same_name_hier_port() {
         subgraphs: Vec::new(),
         live_subgraphs,
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -4052,7 +4033,6 @@ fn reduced_no_connect_outcome_ignores_stacked_pins_at_same_point() {
         }],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -4299,7 +4279,6 @@ fn reduced_no_connect_outcomes_do_not_deduplicate_distinct_markers_by_driver_ide
         ],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -4520,7 +4499,6 @@ fn reduced_no_connect_outcomes_keep_multiple_markers_in_one_subgraph() {
         }],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -4914,7 +4892,7 @@ fn no_connect_query_skips_approximate_reduced_rescan_when_live_graph_exists() {
 }
 
 #[test]
-fn reduced_four_way_junction_points_count_only_connectable_items() {
+fn four_way_junction_counts_connectable_items_including_buses() {
     let path = env::temp_dir().join(format!(
         "ki2_connectivity_four_way_junction_points_{}.kicad_sch",
         SystemTime::now()
@@ -4942,16 +4920,15 @@ fn reduced_four_way_junction_points_count_only_connectable_items() {
 
     let loaded = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(loaded);
-    let graph = project.reduced_project_net_graph(false);
-    let graph_points = crate::connectivity::reduced_project_four_way_junction_points(&graph);
+    // upstream TestFourWayJunction connMap: 4 wire endpoints + 1 bus
+    // endpoint at the origin (junction dot itself is not an item).
+    let diagnostics = crate::erc::check_four_way_junction(&project);
 
-    assert_eq!(graph_points.len(), 1);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].code, "erc-four-way-junction");
+    assert_eq!(diagnostics[0].marker_position_iu, Some((0, 0)));
     assert_eq!(
-        graph_points[0].at,
-        PointKey(0.0f64.to_bits(), 0.0f64.to_bits())
-    );
-    assert_eq!(
-        graph_points[0].schematic_path.file_name(),
+        diagnostics[0].path.as_ref().unwrap().file_name(),
         schematic.path.file_name()
     );
 
@@ -5205,7 +5182,6 @@ fn reduced_bus_entry_conflict_suppression_uses_chosen_driver_priority() {
         subgraphs: vec![bus_subgraph, subgraph],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -5382,7 +5358,6 @@ fn reduced_bus_entry_conflict_candidate_includes_all_driver_names() {
         subgraphs: vec![bus_subgraph, subgraph],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -5492,7 +5467,6 @@ fn reduced_bus_entry_conflict_suppression_ignores_non_chosen_power_driver() {
         subgraphs: vec![bus_subgraph, subgraph],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -5600,7 +5574,6 @@ fn reduced_bus_entry_conflict_candidate_uses_ranked_primary_fallback_name_when_c
         subgraphs: vec![bus_subgraph, subgraph],
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -6475,7 +6448,6 @@ fn reduced_project_netclass_assignments_union_driver_netclasses_per_net() {
         subgraphs,
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -6591,7 +6563,6 @@ fn reduced_project_netclass_assignments_propagate_to_bus_member_leaves() {
         subgraphs,
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -6693,7 +6664,6 @@ fn reduced_project_netclass_assignments_use_ranked_primary_bus_members_when_chos
         subgraphs,
         live_subgraphs: Vec::new(),
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -6783,7 +6753,6 @@ fn live_reduced_project_netclass_assignments_union_driver_netclasses_per_net() {
         subgraphs,
         live_subgraphs,
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),
@@ -6899,7 +6868,6 @@ fn live_reduced_project_netclass_assignments_use_ranked_primary_bus_members_when
         subgraphs,
         live_subgraphs,
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),

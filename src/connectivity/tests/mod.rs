@@ -169,7 +169,6 @@ pub(super) fn test_graph_with_live_subgraphs(
         subgraphs,
         live_subgraphs,
         dangling_directive_label_links: Vec::new(),
-        four_way_junction_points: Vec::new(),
         junction_endpoints: BTreeMap::new(),
         nc_pin_connected_points: BTreeMap::new(),
         named_label_entries: Vec::new(),

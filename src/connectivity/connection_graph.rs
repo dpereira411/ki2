@@ -1020,17 +1020,6 @@ pub(crate) fn reduced_project_nc_pin_connected_points(
     &graph.nc_pin_connected_points
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-// Upstream parity: reduced local analogue for the exercised four-way junction point slice consumed
-// by `ERC_TESTER::TestFourWayJunction()`. This is not a 1:1 marker owner because the Rust tree
-// still stores reduced point/path snapshots instead of live graph item intersections, but it keeps
-// four-way junction detection on the shared graph owner instead of making ERC rescan schematics.
-pub(crate) fn reduced_project_four_way_junction_points(
-    graph: &ReducedProjectNetGraph,
-) -> &[ReducedFourWayJunctionPoint] {
-    &graph.four_way_junction_points
-}
-
 // upstream: CONNECTION_GRAPH::GetSubgraphForItem() exercised live point-owner lookup or none
 // parity_status: partial
 // local_kind: local-only-transitional
