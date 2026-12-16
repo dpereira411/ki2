@@ -19943,6 +19943,8 @@ pub(crate) struct ReducedProjectNamedLabelEntry {
 pub(crate) struct ReducedProjectSingleGlobalLabel {
     pub(crate) local_name: String,
     pub(crate) schematic_path: std::path::PathBuf,
+    pub(crate) at: PointKey,
+    pub(crate) label_uuid: Option<String>,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -22241,15 +22243,23 @@ pub(crate) fn reduced_project_named_label_entries(
 pub(crate) fn reduced_project_single_global_labels(
     graph: &ReducedProjectNetGraph,
 ) -> Vec<ReducedProjectSingleGlobalLabel> {
-    let mut label_data = BTreeMap::<String, (usize, Option<std::path::PathBuf>)>::new();
+    let mut label_data =
+        BTreeMap::<String, (usize, Option<(std::path::PathBuf, PointKey, Option<String>)>)>::new();
 
     for label in reduced_project_named_label_entries(graph)
         .iter()
         .filter(|label| label.kind == LabelKind::Global)
     {
-        let entry = label_data
-            .entry(label.local_name.clone())
-            .or_insert_with(|| (0, Some(label.schematic_path.clone())));
+        let entry = label_data.entry(label.local_name.clone()).or_insert_with(|| {
+            (
+                0,
+                Some((
+                    label.schematic_path.clone(),
+                    label.at,
+                    label.label_uuid.clone(),
+                )),
+            )
+        });
         entry.0 += 1;
 
         if entry.0 > 1 {
@@ -22259,10 +22269,16 @@ pub(crate) fn reduced_project_single_global_labels(
 
     label_data
         .into_iter()
-        .filter_map(|(local_name, (count, path))| {
-            (count == 1).then_some(ReducedProjectSingleGlobalLabel {
+        .filter_map(|(local_name, (count, first))| {
+            if count != 1 {
+                return None;
+            }
+            let (schematic_path, at, label_uuid) = first?;
+            Some(ReducedProjectSingleGlobalLabel {
                 local_name,
-                schematic_path: path?,
+                schematic_path,
+                at,
+                label_uuid,
             })
         })
         .collect()
@@ -59134,6 +59150,75 @@ mod upstream_connectivity_algo_tests {
             .map(|d| d.message.as_str())
             .collect();
         assert_eq!(found, vec!["Local and global labels have same name"]);
+    }
+
+    // Upstream: ERC_TESTER::TestSimilarLabels() — labels and power
+    // pins sharing a lowercase-normalized shown text with differing
+    // case fire similar-labels / similar-power /
+    // similar-label-and-power warnings with ERC_ITEM default
+    // messages. Native-verified with kicad-cli 10.0.0 (2x
+    // label-and-power + 1x power for GND/gnd pins + GnD label).
+    #[test]
+    fn upstream_similar_labels_and_power_pins_warn_by_case_pair() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let path = env::temp_dir().join(format!(
+            "ki2_similar_labels_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let pwrlib = |name: &str, val: &str| {
+            format!(
+                r##"    (symbol "{name}"
+      (power)
+      (property "Reference" "#PWR" (id 0) (at 0 0 0) (effects (font (size 1 1)) hide))
+      (property "Value" "{val}" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "{}_1_1"
+        (pin power_in line (at 0 0 0) (length 0) (name "{val}" (effects (font (size 1 1)) hide)) (number "1" (effects (font (size 1 1)))))))"##,
+                name.split(':').nth(1).unwrap()
+            )
+        };
+        let sch = format!(
+            r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (lib_symbols
+{}
+{}
+  )
+  (symbol (lib_id "TEST:pwrA") (at 20 20 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a1")
+    (property "Reference" "#PWR01" (id 0) (at 20 20 0) (effects (font (size 1 1)) hide))
+    (property "Value" "GND" (id 1) (at 20 20 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-0000000000a1" (reference "#PWR01") (unit 1)))))
+  (symbol (lib_id "TEST:pwrB") (at 50 20 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a2")
+    (property "Reference" "#PWR02" (id 0) (at 50 20 0) (effects (font (size 1 1)) hide))
+    (property "Value" "gnd" (id 1) (at 50 20 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-0000000000a2" (reference "#PWR02") (unit 1)))))
+  (wire (pts (xy 30 40) (xy 40 40)) (stroke (width 0) (type default)) (uuid "74000000-0000-0000-0000-0000000000b1"))
+  (label "GnD" (at 35 40 0) (effects (font (size 1 1)) (justify left bottom)) (uuid "74000000-0000-0000-0000-0000000000c1"))
+)"##,
+            pwrlib("TEST:pwrA", "GND"),
+            pwrlib("TEST:pwrB", "gnd"),
+        );
+        std::fs::write(&path, sch).expect("write schematic");
+        let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let diagnostics = crate::erc::run(&project);
+        let _ = std::fs::remove_file(&path);
+        let mut codes: Vec<&str> = diagnostics
+            .iter()
+            .filter(|d| d.code.starts_with("erc-similar"))
+            .map(|d| d.code)
+            .collect();
+        codes.sort_unstable();
+        assert_eq!(
+            codes,
+            vec![
+                "erc-similar-label-and-power",
+                "erc-similar-label-and-power",
+                "erc-similar-power"
+            ]
+        );
     }
 
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp

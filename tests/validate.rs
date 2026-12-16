@@ -3586,7 +3586,7 @@ fn erc_uses_project_rule_severity_overrides() {
     assert_eq!(diagnostics[0].severity, ki2::diagnostic::Severity::Error);
     assert_eq!(
         diagnostics[0].message,
-        "Global label 'NET_A' appears only once"
+        "Global label only appears once in the schematic"
     );
 
     let _ = fs::remove_file(schematic_path);

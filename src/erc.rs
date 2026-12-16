@@ -4140,18 +4140,26 @@ pub fn check_single_global_labels(project: &SchematicProject) -> Vec<Diagnostic>
     let graph = project.reduced_project_net_graph(false);
 
     for label in reduced_project_single_global_labels(&graph) {
+        let identity_path = label.schematic_path.display().to_string();
         diagnostics.push(Diagnostic {
             severity: Severity::Warning,
             code: "erc-single-global-label",
             kind: crate::diagnostic::DiagnosticKind::Validation,
-            message: format!("Global label '{}' appears only once", label.local_name),
+            // upstream: ERC_ITEM default message (no SetErrorMessage)
+            message: "Global label only appears once in the schematic".to_string(),
             path: Some(label.schematic_path),
             span: None,
             line: None,
             column: None,
             marker_subgraph_rank: None,
-            marker_position_iu: None,
-            marker_identity: None,
+            // upstream: marker at the sole global label's position
+            marker_position_iu: Some(marker_iu_from_point_key(label.at)),
+            marker_identity: Some(format!(
+                "{}#{}#{}",
+                label.label_uuid.clone().unwrap_or_default(),
+                label.local_name,
+                identity_path
+            )),
         });
     }
 
@@ -4170,14 +4178,20 @@ struct SimilarLabelEntry {
     kind: SimilarLabelItemKind,
     shown_text: String,
     path: std::path::PathBuf,
+    sheet_instance_path: String,
+    at: crate::connectivity::PointKey,
+    identity: String,
 }
 
 // Upstream parity: reduced local analogue for `ERC_TESTER::TestSimilarLabels()`. This is not a
 // 1:1 KiCad marker pass because the Rust tree still compares reduced label/power snapshots instead
 // of `CONNECTION_SUBGRAPH` items and marker objects, but it now reads label names from shared
 // graph-owned label links while preserving the exercised normalized label/power collision rules,
-// including the "similar local labels on different sheets are fine" exception. Remaining
-// divergence is broader connection-graph participation and marker selection.
+// including the "similar local labels on different sheets are fine" exception (sheet occurrence
+// inequality). Markers sit at the current item (label or power pin) like upstream. Remaining
+// divergence: upstream interleaves labels and power pins in m_nets subgraph-item order, ki2
+// processes labels before power pins, so label-and-power marker direction can differ; marker
+// sheet-path metadata is reduced.
 pub fn check_similar_labels(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let mut seen: BTreeMap<String, Vec<SimilarLabelEntry>> = BTreeMap::new();
@@ -4206,9 +4220,11 @@ pub fn check_similar_labels(project: &SchematicProject) -> Vec<Diagnostic> {
                     continue;
                 }
 
+                // upstream: similar local labels on different sheet
+                // paths (occurrences) are fine
                 if kind == SimilarLabelItemKind::LocalLabel
                     && other.kind == SimilarLabelItemKind::LocalLabel
-                    && label.schematic_path != other.path
+                    && label.sheet_instance_path != other.sheet_instance_path
                 {
                     continue;
                 }
@@ -4229,6 +4245,7 @@ pub fn check_similar_labels(project: &SchematicProject) -> Vec<Diagnostic> {
                     ),
                 };
 
+                // upstream: marker at the current item's position
                 diagnostics.push(Diagnostic {
                     severity: Severity::Warning,
                     code,
@@ -4239,8 +4256,13 @@ pub fn check_similar_labels(project: &SchematicProject) -> Vec<Diagnostic> {
                     line: None,
                     column: None,
                     marker_subgraph_rank: None,
-                    marker_position_iu: None,
-                    marker_identity: None,
+                    marker_position_iu: Some(marker_iu_from_point_key(label.at)),
+                    marker_identity: Some(format!(
+                        "{}#{}#{}",
+                        label.label_uuid.clone().unwrap_or_default(),
+                        label.local_name,
+                        label.schematic_path.display()
+                    )),
                 });
             }
         }
@@ -4249,7 +4271,36 @@ pub fn check_similar_labels(project: &SchematicProject) -> Vec<Diagnostic> {
             kind,
             shown_text,
             path: label.schematic_path.clone(),
+            sheet_instance_path: label.sheet_instance_path.clone(),
+            at: label.at,
+            identity: format!(
+                "{}#{}#{}",
+                label.label_uuid.clone().unwrap_or_default(),
+                label.local_name,
+                label.schematic_path.display()
+            ),
         });
+    }
+
+    // upstream: power entries are per SCH_PIN item (pin->IsPower()),
+    // not per symbol; inventory pins carry the per-pin positions
+    let mut power_pins_by_symbol: BTreeMap<
+        (String, String),
+        Vec<(crate::connectivity::PointKey, String)>,
+    > = BTreeMap::new();
+    for pin_inventory in reduced_project_symbol_pin_inventories(&graph).iter() {
+        for pin in &pin_inventory.pins {
+            if !pin.is_power_symbol {
+                continue;
+            }
+            power_pins_by_symbol
+                .entry((
+                    pin.sheet_instance_path.clone(),
+                    pin.symbol_uuid.clone().unwrap_or_default(),
+                ))
+                .or_default()
+                .push((pin.at, pin.number.clone().unwrap_or_default()));
+        }
     }
 
     for sheet_path in &project.sheet_paths {
@@ -4269,47 +4320,77 @@ pub fn check_similar_labels(project: &SchematicProject) -> Vec<Diagnostic> {
                         continue;
                     };
                     let normalized = shown_text.to_ascii_lowercase();
-
-                    if let Some(existing) = seen.get(&normalized) {
-                        for other in existing {
-                            if shown_text == other.shown_text {
-                                continue;
-                            }
-
-                            let (code, message) = match other.kind {
-                                SimilarLabelItemKind::Power => (
-                                    "erc-similar-power",
-                                    "Power pins are similar (lower/upper case difference only)"
-                                        .to_string(),
-                                ),
-                                _ => (
-                                    "erc-similar-label-and-power",
-                                    "Power pin and label are similar (lower/upper case difference only)"
-                                        .to_string(),
-                                ),
-                            };
-
-                            diagnostics.push(Diagnostic {
-                                severity: Severity::Warning,
-                                code,
-                                kind: crate::diagnostic::DiagnosticKind::Validation,
-                                message,
-                                path: Some(sheet_path.schematic_path.clone()),
-                                span: None,
-                                line: None,
-                                column: None,
-                                marker_subgraph_rank: None,
-                                marker_position_iu: None,
-                                marker_identity: None,
+                    let symbol_uuid = symbol.uuid.clone().unwrap_or_default();
+                    let pin_marks: Vec<(crate::connectivity::PointKey, String)> =
+                        power_pins_by_symbol
+                            .get(&(
+                                sheet_path.instance_path.clone(),
+                                symbol_uuid.clone(),
+                            ))
+                            .cloned()
+                            .filter(|pins| !pins.is_empty())
+                            .unwrap_or_else(|| {
+                                vec![(
+                                    crate::connectivity::PointKey(
+                                        symbol.at[0].to_bits(),
+                                        symbol.at[1].to_bits(),
+                                    ),
+                                    String::new(),
+                                )]
                             });
-                        }
-                    }
 
-                    seen.entry(normalized).or_default().push(SimilarLabelEntry {
-                        kind: SimilarLabelItemKind::Power,
-                        shown_text,
-                        path: sheet_path.schematic_path.clone(),
-                    });
+                    for (pin_at, pin_number) in pin_marks {
+                        let identity = format!(
+                            "{}#{}#{}",
+                            symbol_uuid,
+                            pin_number,
+                            sheet_path.schematic_path.display()
+                        );
+                        if let Some(existing) = seen.get(&normalized) {
+                            for other in existing {
+                                if shown_text == other.shown_text {
+                                    continue;
+                                }
+
+                                let (code, message) = match other.kind {
+                                    SimilarLabelItemKind::Power => (
+                                        "erc-similar-power",
+                                        "Power pins are similar (lower/upper case difference only)"
+                                            .to_string(),
+                                    ),
+                                    _ => (
+                                        "erc-similar-label-and-power",
+                                        "Power pin and label are similar (lower/upper case difference only)"
+                                            .to_string(),
+                                    ),
+                                };
+
+                                // upstream: marker at the current pin's position
+                                diagnostics.push(Diagnostic {
+                                    severity: Severity::Warning,
+                                    code,
+                                    kind: crate::diagnostic::DiagnosticKind::Validation,
+                                    message,
+                                    path: Some(sheet_path.schematic_path.clone()),
+                                    span: None,
+                                    line: None,
+                                    column: None,
+                                    marker_subgraph_rank: None,
+                                    marker_position_iu: Some(marker_iu_from_point_key(pin_at)),
+                                    marker_identity: Some(identity.clone()),
+                                });
+                            }
+                        }
+
+                        seen.entry(normalized.clone()).or_default().push(SimilarLabelEntry {
+                            kind: SimilarLabelItemKind::Power,
+                            shown_text: shown_text.clone(),
+                            path: sheet_path.schematic_path.clone(),
+                            sheet_instance_path: sheet_path.instance_path.clone(),
+                            at: pin_at,
+                            identity,
+                        });
+                    }
                 }
                 _ => {}
             }
