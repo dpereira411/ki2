@@ -19935,6 +19935,8 @@ pub(crate) struct ReducedProjectNamedLabelEntry {
     pub(crate) sheet_instance_path: String,
     pub(crate) local_name: String,
     pub(crate) schematic_path: std::path::PathBuf,
+    pub(crate) at: PointKey,
+    pub(crate) label_uuid: Option<String>,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -19946,6 +19948,10 @@ pub(crate) struct ReducedProjectSingleGlobalLabel {
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct ReducedProjectSameLocalGlobalLabelConflict {
     pub(crate) diagnostic_path: std::path::PathBuf,
+    // upstream: marker at the (first) global label's position
+    pub(crate) at: PointKey,
+    pub(crate) global_label_uuid: Option<String>,
+    pub(crate) local_name: String,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -22159,6 +22165,8 @@ fn live_reduced_project_named_label_entries_from_handles(
                         sheet_instance_path: subgraph.sheet_instance_path.clone(),
                         local_name,
                         schematic_path: label.schematic_path.clone(),
+                        at: label.at,
+                        label_uuid: label.label_uuid.clone(),
                     });
                 }
                 LabelKind::Directive => {}
@@ -22185,6 +22193,8 @@ fn reduced_project_named_label_entries_in_reduced_graph(
                 sheet_instance_path: subgraph.sheet_instance_path.clone(),
                 local_name: label.connection.local_name.clone(),
                 schematic_path: label.schematic_path.clone(),
+                at: label.at,
+                label_uuid: label.label_uuid.clone(),
             });
         }
     }
@@ -22270,15 +22280,18 @@ pub(crate) fn reduced_project_single_global_labels(
 pub(crate) fn reduced_project_same_local_global_label_conflicts(
     graph: &ReducedProjectNetGraph,
 ) -> Vec<ReducedProjectSameLocalGlobalLabelConflict> {
-    let mut globals = BTreeMap::<String, std::path::PathBuf>::new();
+    let mut globals =
+        BTreeMap::<String, (std::path::PathBuf, PointKey, Option<String>)>::new();
     let mut locals = BTreeSet::<String>::new();
 
     for label in reduced_project_named_label_entries(graph).iter() {
         match label.kind {
             LabelKind::Global => {
-                globals
-                    .entry(label.local_name.clone())
-                    .or_insert(label.schematic_path.clone());
+                globals.entry(label.local_name.clone()).or_insert((
+                    label.schematic_path.clone(),
+                    label.at,
+                    label.label_uuid.clone(),
+                ));
             }
             LabelKind::Local => {
                 locals.insert(label.local_name.clone());
@@ -22289,10 +22302,15 @@ pub(crate) fn reduced_project_same_local_global_label_conflicts(
 
     globals
         .into_iter()
-        .filter_map(|(local_name, diagnostic_path)| {
-            locals
-                .contains(&local_name)
-                .then_some(ReducedProjectSameLocalGlobalLabelConflict { diagnostic_path })
+        .filter_map(|(local_name, (diagnostic_path, at, global_label_uuid))| {
+            locals.contains(&local_name).then_some(
+                ReducedProjectSameLocalGlobalLabelConflict {
+                    diagnostic_path,
+                    at,
+                    global_label_uuid,
+                    local_name,
+                },
+            )
         })
         .collect()
 }
@@ -59080,6 +59098,42 @@ mod upstream_connectivity_algo_tests {
                 "Pin name resembles stacked pin"
             ]
         );
+    }
+
+    // Upstream: ERC_TESTER::TestSameLocalGlobalLabel() — same shown
+    // text on a local and a global label fires once with the marker
+    // at the global label. Native-verified with kicad-cli 10.0.0.
+    #[test]
+    fn upstream_same_local_global_label_fires_once() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let path = env::temp_dir().join(format!(
+            "ki2_same_local_global_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (wire (pts (xy 10 10) (xy 20 10)) (stroke (width 0) (type default)) (uuid "74000000-0000-0000-0000-0000000000b1"))
+  (wire (pts (xy 10 20) (xy 20 20)) (stroke (width 0) (type default)) (uuid "74000000-0000-0000-0000-0000000000b2"))
+  (global_label "FOO" (shape input) (at 15 10 0) (effects (font (size 1 1)) (justify left bottom)) (uuid "74000000-0000-0000-0000-0000000000c1") (property "Intersheet References" "${INTERSHEET_REFS}" (id 0) (at 15 10 0) (effects (font (size 1 1)) hide)))
+  (label "FOO" (at 15 20 0) (effects (font (size 1 1)) (justify left bottom)) (uuid "74000000-0000-0000-0000-0000000000c2"))
+)"#,
+        )
+        .expect("write schematic");
+        let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let diagnostics = crate::erc::run(&project);
+        let _ = std::fs::remove_file(&path);
+        let found: Vec<&str> = diagnostics
+            .iter()
+            .filter(|d| d.code == "erc-same-local-global-label")
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(found, vec!["Local and global labels have same name"]);
     }
 
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp

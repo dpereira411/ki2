@@ -4335,13 +4335,19 @@ pub fn check_same_local_global_label(project: &SchematicProject) -> Vec<Diagnost
             code: "erc-same-local-global-label",
             kind: crate::diagnostic::DiagnosticKind::Validation,
             message: "Local and global labels have same name".to_string(),
-            path: Some(conflict.diagnostic_path),
+            path: Some(conflict.diagnostic_path.clone()),
             span: None,
             line: None,
             column: None,
             marker_subgraph_rank: None,
-            marker_position_iu: None,
-            marker_identity: None,
+            // upstream: marker at the global label's position
+            marker_position_iu: Some(marker_iu_from_point_key(conflict.at)),
+            marker_identity: Some(format!(
+                "{}#{}#{}",
+                conflict.global_label_uuid.clone().unwrap_or_default(),
+                conflict.local_name,
+                conflict.diagnostic_path.display()
+            )),
         })
         .collect()
 }
