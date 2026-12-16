@@ -5315,6 +5315,102 @@ fn cli_netlist_allegro_format_matches_upstream_layout() {
 }
 
 #[test]
+fn erc_simulation_model_issues_report_create_model_messages() {
+    // upstream: ERC_TESTER::TestSimModelIssues() (rule
+    //   simulation_model_issue, default IGNORE) — library
+    //   resolution failures and Sim.Pins grammar failures surface;
+    //   unknown params/pins are swallowed by the raw fallback.
+    //   Messages verified against kicad-cli 10.0.0 ERC reports.
+    let path = temp_schematic(
+        "erc_sim_model_issues",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "40000000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:R"
+      (symbol "R_1_1"
+        (pin passive line (at 0 2.54 0) (length 2.54) (name "1" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 0 -2.54 0) (length 2.54) (name "2" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27))))))))
+  (symbol (lib_id "Device:R") (at 30 50 0) (unit 1)
+    (uuid "40000000-0000-0000-0000-000000000010")
+    (property "Reference" "U1" (at 30 48 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "10k" (at 30 52 0) (effects (font (size 1.27 1.27))))
+    (property "Sim.Library" "missing.lib.spice" (at 30 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Name" "foo" (at 30 50 0) (effects (font (size 1.27 1.27)) hide))
+    (pin "1" (uuid "40000000-0000-0000-0000-000000000110"))
+    (pin "2" (uuid "40000000-0000-0000-0000-000000000210"))
+  )
+  (symbol (lib_id "Device:R") (at 50 50 0) (unit 1)
+    (uuid "40000000-0000-0000-0000-000000000020")
+    (property "Reference" "U2" (at 50 48 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "10k" (at 50 52 0) (effects (font (size 1.27 1.27))))
+    (property "Sim.Library" "missing2.lib.spice" (at 50 50 0) (effects (font (size 1.27 1.27)) hide))
+    (pin "1" (uuid "40000000-0000-0000-0000-000000000120"))
+    (pin "2" (uuid "40000000-0000-0000-0000-000000000220"))
+  )
+  (symbol (lib_id "Device:R") (at 70 50 0) (unit 1)
+    (uuid "40000000-0000-0000-0000-000000000030")
+    (property "Reference" "U3" (at 70 48 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "10k" (at 70 52 0) (effects (font (size 1.27 1.27))))
+    (property "Sim.Device" "R" (at 70 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Pins" "1 2" (at 70 50 0) (effects (font (size 1.27 1.27)) hide))
+    (pin "1" (uuid "40000000-0000-0000-0000-000000000130"))
+    (pin "2" (uuid "40000000-0000-0000-0000-000000000230"))
+  )
+  (symbol (lib_id "Device:R") (at 90 50 0) (unit 1)
+    (uuid "40000000-0000-0000-0000-000000000040")
+    (property "Reference" "U4" (at 90 48 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "10k" (at 90 52 0) (effects (font (size 1.27 1.27))))
+    (property "Sim.Device" "R" (at 90 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Pins" "1=+ 2" (at 90 50 0) (effects (font (size 1.27 1.27)) hide))
+    (pin "1" (uuid "40000000-0000-0000-0000-000000000140"))
+    (pin "2" (uuid "40000000-0000-0000-0000-000000000240"))
+  )
+)"#,
+    );
+    let pro_path = path.with_extension("kicad_pro");
+    fs::write(
+        &pro_path,
+        r#"{"meta": {"filename": "x.kicad_pro", "version": 1}, "erc": {"rule_severities": {"simulation_model_issue": "error"}}, "sheets": [["40000000-0000-0000-0000-000000000001", "root"]]}"#,
+    )
+    .expect("write companion project");
+    let loaded = load_schematic_tree(Path::new(&path)).expect("must load");
+    let project = SchematicProject::from_load_result(loaded);
+    let diagnostics = erc::run(&project);
+    let messages: Vec<String> = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "erc-simulation-model-issue")
+        .map(|diagnostic| diagnostic.message.clone())
+        .collect();
+    let dir = path
+        .parent()
+        .expect("temp dir")
+        .canonicalize()
+        .expect("canonical temp dir")
+        .to_string_lossy()
+        .to_string();
+    assert_eq!(
+        messages,
+        vec![
+            format!(
+                "Simulation model library not found at '{dir}/missing.lib.spice'\nFile 'missing.lib.spice' does not exist.\nError loading simulation model: could not find base model 'foo' in library 'missing.lib.spice'"
+            ),
+            format!(
+                "Simulation model library not found at '{dir}/missing2.lib.spice'\nFile 'missing2.lib.spice' does not exist.\nError loading simulation model: no 'Sim.Name' field"
+            ),
+            "Error reading simulation model from symbol '':\nSim.Pins field:1:1: expected end of string"
+                .to_string(),
+            "Error reading simulation model from symbol '':\nSim.Pins field:1:5: expected end of string"
+                .to_string(),
+        ]
+    );
+    let _ = fs::remove_file(&path);
+    let _ = fs::remove_file(&pro_path);
+}
+
+#[test]
 fn erc_allows_bus_alias_member_entries() {
     let path = temp_schematic(
         "erc_bus_entry_alias_member",

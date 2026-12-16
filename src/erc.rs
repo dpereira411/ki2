@@ -64,6 +64,7 @@ pub fn run(project: &SchematicProject) -> Vec<Diagnostic> {
     diagnostics.extend(check_ground_pins(project));
     diagnostics.extend(check_off_grid_endpoints(project));
     diagnostics.extend(check_field_name_whitespace(project));
+    diagnostics.extend(check_sim_model_issues(project));
     let diagnostics = apply_marker_equivalence_filter(project, diagnostics);
     apply_configured_rule_severities(project, diagnostics)
 }
@@ -482,6 +483,9 @@ fn apply_configured_rule_severity(
         "erc-multiple-net-names" => {
             configured_rule_severity(project, "multiple_net_names", Some(Severity::Warning))
         }
+        "erc-simulation-model-issue" => {
+            configured_rule_severity(project, "simulation_model_issue", None)
+        }
         "erc-single-global-label" => configured_rule_severity(project, "single_global_label", None),
         "erc-similar-labels" => {
             configured_rule_severity(project, "similar_labels", Some(Severity::Warning))
@@ -605,6 +609,7 @@ fn apply_marker_equivalence_filter(
             | "erc-generic-warning"
             | "erc-generic-error"
             | "erc-field-name-whitespace"
+            | "erc-simulation-model-issue"
             | "erc-nc-pin-connected" => 6,
             "erc-lib-symbol-issues" | "erc-lib-symbol-mismatch" => 7,
             "erc-footprint-link-issues" => 8,
@@ -5222,6 +5227,318 @@ pub fn check_off_grid_endpoints(project: &SchematicProject) -> Vec<Diagnostic> {
 // not a 1:1 KiCad marker pass because the Rust tree still reports plain diagnostics instead of
 // `SCH_MARKER` / `ERC_ITEM`, but it preserves the same exercised symbol/sheet field-name
 // whitespace rule and message text. Remaining divergence is richer sheet-path marker context.
+// upstream: ERC_TESTER::TestSimModelIssues() — one marker per
+//   symbol at the symbol position carrying the trimmed
+//   SIM_LIB_MGR::CreateModel reporter messages; most
+//   ReadDataFields failures are swallowed by the raw-spice
+//   fallback in SIM_MODEL::Create(fields) when resolving, so only
+//   library-resolution failures and Sim.Pins grammar failures
+//   (which also fail the fallback re-parse) surface
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: library existence/model presence come from the
+//   loader-synced resolution snapshots; SPICE library file parse
+//   errors (pegtl) are not reproduced; embedded-library display
+//   paths use the embedded file name
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub fn check_sim_model_issues(project: &SchematicProject) -> Vec<Diagnostic> {
+    if configured_rule_severity(project, "simulation_model_issue", None).is_none() {
+        return Vec::new();
+    }
+    let mut diagnostics = Vec::new();
+    let mut seen: std::collections::BTreeSet<(std::path::PathBuf, String)> =
+        std::collections::BTreeSet::new();
+    for sheet_path in &project.sheet_paths {
+        if project
+            .cached_resolved_sheet_text_state(sheet_path)
+            .is_some_and(|state| state.excluded_from_sim)
+        {
+            continue;
+        }
+        let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
+            continue;
+        };
+        for item_index in project.cached_symbol_iteration_order(schematic).iter().copied() {
+            let Some(SchItem::Symbol(symbol)) = schematic.screen.items.get(item_index) else {
+                continue;
+            };
+            let uuid = symbol.uuid.clone().unwrap_or_default();
+            if !seen.insert((sheet_path.schematic_path.clone(), uuid.clone())) {
+                continue;
+            }
+            let reference = crate::loader::resolved_symbol_text_property_value_with_state(
+                &project.schematics,
+                &project.sheet_paths,
+                sheet_path,
+                project.project.as_ref(),
+                project.current_variant(),
+                symbol,
+                &project.cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path),
+                "Reference",
+                None,
+            )
+            .unwrap_or_default();
+            if reference.starts_with('#') {
+                continue;
+            }
+            let excluded_from_sim = symbol.excluded_from_sim
+                || crate::connectivity::reduced_symbol_in_excluded_rule_area(
+                    schematic,
+                    sheet_path,
+                    item_index,
+                    crate::connectivity::ReducedRuleAreaExcludeFlag::Sim,
+                );
+            if excluded_from_sim {
+                continue;
+            }
+            let messages = sim_model_issue_messages(project, sheet_path, symbol);
+            if messages.is_empty() {
+                continue;
+            }
+            diagnostics.push(Diagnostic {
+                severity: Severity::Error,
+                code: "erc-simulation-model-issue",
+                kind: crate::diagnostic::DiagnosticKind::Validation,
+                message: messages.join("\n").trim().to_string(),
+                path: Some(sheet_path.schematic_path.clone()),
+                span: None,
+                line: None,
+                column: None,
+                marker_subgraph_rank: None,
+                marker_position_iu: Some(marker_iu(symbol.at)),
+                marker_identity: Some(uuid),
+            });
+        }
+    }
+    diagnostics
+}
+
+fn sim_model_shown_field(
+    project: &SchematicProject,
+    sheet_path: &crate::loader::LoadedSheetPath,
+    symbol: &crate::model::Symbol,
+    key: &str,
+) -> String {
+    crate::loader::resolved_symbol_text_property_value_with_state(
+        &project.schematics,
+        &project.sheet_paths,
+        sheet_path,
+        project.project.as_ref(),
+        project.current_variant(),
+        symbol,
+        &project.cached_resolved_symbol_text_state(symbol, &sheet_path.instance_path),
+        key,
+        None,
+    )
+    .unwrap_or_default()
+}
+
+fn sim_expand_env_vars(project: &SchematicProject, path: &str) -> String {
+    let project_dir = project
+        .root_path
+        .parent()
+        .map(|dir| dir.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let mut expanded = path.replace("${KIPRJMOD}", &project_dir).replace("$KIPRJMOD", &project_dir);
+    if let Some(settings) = project.project.as_ref() {
+        for (key, value) in &settings.text_variables {
+            expanded = expanded.replace(&format!("${{{key}}}"), value);
+        }
+    }
+    crate::loader::resolve_text_variables(&expanded, &|token| {
+        std::env::var(token).ok()
+    }, 0)
+}
+
+fn sim_normalize_path(path: &str) -> String {
+    let absolute = path.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if matches!(parts.last(), Some(last) if *last != "..") {
+                    parts.pop();
+                } else if !absolute {
+                    parts.push(part);
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    let joined = parts.join("/");
+    if absolute {
+        format!("/{joined}")
+    } else {
+        joined
+    }
+}
+
+// upstream: SIM_LIB_MGR::ResolveLibraryPath not-found report
+fn sim_library_not_found_message(project: &SchematicProject, library_path: &str) -> String {
+    let expanded = sim_expand_env_vars(project, library_path).replace('\\', "/");
+    let project_dir = project
+        .root_path
+        .parent()
+        .map(|dir| dir.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let project_abs = if expanded.starts_with('/') {
+        sim_normalize_path(&expanded)
+    } else {
+        sim_normalize_path(&format!("{project_dir}/{expanded}"))
+    };
+    if let Ok(spice_lib_dir) = std::env::var("SPICE_LIB_DIR") {
+        if !spice_lib_dir.is_empty() {
+            let spice_abs = if expanded.starts_with('/') {
+                sim_normalize_path(&expanded)
+            } else {
+                sim_normalize_path(&format!("{spice_lib_dir}/{expanded}"))
+            };
+            if spice_abs != project_abs {
+                return format!(
+                    "Simulation model library not found at '{project_abs}' or '{spice_abs}'"
+                );
+            }
+        }
+    }
+    format!("Simulation model library not found at '{project_abs}'")
+}
+
+// upstream: SIM_MODEL_SERIALIZER::ParsePins grammar (name=value
+//   assignments separated by whitespace); returns the 1-based
+//   line/column of the first offending token
+fn sim_pins_grammar_error(text: &str) -> Option<(usize, usize)> {
+    let mut line = 1usize;
+    let mut line_start = 0usize;
+    let mut token_start: Option<(usize, usize)> = None;
+    let mut token_has_equals_pair = false;
+    let mut token_pair_valid = true;
+    let mut check_token = |line: usize,
+                           line_start: usize,
+                           token_start: Option<(usize, usize)>,
+                           pair_valid: bool|
+     -> Option<(usize, usize)> {
+        let _ = line_start;
+        if token_start.is_some() && !pair_valid {
+            return Some((line, token_start.unwrap().1));
+        }
+        None
+    };
+    let mut chars = text.char_indices().peekable();
+    let mut index = 0usize;
+    while let Some((byte_index, ch)) = chars.next() {
+        index = byte_index;
+        if ch == '\n' {
+            if let Some(err) = check_token(line, line_start, token_start, token_pair_valid) {
+                return Some(err);
+            }
+            token_start = None;
+            token_pair_valid = true;
+            line += 1;
+            line_start = byte_index + 1;
+            continue;
+        }
+        if ch == ' ' || ch == '\t' || ch == '\r' {
+            if let Some(err) = check_token(line, line_start, token_start, token_pair_valid) {
+                return Some(err);
+            }
+            token_start = None;
+            token_pair_valid = true;
+            continue;
+        }
+        if token_start.is_none() {
+            token_start = Some((byte_index, text[line_start..byte_index].chars().count() + 1));
+            token_pair_valid = false;
+        }
+        if ch == '=' && !token_pair_valid {
+            // valid only with a non-empty name before '=' and a
+            // non-empty value after it (checked at token end by
+            // requiring a following non-separator char)
+            let name_non_empty = token_start.is_some_and(|(start, _)| byte_index > start);
+            let next_is_value = chars
+                .peek()
+                .is_some_and(|(_, next)| !matches!(next, ' ' | '\t' | '\r' | '\n'));
+            token_pair_valid = name_non_empty && next_is_value;
+        }
+    }
+    let _ = index;
+    check_token(line, line_start, token_start, token_pair_valid)
+}
+
+fn sim_model_issue_messages(
+    project: &SchematicProject,
+    sheet_path: &crate::loader::LoadedSheetPath,
+    symbol: &crate::model::Symbol,
+) -> Vec<String> {
+    let mut messages = Vec::new();
+    let has_library_field = symbol
+        .properties
+        .iter()
+        .any(|property| property.key == "Sim.Library");
+    if has_library_field {
+        let library_path = sim_model_shown_field(project, sheet_path, symbol, "Sim.Library");
+        if !library_path.is_empty() {
+            let name = sim_model_shown_field(project, sheet_path, symbol, "Sim.Name");
+            let sim = symbol.sim_model.as_ref();
+            // upstream: SIM_LIB_MGR::ResolveLibraryPath reports when
+            //   the file cannot be found (and returns the original
+            //   path); the loader-synced carrier may still record a
+            //   resolved library for a missing file, so existence of
+            //   the filesystem source decides the branch
+            let resolved_library = sim.and_then(|sim| sim.resolved_library.as_ref()).filter(
+                |resolved| match &resolved.source {
+                    crate::model::SimLibrarySource::Filesystem(path) => path.exists(),
+                    _ => true,
+                },
+            );
+            match resolved_library {
+                None => {
+                    messages.push(sim_library_not_found_message(project, &library_path));
+                    messages.push(format!("File '{library_path}' does not exist."));
+                    if name.is_empty() {
+                        messages.push(
+                            "Error loading simulation model: no 'Sim.Name' field".to_string(),
+                        );
+                    } else {
+                        messages.push(format!(
+                            "Error loading simulation model: could not find base model '{name}' in library '{library_path}'"
+                        ));
+                    }
+                }
+                Some(resolved) => {
+                    if name.is_empty() {
+                        messages.push(
+                            "Error loading simulation model: no 'Sim.Name' field".to_string(),
+                        );
+                    } else if sim.is_some_and(|sim| sim.resolved_kind.is_none()) {
+                        let library_display = match &resolved.source {
+                            crate::model::SimLibrarySource::Filesystem(path) => {
+                                path.to_string_lossy().to_string()
+                            }
+                            crate::model::SimLibrarySource::SchematicEmbedded { name }
+                            | crate::model::SimLibrarySource::SymbolEmbedded { name } => {
+                                name.clone()
+                            }
+                        };
+                        messages.push(format!(
+                            "Error loading simulation model: could not find base model '{name}' in library '{library_display}'"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    let pins_text = sim_model_shown_field(project, sheet_path, symbol, "Sim.Pins");
+    if let Some((line, col)) = sim_pins_grammar_error(&pins_text) {
+        messages.push(format!(
+            "Error reading simulation model from symbol '':\nSim.Pins field:{line}:{col}: expected end of string"
+        ));
+    }
+    messages
+}
+
 pub fn check_field_name_whitespace(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
 

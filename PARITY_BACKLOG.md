@@ -2627,9 +2627,18 @@ those routes.
   model '...' in library '...'" plus `Sim.Pins` grammar errors
   ("Sim.Pins field:1:1: expected end of string"). Porting this requires
   the `SIM_LIB_MGR`/`SIM_MODEL` creation branches (device inference,
-  parameter grammar, SPICE library search) as a subsystem, not a slice;
-  ki2 currently emits no `simulation_model_issue` markers (matching the
-  default-ignore state on the corpus). Legacy Spice_Model migration
+  parameter grammar, SPICE library search) as a subsystem, not a slice.
+  Update 2026-12-16: TestSimModelIssues slice ported —
+  `check_sim_model_issues` (erc-simulation-model-issue, phase 6 after
+  field-name-whitespace) emits the library-resolution messages
+  (not-found with SPICE_LIB_DIR form, File-does-not-exist, no
+  Sim.Name, could-not-find-base) and Sim.Pins grammar errors with
+  pegtl token positions, verified against kicad-cli probe220
+  (U1/U3/U5/U9/U10 forms). Unknown-param/pin errors are swallowed
+  by the raw fallback upstream (verified U4/U6/U7: no markers) and
+  likewise produce none in ki2. Remaining: SPICE library file parse
+  errors (pegtl positions inside .lib files) are not reproduced.
+  Legacy Spice_Model migration
   formatting ported 2026-12-16 (SI notation conversion, V/I +/- pins,
   PWL raw fallback, TRNOISE/TRRANDOM SpiceInfo mapping, BJT .model
   pin templates C/B/E): spice_netlists/legacy_sources,
