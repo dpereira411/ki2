@@ -5316,6 +5316,9 @@ fn cli_netlist_allegro_format_matches_upstream_layout() {
 
 #[test]
 fn erc_simulation_model_issues_report_create_model_messages() {
+    // env_lock: the sim resolution reads SPICE_LIB_DIR/env vars that
+    //   env-mutating tests set and restore under the same lock
+    let _env_lock = env_lock();
     // upstream: ERC_TESTER::TestSimModelIssues() (rule
     //   simulation_model_issue, default IGNORE) — library
     //   resolution failures and Sim.Pins grammar failures surface;
@@ -5434,6 +5437,9 @@ fn erc_simulation_model_issues_report_create_model_messages() {
 
 #[test]
 fn erc_simulation_model_issues_report_library_reading_errors() {
+    // env_lock: the sim resolution reads SPICE_LIB_DIR/env vars that
+    //   env-mutating tests set and restore under the same lock
+    let _env_lock = env_lock();
     // upstream: with a base model present, ReadDataFields throws
     //   for unknown pins/params and malformed Sim.Params are
     //   reported (Create(baseModel) catch); without a library the
@@ -5526,6 +5532,9 @@ fn erc_simulation_model_issues_report_library_reading_errors() {
 
 #[test]
 fn erc_simulation_model_reports_missing_include_file() {
+    // env_lock: the sim resolution reads SPICE_LIB_DIR/env vars that
+    //   env-mutating tests set and restore under the same lock
+    let _env_lock = env_lock();
     // upstream: SPICE_LIBRARY_PARSER::parseFile visits root-level
     //   .include nodes even when the wanted model resolves from the
     //   top file (probe228: ResolveEmbeddedLibraryPath's not-found
@@ -5590,6 +5599,9 @@ fn erc_simulation_model_reports_missing_include_file() {
 
 #[test]
 fn erc_simulation_model_reports_include_grammar_error() {
+    // env_lock: the sim resolution reads SPICE_LIB_DIR/env vars that
+    //   env-mutating tests set and restore under the same lock
+    let _env_lock = env_lock();
     // upstream: a nested parseFile catches its own parse_error and
     //   reports '<resolved abs path>:line:col: message' (probe228b);
     //   the outer file's models still enqueue and no base-model
@@ -5658,8 +5670,258 @@ fn erc_simulation_model_reports_include_grammar_error() {
     let _ = fs::remove_file(dir.join("broken228.inc"));
 }
 
+// probe230 fixture helper: fixtures live under CARGO_TARGET_TMPDIR
+// (workspace-local, gitignored, wiped by cargo clean) and are not
+// deleted by the tests themselves
+struct IncludeProbe {
+    root: PathBuf,
+    messages: Vec<String>,
+}
+
+impl IncludeProbe {
+    fn build(schematic_name: &str, library_field: &str, library_text: &str) -> Self {
+        Self::build_with_extra_files(schematic_name, library_field, library_text, &[])
+    }
+
+    fn build_with_extra_files(
+        schematic_name: &str,
+        library_field: &str,
+        library_text: &str,
+        extra_files: &[(&str, &str)],
+    ) -> Self {
+        let lib_symbol = r#"(symbol "Device:R"
+      (symbol "R_1_1"
+        (pin passive line (at 0 3.81 270) (length 1.27)
+          (name "~" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 0 -3.81 90) (length 1.27)
+          (name "~" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))))"#;
+        let src = format!(
+            r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "40000000-0000-0000-0000-0000000000d1")
+  (paper "A4")
+  (lib_symbols
+    {lib_symbol})
+  (symbol (lib_id "Device:R") (at 100 50 0) (unit 1)
+    (uuid "40000000-0000-0000-0000-0000000000d2")
+    (property "Reference" "R1" (at 100 45 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "R" (at 100 55 0) (effects (font (size 1.27 1.27))))
+    (property "Sim.Device" "SPICE" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Library" "{library_field}" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Name" "rmod" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
+    (pin "1" (uuid "40000000-0000-0000-0000-0000000000d3"))
+    (pin "2" (uuid "40000000-0000-0000-0000-0000000000d4")))
+)"#
+        );
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{schematic_name}_{nanos}"));
+        fs::create_dir_all(&root).expect("create probe root");
+        let path = root.join("probe.kicad_sch");
+        fs::write(&path, &src).expect("write schematic");
+        fs::write(
+            root.join("probe.kicad_pro"),
+            r#"{"meta": {"filename": "x.kicad_pro", "version": 1}, "erc": {"rule_severities": {"simulation_model_issue": "error"}}, "sheets": [["40000000-0000-0000-0000-0000000000d1", "root"]]}"#,
+        )
+        .expect("write companion project");
+        let library_path = root.join(library_field);
+        fs::create_dir_all(library_path.parent().expect("library dir"))
+            .expect("create library dir");
+        fs::write(&library_path, library_text).expect("write library");
+        for (extra_path, extra_text) in extra_files {
+            let extra_full = root.join(extra_path);
+            fs::create_dir_all(extra_full.parent().expect("extra dir"))
+                .expect("create extra dir");
+            fs::write(&extra_full, extra_text).expect("write extra file");
+        }
+        let loaded = load_schematic_tree(Path::new(&path)).expect("must load");
+        let project = SchematicProject::from_load_result(loaded);
+        let messages: Vec<String> = erc::run(&project)
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "erc-simulation-model-issue")
+            .map(|diagnostic| diagnostic.message.clone())
+            .collect();
+        Self { root, messages }
+    }
+}
+
+// upstream: SIM_LIB_MGR::ResolveLibraryPath resolves includes through
+//   FILENAME_RESOLVER::ResolvePath, which env-expands the name first
+//   (probe230a: an .include "${VAR}/inc.spice" with VAR set resolves and
+//   produces no simulation-model messages)
+#[test]
+fn erc_simulation_model_include_resolves_through_env_var() {
+    let _env_lock = env_lock();
+    let old = env::var_os("PROBE230DIR");
+    let probe_root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "erc_sim_include_env_var_probe_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let env_dir = probe_root.join("envdir");
+    fs::create_dir_all(&env_dir).expect("create env dir");
+    fs::write(env_dir.join("inc230a.spice"), ".model rmod R(r=4)\n").expect("write include");
+    // SAFETY: tests run in-process and we restore the environment before returning.
+    unsafe {
+        env::set_var("PROBE230DIR", &env_dir);
+    }
+    let probe = IncludeProbe::build(
+        "erc_sim_include_env_var",
+        "top230a.lib.spice",
+        ".include \"${PROBE230DIR}/inc230a.spice\"\n.model rmod R(r=1)\n",
+    );
+    match old {
+        Some(value) => unsafe { env::set_var("PROBE230DIR", value) },
+        None => unsafe { env::remove_var("PROBE230DIR") },
+    }
+
+    assert!(probe.messages.is_empty(), "unexpected messages: {:?}", probe.messages);
+}
+
+// upstream: ResolveLibraryPath's SPICE_LIB_DIR fallback joins the
+//   env-expanded include path against SPICE_LIB_DIR (probe230b: an
+//   .include "models/inc.spice" found only under SPICE_LIB_DIR resolves
+//   and produces no simulation-model messages)
+#[test]
+fn erc_simulation_model_include_resolves_through_spice_lib_dir() {
+    let _env_lock = env_lock();
+    let old = env::var_os("SPICE_LIB_DIR");
+    let probe_root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "erc_sim_include_spice_lib_dir_probe_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let spice_root = probe_root.join("spice_root");
+    fs::create_dir_all(spice_root.join("models")).expect("create spice root");
+    fs::write(
+        spice_root.join("models/inc230b.spice"),
+        ".model rmod R(r=3)\n",
+    )
+    .expect("write include");
+    // SAFETY: tests run in-process and we restore the environment before returning.
+    unsafe {
+        env::set_var("SPICE_LIB_DIR", &spice_root);
+    }
+    let probe = IncludeProbe::build(
+        "erc_sim_include_spice_lib_dir",
+        "top230b.lib.spice",
+        ".include \"models/inc230b.spice\"\n.model rmod R(r=1)\n",
+    );
+    match old {
+        Some(value) => unsafe { env::set_var("SPICE_LIB_DIR", value) },
+        None => unsafe { env::remove_var("SPICE_LIB_DIR") },
+    }
+
+    assert!(probe.messages.is_empty(), "unexpected messages: {:?}", probe.messages);
+}
+
+// upstream: with the env var set but the file missing, ResolveLibraryPath
+//   reports the expanded absolute path (probe230c) while SafeReadFile
+//   reports the raw include path returned by the failed resolution
+#[test]
+fn erc_simulation_model_include_not_found_reports_expanded_path() {
+    let _env_lock = env_lock();
+    let old = env::var_os("PROBE230DIR");
+    let probe_root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "erc_sim_include_env_missing_probe_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let env_dir = probe_root.join("envdir");
+    fs::create_dir_all(&env_dir).expect("create env dir");
+    // SAFETY: tests run in-process and we restore the environment before returning.
+    unsafe {
+        env::set_var("PROBE230DIR", &env_dir);
+    }
+    let probe = IncludeProbe::build(
+        "erc_sim_include_env_missing",
+        "top230c.lib.spice",
+        ".include \"${PROBE230DIR}/missing230.spice\"\n.model rmod R(r=1)\n",
+    );
+    match old {
+        Some(value) => unsafe { env::set_var("PROBE230DIR", value) },
+        None => unsafe { env::remove_var("PROBE230DIR") },
+    }
+
+    assert_eq!(probe.messages.len(), 1);
+    assert!(probe.messages[0].contains(&format!(
+        "Simulation model library not found at '{}'",
+        env_dir.join("missing230.spice").display()
+    )));
+    assert!(probe.messages[0].contains("File '${PROBE230DIR}/missing230.spice' does not exist."));
+}
+
+// upstream: PROJECT::AbsolutePath returns paths starting with an
+//   unresolved "${" reference unchanged, so the not-found report keeps
+//   the raw variable form while the SPICE_LIB_DIR alternative joins it
+//   (probe230d)
+#[test]
+fn erc_simulation_model_include_not_found_keeps_unset_var_form() {
+    let _env_lock = env_lock();
+    let old = env::var_os("SPICE_LIB_DIR");
+    let probe_root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "erc_sim_include_unset_var_probe_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let spice_root = probe_root.join("spice_root");
+    fs::create_dir_all(&spice_root).expect("create spice root");
+    // SAFETY: tests run in-process and we restore the environment before returning.
+    unsafe {
+        env::set_var("SPICE_LIB_DIR", &spice_root);
+    }
+    let probe = IncludeProbe::build(
+        "erc_sim_include_unset_var",
+        "top230d.lib.spice",
+        ".include \"${PROBE_UNSET_230}/missing230.spice\"\n.model rmod R(r=1)\n",
+    );
+    match old {
+        Some(value) => unsafe { env::set_var("SPICE_LIB_DIR", value) },
+        None => unsafe { env::remove_var("SPICE_LIB_DIR") },
+    }
+
+    assert_eq!(probe.messages.len(), 1);
+    assert!(probe.messages[0].contains(
+        "Simulation model library not found at '${PROBE_UNSET_230}/missing230.spice' or '"
+    ));
+    assert!(probe.messages[0].contains("/${PROBE_UNSET_230}/missing230.spice'"));
+    assert!(probe.messages[0].contains("File '${PROBE_UNSET_230}/missing230.spice' does not exist."));
+}
+
+// upstream: SIM_LIB_MGR::ResolveEmbeddedLibraryPath makes a relative
+//   include absolute against the resolved including library's directory
+//   (probe230e: a library inside a subdirectory includes a file beside
+//   itself, not beside the schematic, and produces no messages)
+#[test]
+fn erc_simulation_model_include_resolves_beside_including_library() {
+    // env_lock: the resolution reads SPICE_LIB_DIR, which env-mutating
+    //   tests set and restore under the same lock
+    let _env_lock = env_lock();
+    let probe = IncludeProbe::build_with_extra_files(
+        "erc_sim_include_beside_library",
+        "sub/top230e.lib.spice",
+        ".include \"inc230e.spice\"\n.model rmod R(r=1)\n",
+        &[("sub/inc230e.spice", ".model rmod R(r=2)\n")],
+    );
+    assert!(probe.messages.is_empty(), "unexpected messages: {:?}", probe.messages);
+}
+
 #[test]
 fn erc_simulation_model_level_selects_bjt_pin_template() {
+    // env_lock: the sim resolution reads SPICE_LIB_DIR/env vars that
+    //   env-mutating tests set and restore under the same lock
+    let _env_lock = env_lock();
     // upstream: SPICE_MODEL_PARSER::ReadTypeFromSpiceStrings maps the
     //   .model token NPN + level to the NGSPICE MODEL_TYPE whose
     //   pinNames are the known model pins — level 8 is HICUM2
@@ -5741,6 +6003,9 @@ fn erc_simulation_model_level_selects_bjt_pin_template() {
 
 #[test]
 fn erc_simulation_model_subckt_pin_names_match_before_index_fallback() {
+    // env_lock: the sim resolution reads SPICE_LIB_DIR/env vars that
+    //   env-mutating tests set and restore under the same lock
+    let _env_lock = env_lock();
     // upstream: SIM_MODEL::AssignSymbolPinNumberToModelPin matches
     //   the exact model pin name first ("99" is a subckt formal pin
     //   name, not an out-of-range index) and only then falls back
@@ -5818,6 +6083,9 @@ fn erc_simulation_model_subckt_pin_names_match_before_index_fallback() {
 
 #[test]
 fn erc_simulation_model_reports_unknown_type_definition() {
+    // env_lock: the sim resolution reads SPICE_LIB_DIR/env vars that
+    //   env-mutating tests set and restore under the same lock
+    let _env_lock = env_lock();
     // upstream: SIM_MODEL::ReadTypeFromFields reports when a
     //   non-empty Sim.Type matches no (Sim.Device, Sim.Type) pair;
     //   a Sim.Library path routes through CreateModel(libraryPath)

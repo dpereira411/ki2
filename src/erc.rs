@@ -5390,10 +5390,9 @@ fn sim_normalize_path(path: &str) -> String {
 //   cyclic includes abort upstream where ki2 stops visiting.
 // parity_status: same
 // local_kind: upstream-native
-// divergence: include existence checks use raw-path joins against the
-//   including file's directory and the project directory (upstream
-//   additionally expands environment variables and SPICE_LIB_DIR
-//   before the not-found report); embedded-file sources are not walked
+// divergence: include existence checks resolve through
+//   resolve_spice_include_path (ResolveEmbeddedLibraryPath +
+//   ResolveLibraryPath); embedded-file kicad_embed sources are not walked
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -5409,8 +5408,21 @@ fn collect_spice_library_reading_messages(
 
     visited.push(source_path.to_path_buf());
 
-    let Ok(text) = std::fs::read_to_string(source_path) else {
+    // upstream: SafeReadFile reports "File '<path>' does not exist." when
+    //   the resolved path is not an existing file (wxFileExists); read
+    //   failures on existing files do not occur upstream (ToStdString
+    //   converts lossily), so byte reads are converted lossily here too
+    if !source_path.is_file() {
+        messages.push(format!("File '{}' does not exist.", source_path.display()));
         return;
+    }
+
+    let text = match std::fs::read(source_path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(_) => {
+            messages.push(format!("File '{}' does not exist.", source_path.display()));
+            return;
+        }
     };
 
     if let Some((line, col, message)) = crate::sim::spice_library_grammar_error(&text) {
@@ -5422,35 +5434,12 @@ fn collect_spice_library_reading_messages(
         return;
     };
 
-    let project_dir = project
-        .root_path
-        .parent()
-        .map(|dir| dir.to_path_buf())
-        .unwrap_or_default();
-
     for node in nodes {
         let crate::spice_grammar::LibraryNode::Include { path } = node else {
             continue;
         };
 
-        let include_path = Path::new(&path);
-        let base_dir = source_path.parent().unwrap_or_else(|| Path::new(""));
-        let resolved = if include_path.is_absolute() && include_path.exists() {
-            Some(include_path.to_path_buf())
-        } else {
-            let beside_base = base_dir.join(&path);
-            let beside_project = project_dir.join(&path);
-
-            if beside_base.exists() {
-                Some(beside_base)
-            } else if beside_project.exists() {
-                Some(beside_project)
-            } else {
-                None
-            }
-        };
-
-        match resolved {
+        match resolve_spice_include_path(project, source_path, &path) {
             Some(resolved) => {
                 collect_spice_library_reading_messages(project, &resolved, visited, messages);
             }
@@ -5462,6 +5451,72 @@ fn collect_spice_library_reading_messages(
     }
 }
 
+// upstream: SIM_LIB_MGR::ResolveEmbeddedLibraryPath + ResolveLibraryPath
+//   (include-side path resolution, SPICE_LIBRARY_PARSER::parseFile's
+//   m_pathResolver): a relative include is first made absolute against the
+//   resolved including library's directory (ResolveLibraryPath of the
+//   including path returns it unchanged, so its directory is the join
+//   base); the raw path is restored when the joined file does not exist.
+//   ResolveLibraryPath then tries FILENAME_RESOLVER::ResolvePath (the
+//   env-expanded name as-given — absolute or CWD-relative — then the
+//   project-dir search path), the env-expanded absolute path, the
+//   project-relative path, and SPICE_LIB_DIR before reporting not-found
+//   (sim_library_not_found_message) and returning the raw path, which the
+//   caller's SafeReadFile report turns into "File '<raw>' does not exist."
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none (kicad_embed URI sources are not reachable from the
+//   filesystem walk; the CWD-relative check matches ResolvePath's
+//   wxFileName::FileExists on the process working directory)
+fn resolve_spice_include_path(
+    project: &SchematicProject,
+    source_path: &Path,
+    raw_path: &str,
+) -> Option<PathBuf> {
+    // ResolveEmbeddedLibraryPath: relative includes join against the
+    // including library's directory before any resolver runs
+    if !Path::new(raw_path).is_absolute() {
+        let base_dir = source_path.parent().unwrap_or_else(|| Path::new(""));
+        let joined = base_dir.join(raw_path);
+        if joined.is_file() {
+            return Some(joined);
+        }
+    }
+
+    // ResolveLibraryPath on the raw path: FILENAME_RESOLVER::ResolvePath
+    // env-expands first, then checks the name as-given (absolute or
+    // CWD-relative) and the project-dir search path
+    let expanded = sim_expand_env_vars(project, raw_path).replace('\\', "/");
+    let as_given = Path::new(&expanded);
+    if as_given.is_file() {
+        return Some(PathBuf::from(sim_normalize_path(&expanded)));
+    }
+
+    let project_dir = project
+        .root_path
+        .parent()
+        .map(|dir| dir.to_path_buf())
+        .unwrap_or_default();
+    let beside_project = project_dir.join(&expanded);
+    if beside_project.is_file() {
+        return Some(PathBuf::from(sim_normalize_path(
+            &beside_project.to_string_lossy(),
+        )));
+    }
+
+    // SPICE_LIB_DIR fallback
+    if let Ok(spice_lib_dir) = std::env::var("SPICE_LIB_DIR") {
+        if !spice_lib_dir.is_empty() {
+            let beside_spice = Path::new(&spice_lib_dir).join(&expanded);
+            if beside_spice.is_file() {
+                return Some(beside_spice);
+            }
+        }
+    }
+
+    None
+}
+
 fn sim_library_not_found_message(project: &SchematicProject, library_path: &str) -> String {
     let expanded = sim_expand_env_vars(project, library_path).replace('\\', "/");
     let project_dir = project
@@ -5469,15 +5524,20 @@ fn sim_library_not_found_message(project: &SchematicProject, library_path: &str)
         .parent()
         .map(|dir| dir.to_string_lossy().to_string())
         .unwrap_or_default();
-    let project_abs = if expanded.starts_with('/') {
-        sim_normalize_path(&expanded)
+    // upstream: PROJECT::AbsolutePath returns the string unchanged when it
+    //   starts with an unresolved "${" reference, and wxFileName::GetFullPath
+    //   applies no normalization to already-absolute paths
+    let project_abs = if expanded.starts_with("${") || expanded.starts_with('/') {
+        expanded.clone()
     } else {
         sim_normalize_path(&format!("{project_dir}/{expanded}"))
     };
     if let Ok(spice_lib_dir) = std::env::var("SPICE_LIB_DIR") {
         if !spice_lib_dir.is_empty() {
+            // upstream: spiceLibFn is expandedPath MakeAbsolute'd against
+            //   SPICE_LIB_DIR regardless of the "${" prefix
             let spice_abs = if expanded.starts_with('/') {
-                sim_normalize_path(&expanded)
+                expanded.clone()
             } else {
                 sim_normalize_path(&format!("{spice_lib_dir}/{expanded}"))
             };

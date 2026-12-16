@@ -353,9 +353,35 @@ Allowed `local_kind` values:
       `spice_library_grammar_parses_body_units_and_controls`,
       `spice_library_grammar_reports_exact_native_error_shapes`
       (full spiceSourceGrammar via `src/spice_grammar.rs`, probe227/227b + edge cases)
-  blocker: IBIS library reporter branches not ported; include not-found
-    reports use raw-path joins without upstream's env-var/SPICE_LIB_DIR
-    expansion pass
+  blocker: IBIS library reporter branches not ported
+
+- upstream: SIM_LIB_MGR::ResolveEmbeddedLibraryPath + ResolveLibraryPath
+    (include-side path resolution inside SPICE_LIBRARY_PARSER::parseFile)
+  local: `src/erc.rs::resolve_spice_include_path`
+    (consumed by `collect_spice_library_reading_messages`)
+  status: same
+  local_kind: upstream-native
+  evidence:
+    - `tests/validate.rs::erc_simulation_model_include_resolves_through_env_var`
+      (probe230a)
+    - `tests/validate.rs::erc_simulation_model_include_resolves_through_spice_lib_dir`
+      (probe230b)
+    - `tests/validate.rs::erc_simulation_model_include_not_found_reports_expanded_path`
+      (probe230c)
+    - `tests/validate.rs::erc_simulation_model_include_not_found_keeps_unset_var_form`
+      (probe230d)
+    - `tests/validate.rs::erc_simulation_model_include_resolves_beside_including_library`
+      (probe230e)
+  notes: relative includes join against the resolved including library's
+    directory first (ResolveEmbeddedLibraryPath), then ResolveLibraryPath
+    tries FILENAME_RESOLVER::ResolvePath (env-expanded as-given /
+    CWD-relative, then project-dir), the env-expanded absolute path, the
+    project-relative path, and SPICE_LIB_DIR before the not-found report;
+    the not-found message follows PROJECT::AbsolutePath (unresolved "${"
+    prefixes stay raw; the SPICE_LIB_DIR alternative joins them), and the
+    SafeReadFile File-does-not-exist report fires for resolved paths that
+    are not existing files. kicad_embed URI sources are not reachable from
+    the filesystem walk.
 
 - upstream: SPICE_LIBRARY_PARSER::parseFile (+ the resolve-one-name slice of
     SPICE_LIBRARY_PARSER::ReadFile / SIM_LIBRARY::FindModel)

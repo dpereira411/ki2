@@ -2674,9 +2674,23 @@ those routes.
   "File '<raw>' does not exist." (ResolveEmbeddedLibraryPath's two
   ResolveLibraryPath calls), recursing into resolvable includes;
   failed includes never stop the outer loop and reports fire even
-  when the wanted model resolves from the top file. Remaining:
-  env-var/SPICE_LIB_DIR expansion before include not-found reports
-  uses raw-path joins, and IBIS reporter branches are unported.
+  when the wanted model resolves from the top file. Env-var/SPICE_LIB_DIR
+  include-resolution ported 2026-12-16
+  (`erc.rs::resolve_spice_include_path` = ResolveEmbeddedLibraryPath +
+  ResolveLibraryPath): relative includes join against the resolved
+  including library's directory first (raw path restored when the join
+  misses), then FILENAME_RESOLVER::ResolvePath (env-expanded as-given /
+  CWD-relative, then project-dir), the env-expanded absolute path, the
+  project-relative path, and SPICE_LIB_DIR before the not-found report;
+  the not-found message now follows PROJECT::AbsolutePath (unresolved
+  "${" prefixes stay raw in the project path while the SPICE_LIB_DIR
+  alternative joins them — probe230d), and SafeReadFile's
+  File-does-not-exist report fires for resolved paths that are not
+  files. Probes 230a-230e native vs local: env-var include resolved,
+  SPICE_LIB_DIR include resolved, set-var missing file reports the
+  expanded abs path, unset-var keeps the raw ${VAR} form with the
+  joined "or" alternative, nested beside-library include resolves.
+  Remaining: IBIS reporter branches are unported.
   `SPICE_LIBRARY_PARSER::parseFile`'s root-level
   parse-tree node walk ported 2026-12-16 (`library_nodes` in
   `src/spice_grammar.rs` + document-order resolution in
