@@ -3081,7 +3081,7 @@ mod rtree_type_axis_tests {
         // 1x1 PNG at scale 1.0, 300 PPI default pixel size:
         //   size = round(1 * 254000/300) = 847 IU, half = 423
         image.data = Some(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII="
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
                 .to_string(),
         );
         let rect = indexed_item_rect(&SchItem::Image(image), false);
