@@ -4627,6 +4627,44 @@ fn netlist_driver_name_quality_prefers_plain_name_over_pad_name() {
     let _ = fs::remove_file(&output_path);
 }
 
+// upstream: qa/tests/eeschema/test_issue22938_local_power.cpp — local
+//   power +48V nets on different sheets stay separate (native-verified
+//   XML byte-identical modulo date/tool on the bundled fixture); the
+//   wx XML writer self-closes empty <pins/>/<nets/> elements
+#[test]
+fn netlist_xml_self_closes_empty_unit_pins() {
+    let schematic = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/upstream/kicad/qa/data/eeschema/issue22938/issue22938.kicad_sch");
+    let output_path = env::temp_dir().join(format!(
+        "ki2_issue22938_{}.xml",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "xml",
+            "--output",
+            output_path.to_str().expect("path string"),
+            schematic.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let xml = fs::read_to_string(&output_path).expect("read netlist");
+    assert!(xml.contains(r#"<net code="3" name="/+48V" class="Default">"#), "{xml}");
+    assert!(
+        xml.contains(r#"<net code="5" name="/Spannungsversorgung/+48V" class="Default">"#),
+        "{xml}"
+    );
+    assert!(xml.contains("<pins/>"), "{xml}");
+    assert!(!xml.contains("<pins>\n          </pins>"), "{xml}");
+    let _ = fs::remove_file(&output_path);
+}
+
 #[test]
 fn erc_allows_bus_alias_member_entries() {
     let path = temp_schematic(

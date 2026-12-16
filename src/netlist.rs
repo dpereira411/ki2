@@ -2269,16 +2269,20 @@ fn render_reduced_netlist(
                     "        <unit name=\"{}\">\n",
                     escape_xml(&unit.name)
                 ));
-                xml.push_str("          <pins>\n");
+                if unit.pins.is_empty() {
+                    xml.push_str("          <pins/>\n");
+                } else {
+                    xml.push_str("          <pins>\n");
 
-                for pin in unit.pins {
-                    xml.push_str(&format!(
-                        "            <pin num=\"{}\"/>\n",
-                        escape_xml(&pin)
-                    ));
+                    for pin in unit.pins {
+                        xml.push_str(&format!(
+                            "            <pin num=\"{}\"/>\n",
+                            escape_xml(&pin)
+                        ));
+                    }
+
+                    xml.push_str("          </pins>\n");
                 }
-
-                xml.push_str("          </pins>\n");
                 xml.push_str("        </unit>\n");
             }
 
@@ -2413,9 +2417,14 @@ fn render_reduced_netlist(
         }
         xml.push_str("  </libraries>\n");
     }
+    let nets = collect_xml_nets_for_bom(project, include_kicad_sections, for_bom, preserve_netname_escapes);
+    if nets.is_empty() {
+        xml.push_str("  <nets/>\n</export>\n");
+        return xml;
+    }
     xml.push_str("  <nets>\n");
 
-    for net in collect_xml_nets_for_bom(project, include_kicad_sections, for_bom, preserve_netname_escapes) {
+    for net in nets {
         let net_name = if preserve_netname_escapes {
             net.name.clone()
         } else {
