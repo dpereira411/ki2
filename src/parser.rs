@@ -1678,6 +1678,179 @@ pub(crate) fn easyeda_symbol_library_opens(path: &Path) -> bool {
     easyeda_document_type(&raw).is_some()
 }
 
+// upstream: PCB_IO_EASYEDA::FindBoardInStream() (.json suffix only in
+//   ki2) + FootprintEnumerate() LIB-shape package naming
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: .zip containers unported (upstream recurses into zip
+//   entries); DOCUMENT deserialization checks only docType plus the
+//   PCB_COMPONENT "layers" requirement (from_json j.at throws);
+//   FootprintLoad conversion errors for matched names are not probed
+fn easyeda_std_footprint_document(raw: &str) -> Option<serde_json::Value> {
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let doc_type = value
+        .get("docType")
+        .and_then(|v| v.as_i64())
+        .or_else(|| value.get("head").and_then(|h| h.get("docType")).and_then(|v| v.as_i64()))?;
+    (matches!(doc_type, 3 | 4 | 14)
+        && (doc_type != 4
+            || value
+                .get("layers")
+                .is_some_and(|layers| layers.is_array())))
+    .then_some(value)
+}
+
+pub(crate) fn easyeda_std_footprint_library_opens(path: &Path) -> bool {
+    if !path
+        .to_string_lossy()
+        .to_lowercase()
+        .ends_with(".json")
+    {
+        return false;
+    }
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    easyeda_std_footprint_document(&raw).is_some()
+}
+
+pub(crate) fn easyeda_std_footprint_names(path: &Path) -> Vec<String> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Some(value) = easyeda_std_footprint_document(&raw) else {
+        return Vec::new();
+    };
+    let doc_type = value
+        .get("docType")
+        .and_then(|v| v.as_i64())
+        .or_else(|| value.get("head").and_then(|h| h.get("docType")).and_then(|v| v.as_i64()))
+        .unwrap_or(0);
+    let mut names = Vec::new();
+    if doc_type == 4 {
+        // upstream: DOCUMENT_PCB c_para (top level) else head c_para;
+        //   uuid is never populated by from_json, hence the
+        //   "Unknown_Unknown" fallback
+        let c_para = value.get("c_para").or_else(|| {
+            value.get("head").and_then(|h| h.get("c_para"))
+        });
+        let package = c_para
+            .and_then(|c| c.get("package"))
+            .and_then(|v| v.as_str());
+        names.push(
+            package
+                .map(str::to_string)
+                .unwrap_or_else(|| "Unknown_Unknown".to_string()),
+        );
+        return names;
+    }
+    let Some(shapes) = value.get("shape").and_then(|s| s.as_array()) else {
+        return names;
+    };
+    for shape in shapes {
+        let Some(shape) = shape.as_str() else {
+            continue;
+        };
+        let first_line = shape.replace("#@$", "\n");
+        let first_line = first_line.lines().next().unwrap_or_default();
+        let root: Vec<&str> = first_line.split('~').collect();
+        if root.first() != Some(&"LIB") || root.len() < 4 {
+            continue;
+        }
+        let mut package_name = format!("Unknown_{}_{}", root[1], root[2]);
+        let parts: Vec<&str> = root[3].split('`').collect();
+        let mut i = 1;
+        while i < parts.len() {
+            if parts[i - 1] == "package" {
+                package_name = parts[i].to_string();
+            }
+            i += 2;
+        }
+        names.push(package_name);
+    }
+    names
+}
+
+// upstream: PCB_IO_EASYEDAPRO::FootprintEnumerate()/FootprintLoad()
+//   .efoo branch — ATTR JSON lines with [7]=="Footprint" name the
+//   footprint at [8]; load returns nullptr on the first mismatching
+//   Footprint ATTR and otherwise succeeds even with no such line
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: .elibz/.epro/.zip project containers unported (upstream
+//   reads the zip project's footprints map); malformed ATTR lines
+//   fail the probe here (upstream throws uncaught)
+fn easyeda_pro_efoo_attrs(raw: &str) -> Option<Vec<serde_json::Value>> {
+    let mut attrs = Vec::new();
+    for line in raw.lines() {
+        if !line.contains("ATTR") {
+            continue;
+        }
+        let value: serde_json::Value = serde_json::from_str(line).ok()?;
+        let Some(items) = value.as_array() else {
+            return None;
+        };
+        if items.len() <= 8 {
+            return None;
+        }
+        attrs.push(value);
+    }
+    Some(attrs)
+}
+
+pub(crate) fn easyeda_pro_footprint_library_opens(path: &Path) -> bool {
+    let ext = path.extension().map(|e| e.to_string_lossy().into_owned());
+    match ext.as_deref() {
+        Some("efoo") => {
+            let Ok(raw) = std::fs::read_to_string(path) else {
+                return true;
+            };
+            easyeda_pro_efoo_attrs(&raw).is_some()
+        }
+        Some("elibz" | "epro" | "zip") => false,
+        _ => true,
+    }
+}
+
+pub(crate) fn easyeda_pro_footprint_names(path: &Path) -> Vec<String> {
+    if path.extension().map(|e| e.to_string_lossy()) != Some(std::borrow::Cow::Borrowed("efoo")) {
+        return Vec::new();
+    }
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Some(attrs) = easyeda_pro_efoo_attrs(&raw) else {
+        return Vec::new();
+    };
+    attrs
+        .iter()
+        .filter(|attr| {
+            attr.get(0).and_then(|v| v.as_str()) == Some("ATTR")
+                && attr.get(7).and_then(|v| v.as_str()) == Some("Footprint")
+        })
+        .filter_map(|attr| attr.get(8).and_then(|v| v.as_str()).map(str::to_string))
+        .collect()
+}
+
+pub(crate) fn easyeda_pro_footprint_exists(path: &Path, footprint: &str) -> bool {
+    if path.extension().map(|e| e.to_string_lossy()) != Some(std::borrow::Cow::Borrowed("efoo")) {
+        return false;
+    }
+    let raw = std::fs::read_to_string(path).unwrap_or_default();
+    let Some(attrs) = easyeda_pro_efoo_attrs(&raw) else {
+        return false;
+    };
+    for attr in &attrs {
+        if attr.get(0).and_then(|v| v.as_str()) == Some("ATTR")
+            && attr.get(7).and_then(|v| v.as_str()) == Some("Footprint")
+            && attr.get(8).and_then(|v| v.as_str()) != Some(footprint)
+        {
+            return false;
+        }
+    }
+    true
+}
+
 fn easyeda_number(value: Option<&serde_json::Value>) -> f64 {
     value.and_then(|v| v.as_f64()).unwrap_or(0.0)
 }

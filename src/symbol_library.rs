@@ -768,6 +768,10 @@ fn footprint_probe(path: &Path, row_type: &str) -> bool {
         true
     } else if row_type.eq_ignore_ascii_case("Altium Designer") {
         crate::parser::altium_footprint_library_opens(path)
+    } else if row_type.eq_ignore_ascii_case("EasyEDA / JLCEDA Std") {
+        crate::parser::easyeda_std_footprint_library_opens(path)
+    } else if row_type.eq_ignore_ascii_case("EasyEDA / JLCEDA Pro") {
+        crate::parser::easyeda_pro_footprint_library_opens(path)
     } else {
         footprint_library_opens(path)
     }
@@ -2293,8 +2297,8 @@ pub(crate) enum FootprintLinkError {
 // local_kind: upstream-native
 // divergence: rows are flattened at load (upstream keeps per-scope
 //   LIBRARY_TABLE objects behind the row cache); KiCad, Legacy, Eagle,
-//   gEDA and Altium Designer plugins are implemented — other known
-//   plugin types report MissingLibrary instead of dispatching
+//   gEDA, Altium Designer and EasyEDA plugins are implemented — other
+//   known plugin types report MissingLibrary instead of dispatching
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -2384,6 +2388,8 @@ impl FootprintLibraryManager {
                 && !row.row_type.eq_ignore_ascii_case("Eagle")
                 && !row.row_type.eq_ignore_ascii_case("gEDA / Lepton EDA")
                 && !row.row_type.eq_ignore_ascii_case("Altium Designer")
+                && !row.row_type.eq_ignore_ascii_case("EasyEDA / JLCEDA Std")
+                && !row.row_type.eq_ignore_ascii_case("EasyEDA / JLCEDA Pro")
             {
                 continue;
             }
@@ -2575,14 +2581,14 @@ impl FootprintLibraryManager {
     //   HasLibrary(true) (enabled) -> FootprintExists
     // parity_status: partial
     // local_kind: upstream-native
-    // divergence: KiCad, Legacy, Eagle, gEDA and Altium Designer
-    //   plugins are implemented — Altium Circuit Maker/Studio rows
-    //   dispatch-fail via the base NOT_IMPLEMENTED enumerate (same
-    //   MissingLibrary outcome), other registered types and unknown
-    //   types report MissingLibrary here, where upstream dispatches
-    //   to the registered plugin; legacy module bodies are
-    //   header/balance-probed only (upstream loadFOOTPRINT
-    //   token-parses each module)
+    // divergence: KiCad, Legacy, Eagle, gEDA, Altium Designer and
+    //   EasyEDA (Std .json / Pro .efoo) plugins are implemented —
+    //   Altium Circuit Maker/Studio rows dispatch-fail via the base
+    //   NOT_IMPLEMENTED enumerate (same MissingLibrary outcome),
+    //   other registered types and unknown types report
+    //   MissingLibrary here, where upstream dispatches to the
+    //   registered plugin; legacy module bodies are header/balance-
+    //   probed only (upstream loadFOOTPRINT token-parses each module)
     // local_only_reason: none
     // replaced_by: none
     // remove_when: none
@@ -2612,10 +2618,14 @@ impl FootprintLibraryManager {
         let is_eagle = row.row_type.eq_ignore_ascii_case("Eagle");
         let is_geda = row.row_type.eq_ignore_ascii_case("gEDA / Lepton EDA");
         let is_altium_designer = row.row_type.eq_ignore_ascii_case("Altium Designer");
+        let is_easyeda_std = row.row_type.eq_ignore_ascii_case("EasyEDA / JLCEDA Std");
+        let is_easyeda_pro = row.row_type.eq_ignore_ascii_case("EasyEDA / JLCEDA Pro");
         if !is_legacy
             && !is_eagle
             && !is_geda
             && !is_altium_designer
+            && !is_easyeda_std
+            && !is_easyeda_pro
             && !row.row_type.eq_ignore_ascii_case("KiCad")
         {
             return Err(FootprintLinkError::MissingLibrary(library.to_string()));
@@ -2657,6 +2667,12 @@ impl FootprintLibraryManager {
             crate::parser::altium_footprint_names(&library_path)
                 .iter()
                 .any(|name| name == footprint)
+        } else if is_easyeda_std {
+            crate::parser::easyeda_std_footprint_names(&library_path)
+                .iter()
+                .any(|name| name == footprint)
+        } else if is_easyeda_pro {
+            crate::parser::easyeda_pro_footprint_exists(&library_path, footprint)
         } else if is_eagle {
             crate::parser::eagle_footprint_packages(&library_path)
                 .iter()
@@ -3905,6 +3921,147 @@ mod tests {
                 "{identifier}"
             );
         }
+        assert!(matches!(
+            manager.check("OffGood:FOO"),
+            Err(FootprintLinkError::DisabledLibrary(_))
+        ));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: PCB_IO_EASYEDA dispatch (registered "EasyEDA / JLCEDA
+    //   Std") — FindBoardInStream .json documents by docType;
+    //   PCB_COMPONENT requires the "layers" member (from_json j.at);
+    //   enumerate names come from LIB shapes (package backtick param)
+    //   or the single PCB_COMPONENT c_para package
+    #[test]
+    fn footprint_check_dispatches_easyeda_std_plugin() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("easyedastdfp");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        write(
+            &project.join("board.json"),
+            r#"{"docType":3,"head":{"docType":3},"shape":["LIB~1~2~package`FOO`y`z","LIB~3~4~x`y"]}"#,
+        );
+        write(
+            &project.join("comp.json"),
+            r#"{"docType":4,"head":{"docType":4},"layers":[],"c_para":{"package":"FOO"},"shape":[]}"#,
+        );
+        write(
+            &project.join("nolayers.json"),
+            r#"{"docType":4,"head":{"docType":4,"c_para":{"package":"FOO"}},"shape":[]}"#,
+        );
+        write(&project.join("garbage.json"), "not json");
+        // Txt row: same .json content under a .txt name — upstream
+        // FindBoardInStream gates on the .json suffix and fails.
+        std::fs::copy(project.join("board.json"), project.join("board.txt"))
+            .expect("copy board.txt");
+        write(
+            &project.join("fp-lib-table"),
+            &format!(
+                "(fp_lib_table (lib (name \"Board\")(type \"EasyEDA / JLCEDA Std\")(uri \"{}\")) \
+                 (lib (name \"Comp\")(type \"easyeda / jlceda std\")(uri \"{}\")) \
+                 (lib (name \"NoLayers\")(type \"EasyEDA / JLCEDA Std\")(uri \"{}\")) \
+                 (lib (name \"Garbage\")(type \"EasyEDA / JLCEDA Std\")(uri \"{}\")) \
+                 (lib (name \"Absent\")(type \"EasyEDA / JLCEDA Std\")(uri \"{}\")) \
+                 (lib (name \"Txt\")(type \"EasyEDA / JLCEDA Std\")(uri \"{}\")))",
+                project.join("board.json").display(),
+                project.join("comp.json").display(),
+                project.join("nolayers.json").display(),
+                project.join("garbage.json").display(),
+                project.join("absent.json").display(),
+                project.join("board.txt").display(),
+            ),
+        );
+        let manager = FootprintLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+
+        assert_eq!(manager.check("Board:FOO"), Ok(()));
+        assert_eq!(manager.check("Board:Unknown_3_4"), Ok(()));
+        assert_eq!(manager.check("Comp:FOO"), Ok(()));
+        for identifier in ["Board:NOPE", "Comp:Unknown_Unknown"] {
+            assert!(
+                matches!(
+                    manager.check(identifier),
+                    Err(FootprintLinkError::MissingFootprint { .. })
+                ),
+                "{identifier}"
+            );
+        }
+        for identifier in ["NoLayers:FOO", "Garbage:FOO", "Absent:FOO", "Txt:FOO"] {
+            assert!(
+                matches!(
+                    manager.check(identifier),
+                    Err(FootprintLinkError::MissingLibrary(_))
+                ),
+                "{identifier}"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: PCB_IO_EASYEDAPRO dispatch (registered "EasyEDA /
+    //   JLCEDA Pro") — .efoo ATTR lines name footprints at [8] when
+    //   [7]=="Footprint"; FootprintLoad succeeds whenever no Footprint
+    //   ATTR mismatches (even with none present or file missing);
+    //   malformed ATTR lines fail enumeration in ki2 (upstream throws
+    //   uncaught — recorded divergence); .elibz/.epro/.zip project
+    //   containers unported
+    #[test]
+    fn footprint_check_dispatches_easyeda_pro_plugin() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("easyedaprofp");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        write(
+            &project.join("lib.efoo"),
+            "[\"ATTR\",0,0,0,0,0,0,\"Footprint\",\"FOO\"]\n[\"ATTR\",0,0,0,0,0,0,\"Other\",\"X\"]\n",
+        );
+        write(
+            &project.join("noattr.efoo"),
+            "[\"ATTR\",0,0,0,0,0,0,\"Other\",\"FOO\"]\n",
+        );
+        write(&project.join("bad.efoo"), "ATTR not json\n");
+        write(
+            &project.join("fp-lib-table"),
+            &format!(
+                "(fp_lib_table (lib (name \"Good\")(type \"EasyEDA / JLCEDA Pro\")(uri \"{}\")) \
+                 (lib (name \"Lower\")(type \"easyeda / jlceda pro\")(uri \"{}\")) \
+                 (lib (name \"NoAttr\")(type \"EasyEDA / JLCEDA Pro\")(uri \"{}\")) \
+                 (lib (name \"Absent\")(type \"EasyEDA / JLCEDA Pro\")(uri \"{}\")) \
+                 (lib (name \"Bad\")(type \"EasyEDA / JLCEDA Pro\")(uri \"{}\")) \
+                 (lib (name \"OffGood\")(type \"EasyEDA / JLCEDA Pro\")(uri \"{}\")(disabled)))",
+                project.join("lib.efoo").display(),
+                project.join("lib.efoo").display(),
+                project.join("noattr.efoo").display(),
+                project.join("absent.efoo").display(),
+                project.join("bad.efoo").display(),
+                project.join("lib.efoo").display(),
+            ),
+        );
+        let manager = FootprintLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+
+        assert_eq!(manager.check("Good:FOO"), Ok(()));
+        assert_eq!(manager.check("Lower:FOO"), Ok(()));
+        assert!(matches!(
+            manager.check("Good:NOPE"),
+            Err(FootprintLinkError::MissingFootprint { .. })
+        ));
+        // Upstream load quirk: no Footprint ATTR (or a missing .efoo
+        // file) still "loads" a footprint for any requested name
+        assert_eq!(manager.check("NoAttr:ANYTHING"), Ok(()));
+        assert_eq!(manager.check("Absent:ANYTHING"), Ok(()));
+        assert!(matches!(
+            manager.check("Bad:FOO"),
+            Err(FootprintLinkError::MissingLibrary(_))
+        ));
         assert!(matches!(
             manager.check("OffGood:FOO"),
             Err(FootprintLinkError::DisabledLibrary(_))

@@ -2838,7 +2838,15 @@ Footprint-link ERC issues:
     on template miss (ERC job aborts, verified) where ki2 reports
     MissingFootprint — recorded divergence; regression
     `footprint_check_dispatches_altium_designer_plugin` (synthetic CFB
-    .PcbLib; native-verified against upstream Tracks.v6.PcbLib),
+    .PcbLib; native-verified against upstream Tracks.v6.PcbLib);
+    EasyEDA Std/Pro dispatch ported 2026-12-16 — Std .json
+    FindBoardInStream docTypes (PCB_COMPONENT requires "layers"),
+    LIB-shape package naming and c_para package resolution; Pro .efoo
+    ATTR-line naming with upstream's load-anything quirk (no Footprint
+    ATTR or missing file still "exists"); .zip/.elibz/.epro containers
+    unported (recorded, consistent with the symbol side); regressions
+    `footprint_check_dispatches_easyeda_std_plugin` /
+    `footprint_check_dispatches_easyeda_pro_plugin`,
     full .kicad_mod object parsing (enumerate probe is
     token-level validation incl. dedicated zone/filled_polygon/
     fill_segments/group/table/image/barcode/dimension-flavor/point
