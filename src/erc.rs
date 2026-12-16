@@ -1067,6 +1067,8 @@ fn text_assertion_diagnostic(
     path: &std::path::Path,
     severity: Severity,
     message: String,
+    at: Option<[f64; 2]>,
+    identity: String,
 ) -> Diagnostic {
     Diagnostic {
         severity,
@@ -1081,8 +1083,8 @@ fn text_assertion_diagnostic(
         line: None,
         column: None,
         marker_subgraph_rank: None,
-        marker_position_iu: None,
-        marker_identity: None,
+        marker_position_iu: at.map(marker_iu),
+        marker_identity: Some(identity),
     }
 }
 
@@ -2265,6 +2267,13 @@ pub fn check_text_assertions(project: &SchematicProject) -> Vec<Diagnostic> {
                                 &schematic.path,
                                 severity,
                                 message,
+                                property.at,
+                                format!(
+                                    "{}#{}#{}",
+                                    symbol.uuid.clone().unwrap_or_default(),
+                                    property.key,
+                                    schematic.path.display()
+                                ),
                             ));
                         }
                     }
@@ -2287,6 +2296,13 @@ pub fn check_text_assertions(project: &SchematicProject) -> Vec<Diagnostic> {
                                     &schematic.path,
                                     severity,
                                     message,
+                                    Some(symbol.at),
+                                    format!(
+                                        "{}#{}#{}",
+                                        symbol.uuid.clone().unwrap_or_default(),
+                                        draw_item.kind,
+                                        schematic.path.display()
+                                    ),
                                 ));
                             }
                         }
@@ -2299,6 +2315,13 @@ pub fn check_text_assertions(project: &SchematicProject) -> Vec<Diagnostic> {
                                 &schematic.path,
                                 severity,
                                 message,
+                                property.at,
+                                format!(
+                                    "{}#{}#{}",
+                                    label.uuid.clone().unwrap_or_default(),
+                                    property.key,
+                                    schematic.path.display()
+                                ),
                             ));
                         }
                     }
@@ -2310,6 +2333,13 @@ pub fn check_text_assertions(project: &SchematicProject) -> Vec<Diagnostic> {
                                 &schematic.path,
                                 severity,
                                 message,
+                                property.at,
+                                format!(
+                                    "{}#{}#{}",
+                                    sheet.uuid.clone().unwrap_or_default(),
+                                    property.key,
+                                    schematic.path.display()
+                                ),
                             ));
                         }
                     }
@@ -2320,6 +2350,13 @@ pub fn check_text_assertions(project: &SchematicProject) -> Vec<Diagnostic> {
                             &schematic.path,
                             severity,
                             message,
+                            Some([text.at[0], text.at[1]]),
+                            format!(
+                                "{}#{}#{}",
+                                text.uuid.clone().unwrap_or_default(),
+                                text.text,
+                                schematic.path.display()
+                            ),
                         ));
                     }
                 }
@@ -2329,6 +2366,13 @@ pub fn check_text_assertions(project: &SchematicProject) -> Vec<Diagnostic> {
                             &schematic.path,
                             severity,
                             message,
+                            Some(text_box.at),
+                            format!(
+                                "{}#{}#{}",
+                                text_box.uuid.clone().unwrap_or_default(),
+                                text_box.text,
+                                schematic.path.display()
+                            ),
                         ));
                     }
                 }
@@ -2347,12 +2391,17 @@ pub fn check_text_assertions(project: &SchematicProject) -> Vec<Diagnostic> {
             };
             for item in &items {
                 if let Some((severity, message)) = parse_text_assertion(&item.text) {
-                    let mut diagnostic = text_assertion_diagnostic(
+                    let diagnostic = text_assertion_diagnostic(
                         &schematic.path,
                         severity,
                         format!("{message} (in drawing sheet)"),
+                        Some(item.at),
+                        format!(
+                            "drawing-sheet:{}:{}",
+                            item.at[0].to_bits(),
+                            item.at[1].to_bits()
+                        ),
                     );
-                    diagnostic.marker_position_iu = Some(marker_iu(item.at));
                     diagnostics.push(diagnostic);
                 }
             }

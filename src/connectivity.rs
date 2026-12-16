@@ -60001,6 +60001,54 @@ mod upstream_connectivity_algo_tests {
         );
     }
 
+    // Upstream: ERC_TESTER::TestTextVars() testAssertion markers sit
+    // at the field/text position (library text assertions mark the
+    // symbol position). Native-verified with kicad-cli 10.0.0.
+    #[test]
+    fn upstream_text_assertion_markers_at_field_positions() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let path = env::temp_dir().join(format!(
+            "ki2_text_assert_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (lib_symbols
+    (symbol "TEST:one"
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "one" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "one_1_1"
+        (text "${ERC_WARNING lib text warn}" (at 2 3 0) (effects (font (size 1 1))))
+        (pin passive line (at 5.08 0 0) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))))))
+  (symbol (lib_id "TEST:one") (at 20 20 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a1")
+    (property "Reference" "U1" (id 0) (at 20 20 0) (effects (font (size 1 1))))
+    (property "Value" "one" (id 1) (at 20 20 0) (effects (font (size 1 1))))
+    (property "Custom" "${ERC_ERROR field boom}" (id 2) (at 22 24 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-0000000000a1" (reference "U1") (unit 1)))))
+  (text "${ERC_WARNING loose text}" (at 40 40 0) (effects (font (size 1 1))))
+)"#,
+        )
+        .expect("write schematic");
+        let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let diagnostics = crate::erc::run(&project);
+        let _ = std::fs::remove_file(&path);
+        let position_of = |message: &str| {
+            diagnostics
+                .iter()
+                .find(|d| d.message == message)
+                .and_then(|d| d.marker_position_iu)
+        };
+        assert_eq!(position_of("field boom"), Some((220000, 240000)));
+        assert_eq!(position_of("lib text warn"), Some((200000, 200000)));
+        assert_eq!(position_of("loose text"), Some((400000, 400000)));
+    }
+
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp
     // (BUS1 through OUT_1 to GND via stale bus-member replay).
     #[test]
