@@ -59284,6 +59284,56 @@ mod upstream_connectivity_algo_tests {
         );
     }
 
+    // Upstream: SCH_IO_KICAD_SEXPR::loadHierarchy catches IO_ERROR
+    // per subsheet (root rethrows), queues it, and continues with the
+    // fresh empty screen. A missing child sheet file must not fail
+    // the whole load. Native-verified with kicad-cli 10.0.0 (ERC
+    // completes; root-sheet findings still reported).
+    #[test]
+    fn upstream_missing_child_sheet_loads_as_empty_screen() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let dir = env::temp_dir().join(format!(
+            "ki2_missing_child_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let root = dir.join("root.kicad_sch");
+        std::fs::write(
+            &root,
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (sheet (at 40 10) (size 20 20)
+    (uuid "74000000-0000-0000-0000-0000000000e1")
+    (property "Sheetname" "Child" (id 0) (at 40 10 0) (effects (font (size 1 1))))
+    (property "Sheetfile" "missing_child.kicad_sch" (id 1) (at 40 10 0) (effects (font (size 1 1)))))
+  (sheet_instances
+    (path "/"
+      (page "1"))
+    (path "/74000000-0000-0000-0000-0000000000e1"
+      (page "2"))))"#,
+        )
+        .expect("write root");
+        let loaded =
+            crate::loader::load_schematic_tree(&root).expect("missing child must not fail load");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        assert!(
+            project
+                .sheet_paths
+                .iter()
+                .any(|path| path.schematic_path.ends_with("missing_child.kicad_sch")),
+            "child sheet path must exist with an empty screen: {:?}",
+            project
+                .sheet_paths
+                .iter()
+                .map(|path| path.schematic_path.display().to_string())
+                .collect::<Vec<_>>()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp
     // (BUS1 through OUT_1 to GND via stale bus-member replay).
     #[test]

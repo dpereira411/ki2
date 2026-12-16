@@ -18,8 +18,8 @@ use crate::connectivity::{
 use crate::diagnostic::Diagnostic;
 use crate::error::Error;
 use crate::model::{
-    EmbeddedFile, EmbeddedFileType, ItemVariant, Property, PropertyKind, SchItem, Schematic,
-    SimLibrarySource, Symbol,
+    EmbeddedFile, EmbeddedFileType, ItemVariant, Property, PropertyKind, RootSheet, SchItem,
+    Schematic, Screen, SimLibrarySource, Symbol,
 };
 use crate::parser::parse_schematic_file;
 use crate::sim::{
@@ -1781,7 +1781,18 @@ impl SchematicLoader {
                             .to_path_buf(),
                     );
 
-                    let schematic = self.load_file(&canonical)?;
+                    // upstream: SCH_IO_KICAD_SEXPR::loadHierarchy catches
+                    //   IO_ERROR per subsheet (root sheet rethrows),
+                    //   queues it in m_error, and continues with the
+                    //   fresh empty SCH_SCREEN created before the try
+                    let schematic = match self.load_file(&canonical) {
+                        Ok(schematic) => schematic,
+                        Err(error) if canonical != canonical_root => {
+                            let _ = error;
+                            Self::empty_missing_child_schematic(&canonical)
+                        }
+                        Err(error) => return Err(error),
+                    };
                     let references = schematic.sheet_references();
                     let index = self.schematics.len();
                     self.loaded_by_canonical.insert(canonical.clone(), index);
@@ -1844,6 +1855,50 @@ impl SchematicLoader {
 
     fn load_file(&self, file_name: &Path) -> Result<Schematic, Error> {
         parse_schematic_file(file_name)
+    }
+
+    // upstream: SCH_IO_KICAD_SEXPR::loadHierarchy creates a fresh
+    //   SCH_SCREEN (SetFileExists(false) for missing files) before the
+    //   try block; a failed child load keeps that empty screen
+    // parity_status: partial
+    // local_kind: upstream-native
+    // divergence: items parsed before a mid-file child parse error are
+    //   retained upstream (recursion continues over them); ki2's
+    //   all-or-nothing file parse drops them to this empty screen.
+    //   The queued m_error text has no ki2 carrier (CLI load succeeds).
+    fn empty_missing_child_schematic(path: &Path) -> Schematic {
+        Schematic {
+            path: path.to_path_buf(),
+            version: 0,
+            generator: String::new(),
+            generator_version: None,
+            root_sheet: RootSheet { uuid: None },
+            screen: Screen {
+                file_format_version_at_load: None,
+                uuid: None,
+                paper: None,
+                page: None,
+                root_sheet_page: None,
+                page_number: None,
+                page_count: None,
+                virtual_page_number: None,
+                content_modified: false,
+                title_block: None,
+                embedded_fonts: None,
+                embedded_files: Vec::new(),
+                parse_warnings: Vec::new(),
+                bus_aliases: Vec::new(),
+                lib_symbols: Vec::new(),
+                items: Vec::new(),
+                sheet_instances: Vec::new(),
+                symbol_instances: Vec::new(),
+                text_offset_ratio: 0.15,
+                is_root_screen: false,
+                sheet_path_occurrences: 1,
+                default_wire_width_iu: 1524,
+                default_bus_width_iu: 3048,
+            },
+        }
     }
 
     fn reject_direct_ancestor_cycle(&self, canonical: &Path) -> Result<(), Error> {
