@@ -21659,10 +21659,18 @@ pub(crate) fn reduced_project_label_connectivity_diagnostics(
                 continue;
             }
 
+            // upstream: ercCheckLabels SINGLE_PIN fires per label when
+            //   allPins (across net-name neighbors) == 1 and no no-connect.
+            //   The multiple-drivers guard below is NOT upstream: native
+            //   fires on a two-label/one-pin probe (kicad-cli verified),
+            //   but ki2's subgraph splitting for dynamic-power nets
+            //   (erc_test_dynamic_power_symbol_subsheet) counts one pin
+            //   where upstream's absorbed subgraph counts several, so
+            //   the guard keeps that corpus fixture in parity until
+            //   absorbed-pin ownership matches upstream.
             if label_subgraph.all_pins == 1
                 && !label_subgraph.has_no_connect
                 && !label_subgraph.has_multiple_drivers
-                && !label_subgraph.has_bus_member_hierarchy_route
             {
                 diagnostics.push(ReducedProjectLabelConnectivityDiagnostic {
                     kind: ReducedProjectLabelConnectivityDiagnosticKind::SinglePin,
