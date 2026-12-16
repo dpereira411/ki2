@@ -6776,6 +6776,17 @@ fn worksheet_parser_validates_graphic_item_bodies() {
     );
     assert!(valid.is_ok(), "{valid:?}");
 
+    // upstream: parseGraphic legacy bare-`end` tolerance — a bare `end`
+    //   token (no `(`) still parses its coordinate and consumes the
+    //   graphic's closing paren; other bare tokens stay errors.
+    let bare_end = parse(
+        "(kicad_wks (version 20210606) (generator pl_editor) \
+         (line (name \"\") (start 50 2) end 50 0) \
+         (tbtext \"X\" (pos 1 1)))",
+    );
+    assert!(bare_end.is_ok(), "{bare_end:?}");
+    assert_eq!(bare_end.expect("bare end parses").len(), 1);
+
     for raw in [
         "(kicad_wks (version 20210606) (rect (bogus 1)))",
         "(kicad_wks (version 20210606) (line (start 0 0) (end 1 1) (repeat 101)))",
@@ -6783,6 +6794,8 @@ fn worksheet_parser_validates_graphic_item_bodies() {
         "(kicad_wks (version 20210606) (polygon (pts (zz 0 0))))",
         "(kicad_wks (version 20210606) (bitmap (bogus 1)))",
         "(kicad_wks (version 20210606) (bitmap (data (nested))))",
+        "(kicad_wks (version 20210606) (line (start 0 0) end 1 1 (name \"x\")))",
+        "(kicad_wks (version 20210606) (line (start 0 0) start 1 1))",
     ] {
         assert!(parse(raw).is_err(), "expected rejection: {raw}");
     }

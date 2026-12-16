@@ -296,14 +296,33 @@ impl ReducedWorksheetParser {
     // parity_status: partial
     // local_kind: upstream-native
     // divergence: values are validated and discarded (no DS_DATA_ITEM
-    //   graphics model); the legacy bare-`end` token tolerance upstream
-    //   ("ugly hack" for a few demo files) is not reproduced — a bare
-    //   non-`(` child is an error here
+    //   graphics model)
     // local_only_reason: none
     // replaced_by: none
     // remove_when: none
     fn parse_graphic(&mut self) -> Result<(), Error> {
         while !self.at_right() {
+            if self.at_atom("end") {
+                // upstream: legacy bare-`end` tolerance ("ugly hack" for
+                //   a few demo files) — a bare `end` token without `(`
+                //   still parses a coordinate, whose token loop stops
+                //   at (and consumes) the graphic's closing `)`, so the
+                //   bare form only works as the last child
+                self.need_atom("graphic child")?;
+                self.parse_double("x coordinate")?;
+                self.parse_double("y coordinate")?;
+                if !self.at_right() && !self.at_left() {
+                    let span = self.current_span();
+                    match self.need_atom("corner")?.as_str() {
+                        "ltcorner" | "lbcorner" | "rbcorner" | "rtcorner" => {}
+                        _ => {
+                            return Err(self.validation(span, "invalid worksheet corner"));
+                        }
+                    }
+                }
+                self.need_right()?;
+                return Ok(());
+            }
             self.need_left()?;
             let span = self.current_span();
             let head = self.need_atom("graphic child")?;
@@ -684,6 +703,10 @@ impl ReducedWorksheetParser {
 
     fn at_right(&self) -> bool {
         matches!(self.current_token().kind, TokKind::Right)
+    }
+
+    fn at_atom(&self, expected: &str) -> bool {
+        matches!(&self.current_token().kind, TokKind::Atom(value) if value == expected)
     }
 
     fn need_left(&mut self) -> Result<(), Error> {

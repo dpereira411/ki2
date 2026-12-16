@@ -2729,9 +2729,9 @@ Drawing-sheet text-vars:
     (default_drawing_sheet_*_for_erc), matching CLI behavior; the GUI
     custom-load path remains unmodeled (not a CLI-lane behavior).
   - graphic worksheet item bodies are validated token-wise (2026-12-15:
-    parseGraphic/parsePolygon/parseBitmap token sets + repeat range) but values are
-    discarded, image payloads are not decoded, and upstream's legacy bare-`end`
-    tolerance is not reproduced; ERC shown-text resolution now uses upstream's
+    parseGraphic/parsePolygon/parseBitmap token sets + repeat range, plus the
+    legacy bare-`end` tolerance ported 2026-12-16) but values are
+    discarded and image payloads are not decoded; ERC shown-text resolution now uses upstream's
     dummy TestTextVars context (page "1", dummyFilename/dummySheet/dummyLayer,
     empty sheet path/variant) with the actual title-block/project fallthrough.
     Native verification resolved 2026-12-15 as above: CLI drawing-sheet ERC
