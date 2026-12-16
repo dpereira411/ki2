@@ -27606,14 +27606,14 @@ fn load_tree_migrates_legacy_pwl_source_fields() {
             .sim_model
             .as_ref()
             .and_then(|sim_model| sim_model.device.as_deref()),
-        Some("V")
+        Some("SPICE")
     );
     assert_eq!(
         symbol
             .sim_model
             .as_ref()
             .and_then(|sim_model| sim_model.model_type.as_deref()),
-        None
+        Some("V")
     );
     assert_eq!(
         symbol
