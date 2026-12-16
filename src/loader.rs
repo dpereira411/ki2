@@ -4476,14 +4476,27 @@ fn hydrate_resolved_sim_library(
     let mut resolved_model =
         resolve_symbol_sim_model_from_embedded_files(schematic_path, embedded_files, symbol);
 
-    let should_default_resolved_pins = symbol.sim_model.as_ref().is_some_and(|sim_model| {
-        matches!(
-            sim_model.origin,
-            Some(
-                crate::model::SimModelOrigin::LibraryReference | crate::model::SimModelOrigin::Ibis
-            )
-        ) && sim_model.pin_pairs.is_empty()
-    });
+    // upstream: MigrateSimModel reuses an existing Sim.Pins field as-is
+    //   (even bare-index values) and only generates a pin map when the
+    //   pin-map info is empty; never append a second Sim.Pins field
+    let existing_pins_index = symbol
+        .properties
+        .iter()
+        .position(|property| property.key == "Sim.Pins");
+    let existing_pins_value = existing_pins_index
+        .and_then(|index| symbol.properties.get(index))
+        .map(|property| property.value.trim().to_string())
+        .unwrap_or_default();
+    let should_default_resolved_pins = existing_pins_value.is_empty()
+        && symbol.sim_model.as_ref().is_some_and(|sim_model| {
+            matches!(
+                sim_model.origin,
+                Some(
+                    crate::model::SimModelOrigin::LibraryReference
+                        | crate::model::SimModelOrigin::Ibis
+                )
+            ) && sim_model.pin_pairs.is_empty()
+        });
 
     if should_default_resolved_pins {
         let source_pins = symbol_source_pin_numbers(symbol);
@@ -4509,22 +4522,26 @@ fn hydrate_resolved_sim_library(
                         .join(" ")
                 });
 
-            let mut pin_map_field = symbol
-                .properties
-                .iter()
-                .find(|property| {
-                    matches!(
-                        property.key.as_str(),
-                        "Sim.Name" | "Sim.Library" | "Sim.Device"
-                    )
-                })
-                .cloned()
-                .unwrap_or_else(|| {
-                    Property::new_named(PropertyKind::User, "", String::new(), false)
-                });
-            pin_map_field.key = "Sim.Pins".to_string();
-            pin_map_field.value = pin_map_value;
-            symbol.properties.push(pin_map_field);
+            if let Some(index) = existing_pins_index {
+                symbol.properties[index].value = pin_map_value;
+            } else {
+                let mut pin_map_field = symbol
+                    .properties
+                    .iter()
+                    .find(|property| {
+                        matches!(
+                            property.key.as_str(),
+                            "Sim.Name" | "Sim.Library" | "Sim.Device"
+                        )
+                    })
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        Property::new_named(PropertyKind::User, "", String::new(), false)
+                    });
+                pin_map_field.key = "Sim.Pins".to_string();
+                pin_map_field.value = pin_map_value;
+                symbol.properties.push(pin_map_field);
+            }
             symbol.sync_sim_model_from_properties();
             resolved_library = resolve_symbol_sim_library_from_embedded_files(
                 schematic_path,

@@ -4832,6 +4832,38 @@ fn flattened_library_load_matches_rescue_prefixed_symbol_names() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// upstream: SIM_MODEL::MigrateSimModel reuses an existing Sim.Pins
+//   field as-is; bundled spice_netlists/chirp fixture exports it once
+//   per section (bare-index value preserved)
+#[test]
+fn netlist_keeps_existing_sim_pins_field_without_duplicating() {
+    let schematic = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/upstream/kicad/qa/data/eeschema/spice_netlists/chirp/chirp.kicad_sch");
+    let output_path = env::temp_dir().join(format!(
+        "ki2_chirp_sim_pins_{}.net",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "kicadsexpr",
+            "--output",
+            output_path.to_str().expect("path string"),
+            schematic.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report = fs::read_to_string(&output_path).expect("read netlist");
+    assert_eq!(report.matches("(name \"Sim.Pins\")").count(), 2, "{report}");
+    assert!(report.contains("(name \"Sim.Pins\") \"1 2\")"), "{report}");
+    let _ = fs::remove_file(&output_path);
+}
+
 #[test]
 fn erc_allows_bus_alias_member_entries() {
     let path = temp_schematic(
