@@ -19909,6 +19909,10 @@ pub(crate) struct ReducedProjectLabelConnectivitySubgraph {
     pub(crate) has_multiple_drivers: bool,
     pub(crate) has_local_hierarchy: bool,
     pub(crate) has_bus_member_hierarchy_route: bool,
+    // upstream: ercCheckLabels returns before any label reporting when
+    //   the subgraph driver connection IsBus() (BUS or BUS_GROUP —
+    //   e.g. an unresolved "${param}" hier label parses as a bus group)
+    pub(crate) driver_is_bus: bool,
     pub(crate) label_links: Vec<ReducedLabelLink>,
     pub(crate) subgraph_rank: usize,
 }
@@ -21671,6 +21675,10 @@ pub(crate) fn reduced_project_label_connectivity_subgraphs(
             has_multiple_drivers,
             has_local_hierarchy: aggregate_has_local_hierarchy,
             has_bus_member_hierarchy_route,
+            driver_is_bus: matches!(
+                driver_connection.connection_type,
+                ReducedProjectConnectionType::Bus | ReducedProjectConnectionType::BusGroup
+            ),
             label_links: subgraph.label_links.clone(),
             subgraph_rank,
         });
@@ -21694,6 +21702,13 @@ pub(crate) fn reduced_project_label_connectivity_diagnostics(
     let mut diagnostics = Vec::new();
 
     for label_subgraph in reduced_project_label_connectivity_subgraphs(graph) {
+        // upstream: ercCheckLabels returns before any label reporting
+        //   when the subgraph driver connection IsBus() — this covers
+        //   dynamic-power subgraphs whose winning driver text parses as
+        //   bus-group syntax (e.g. unresolved "${param}")
+        if label_subgraph.driver_is_bus {
+            continue;
+        }
         for label in &label_subgraph.label_links {
             if label.kind == LabelKind::Directive
                 || matches!(
@@ -21728,18 +21743,12 @@ pub(crate) fn reduced_project_label_connectivity_diagnostics(
             }
 
             // upstream: ercCheckLabels SINGLE_PIN fires per label when
-            //   allPins (across net-name neighbors) == 1 and no no-connect.
-            //   The multiple-drivers guard below is NOT upstream: native
-            //   fires on a two-label/one-pin probe (kicad-cli verified),
-            //   but ki2's subgraph splitting for dynamic-power nets
-            //   (erc_test_dynamic_power_symbol_subsheet) counts one pin
-            //   where upstream's absorbed subgraph counts several, so
-            //   the guard keeps that corpus fixture in parity until
-            //   absorbed-pin ownership matches upstream.
-            if label_subgraph.all_pins == 1
-                && !label_subgraph.has_no_connect
-                && !label_subgraph.has_multiple_drivers
-            {
+            //   allPins (across net-name neighbors) == 1 and no no-connect
+            //   (the dynamic-power fixture that previously needed a
+            //   multiple-drivers guard is suppressed by the driver-is-bus
+            //   early return above instead: its winning "${param}" driver
+            //   parses as a bus group)
+            if label_subgraph.all_pins == 1 && !label_subgraph.has_no_connect {
                 diagnostics.push(ReducedProjectLabelConnectivityDiagnostic {
                     kind: ReducedProjectLabelConnectivityDiagnosticKind::SinglePin,
                     diagnostic_path: label_subgraph.diagnostic_path.clone(),
@@ -22045,6 +22054,12 @@ fn live_reduced_project_label_connectivity_subgraphs(
             has_multiple_drivers,
             has_local_hierarchy: aggregate_has_local_hierarchy,
             has_bus_member_hierarchy_route,
+            driver_is_bus: matches!(
+                live_reduced_subgraph_effective_driver_connection(&subgraph)
+                    .borrow()
+                    .connection_type,
+                ReducedProjectConnectionType::Bus | ReducedProjectConnectionType::BusGroup
+            ),
             label_links: subgraph
                 .label_links
                 .iter()

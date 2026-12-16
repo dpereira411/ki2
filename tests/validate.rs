@@ -6807,6 +6807,62 @@ fn cli_exit_codes_match_kicad_cli() {
     let _ = fs::remove_dir_all(dir);
 }
 
+// upstream: CONNECTION_GRAPH::ercCheckLabels — SINGLE_PIN fires per
+//   label when allPins==1 even with multiple drivers (only the
+//   driver-connection IsBus() early return suppresses the whole
+//   subgraph, e.g. an unresolved "${param}" driver parsing as a bus
+//   group). Verified against kicad-cli 10.0.0 ERC (two-label/one-pin
+//   child probe reports both labels; dynamic-power subsheet fixture
+//   reports none).
+#[test]
+fn erc_single_pin_label_fires_with_multiple_drivers() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_single_pin_multi_driver_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("root.kicad_sch");
+    let child_path = dir.join("child.kicad_sch");
+
+    fs::write(
+        &child_path,
+        r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73f00000-0000-0000-0000-000000000009") (paper "A4")
+  (lib_symbols (symbol "Device:R" (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1)))) (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1)))) (symbol "R_1_1" (pin passive line (at 0 0 180) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))) (pin passive line (at 10 0 0) (length 2.54) (name "2" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1))))))))
+  (wire (pts (xy 0 0) (xy 5 0)))
+  (label "SIG1" (at 0 0 0))
+  (global_label "${U1:PIN_NAME(1)}" (shape bidirectional) (at 0 0 0))
+  (symbol (lib_id "Device:R") (at 5 0 0) (uuid "73f00000-0000-0000-0000-000000000004") (property "Reference" "U1" (at 5 -2 0) (effects (font (size 1 1)))) (property "Value" "10k" (at 5 2 0) (effects (font (size 1 1)))) (instances (project "probe" (path "/73f00000-0000-0000-0000-000000000002/73f00000-0000-0000-0000-000000000004" (reference "U1") (unit 1)))))
+)"##,
+    )
+    .expect("write child");
+    fs::write(
+        &root_path,
+        r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73f00000-0000-0000-0000-000000000001") (paper "A4")
+  (sheet (at 0 10) (size 10 10) (uuid "73f00000-0000-0000-0000-000000000002") (property "Sheetname" "A") (property "Sheetfile" "child.kicad_sch"))
+  (sheet_instances (path "" (page "1")) (path "/73f00000-0000-0000-0000-000000000002" (page "2"))))
+"##,
+    )
+    .expect("write root");
+    fs::write(
+        dir.join("root.kicad_pro"),
+        r##"{ "meta": { "filename": "root.kicad_pro", "version": 1 }, "net_settings": { "classes": [{ "name": "Default", "priority": 2147483647 }], "meta": { "version": 3 }, "netclass_assignments": {}, "netclass_patterns": [] }, "sheets": [["73f00000-0000-0000-0000-000000000001", "root"]] }"##,
+    )
+    .expect("write project");
+
+    let loaded = load_schematic_tree(&root_path).expect("load tree");
+    let project = SchematicProject::from_load_result(loaded);
+    let isolated = erc::run(&project)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "erc-isolated-pin-label")
+        .count();
+    assert_eq!(isolated, 2);
+
+    let _ = fs::remove_dir_all(dir);
+}
+
 #[test]
 fn worksheet_parser_rejects_unknown_items_and_tbtext_children() {
     // upstream: DRAWING_SHEET_PARSER::Parse() default: Unexpected();
