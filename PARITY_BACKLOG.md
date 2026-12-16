@@ -2692,9 +2692,11 @@ Netclass ownership in the live connection graph:
      effective-class cache effect: nets whose sweep fields resolved
      ${NET_CLASS} keep the patterns-only class at export —
      sweep_netclass_token_seen in the sweep pass and net-map collect;
-     verified against kicad-cli on SIG* and /SIG* pattern probes); project-file
-     label assignments for "<NO NET>" unloaded (existing NetSettings
-     divergence); the merged-net sweep-class union matches native
+     verified against kicad-cli on SIG* and /SIG* pattern probes);
+     project-file `netclass_assignments` are likewise dropped by the
+     unconditional CLI-load `Recalculate` (verified 2026-12-16: `SIG1`
+     and `"<NO NET>"` assignment keys both export `Default` natively,
+     matching ki2's not-loaded state); the merged-net sweep-class union matches native
      (pin NET_CLASS values "A,B,Default" on the reused-sheet probe) and
      its exporter class now resolves through the same first-driver rule)
 

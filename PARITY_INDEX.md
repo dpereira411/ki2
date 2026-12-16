@@ -667,8 +667,9 @@ Allowed `local_kind` values:
       variants (net name + class all match) and the single-child empty-driver probe
   blocker: sweep-time ${NET_CLASS} reads now resolve patterns-only against
     the final net name with the upstream effective-class cache effect emulated
-    (sweep_netclass_token_seen), project-file label assignments for
-    `"<NO NET>"` unloaded (existing NetSettings divergence); the merged-net
+    (sweep_netclass_token_seen); project-file `netclass_assignments`
+    dropping matches the unconditional CLI-load `Recalculate` (native
+    probe-verified for `SIG1` and `"<NO NET>"` keys); the merged-net
     sweep-class union itself matches native pin NET_CLASS values. Exporter
     `class` attribute RESOLVED 2026-12-16: `collect_reduced_project_net_map`
     now applies the upstream first-driver rule (driver
