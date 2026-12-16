@@ -6381,7 +6381,7 @@ fn erc_reports_different_multiunit_footprints() {
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(
         diagnostics[0].message,
-        "Different footprints assigned to reference 'U1'"
+        "Different footprints assigned to U1 and U1"
     );
 
     let _ = fs::remove_file(path);
