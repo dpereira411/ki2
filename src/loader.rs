@@ -6571,7 +6571,7 @@ fn resolved_label_text_property_values_inner(
                 &property.value,
                 &|nested| {
                     if let Some(resolver) = net_class_resolver {
-                        if nested.to_ascii_uppercase() == "NET_CLASS"
+                        if nested.eq_ignore_ascii_case("NET_CLASS")
                             && loaded_path.instance_path.is_empty()
                         {
                             // upstream: direct ${NET_CLASS} sweep reads use

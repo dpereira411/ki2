@@ -122,7 +122,7 @@ thread_local! {
             (std::path::PathBuf, String, u64),
             std::rc::Rc<ReducedSchematicPointInputs>,
         >,
-    > = std::cell::RefCell::new(BTreeMap::new());
+    > = const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
 #[derive(Clone)]

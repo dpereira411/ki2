@@ -3064,7 +3064,7 @@ fn parser_accepts_leading_full_line_comments() {
 
 #[test]
 fn parser_accepts_nul_as_whitespace() {
-    let src = "(kicad_sch\0(version\020260306)\0(generator\0\"eeschema\")\0(uuid\0\"61000000-0000-0000-0000-000000000010\")\0(text\0\"note\"\0(at\01\02\00)))";
+    let src = "(kicad_sch\0(version\x0020260306)\0(generator\0\"eeschema\")\0(uuid\0\"61000000-0000-0000-0000-000000000010\")\0(text\0\"note\"\0(at\x001\x002\x000)))";
     let path = temp_schematic("nul_whitespace", src);
     let schematic =
         parse_schematic_file(Path::new(&path)).expect("must parse NUL-separated schematic");

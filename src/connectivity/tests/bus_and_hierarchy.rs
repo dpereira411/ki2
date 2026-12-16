@@ -3889,8 +3889,7 @@ fn reduced_project_subgraphs_link_hierarchical_parent_chains() {
     assert!(
         graph.subgraphs[root_index]
             .hier_child_indexes
-            .iter()
-            .any(|index| *index == child_index)
+            .contains(&child_index)
     );
 
     let _ = fs::remove_file(root_path);
@@ -5847,7 +5846,7 @@ fn build_live_reduced_subgraph_handles_attach_sheet_pin_driver_owners() {
                     at: PointKey(10, 20),
                     child_sheet_uuid,
                     sheet_pin_rank,
-                }) if schematic_path == std::path::PathBuf::from("root.kicad_sch")
+                }) if schematic_path.as_path() == std::path::Path::new("root.kicad_sch")
                     && child_sheet_uuid.as_deref() == Some("child")
                     && sheet_pin_rank
                         == crate::connectivity::reduced_sheet_pin_driver_rank(SheetPinShape::Output)

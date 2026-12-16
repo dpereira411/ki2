@@ -4517,7 +4517,6 @@ pub(super) fn build_live_reduced_subgraph_handles(
                 base_pins: subgraph
                     .base_pins
                     .iter()
-                    .cloned()
                     .map(|pin| {
                         Rc::new(RefCell::new(LiveReducedBasePin {
                             pin: LiveReducedBasePinPayload {
@@ -4553,7 +4552,6 @@ pub(super) fn build_live_reduced_subgraph_handles(
                 label_links: subgraph
                     .label_links
                     .iter()
-                    .cloned()
                     .map(|link| {
                         Rc::new(RefCell::new(LiveReducedLabelLink {
                             schematic_path: link.schematic_path.clone(),
@@ -4592,7 +4590,6 @@ pub(super) fn build_live_reduced_subgraph_handles(
                 hier_ports: subgraph
                     .hier_ports
                     .iter()
-                    .cloned()
                     .map(|port| {
                         Rc::new(RefCell::new(LiveReducedHierPortLink {
                             schematic_path: port.schematic_path.clone(),
@@ -4609,7 +4606,6 @@ pub(super) fn build_live_reduced_subgraph_handles(
                 bus_items: subgraph
                     .bus_items
                     .iter()
-                    .cloned()
                     .map(|item| {
                         Rc::new(RefCell::new(LiveReducedSubgraphWireItem {
                             schematic_path: item.schematic_path.clone(),
@@ -4628,7 +4624,6 @@ pub(super) fn build_live_reduced_subgraph_handles(
                 wire_items: subgraph
                     .wire_items
                     .iter()
-                    .cloned()
                     .map(|item| {
                         Rc::new(RefCell::new(LiveReducedSubgraphWireItem {
                             schematic_path: item.schematic_path.clone(),
@@ -4809,7 +4804,7 @@ pub(super) fn live_subgraphs_have_matching_hierarchy_driver_names(
         let pin_name =
             live_hierarchy_link_shown_text_local_name(&pin.shown_text_local_name, &pin.connection);
 
-        child_port_names.iter().any(|port_name| pin_name == *port_name)
+        child_port_names.contains(&pin_name)
     })
 }
 
@@ -5303,7 +5298,7 @@ pub(super) fn refresh_reduced_project_subgraph_classes_from_inputs(
         let subgraph_sheet = subgraph.sheet_instance_path.clone();
         let sweep_driver_name = driver_name.clone();
         let net_class_resolver = |nested: &str| -> Option<String> {
-            if nested.to_ascii_uppercase() == "NET_CLASS" {
+            if nested.eq_ignore_ascii_case("NET_CLASS") {
                 return Some(read_effective_class(
                     &sweep_state,
                     &net_settings,

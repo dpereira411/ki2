@@ -231,7 +231,7 @@ mod tests {
                 .any(|line| line.starts_with("\t\t\"tok")),
             "{pretty}"
         );
-        assert!(lines.iter().any(|line| *line == "\t)"), "{pretty}");
+        assert!(lines.contains(&"\t)"), "{pretty}");
     }
 
     #[test]

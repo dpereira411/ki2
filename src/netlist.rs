@@ -3488,7 +3488,7 @@ fn sim_params_grammar_malformed(text: &str) -> bool {
 //   (strtol consumes leading whitespace/sign/digits without
 //   requiring full consumption; out-of-range throws)
 pub(crate) fn spice_model_pin_known(template: &[&str], model_pin: &str) -> bool {
-    if template.iter().any(|name| *name == model_pin) {
+    if template.contains(&model_pin) {
         return true;
     }
     let trimmed = model_pin.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
@@ -5464,7 +5464,7 @@ pub fn render_reduced_allegro_netlist(project: &SchematicProject) -> AllegroExpo
         device_files.push((device_type.clone(), device_text));
 
         // std::map insert: first group wins per device type
-        if !package_map.contains_key(&device_type) {
+        package_map.entry(device_type).or_insert_with(|| {
             let mut sorted_refs: Vec<(String, String)> = group
                 .iter()
                 .map(|entry| {
@@ -5487,15 +5487,12 @@ pub fn render_reduced_allegro_netlist(project: &SchematicProject) -> AllegroExpo
             sorted_refs.sort_by(|a, b| {
                 allegro_compare_symbol_ref(&a.0, &b.0).then_with(|| a.1.cmp(&b.1))
             });
-            package_map.insert(
-                device_type,
-                (
-                    value,
-                    tolerance,
-                    sorted_refs.into_iter().map(|(ref_text, _)| ref_text).collect(),
-                ),
-            );
-        }
+            (
+                value,
+                tolerance,
+                sorted_refs.into_iter().map(|(ref_text, _)| ref_text).collect(),
+            )
+        });
     }
 
     // --- extractComponentsInfo: nets (GetNetMap order, then

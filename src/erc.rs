@@ -1943,7 +1943,7 @@ fn wildcard_matches(pattern: &str, text: &str) -> bool {
             Some((b'?', rest)) => !text.is_empty() && inner(rest, &text[1..]),
             Some((head, rest)) => {
                 !text.is_empty()
-                    && head.to_ascii_lowercase() == text[0].to_ascii_lowercase()
+                    && head.eq_ignore_ascii_case(&text[0])
                     && inner(rest, &text[1..])
             }
         }

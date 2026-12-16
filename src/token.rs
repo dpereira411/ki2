@@ -698,7 +698,7 @@ mod tests {
 
     #[test]
     fn prescan_version_treats_nul_as_whitespace_like_kicad() {
-        let input = "\0\0(kicad_sch\0(version\020260306))";
+        let input = "\0\0(kicad_sch\0(version\x0020260306))";
         assert_eq!(prescan_version(input), Some(20260306));
     }
 

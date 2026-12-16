@@ -4478,7 +4478,7 @@ mod tests {
         pin_2.number = Some("2".to_string());
         pin_2.at = Some([10.0, 0.0]);
 
-        let mut pins = vec![pin_10, pin_2];
+        let mut pins = [pin_10, pin_2];
         pins.sort_by(LibDrawItem::cmp_kicad_draw_order);
         assert_eq!(
             pins.iter()

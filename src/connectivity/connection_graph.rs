@@ -281,7 +281,7 @@ pub(super) fn collect_reduced_project_net_map_from_subgraphs(
         entry.1 |= subgraph.has_no_connect;
 
         let export_nodes = reduced_subgraph_exports_nodes(&subgraph, &net_map_name);
-        for node in subgraph.nodes.iter().cloned().filter(|_| export_nodes) {
+        for node in subgraph.nodes.iter().filter(|_| export_nodes).cloned() {
             let owner = reduced_export_node_owner(&node, &subgraph.base_pins);
             let occurrence_key = reduced_export_node_occurrence_key(owner);
             let candidate = (
@@ -5508,8 +5508,8 @@ pub(crate) fn reduced_project_bus_entry_conflicts(
     };
 
     if !graph.live_subgraphs.is_empty() {
-        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph).iter().cloned() {
-            if let Some(candidate) = live_reduced_subgraph_bus_entry_conflict_candidate(&subgraph) {
+        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph).iter() {
+            if let Some(candidate) = live_reduced_subgraph_bus_entry_conflict_candidate(subgraph) {
                 process_candidate(candidate);
             }
         }
@@ -5904,8 +5904,8 @@ pub(super) fn live_reduced_subgraph_conflict_secondary_driver(
                 ReducedProjectDriverKind::Label | ReducedProjectDriverKind::PowerPin
             ) && driver.snapshot_local_name() != primary_name
         })
-        .cloned()
         .next()
+        .cloned()
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -6265,7 +6265,7 @@ pub(crate) fn reduced_project_label_multiple_wire_events(
     let mut events = Vec::new();
 
     if !graph.live_subgraphs.is_empty() {
-        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph).iter().cloned() {
+        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph).iter() {
             let subgraph = subgraph.borrow();
             for label in &subgraph.label_links {
                 let label = label.borrow();
@@ -7214,8 +7214,8 @@ pub(crate) fn reduced_project_bus_to_net_conflicts(
     let mut events = Vec::new();
 
     if !graph.live_subgraphs.is_empty() {
-        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph).iter().cloned() {
-            if let Some(conflict) = live_reduced_subgraph_bus_to_net_conflict(&subgraph) {
+        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph).iter() {
+            if let Some(conflict) = live_reduced_subgraph_bus_to_net_conflict(subgraph) {
                 events.push(ReducedProjectBusToNetConflictEvent {
                     diagnostic_path: conflict.diagnostic_path,
                     at: conflict.at,
@@ -8198,8 +8198,8 @@ pub(crate) fn reduced_project_bus_to_bus_conflicts(
     let mut conflicts = Vec::new();
 
     if !graph.live_subgraphs.is_empty() {
-        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph).iter().cloned() {
-            if let Some(conflict) = live_reduced_subgraph_bus_to_bus_conflict(&subgraph) {
+        for subgraph in live_reduced_project_run_erc_subgraph_handles(graph).iter() {
+            if let Some(conflict) = live_reduced_subgraph_bus_to_bus_conflict(subgraph) {
                 conflicts.push(conflict);
             }
         }

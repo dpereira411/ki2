@@ -3,6 +3,25 @@ name = "ki2"
 version = "0.1.0"
 edition = "2024"
 
+# High-signal clippy gates only (enforced via `just clippy` with
+# -D warnings): correctness, suspicious and perf findings are fixed
+# in src/ and tests/. Noisy style/complexity lints stay off, and
+# perf's result_large_err / large_enum_variant are allow-listed
+# because boxing the port's error payloads and central item enums
+# (SchItem, LibDrawItem) would be invasive API churn for no
+# behavioral gain.
+[lints.clippy]
+all = { level = "allow", priority = -2 }
+correctness = { level = "warn", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+result_large_err = "allow"
+large_enum_variant = "allow"
+type_complexity = "allow"
+too_many_arguments = "allow"
+manual_is_multiple_of = "allow"
+needless_range_loop = "allow"
+
 [dependencies]
 base64 = "0.22"
 flate2 = "1"

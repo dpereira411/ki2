@@ -4963,7 +4963,7 @@ fn build_live_reduced_subgraph_handles_attach_label_driver_owners() {
                     at: PointKey(5, 6),
                     kind,
                     ..
-                }) if schematic_path == std::path::PathBuf::from("root.kicad_sch")
+                }) if schematic_path.as_path() == std::path::Path::new("root.kicad_sch")
                     && sheet_instance_path == "/child/"
                     && kind == crate::connectivity::reduced_label_kind_sort_key(LabelKind::Global)
             ));
