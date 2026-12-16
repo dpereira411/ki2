@@ -5835,9 +5835,10 @@ fn netlist_exclude_tokens_resolve_through_containing_rule_area() {
 //   drives naming in ResolveDrivers, and the net is named "<NO NET>"
 //   (recacheName) instead of being dropped or pin-named. Verified against
 //   kicad-cli 10.0.0 netlist export: net "<NO NET>" class Default, value
-//   "<NO NET>|Default". (When a local label also drives the net, ki2 keeps
-//   the local driver — upstream's empty-name global would merge the nets;
-//   recorded divergence in PARITY_BACKLOG.md.)
+//   "<NO NET>|Default". When a local or hierarchical label also drives
+//   the net, the empty-name global still wins (GLOBAL is the highest
+//   ResolveDrivers priority) and same-name subgraphs merge project-wide;
+//   see netlist_child_sheet_net_class_global_merges_over_local_labels.
 #[test]
 fn netlist_child_sheet_net_class_label_names_net_no_net() {
     let dir = env::temp_dir().join(format!(
@@ -5887,6 +5888,129 @@ fn netlist_child_sheet_net_class_label_names_net_no_net() {
         xml.contains("<value>&lt;NO NET&gt;|Default</value>"),
         "{xml}"
     );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+// upstream: CONNECTION_SUBGRAPH::ResolveDrivers() GLOBAL priority — a
+//   child-sheet ${NET_CLASS} global label resolves empty (current-sheet
+//   Connection() miss) but still outranks local labels, and the resulting
+//   "<NO NET>"-named subgraphs absorb into one project-wide net. Verified
+//   against kicad-cli 10.0.0 netlist export: one "<NO NET>" net carrying
+//   U1.1, U2.1 (same child, SIG1/SIG2 wires) and U3.1 (second child, SIGB
+//   wire), each symbol value "<NO NET>|Default"; a hierarchical-label
+//   variant likewise names "<NO NET>".
+#[test]
+fn netlist_child_sheet_net_class_global_merges_over_local_labels() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_child_net_class_merge_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("root.kicad_sch");
+    let child_path = dir.join("child.kicad_sch");
+    let child2_path = dir.join("child2.kicad_sch");
+    let project_path = dir.join("root.kicad_pro");
+    let report_path = dir.join("root.xml");
+
+    let lib_symbols = r#"(lib_symbols (symbol "Device:R" (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1)))) (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1)))) (symbol "R_1_1" (pin passive line (at 0 0 180) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))) (pin passive line (at 10 0 0) (length 2.54) (name "2" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1))))))))"#;
+    let symbol = |at: i64, uuid: &str, reference: &str, path: &str| {
+        format!(
+            r#"(symbol (lib_id "Device:R") (at {at} 0 0) (uuid "{uuid}") (property "Reference" "{reference}" (at {at} -2 0) (effects (font (size 1 1)))) (property "Value" "${{NET_NAME(1)}}|${{NET_CLASS(1)}}" (at {at} 2 0) (effects (font (size 1 1)))) (instances (project "probe" (path "{path}" (reference "{reference}") (unit 1)))))"#
+        )
+    };
+    fs::write(
+        &child_path,
+        format!(
+            r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73d00000-0000-0000-0000-000000000009") (paper "A4")
+  {lib_symbols}
+  (wire (pts (xy 0 0) (xy 5 0)))
+  (label "SIG1" (at 0 0 0))
+  (global_label "${{NET_CLASS}}" (shape bidirectional) (at 0 0 0))
+  (wire (pts (xy 15 0) (xy 20 0)))
+  (global_label "OTHER" (shape bidirectional) (at 20 0 0))
+  (wire (pts (xy 25 0) (xy 30 0)))
+  (global_label "${{NET_CLASS}}" (shape bidirectional) (at 25 0 0))
+  (label "SIG2" (at 25 0 0))
+  {}
+  {}
+)"##,
+            symbol(
+                5,
+                "73d00000-0000-0000-0000-000000000004",
+                "U1",
+                "/73d00000-0000-0000-0000-000000000002/73d00000-0000-0000-0000-000000000004"
+            ),
+            symbol(
+                30,
+                "73d00000-0000-0000-0000-000000000005",
+                "U2",
+                "/73d00000-0000-0000-0000-000000000002/73d00000-0000-0000-0000-000000000005"
+            ),
+        ),
+    )
+    .expect("write child");
+    fs::write(
+        &child2_path,
+        format!(
+            r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73d00000-0000-0000-0000-00000000000a") (paper "A4")
+  {lib_symbols}
+  (wire (pts (xy 0 0) (xy 5 0)))
+  (hierarchical_label "SIGB" (shape bidirectional) (at 0 0 0))
+  (global_label "${{NET_CLASS}}" (shape bidirectional) (at 0 0 0))
+  {}
+)"##,
+            symbol(
+                5,
+                "73d00000-0000-0000-0000-000000000004",
+                "U3",
+                "/73d00000-0000-0000-0000-000000000007/73d00000-0000-0000-0000-000000000004"
+            ),
+        ),
+    )
+    .expect("write child2");
+    fs::write(&root_path, r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73d00000-0000-0000-0000-000000000001") (paper "A4")
+  (sheet (at 0 10) (size 10 10) (uuid "73d00000-0000-0000-0000-000000000002") (property "Sheetname" "A") (property "Sheetfile" "child.kicad_sch"))
+  (sheet (at 30 10) (size 10 10) (uuid "73d00000-0000-0000-0000-000000000007") (property "Sheetname" "B") (property "Sheetfile" "child2.kicad_sch") (pin "SIGB" bidirectional (at 30 10 180) (effects (font (size 1 1)))))
+  (sheet_instances (path "" (page "1")) (path "/73d00000-0000-0000-0000-000000000002" (page "2")) (path "/73d00000-0000-0000-0000-000000000007" (page "3"))))"##).expect("write root");
+    fs::write(&project_path, r##"{ "meta": { "filename": "root.kicad_pro", "version": 1 }, "net_settings": { "classes": [{ "name": "Default", "priority": 2147483647 }], "meta": { "version": 3 }, "netclass_assignments": {}, "netclass_patterns": [] }, "sheets": [["73d00000-0000-0000-0000-000000000001", "root"]] }"##).expect("write project");
+
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "xml",
+            "--output",
+            report_path.to_str().expect("path string"),
+            root_path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "netlist must succeed");
+    let xml = fs::read_to_string(&report_path).expect("read netlist");
+    assert!(
+        xml.contains(r#"<net code="1" name="&lt;NO NET&gt;" class="Default">"#),
+        "{xml}"
+    );
+    for reference in ["U1", "U2", "U3"] {
+        assert!(
+            xml.lines().any(|line| {
+                line.contains(&format!(r#"<node ref="{reference}" pin="1""#))
+            }),
+            "{xml}"
+        );
+    }
+    assert_eq!(
+        xml.matches("<value>&lt;NO NET&gt;|Default</value>").count(),
+        3,
+        "{xml}"
+    );
+    assert!(!xml.contains("SIG1"), "{xml}");
+    assert!(!xml.contains("SIG2"), "{xml}");
+    assert!(!xml.contains("SIGB"), "{xml}");
 
     let _ = fs::remove_dir_all(dir);
 }
@@ -13607,15 +13731,16 @@ fn intersheet_refs_group_global_labels_by_net_class() {
     fs::write(&project_path, project_src).expect("write project");
 
     let mut loaded = load_schematic_tree(&root_path).expect("load tree");
-    // upstream: ${NET_CLASS} resolves through GetEffectiveNetClass()
-    //   (post-sweep assignments), completing with the default class.
+    // upstream: the child-sheet ${NET_CLASS} global resolves empty in
+    //   ResolveDrivers and wins over the local label (GLOBAL priority),
+    //   so both occurrences merge into one "<NO NET>" net whose sweep
+    //   classes union the per-occurrence directive fields; ${NET_CLASS}
+    //   then resolves through GetEffectiveNetClass() (post-sweep
+    //   assignments) to "A,B,Default" on both sheets. Verified against
+    //   kicad-cli 10.0.0 netlist export on the merged-net probe.
     assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("A,Default"),
-        Some(&BTreeSet::from([2]))
-    );
-    assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("B,Default"),
-        Some(&BTreeSet::from([3]))
+        loaded.intersheet_ref_pages_by_label.get("A,B,Default"),
+        Some(&BTreeSet::from([2, 3]))
     );
     assert!(
         !loaded
@@ -13657,7 +13782,7 @@ fn intersheet_refs_group_global_labels_by_net_class() {
         .iter()
         .find(|property| property.kind == PropertyKind::GlobalLabelIntersheetRefs)
         .expect("child intersheet refs");
-    assert_eq!(child_property.value, "[2]");
+    assert_eq!(child_property.value, "[2,3]");
 
     let _ = fs::remove_file(root_path);
     let _ = fs::remove_file(child_path);
@@ -13894,17 +14019,15 @@ fn intersheet_refs_group_global_labels_by_rule_area_net_class() {
     fs::write(&project_path, project_src).expect("write project");
 
     let loaded = load_schematic_tree(&root_path).expect("load tree");
-    // upstream: ${NET_CLASS} resolves through GetEffectiveNetClass()
-    //   (post-sweep assignments), completing with the default class.
+    // upstream: the child-sheet ${NET_CLASS} global resolves empty in
+    //   ResolveDrivers and wins over the local label (GLOBAL priority),
+    //   so both occurrences merge into one "<NO NET>" net whose sweep
+    //   classes union the per-occurrence rule-area directive fields;
+    //   ${NET_CLASS} then resolves post-sweep to "A,B,Default" on both
+    //   sheets. Verified against kicad-cli 10.0.0 netlist export.
     assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("A,Default"),
-        Some(&BTreeSet::from([2])),
-        "{:?}",
-        loaded.intersheet_ref_pages_by_label
-    );
-    assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("B,Default"),
-        Some(&BTreeSet::from([3])),
+        loaded.intersheet_ref_pages_by_label.get("A,B,Default"),
+        Some(&BTreeSet::from([2, 3])),
         "{:?}",
         loaded.intersheet_ref_pages_by_label
     );
@@ -14160,14 +14283,14 @@ fn intersheet_refs_group_global_labels_by_symbol_pin_net_class() {
 
     let loaded = load_schematic_tree(&root_path).expect("load tree");
     // upstream: ${R1:NET_CLASS(1)} resolves through the pin connection's
-    //   GetEffectiveNetClass()->GetName() (post-sweep assignments).
+    //   GetEffectiveNetClass()->GetName() (post-sweep assignments). The
+    //   cross-reference global drives naming over the local label, so
+    //   both occurrences merge into one net whose sweep classes union
+    //   the per-occurrence directive fields ("A,B,Default", verified
+    //   against kicad-cli 10.0.0 netlist export on the merged probe).
     assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("A,Default"),
-        Some(&BTreeSet::from([2]))
-    );
-    assert_eq!(
-        loaded.intersheet_ref_pages_by_label.get("B,Default"),
-        Some(&BTreeSet::from([3]))
+        loaded.intersheet_ref_pages_by_label.get("A,B,Default"),
+        Some(&BTreeSet::from([2, 3]))
     );
     assert!(
         !loaded

@@ -656,16 +656,20 @@ Allowed `local_kind` values:
   evidence:
     - `tests/validate.rs::netlist_netclass_token_in_driver_label_names_net_before_sweep`
     - `tests/validate.rs::netlist_child_sheet_net_class_label_names_net_no_net`
+    - `tests/validate.rs::netlist_child_sheet_net_class_global_merges_over_local_labels`
+      (empty child global outranks local/hierarchical labels and merges
+      "<NO NET>" subgraphs project-wide; verified against kicad-cli probes)
     - `tests/validate.rs::netlist_sweep_net_class_token_resolves_against_final_net_name`
     - kicad-cli 10.0.0 netlist differential on field/prefixed/local/pattern-* probe
       variants (net name + class all match) and the single-child empty-driver probe
-  blocker: when a local/hierarchical label also drives, upstream's empty-name
-    global wins and merges nets (ki2 keeps the local driver); sweep-time
+  blocker: exporter `class` attribute for child-sheet-driver nets (upstream
+    driver `GetEffectiveNetClass()` current/root-sheet lookup falls back to
+    the default class; ki2 exports the sweep class); sweep-time
     ${NET_CLASS} reads now resolve patterns-only against the final net name
     with the upstream effective-class cache effect emulated
     (sweep_netclass_token_seen), project-file label assignments for
-    `"<NO NET>"` unloaded (existing NetSettings divergence), merged-net
-    sweep class differs from native
+    `"<NO NET>"` unloaded (existing NetSettings divergence); the merged-net
+    sweep-class union itself matches native pin NET_CLASS values
   notes: bus/bus-entry components keep the candidate skip because upstream bus
     propagation renames wire-side subgraphs from the bus member connection;
     child-sheet tokens resolve empty (current-sheet Connection() lookup miss)

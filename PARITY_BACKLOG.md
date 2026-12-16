@@ -2438,16 +2438,16 @@ no DWARF type information and no app-bundled `.dSYM` is present. LLDB launch was
 with `attach failed (Not allowed to attach to process)`; the QA executable also remains unavailable.
 A bounded re-check on 2026-12-13 (LLDB batch launch of the installed `kicad-cli` against
 `CONNECTION_GRAPH::ercCheckNoConnects` in `_eeschema.kiface`) hit the same denial before process
-creation, so the permission state is unchanged and this route stays closed until macOS permits
-debugserver launches.
+creation. This is historical evidence for the installed binary. The later re-signed copy
+produced the captures recorded under [Resume here](#resume-here).
 
 The local projection now deduplicates repeated projected identities while retaining distinct objects.
 It orders them by stable local identity solely as a deterministic placeholder; this is not native
-pointer order. This removes a known false merge in the cache but does not establish parity. The next
-low-cost native attempt requires macOS to permit LLDB/debugserver to launch KiCad; if that is enabled,
-check whether `kicad-cli` loads `_eeschema.kiface` and capture pointer pairs at `AddConnectionTo()`.
-For the duplicate-pin branch, capture the post-`UpdatePins()` `m_pins` order, library-pin binding,
-and the selected child for each explicit jumper number alongside the resulting per-sheet adjacency.
+pointer order. This removes a known false merge in the cache but does not establish parity.
+Use the existing `AddConnectionTo()` capture for the exercised explicit jumper case. If a
+different fixture leaves library-pin binding unresolved, target the post-`UpdatePins()`
+`m_pins` order, selected child, and resulting per-sheet adjacency. Follow the scoped LLDB
+instructions in [AGENTS.md](AGENTS.md#graph-ports-and-native-evidence).
 Keep affected consumer migrations staged while behavior-changing identity gaps remain open. Do
 not spend an open-ended interval on a full KiCad dependency build without a scoped cost/benefit review.
 
@@ -2647,9 +2647,21 @@ Netclass ownership in the live connection graph:
      when no local/hierarchical label drives the component (bus components still
      excluded); empty driver names map to "<NO NET>" at connection build
      (recacheName), verified against kicad-cli (single-child net "<NO NET>"/
-     Default). Remaining divergences: when a local/hierarchical label also
-     drives, upstream's empty-name global wins and merges nets (ki2 keeps the
-     local driver — intersheet fixtures); sweep-time field reads ported
+     Default). RESOLVED 2026-12-16: the local/hierarchical exclusion is
+     removed (bus components still excluded), so a child-sheet ${NET_CLASS}
+     global outranks local/hierarchical labels by GLOBAL priority and
+     "<NO NET>" subgraphs merge project-wide (regressions
+     `netlist_child_sheet_net_class_global_merges_over_local_labels` and
+     the three intersheet-refs tests, whose merged "A,B,Default" keys match
+     the native merged-net sweep classes; native probes verified per-wire
+     local, hierarchical, second-child, and directive-field variants).
+     Remaining divergences: the XML/sexpr exporter net `class` attribute
+     for child-sheet-driver nets (upstream
+     `subgraph->GetDriver()->GetEffectiveNetClass()` resolves through the
+     current/root sheet and falls back to the default class, while ki2
+     exports the sweep class — probe-verified on a child directive-field
+     net: native `class="Default"` vs ki2 `class="FAST,Default"`, pin
+     NET_CLASS values identical); sweep-time field reads ported
      2026-12-15 (patterns-only effective class against the final net name via
      resolved_label_text_property_values_with_net_class, plus the upstream
      effective-class cache effect: nets whose sweep fields resolved
@@ -2657,8 +2669,9 @@ Netclass ownership in the live connection graph:
      sweep_netclass_token_seen in the sweep pass and net-map collect;
      verified against kicad-cli on SIG* and /SIG* pattern probes); project-file
      label assignments for "<NO NET>" unloaded (existing NetSettings
-     divergence); merged-net sweep class differs from native "Default" on
-     the reused-sheet probe (ki2 unions both occurrences' field classes))
+     divergence); the merged-net sweep-class union itself matches native
+     (pin NET_CLASS values "A,B,Default" on the reused-sheet probe) — only
+     the exporter `class` attribute divergence above remains on that probe)
 
 Drawing-sheet text-vars:
 - blocker:

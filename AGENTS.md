@@ -56,18 +56,18 @@ Strategic rule:
 9. After a successful work-unit commit, push that commit upstream before continuing unless a real
    blocker prevents pushing.
 
-## Graph Ports and Native Evidence
+## Native Evidence
 
-Port source-defined owner behavior and test it while native diagnostics are unavailable.
-Preserve distinct child identity, occurrence context, repeated-object deduplication, and
-ordering that affects a branch or result. Trace order-dependent callers and test alternate
-orders. Use native observation for specific unresolved behavior that affects parity.
+Keep porting source-defined behavior while verification is open. If a case blocks
+production migration, record it in `PARITY_BACKLOG.md` and continue with routines
+that can be verified using explicit inputs.
 
-An open acceptance case blocks the affected production migration. Port and test later
-routines with explicit inputs while that case is open. Record the unresolved behavior,
-fixture, and concrete evidence needed in `PARITY_BACKLOG.md`. When native evidence is
-needed, execute a scoped QA build or artifact route within the goal's authorization.
-Record the revision, commands, prerequisites, and results.
+For each work unit, name the upstream routine and port it from source. Use LLDB or a
+scoped native diagnostic only when you can name a runtime fact that source review and
+local tests leave unresolved and explain what that fact would change in the port or
+its acceptance. If you cannot name both, keep porting the next source-defined routine.
+For a justified probe, identify the upstream branch, fixture, and observation to
+capture. Reuse existing captures and bound new attempts by time and breakpoint hits.
 
 ## Touched Function Rule
 
@@ -100,14 +100,14 @@ Suggested template:
 ## Workflow
 
 1. Identify the exact upstream routine(s) being ported.
-2. Read the relevant upstream code first.
-3. Patch local code to mirror that routine as directly as practical.
-4. Copy upstream test sources, fixtures, and expected outputs into the revisioned
-   snapshot under `tests/upstream/kicad/`. Local tests must read repository-relative
-   fixture paths. Find upstream tests for the routines and branches being ported. Map each applicable
-   case to its local test in `TEST_PARITY.md`. Port missing assertions and add local
-   regressions for behavior that upstream tests do not exercise. Record partial or
-   blocked cases with the exact missing assertion and the next step.
+2. Read the upstream routine and its callers. Choose the next routine or branch in upstream
+   execution order. Use fixture mismatches to locate gaps in the source port.
+3. Port the owning routine and review the local branches and state transitions against upstream.
+4. Verify the port with focused regressions and applicable upstream tests. Copy any missing
+   upstream test sources, fixtures, and expected outputs into the revisioned snapshot under
+   `tests/upstream/kicad/` and use repository-relative paths. Map each applicable case in
+   `TEST_PARITY.md`, port missing assertions, and record partial or blocked cases with the
+   exact missing assertion and the next step.
 5. Run `cargo test`.
 6. Commit substantial parity work.
 7. Push the commit upstream before continuing to the next work unit unless a real blocker prevents

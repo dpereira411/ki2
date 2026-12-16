@@ -23976,28 +23976,11 @@ fn reduced_symbol_pin_default_net_name_for_unit(
     )))
 }
 
-fn component_has_local_or_hier_label(
-    schematic: &Schematic,
-    component: &ConnectionComponent,
-) -> bool {
-    component.members.iter().any(|member| {
-        member.kind == ConnectionMemberKind::Label
-            && matches!(
-                schematic.screen.items.get(member.source_item.screen_item_index()),
-                Some(SchItem::Label(label))
-                    if matches!(label.kind, LabelKind::Local | LabelKind::Hierarchical)
-            )
-    })
-}
-
 fn label_uses_connectivity_dependent_text(label: &Label, allow_net_class: bool) -> bool {
     // NET_CLASS disqualifies only when allow_net_class is false (bus/
     // bus-entry component, where upstream bus propagation renames the
     // wire-side subgraph from the bus member connection instead of the
-    // label driver; or a child-sheet component that already has a
-    // local/hierarchical label driver, where ki2 keeps that driver —
-    // upstream's empty-name global would win and merge nets under
-    // "<NO NET>", a recorded divergence): upstream driver naming
+    // label driver): upstream driver naming
     // (CONNECTION_SUBGRAPH::driverName in ResolveDrivers) resolves it
     // against the just-reset label connection (cached Name() "<NO NET>"
     // -> pattern/default effective class) on the root sheet before the
@@ -24256,11 +24239,7 @@ where
                                 member.kind,
                                 ConnectionMemberKind::Bus | ConnectionMemberKind::BusEntry
                             )
-                        }) && (sheet_instance_path.is_empty()
-                            || !component_has_local_or_hier_label(
-                                schematic,
-                                connected_component,
-                            )),
+                        }),
                     )
                     || !points_equal(member.at, label.at)
                 {
@@ -24583,12 +24562,7 @@ where
                                 member.kind,
                                 ConnectionMemberKind::Bus | ConnectionMemberKind::BusEntry
                             )
-                        }) && (sheet_path
-                            .is_some_and(|path| path.instance_path.is_empty())
-                            || !component_has_local_or_hier_label(
-                                schematic,
-                                connected_component,
-                            )),
+                        }),
                     )
                     || !points_equal(member.at, label.at)
                 {
