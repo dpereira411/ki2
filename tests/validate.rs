@@ -4864,6 +4864,73 @@ fn netlist_keeps_existing_sim_pins_field_without_duplicating() {
     let _ = fs::remove_file(&output_path);
 }
 
+// upstream: SIM_MODEL::MigrateSimModel legacy V/I sources — params
+//   convert SPICE->SI notation (10meg -> 10M), source-model pins are
+//   named +/-, PWL falls back to raw SPICE; bundled
+//   spice_netlists/legacy_sources fixture is byte-identical
+#[test]
+fn netlist_legacy_source_migration_formats_params_and_pins() {
+    let schematic = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/upstream/kicad/qa/data/eeschema/spice_netlists/legacy_sources/legacy_sources.kicad_sch");
+    let output_path = env::temp_dir().join(format!(
+        "ki2_legacy_sources_{}.net",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "kicadsexpr",
+            "--output",
+            output_path.to_str().expect("path string"),
+            schematic.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report = fs::read_to_string(&output_path).expect("read netlist");
+    assert!(report.contains("vma=10M fm=50M fc=20n"), "{report}");
+    assert!(!report.contains("10meg"), "{report}");
+    assert!(report.contains("(name \"Sim.Pins\") \"1=+ 2=-\")"), "{report}");
+    assert!(report.contains("type=\"I\" model=\"pwl("), "{report}");
+    let _ = fs::remove_file(&output_path);
+}
+
+// upstream: SIM_MODEL_NGSPICE BJT pin template {C B E <S>} — legacy
+//   Spice_Model migration with a resolvable library generates
+//   Sim.Pins from the .model device type (bundled
+//   spice_netlists/legacy_laser_driver fixture, byte-identical)
+#[test]
+fn netlist_legacy_bjt_migration_uses_model_type_pin_names() {
+    let schematic = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/upstream/kicad/qa/data/eeschema/spice_netlists/legacy_laser_driver/legacy_laser_driver.kicad_sch");
+    let output_path = env::temp_dir().join(format!(
+        "ki2_legacy_laser_{}.net",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "kicadsexpr",
+            "--output",
+            output_path.to_str().expect("path string"),
+            schematic.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report = fs::read_to_string(&output_path).expect("read netlist");
+    assert!(report.contains("(name \"Sim.Pins\") \"1=C 2=B 3=E\")"), "{report}");
+    let _ = fs::remove_file(&output_path);
+}
+
 #[test]
 fn erc_allows_bus_alias_member_entries() {
     let path = temp_schematic(

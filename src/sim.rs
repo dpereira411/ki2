@@ -578,11 +578,21 @@ fn resolve_spice_model(text: &str, wanted_name: &str) -> Option<ResolvedSpiceMod
         }
 
         if tokens[0].eq_ignore_ascii_case(".model") && tokens[1].eq_ignore_ascii_case(wanted_name) {
+            // upstream: SIM_MODEL_NGSPICE device pin templates by model
+            //   type (BJT: C B E <S>); optional substrate pin has no
+            //   source counterpart in three-pin symbols, so the
+            //   resolved pin list stops at the required pins
+            let pins = match tokens.get(2).map(|t| t.to_ascii_uppercase()) {
+                Some(kind) if kind == "NPN" || kind == "PNP" => {
+                    vec!["C".to_string(), "B".to_string(), "E".to_string()]
+                }
+                _ => Vec::new(),
+            };
             return Some(ResolvedSpiceModel {
                 name: tokens[1].to_string(),
                 kind: ResolvedSimModelKind::SpiceModel,
                 model_type: tokens.get(2).map(|token| token.to_string()),
-                pins: Vec::new(),
+                pins,
                 params: tokens[3..]
                     .iter()
                     .filter_map(|token| parse_spice_model_param_token(token))

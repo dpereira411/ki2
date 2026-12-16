@@ -2578,6 +2578,10 @@ impl SchematicLoader {
                                 Property::new_named(PropertyKind::User, "", String::new(), false)
                             });
                             let mut pin_map_field = default_sim_pins_field(template, &source_pins);
+                            if source_pins.len() == 2 {
+                                pin_map_field.value =
+                                    format!("{}=+ {}=-", source_pins[0], source_pins[1]);
+                            }
                             pin_map_field.key = "Sim.Pins".to_string();
                             symbol.properties.push(pin_map_field);
                         }
@@ -2595,7 +2599,8 @@ impl SchematicLoader {
 
                     if !has_legacy_lib
                         && matches!(legacy_device.as_str(), "V" | "I")
-                        && parse_legacy_source_model(&legacy_model).is_some()
+                        && parse_legacy_source_model(&legacy_model)
+                            .is_some_and(|model| model.kind != "PWL")
                     {
                         let primitive_field = take_symbol_user_field(symbol, "Spice_Primitive");
                         let node_sequence_field =
@@ -2657,6 +2662,12 @@ impl SchematicLoader {
                                 Property::new_named(PropertyKind::User, "", String::new(), false)
                             });
                             let mut pin_map_field = default_sim_pins_field(template, &source_pins);
+                            // upstream: SIM_MODEL_SOURCE GeneratePins names
+                            //   the two source-model pins "+" and "-"
+                            if source_pins.len() == 2 {
+                                pin_map_field.value =
+                                    format!("{}=+ {}=-", source_pins[0], source_pins[1]);
+                            }
                             pin_map_field.key = "Sim.Pins".to_string();
                             symbol.properties.push(pin_map_field);
                         }
@@ -4815,8 +4826,133 @@ fn format_sim_param_pair(name: &str, value: &str) -> String {
         let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
         format!(r#"{name}="{escaped}""#)
     } else {
-        format!("{name}={value}")
+        format!("{name}={}", convert_spice_value_to_si(value))
     }
+}
+
+// upstream: SIM_VALUE::ConvertNotation(SPICE -> SI) as applied by
+//   SIM_MODEL::SetParamValue for non-plain values: parse the SPICE
+//   significand/exponent/unit-prefix, then format with the SI prefix
+//   reduction and {:g} significand
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: f64 arithmetic instead of fast_float/from_chars; {:g}
+//   formatting approximated (6 significant digits)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn convert_spice_value_to_si(value: &str) -> String {
+    // upstream plainNumber fast path: digits and '.' only
+    if !value.is_empty() && value.chars().all(|ch| ch.is_ascii_digit() || ch == '.') {
+        return value.to_string();
+    }
+    let bytes = value.as_bytes();
+    let mut index = 0;
+    if index < bytes.len() && matches!(bytes[index], b'+' | b'-') {
+        index += 1;
+    }
+    let mut saw_digit = false;
+    while index < bytes.len() && (bytes[index].is_ascii_digit() || bytes[index] == b'.') {
+        saw_digit |= bytes[index].is_ascii_digit();
+        index += 1;
+    }
+    if !saw_digit {
+        return value.to_string();
+    }
+    let mut exponent: i32 = 0;
+    let mantissa_end = index;
+    if index < bytes.len() && matches!(bytes[index], b'e' | b'E') {
+        let exp_start = index;
+        index += 1;
+        if index < bytes.len() && matches!(bytes[index], b'+' | b'-') {
+            index += 1;
+        }
+        let digits_start = index;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+        }
+        if index > digits_start {
+            exponent = value[exp_start + 1..index].parse::<i32>().unwrap_or(0);
+        } else {
+            index = exp_start;
+        }
+    }
+    let significand_text = &value[..mantissa_end];
+    let suffix = value[index..].to_ascii_lowercase();
+    let prefix_exponent = if suffix.is_empty() {
+        0
+    } else if suffix.starts_with("meg") {
+        6
+    } else {
+        match suffix.as_bytes()[0] {
+            b'f' => -15,
+            b'p' => -12,
+            b'n' => -9,
+            b'u' => -6,
+            b'm' => -3,
+            b'k' => 3,
+            b'g' => 9,
+            b't' => 12,
+            _ => 0,
+        }
+    };
+    let total_exponent = exponent + prefix_exponent;
+    let (prefix, reduction) = if (-18..=-15).contains(&total_exponent) {
+        ("a", -18)
+    } else if (-15..-12).contains(&total_exponent) {
+        ("f", -15)
+    } else if (-12..-9).contains(&total_exponent) {
+        ("p", -12)
+    } else if (-9..-6).contains(&total_exponent) {
+        ("n", -9)
+    } else if (-6..-3).contains(&total_exponent) {
+        ("u", -6)
+    } else if (-3..0).contains(&total_exponent) {
+        ("m", -3)
+    } else if (0..3).contains(&total_exponent) {
+        ("", 0)
+    } else if (3..6).contains(&total_exponent) {
+        ("k", 3)
+    } else if (6..9).contains(&total_exponent) {
+        ("M", 6)
+    } else if (9..12).contains(&total_exponent) {
+        ("G", 9)
+    } else if (12..15).contains(&total_exponent) {
+        ("T", 12)
+    } else if (15..18).contains(&total_exponent) {
+        ("P", 15)
+    } else if (18..=21).contains(&total_exponent) {
+        ("E", 18)
+    } else {
+        ("", 0)
+    };
+    let Ok(significand) = significand_text.parse::<f64>() else {
+        return value.to_string();
+    };
+    let scaled = significand * 10f64.powi(total_exponent - reduction);
+    format!("{}{}", format_sim_g(scaled), prefix)
+}
+
+// upstream: fmt "{:g}" (default precision 6) approximation
+fn format_sim_g(value: f64) -> String {
+    if value == 0.0 {
+        return "0".to_string();
+    }
+    let exponent = value.abs().log10().floor() as i32;
+    if (-4..6).contains(&exponent) {
+        let decimals = (5 - exponent).max(0) as usize;
+        let text = format!("{value:.decimals$}");
+        let text = text.trim_end_matches('0').trim_end_matches('.');
+        return if text.is_empty() || text == "-" {
+            "0".to_string()
+        } else {
+            text.to_string()
+        };
+    }
+    let mantissa = value / 10f64.powi(exponent);
+    let text = format!("{mantissa:.5}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    format!("{text}e{exponent:+03}")
 }
 
 fn parse_legacy_dc_model_value(model: &str) -> Option<String> {
@@ -4870,10 +5006,16 @@ fn parse_legacy_source_model(model: &str) -> Option<LegacySourceModel> {
             "SFFM",
             &["vo", "va", "fm", "mdi", "fc", "phasem", "phasec"][..],
         )),
-        "WHITENOISE" => Some(("WHITENOISE", &["rms", "dt"][..])),
+        "WHITENOISE" => Some(("WHITENOISE", &["rms", "dt", "ac", "ph"][..])),
+        // upstream: TRNOISE is the SPICE function name shared by the
+        //   noise model types; iteration picks WHITENOISE first
+        "TRNOISE" => Some(("WHITENOISE", &["rms", "dt", "ac", "ph"][..])),
         "PINKNOISE" => Some(("PINKNOISE", &["rms", "slope", "dt"][..])),
         "BURSTNOISE" => Some(("BURSTNOISE", &["ampl", "tcapt", "temit"][..])),
         "RANDUNIFORM" => Some(("RANDUNIFORM", &["ts", "td", "range", "offset"][..])),
+        // upstream: TRRANDOM is the shared SPICE function name for the
+        //   RAND* types; iteration picks RANDUNIFORM first
+        "TRRANDOM" => Some(("RANDUNIFORM", &["ts", "td", "range", "offset"][..])),
         "RANDGAUSSIAN" => Some(("RANDGAUSSIAN", &["ts", "td", "stddev", "mean"][..])),
         "RANDEXP" => Some(("RANDEXP", &["ts", "td", "mean", "offset"][..])),
         "RANDPOISSON" => Some(("RANDPOISSON", &["ts", "td", "lambda", "offset"][..])),

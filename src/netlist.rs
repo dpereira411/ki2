@@ -812,7 +812,10 @@ pub fn collect_xml_components_for_bom(
 // unique libparts. Remaining divergence is the still-missing full library adapter stack beyond the
 // current reduced field/docs/footprint and duplicate-pin-number export slice.
 pub fn collect_xml_libparts(project: &SchematicProject) -> Vec<NetlistLibPart> {
-    let mut libparts = BTreeMap::<String, NetlistLibPart>::new();
+    // upstream: m_libParts is a set of LIB_SYMBOL pointers — distinct
+    //   linked copies emit distinct libparts even under one lib_id
+    //   (legacy lib_name symbols); dedupe by the emitted (lib, part)
+    let mut libparts = BTreeMap::<(String, String), NetlistLibPart>::new();
 
     for ordered_symbol in collect_ordered_netlist_symbols(project, false, false) {
         let symbol = ordered_symbol.symbol;
@@ -820,11 +823,10 @@ pub fn collect_xml_libparts(project: &SchematicProject) -> Vec<NetlistLibPart> {
             continue;
         };
 
-        let key = symbol.lib_id.clone();
-
+        let libpart = lib_symbol_to_xml_libpart(symbol.lib_id.as_str(), lib_symbol);
         libparts
-            .entry(key)
-            .or_insert_with(|| lib_symbol_to_xml_libpart(symbol.lib_id.as_str(), lib_symbol));
+            .entry((libpart.lib.clone(), libpart.part.clone()))
+            .or_insert(libpart);
     }
 
     libparts.into_values().collect()
