@@ -2655,7 +2655,14 @@ those routes.
   companion-.kicad_pro project name (empty without one), and
   model-less symbols emitted as `Ref __Ref` placeholders;
   verified byte-identical on the same 15 fixtures (5 order-only)
-  plus complex_hierarchy. Allegro exporter ported 2026-12-16
+  plus complex_hierarchy. Junction rect fix 2026-12-16:
+  SCH_JUNCTION diameter 0 now resolves to the settings default
+  (9144 IU) in EE_RTREE rects (was radius 1), which made
+  fliege_filter, instance_params, legacy_pot, and potentiometers
+  byte-identical too (19/20; legacy_sources remains order-only,
+  sets equal — remaining rect divergence in its source-symbol
+  field boxes, needs native rectangles). Broad corpus unchanged
+  (84 OK, same 4 recorded DIFFs). Allegro exporter ported 2026-12-16
   (last CLI netlist format): main file + devices/*.txt
   byte-identical across the qa corpus except the recorded
   issue19646 net-naming residuals; lib-symbol user fields are

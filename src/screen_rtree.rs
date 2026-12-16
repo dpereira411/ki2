@@ -866,9 +866,15 @@ fn indexed_item_rect_inner(
             ki_round(junction.at[0] * IU_PER_MM),
             ki_round(junction.at[1] * IU_PER_MM),
         ];
+        // upstream: SCH_JUNCTION::getEffectiveShape() treats a
+        //   stored diameter of 0 as "use the schematic settings
+        //   size" (DEFAULT_JUNCTION_DIAM 36 mil on the CLI load
+        //   path, where the runtime m_JunctionSize cache is never
+        //   recomputed from junction_size_choice)
         let diameter = junction
             .diameter
             .map(|diameter| ki_round(diameter * IU_PER_MM))
+            .filter(|diameter| *diameter != 0)
             .unwrap_or(9_144);
         let radius = (diameter / 2).max(1);
         return Rect {

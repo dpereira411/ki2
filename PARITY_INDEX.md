@@ -397,8 +397,9 @@ Allowed `local_kind` values:
     snapshots: model-pin sequences (createPins zip + Sim.Pins
     overrides), NGSPICE pin templates, source/ideal/raw item lines,
     .model lines for R_POT/SWITCH/TLINE and required NGSPICE
-    overrides; byte-identical on 15 of 20 spice_netlists fixtures,
-    remaining 5 order-only from R-tree rect fidelity); allegro
+    overrides; byte-identical on 19 of 20 spice_netlists fixtures
+    for both spice and spicemodel (legacy_sources order-only from
+    remaining R-tree rect fidelity); allegro
     ported 2026-12-16 (NETLIST_EXPORTER_ALLEGRO: per-sheet
     StrNumCmp symbol queue via the shared ordered walk, grouping
     by raw value/footprint + reference prefix, devices/*.txt per
