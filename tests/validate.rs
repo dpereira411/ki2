@@ -36611,6 +36611,82 @@ fn rule_area_containment_uses_insert_time_shown_field_text() {
 }
 
 #[test]
+fn sheet_rule_area_containment_uses_insert_time_field_text() {
+    // upstream: SCH_SHEET::ResolveTextVar resolves own EXCLUDE_FROM_*
+    //   tokens from the sheet's own flags at parse-insert time, so a
+    //   Sheetname field of long raw token text measures empty and the
+    //   sheet does not enter the rule area; a long literal name does.
+    //   Native-verified with kicad-cli 10.0.0 netlist component classes
+    //   (directive "Component Class" on the area border): literal long
+    //   name -> SHEETCLASS present, token name -> absent, on both
+    //   binaries.
+    let run_case = |sheetname: &str| -> String {
+        let dir = env::temp_dir().join(format!(
+            "ki2_sheet_insert_time_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).expect("mkdir");
+        let root_path = dir.join("root.kicad_sch");
+        let child_src = r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "74000000-0000-0000-0000-000000000111")
+  (paper "A4")
+  (lib_symbols
+    (symbol "TEST:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 5.08 0 0) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))))))
+  (symbol (lib_id "TEST:R") (at 20 20 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a1")
+    (property "Reference" "R1" (id 0) (at 20 18 0) (effects (font (size 1 1))))
+    (property "Value" "10k" (id 1) (at 20 22 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-000000000102/74000000-0000-0000-0000-0000000000a1" (reference "R1") (unit 1)))))
+)"#;
+        let root_src = format!(
+            r##"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "74000000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (rule_area (polyline (pts (xy 0 0) (xy 30 0) (xy 30 20) (xy 0 20)) (stroke (width 0) (type dash)) (fill (type none)) (uuid "74000000-0000-0000-0000-0000000000aa")))
+  (directive_label "DIR" (at 15 0 90) (effects (font (size 1 1))) (uuid "74000000-0000-0000-0000-0000000000bb") (property "Component Class" "SHEETCLASS"))
+  (sheet (at 40 5) (size 12 12) (uuid "74000000-0000-0000-0000-000000000102")
+    (property "Sheetname" "{sheetname}" (at 44 5 0) (effects (font (size 1.27 1.27)) (justify right)))
+    (property "Sheetfile" "child.kicad_sch" (at 44 19 0) (effects (font (size 1 1)) (justify left))))
+  (sheet_instances (path "" (page "1")) (path "/74000000-0000-0000-0000-000000000102" (page "2")))
+)"##
+        );
+        fs::write(dir.join("child.kicad_sch"), child_src).expect("write child");
+        fs::write(&root_path, root_src).expect("write root");
+        let xml_path = dir.join("root.xml");
+        let output = Command::new(ki2_binary())
+            .args([
+                "netlist",
+                "--format",
+                "xml",
+                "--output",
+                xml_path.to_str().expect("path string"),
+                root_path.to_str().expect("path string"),
+            ])
+            .output()
+            .expect("run ki2 netlist");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let xml = fs::read_to_string(&xml_path).expect("read netlist");
+        let _ = fs::remove_dir_all(&dir);
+        xml
+    };
+
+    let literal = run_case("VERYLONG SHEETNAME STRINGGGG");
+    assert!(literal.contains("<class>SHEETCLASS</class>"), "{literal}");
+    let tokens = run_case("${EXCLUDE_FROM_BOM}${EXCLUDE_FROM_BOM}${EXCLUDE_FROM_BOM}");
+    assert!(!tokens.contains("SHEETCLASS"), "{tokens}");
+}
+
+#[test]
 fn cli_python_bom_filters_excluded_stacked_pin_nodes() {
     let path = temp_schematic(
         "cli_python_bom_stacked",

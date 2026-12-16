@@ -2170,6 +2170,112 @@ pub(crate) fn sheet_bounding_box_iu(
     Some(([min_x, min_y], [max_x, max_y]))
 }
 
+// upstream: SCH_SHEET::ResolveTextVar (sch_sheet.cpp) at parse-insert
+//   time — own EXCLUDE_FROM_*/DNP flags, own field-name tokens, and
+//   "#" (page numbers are not assigned yet); the title-block branch is
+//   explicitly skipped during load, so schematic-level tokens stay
+//   literal in the insert-time SCH_FIELD::GetBoundingBox cache
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: PROJECTNAME/FILENAME/SHEETPATH/## and cross-reference
+//   tokens stay literal (no project/hierarchy context at this layer;
+//   upstream resolves them from the partially built schematic)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn insert_time_sheet_field_text(
+    sheet: &crate::model::Sheet,
+    text: &str,
+) -> String {
+    crate::loader::resolve_text_variables(
+        text,
+        &|token| {
+            let base = sheet.occurrence_base.as_deref();
+            let in_bom = base.map_or(sheet.in_bom, |base| base.in_bom);
+            let on_board = base.map_or(sheet.on_board, |base| base.on_board);
+            let excluded_from_sim =
+                base.map_or(sheet.excluded_from_sim, |base| base.excluded_from_sim);
+            let dnp = base.map_or(sheet.dnp, |base| base.dnp);
+            match token {
+                "EXCLUDE_FROM_BOM" => {
+                    return Some(if in_bom {
+                        String::new()
+                    } else {
+                        "Excluded from BOM".to_string()
+                    });
+                }
+                "EXCLUDE_FROM_BOARD" => {
+                    return Some(if on_board {
+                        String::new()
+                    } else {
+                        "Excluded from board".to_string()
+                    });
+                }
+                "EXCLUDE_FROM_SIM" => {
+                    return Some(if excluded_from_sim {
+                        "Excluded from simulation".to_string()
+                    } else {
+                        String::new()
+                    });
+                }
+                "DNP" => {
+                    return Some(if dnp {
+                        "DNP".to_string()
+                    } else {
+                        String::new()
+                    });
+                }
+                "#" => return Some(String::new()),
+                _ => {}
+            }
+            for property in &sheet.properties {
+                let field_name = if property.kind.is_mandatory() {
+                    property.canonical_name(false).to_ascii_uppercase()
+                } else {
+                    property.key.clone()
+                };
+                if token == field_name {
+                    return Some(property.value.clone());
+                }
+            }
+            None
+        },
+        0,
+    )
+}
+
+fn sheet_with_insert_time_field_texts(sheet: &crate::model::Sheet) -> crate::model::Sheet {
+    let mut sheet = sheet.clone();
+    let texts: Vec<String> = sheet
+        .properties
+        .iter()
+        .map(|property| insert_time_sheet_field_text(&sheet, &property.value.clone()))
+        .collect();
+    for (property, text) in sheet.properties.iter_mut().zip(texts) {
+        property.value = text;
+    }
+    sheet
+}
+
+// upstream: SCH_SHEET::GetBoundingBox() over insert-time field boxes
+//   (see insert_time_sheet_field_text), used by rule-area refresh
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: insert-time resolution approximated from the loaded
+//   sheet state; the initial R-tree index bounds keep the raw-text
+//   projection (sheet_bounding_box_iu)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn sheet_bounding_box_iu_live(
+    sheet: &crate::model::Sheet,
+) -> Option<([i32; 2], [i32; 2])> {
+    let sheet = sheet_with_insert_time_field_texts(sheet);
+    let bounds = sheet_bounds(&sheet)?;
+    let (min_x, min_y, max_x, max_y) = bounds.integer_edges();
+    Some(([min_x, min_y], [max_x, max_y]))
+}
+
 fn symbol_bounds_with_unit(
     symbol: &Symbol,
     restore_file_values: bool,
