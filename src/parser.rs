@@ -875,7 +875,7 @@ fn parse_eagle_flattened_symbol_library_symbol(
 // local_kind: upstream-native
 // divergence: read-only subset (regular + mini FAT streams); transaction
 //   signatures, sector validation depth and error taxonomy are reduced
-//   to Ok/None; .IntLib nested compound streams unported
+//   to Ok/None
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -1111,6 +1111,10 @@ impl CfbReader {
 
     fn open(path: &Path) -> Option<Self> {
         let buffer = std::fs::read(path).ok()?;
+        Self::open_bytes(buffer)
+    }
+
+    fn open_bytes(buffer: Vec<u8>) -> Option<Self> {
         if buffer.len() < 512
             || buffer[..8] != [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]
         {
@@ -1498,16 +1502,69 @@ fn altium_header_ok(reader: &CfbReader) -> bool {
     })
 }
 
+// upstream: ALTIUM_COMPOUND_FILE::DecodeIntLibStream() — first byte
+//   0x02 zlib-deflates the rest, 0x00 stores the nested compound file
+//   verbatim after the marker byte; anything else is rejected
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: none for the two defined markers
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn altium_decode_intlib_stream(data: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    match data.first().copied()? {
+        0x02 => {
+            let mut decoder = flate2::read::ZlibDecoder::new(&data[1..]);
+            let mut out = Vec::new();
+            decoder.read_to_end(&mut out).ok().map(|_| out)
+        }
+        0x00 => Some(data[1..].to_vec()),
+        _ => None,
+    }
+}
+
+// upstream: SCH_IO_ALTIUM/PCB_IO_ALTIUM_DESIGNER IntLib loading —
+//   decode every stream directly under the named storage
+//   (EnumDir "SchLib" / "PCBLib"); undecodable streams are skipped
+fn altium_intlib_decoded_readers(path: &Path, storage: &str) -> Vec<CfbReader> {
+    let Some(outer) = CfbReader::open(path) else {
+        return Vec::new();
+    };
+    let mut readers = Vec::new();
+    for entry in &outer.entries {
+        if !entry.is_stream {
+            continue;
+        }
+        let Some((dir, _leaf)) = entry.name.split_once('/') else {
+            continue;
+        };
+        if !dir.eq_ignore_ascii_case(storage) || entry.name.matches('/').count() != 1 {
+            continue;
+        }
+        if let Some(decoded) = altium_decode_intlib_stream(&entry.data) {
+            if let Some(reader) = CfbReader::open_bytes(decoded) {
+                readers.push(reader);
+            }
+        }
+    }
+    readers
+}
+
 // upstream: SCH_IO_ALTIUM::CanReadLibrary()/ensureLoadedLibrary()
 //   enumerate probe for .SchLib compound files
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: .IntLib nested compound streams unported (upstream
-//   decodes SchLib streams out of .IntLib containers)
+// divergence: none beyond the header gate itself
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
 pub(crate) fn altium_symbol_library_opens(path: &Path) -> bool {
+    if path.to_string_lossy().to_lowercase().ends_with(".intlib") {
+        return altium_intlib_decoded_readers(path, "SchLib")
+            .iter()
+            .any(altium_header_ok);
+    }
     let Some(reader) = CfbReader::open(path) else {
         return false;
     };
@@ -1519,8 +1576,7 @@ pub(crate) fn altium_symbol_library_opens(path: &Path) -> bool {
 //   anything else yields an empty library that still loads)
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: .IntLib nested PCBLib decoding unported (such libraries
-//   probe as loaded-but-empty here)
+// divergence: none beyond the nested-reader structural limits
 fn altium_pcb_suffix_kind(path: &Path) -> Option<bool> {
     let lower = path.to_string_lossy().to_lowercase();
     if lower.ends_with(".pcblib") {
@@ -1627,11 +1683,20 @@ fn altium_pcb_enumerate_ok(reader: &CfbReader) -> bool {
 //   (LOAD_ERROR); non-.pcblib/.intlib paths load as empty libraries
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: .IntLib nested decoding unported (see suffix helper)
+// divergence: .IntLib nested PCBLib streams decoded here; a stream
+//   whose decoding fails is skipped upstream, matching the skip below
 pub(crate) fn altium_footprint_library_opens(path: &Path) -> bool {
     match altium_pcb_suffix_kind(path) {
         None => true,
-        Some(false) => CfbReader::open(path).is_some(),
+        Some(false) => {
+            // upstream: loadAltiumLibrary decodes each PCBLib stream
+            //   (failures skipped), then FootprintEnumerate throws if
+            //   any decoded library fails its Data-stream walk
+            CfbReader::open(path).is_some()
+                && altium_intlib_decoded_readers(path, "PCBLib")
+                    .iter()
+                    .all(altium_pcb_enumerate_ok)
+        }
         Some(true) => {
             let Some(reader) = CfbReader::open(path) else {
                 return false;
@@ -1648,18 +1713,27 @@ pub(crate) fn altium_footprint_library_opens(path: &Path) -> bool {
 //   of aborting the ERC job — recorded divergence)
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: see pattern-map/property notes above; .IntLib nested
-//   decoding unported (always empty)
+// divergence: see pattern-map/property notes above
 pub(crate) fn altium_footprint_names(path: &Path) -> Vec<String> {
-    if altium_pcb_suffix_kind(path) != Some(true) {
-        return Vec::new();
+    match altium_pcb_suffix_kind(path) {
+        Some(true) => {
+            let Some(reader) = CfbReader::open(path) else {
+                return Vec::new();
+            };
+            altium_pcb_pattern_map(&reader)
+                .map(|map| map.into_values().collect())
+                .unwrap_or_default()
+        }
+        Some(false) => altium_intlib_decoded_readers(path, "PCBLib")
+            .iter()
+            .flat_map(|reader| {
+                altium_pcb_pattern_map(reader)
+                    .map(|map| map.into_values().collect::<Vec<_>>())
+                    .unwrap_or_default()
+            })
+            .collect(),
+        None => Vec::new(),
     }
-    let Some(reader) = CfbReader::open(path) else {
-        return Vec::new();
-    };
-    altium_pcb_pattern_map(&reader)
-        .map(|map| map.into_values().collect())
-        .unwrap_or_default()
 }
 
 // upstream: SCH_IO_ALTIUM::ParseLibFile() + ASCH_PIN conversion
@@ -1681,8 +1755,23 @@ fn parse_altium_flattened_symbol_library_symbol(
     lib_nickname: &str,
     item_name: &str,
 ) -> Option<LibSymbol> {
+    // upstream: SCH_IO_ALTIUM::LoadSymbol() searches every decoded
+    //   .SchLib compound in an .IntLib container (cache spans all)
+    if path.to_string_lossy().to_lowercase().ends_with(".intlib") {
+        return altium_intlib_decoded_readers(path, "SchLib")
+            .iter()
+            .find_map(|reader| parse_altium_symbol_from_reader(reader, lib_nickname, item_name));
+    }
     let reader = CfbReader::open(path)?;
-    if !altium_header_ok(&reader) {
+    parse_altium_symbol_from_reader(&reader, lib_nickname, item_name)
+}
+
+fn parse_altium_symbol_from_reader(
+    reader: &CfbReader,
+    lib_nickname: &str,
+    item_name: &str,
+) -> Option<LibSymbol> {
+    if !altium_header_ok(reader) {
         return None;
     }
     // Symbol folders are root-level storages named after the symbol,

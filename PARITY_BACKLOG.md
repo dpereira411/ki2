@@ -2856,6 +2856,13 @@ Footprint-link ERC issues:
     MissingFootprint — recorded divergence; regression
     `footprint_check_dispatches_altium_designer_plugin` (synthetic CFB
     .PcbLib; native-verified against upstream Tracks.v6.PcbLib);
+    .IntLib nested decoding ported 2026-12-16 for both symbol
+    (SchLib streams) and footprint (PCBLib streams) sides — 0x00 raw /
+    0x02 zlib stream decode behind CfbReader::open_bytes (native-
+    verified with synthetic containers; wx traversal misses a
+    right-sibling PCBLib storage in hand-built trees, a fixture
+    ordering artifact); regression
+    `altium_intlib_containers_dispatch`;
     EasyEDA Std/Pro dispatch ported 2026-12-16 — Std .json
     FindBoardInStream docTypes (PCB_COMPONENT requires "layers"),
     LIB-shape package naming and c_para package resolution; Pro .efoo

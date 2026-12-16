@@ -4246,6 +4246,264 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    // Generalized minimal CFB writer for container tests: explicit
+    // directory entries (name, type, left/right/child, stream bytes);
+    // mini-stream only, single miniFAT/FAT sectors (fixtures small)
+    fn write_test_cfb(
+        path: &Path,
+        entries: &[(String, u8, i32, i32, i32, Option<Vec<u8>>) ],
+    ) {
+        fn dir_entry(
+            name: &str,
+            obj_type: u8,
+            start: i32,
+            size: u64,
+            left: i32,
+            right: i32,
+            child: i32,
+        ) -> Vec<u8> {
+            let mut entry = vec![0u8; 128];
+            let mut units: Vec<u8> = Vec::new();
+            for unit in name.encode_utf16().chain(std::iter::once(0)) {
+                units.extend_from_slice(&unit.to_le_bytes());
+            }
+            entry[..units.len()].copy_from_slice(&units);
+            entry[64..66].copy_from_slice(&(units.len() as u16).to_le_bytes());
+            entry[66] = obj_type;
+            entry[68..72].copy_from_slice(&left.to_le_bytes());
+            entry[72..76].copy_from_slice(&right.to_le_bytes());
+            entry[76..80].copy_from_slice(&child.to_le_bytes());
+            entry[116..120].copy_from_slice(&start.to_le_bytes());
+            entry[120..128].copy_from_slice(&size.to_le_bytes());
+            entry
+        }
+        let mut mini_container: Vec<u8> = Vec::new();
+        let mut mini_fat: Vec<i32> = Vec::new();
+        let mut starts: Vec<i32> = Vec::new();
+        for entry in entries {
+            match &entry.5 {
+                Some(content) => {
+                    let start = (mini_container.len() / 64) as i32;
+                    starts.push(start);
+                    let sectors = content.chunks(64).count().max(1);
+                    for i in 0..sectors {
+                        let chunk = &content[i * 64..((i + 1) * 64).min(content.len())];
+                        mini_container.extend_from_slice(chunk);
+                        mini_container.resize(mini_container.len() + (64 - chunk.len()), 0);
+                        mini_fat.push(if i + 1 == sectors { -2 } else { start + i as i32 + 1 });
+                    }
+                }
+                None => starts.push(0),
+            }
+        }
+        while mini_container.len() % 512 != 0 {
+            mini_container.push(0);
+        }
+        let dir_sectors = (entries.len() * 128).div_ceil(512).max(1);
+        let mini_sector = dir_sectors as i32;
+        let mini_sector_count = (mini_container.len() / 512).max(1) as i32;
+        let minifat_sector = mini_sector + mini_sector_count;
+        let fat_sector = minifat_sector + 1;
+        let mut fat = vec![0xFFFF_FFFFu32; 128];
+        for i in 0..dir_sectors {
+            fat[i] = if i + 1 < dir_sectors { (i + 1) as u32 } else { 0xFFFF_FFFE };
+        }
+        for s in mini_sector..fat_sector {
+            fat[s as usize] = if s + 1 < fat_sector { (s + 1) as u32 } else { 0xFFFF_FFFE };
+        }
+        fat[fat_sector as usize] = 0xFFFF_FFFD;
+        let mut minifat_sector_bytes = vec![0xFFu8; 512];
+        for (i, value) in mini_fat.iter().enumerate() {
+            minifat_sector_bytes[i * 4..i * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let mut fat_sector_bytes = vec![0xFFu8; 512];
+        for (i, value) in fat.iter().enumerate() {
+            fat_sector_bytes[i * 4..i * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let mut directory = Vec::new();
+        for (entry_index, (name, obj_type, left, right, child, data)) in
+            entries.iter().enumerate()
+        {
+            let (start, size) = match data {
+                Some(content) => (starts[entry_index], content.len() as u64),
+                None => (0, 0),
+            };
+            let start = if *obj_type == 5 { mini_sector } else { start };
+            let size = if *obj_type == 5 {
+                mini_container.len() as u64
+            } else {
+                size
+            };
+            directory.extend(dir_entry(name, *obj_type, start, size, *left, *right, *child));
+        }
+        directory.resize(dir_sectors * 512, 0);
+        let mut header = vec![0u8; 512];
+        header[..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+        header[24..26].copy_from_slice(&0x003Eu16.to_le_bytes());
+        header[26..28].copy_from_slice(&0x0003u16.to_le_bytes());
+        header[28..30].copy_from_slice(&0xFFFEu16.to_le_bytes());
+        header[30..32].copy_from_slice(&9u16.to_le_bytes());
+        header[32..34].copy_from_slice(&6u16.to_le_bytes());
+        header[44..48].copy_from_slice(&1u32.to_le_bytes());
+        header[56..60].copy_from_slice(&4096u32.to_le_bytes());
+        header[60..64].copy_from_slice(&minifat_sector.to_le_bytes());
+        header[64..68].copy_from_slice(&1u32.to_le_bytes());
+        header[68..72].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
+        header[76..80].copy_from_slice(&fat_sector.to_le_bytes());
+        for i in 1..109 {
+            header[76 + i * 4..76 + i * 4 + 4].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        }
+        let mut file = header;
+        file.extend_from_slice(&directory);
+        file.extend_from_slice(&mini_container);
+        file.extend_from_slice(&minifat_sector_bytes);
+        file.extend_from_slice(&fat_sector_bytes);
+        std::fs::write(path, file).expect("write cfb");
+    }
+
+    fn test_record(text: &str) -> Vec<u8> {
+        let mut payload = text.as_bytes().to_vec();
+        payload.push(0);
+        let mut out = (payload.len() as u32).to_le_bytes().to_vec();
+        out.extend_from_slice(&payload);
+        out
+    }
+
+    // upstream: ALTIUM_COMPOUND_FILE::DecodeIntLibStream() behind
+    //   SCH_IO_ALTIUM (.SchLib streams) and
+    //   PCB_IO_ALTIUM_DESIGNER (.PcbLib streams) IntLib loading —
+    //   0x00 raw / 0x02 zlib nested compound files; verified against
+    //   kicad-cli with synthetic containers (PCBLib-first storage
+    //   order; native traversal misses a PCBLib right-sibling after
+    //   SchLib in hand-built trees, a fixture-order artifact)
+    #[test]
+    fn altium_intlib_containers_dispatch() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("altiumintlib");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+
+        // Inner .SchLib via the existing minimal writer
+        let mut data = test_record("|RECORD=1|NAME=R_0805|");
+        data.extend(test_record(
+            "|RECORD=2|NAME=A|DESIGNATOR=1|LOCATION.X=100|LOCATION.Y=50|PINLENGTH=200|PINCONGLOMERATE=0|ELECTRICAL=4|",
+        ));
+        let schlib_path = project.join("inner.SchLib");
+        write_test_schlib(
+            &schlib_path,
+            "R_0805",
+            &data,
+            "Protel for Windows - Schematic Library Editor Binary File Version 5.0",
+        );
+        let schlib_bytes = std::fs::read(&schlib_path).expect("read inner schlib");
+
+        // Inner .PcbLib: Library/Data index + FOO/Parameters
+        let mut pcb_data = test_record("");
+        pcb_data.extend_from_slice(&1u32.to_le_bytes());
+        pcb_data.extend_from_slice(&4u32.to_le_bytes());
+        pcb_data.extend_from_slice(&[3, b'F', b'O', b'O']);
+        let pcblib_path = project.join("inner.PcbLib");
+        write_test_cfb(
+            &pcblib_path,
+            &[
+                ("Root Entry".into(), 5, -1, -1, 1, None),
+                ("Library".into(), 1, -1, 3, 2, None),
+                ("Data".into(), 2, -1, -1, -1, Some(pcb_data)),
+                ("FOO".into(), 1, -1, -1, 4, None),
+                (
+                    "Parameters".into(),
+                    2,
+                    -1,
+                    -1,
+                    -1,
+                    Some(test_record("|PATTERN=FOO|")),
+                ),
+            ],
+        );
+        let pcblib_bytes = std::fs::read(&pcblib_path).expect("read inner pcblib");
+
+        // Outer .IntLib: PCBLib storage first (zlib entry), then
+        // SchLib storage (raw entry) — order validated natively
+        use std::io::Write as _;
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(&schlib_bytes).expect("zlib schlib");
+        let compressed_schlib = encoder.finish().expect("finish zlib");
+        write_test_cfb(
+            &project.join("lib.IntLib"),
+            &[
+                ("Root Entry".into(), 5, -1, -1, 1, None),
+                ("PCBLib".into(), 1, -1, 3, 2, None),
+                (
+                    "FOO.PcbLib".into(),
+                    2,
+                    -1,
+                    -1,
+                    -1,
+                    Some({
+                        let mut v = vec![0x00u8];
+                        v.extend_from_slice(&pcblib_bytes);
+                        v
+                    }),
+                ),
+                ("SchLib".into(), 1, -1, -1, 4, None),
+                (
+                    "R_0805.SchLib".into(),
+                    2,
+                    -1,
+                    -1,
+                    -1,
+                    Some({
+                        let mut v = vec![0x02u8];
+                        v.extend_from_slice(&compressed_schlib);
+                        v
+                    }),
+                ),
+            ],
+        );
+        write(
+            &project.join("fp-lib-table"),
+            &format!(
+                "(fp_lib_table (lib (name \"AltLib\")(type \"Altium Designer\")(uri \"{}\")))",
+                project.join("lib.IntLib").display()
+            ),
+        );
+        write(
+            &project.join("sym-lib-table"),
+            &format!(
+                "(sym_lib_table (lib (name \"AltLib\")(type \"Altium\")(uri \"{}\")))",
+                project.join("lib.IntLib").display()
+            ),
+        );
+
+        let fp_manager = FootprintLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+        assert_eq!(fp_manager.check("AltLib:FOO"), Ok(()));
+        assert!(matches!(
+            fp_manager.check("AltLib:NOPE"),
+            Err(FootprintLinkError::MissingFootprint { .. })
+        ));
+        let sym_manager = SymbolLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+        assert!(matches!(
+            sym_manager.resolve("AltLib"),
+            SymbolLibraryLocation::Available(_)
+        ));
+        let loaded = crate::parser::load_flattened_symbol_library_symbol(
+            &project.join("lib.IntLib"),
+            "AltLib",
+            "R_0805",
+        )
+        .expect("load intlib symbol")
+        .expect("symbol present in intlib");
+        assert_eq!(loaded.lib_id, "AltLib:R_0805");
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     // upstream: SCH_IO_EASYEDA::FindSchFileInStream() .zip recursion —
     //   first docType 1/2/5 document found wins for both the probe
     //   (CanReadLibrary) and LoadSymbol
