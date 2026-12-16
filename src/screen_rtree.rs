@@ -755,6 +755,30 @@ fn inflate_box_iu(min: [i32; 2], max: [i32; 2], delta: i32) -> ([i32; 2], [i32; 
     (pos, [pos[0] + size[0], pos[1] + size[1]])
 }
 
+// upstream: BITMAP_BASE::GetSize() pixel dimensions from the
+//   decoded image (wxImage); empty/absent data yields (0, 0)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: dimension probing via the image crate instead of
+//   wxImage; PPI metadata handling beyond the parser's legacy
+//   scale folding is not applied
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn image_pixel_dimensions(image: &crate::model::Image) -> (u32, u32) {
+    let Some(data) = image.data.as_ref() else {
+        return (0, 0);
+    };
+    use base64::Engine as _;
+    use image::GenericImageView as _;
+    let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()) else {
+        return (0, 0);
+    };
+    image::load_from_memory(&decoded)
+        .map(|img| img.dimensions())
+        .unwrap_or((0, 0))
+}
+
 fn indexed_item_rect_inner(
     item: &SchItem,
     before_library_link: bool,
@@ -856,6 +880,24 @@ fn indexed_item_rect_inner(
         return Rect {
             min: [58, min[0], min[1]],
             max: [58, max[0], max[1]],
+        };
+    }
+
+    if let SchItem::Image(image) = item {
+        // upstream: BITMAP_BASE::GetBoundingBox() inflates a default
+        //   BOX2I at the origin by GetSize()/2 — the bitmap position
+        //   is never applied, so empty bitmaps index as a point at
+        //   the origin and sized bitmaps as an origin-centered box
+        //   (EE_RTREE then inflates by the zero bitmap pen width)
+        let (width_px, height_px) = image_pixel_dimensions(image);
+        let scaling = (254000.0 / 300.0) * image.scale;
+        let size_x = ki_round(width_px as f64 * scaling);
+        let size_y = ki_round(height_px as f64 * scaling);
+        let half_x = size_x / 2;
+        let half_y = size_y / 2;
+        return Rect {
+            min: [61, -half_x, -half_y],
+            max: [61, half_x, half_y],
         };
     }
 
@@ -3024,6 +3066,27 @@ mod rtree_type_axis_tests {
         let at_project = label_bounds(&label, 0.3).expect("label bounds");
         let shift_iu = (at_default.min_y - at_project.min_y) * 10_000.0;
         assert_eq!(shift_iu.round() as i32, 2_286);
+    }
+
+    #[test]
+    fn image_index_bounds_use_upstream_origin_centered_bitmap_box() {
+        // upstream: BITMAP_BASE::GetBoundingBox() inflates a default
+        //   BOX2I at the origin by GetSize()/2 (position not applied)
+        let mut image = crate::model::Image::new();
+        image.at = [10.0, 20.0];
+        let rect = indexed_item_rect(&SchItem::Image(image.clone()), false);
+        assert_eq!(rect.min, [61, 0, 0]);
+        assert_eq!(rect.max, [61, 0, 0]);
+
+        // 1x1 PNG at scale 1.0, 300 PPI default pixel size:
+        //   size = round(1 * 254000/300) = 847 IU, half = 423
+        image.data = Some(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII="
+                .to_string(),
+        );
+        let rect = indexed_item_rect(&SchItem::Image(image), false);
+        assert_eq!(rect.min, [61, -423, -423]);
+        assert_eq!(rect.max, [61, 423, 423]);
     }
 
     #[test]
