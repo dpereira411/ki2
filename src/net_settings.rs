@@ -876,6 +876,198 @@ mod tests {
         assert_eq!(NetSettings::parse_bus_group("PLAIN"), None);
     }
 
+    // Upstream: qa/tests/eeschema/test_bus_parsing.cpp (BusParsing suite, issues
+    // #22872/#22873) — assertion-for-assertion over NET_SETTINGS::ParseBusVector,
+    // ParseBusGroup and ForEachBusMember: escaped/quoted spaces in prefixes and
+    // members (members re-escaped for recursion), and ~{}/^{}/_{} formatting codes.
+    // The two ::PrintBusForUI cases are GUI-only (bus-unfold menu display helper,
+    // called only from sch_line_wire_bus_tool.cpp) and stay out of Phase 1 scope.
+    #[test]
+    fn bus_parsing_matches_upstream_test_bus_parsing_cases() {
+        let members = |input: &str| {
+            let mut expanded = Vec::new();
+            NetSettings::for_each_bus_member(input, &mut |member| {
+                expanded.push(member.to_string())
+            });
+            expanded
+        };
+
+        // ::ParsesFormattedVectorBus
+        assert_eq!(
+            NetSettings::parse_bus_vector("D_{[1..2]}"),
+            Some(("D".to_string(), vec!["D1".to_string(), "D2".to_string()]))
+        );
+
+        // ::ParsesFormattedGroupWithVectorMember
+        assert_eq!(
+            NetSettings::parse_bus_group("MEM{D_{[1..2]} ~{LATCH}}"),
+            Some((
+                "MEM".to_string(),
+                vec!["D[1..2]".to_string(), "LATCH".to_string()]
+            ))
+        );
+
+        // ::RejectsUnescapedSpacesInBusVector
+        assert_eq!(NetSettings::parse_bus_vector("Data Bus[1..4]"), None);
+
+        // ::ParsesBackslashEscapedSpacesInBusVector
+        assert_eq!(
+            NetSettings::parse_bus_vector("Data\\ Bus[1..2]"),
+            Some((
+                "Data Bus".to_string(),
+                vec!["Data Bus1".to_string(), "Data Bus2".to_string()]
+            ))
+        );
+
+        // ::ParsesQuotedSpacesInBusVector
+        assert_eq!(
+            NetSettings::parse_bus_vector("\"Data Bus\"[1..2]"),
+            Some((
+                "Data Bus".to_string(),
+                vec!["Data Bus1".to_string(), "Data Bus2".to_string()]
+            ))
+        );
+
+        // ::RejectsUnescapedSpacesInBusGroupPrefix
+        assert_eq!(NetSettings::parse_bus_group("My Bus{NET1 NET2}"), None);
+
+        // ::ParsesBackslashEscapedSpacesInBusGroupPrefix
+        assert_eq!(
+            NetSettings::parse_bus_group("My\\ Bus{NET1 NET2}"),
+            Some((
+                "My Bus".to_string(),
+                vec!["NET1".to_string(), "NET2".to_string()]
+            ))
+        );
+
+        // ::ParsesQuotedSpacesInBusGroupPrefix
+        assert_eq!(
+            NetSettings::parse_bus_group("\"My Bus\"{NET1 NET2}"),
+            Some((
+                "My Bus".to_string(),
+                vec!["NET1".to_string(), "NET2".to_string()]
+            ))
+        );
+
+        // ::ParsesBackslashEscapedSpacesInBusGroupMembers — members are stored with
+        // re-escaped spaces so ForEachBusMember recursion works.
+        assert_eq!(
+            NetSettings::parse_bus_group("BUS{Net\\ One Net\\ Two}"),
+            Some((
+                "BUS".to_string(),
+                vec!["Net\\ One".to_string(), "Net\\ Two".to_string()]
+            ))
+        );
+
+        // ::ParsesQuotedSpacesInBusGroupMembers
+        assert_eq!(
+            NetSettings::parse_bus_group("BUS{\"Net One\" \"Net Two\"}"),
+            Some((
+                "BUS".to_string(),
+                vec!["Net\\ One".to_string(), "Net\\ Two".to_string()]
+            ))
+        );
+
+        // ::ParsesMixedEscapingInBusGroup
+        assert_eq!(
+            NetSettings::parse_bus_group("BUS{\"Net One\" Net\\ Two PLAIN}"),
+            Some((
+                "BUS".to_string(),
+                vec![
+                    "Net\\ One".to_string(),
+                    "Net\\ Two".to_string(),
+                    "PLAIN".to_string()
+                ]
+            ))
+        );
+
+        // ::ForEachBusMemberExpandsVectorWithSpacesInGroup
+        assert_eq!(
+            members("BUS{\"Data Bus\"[1..2] PLAIN}"),
+            vec![
+                "Data Bus1".to_string(),
+                "Data Bus2".to_string(),
+                "PLAIN".to_string()
+            ]
+        );
+
+        // ::ForEachBusMemberExpandsEscapedVectorInGroup
+        assert_eq!(
+            members("BUS{Data\\ Bus[1..2] PLAIN}"),
+            vec![
+                "Data Bus1".to_string(),
+                "Data Bus2".to_string(),
+                "PLAIN".to_string()
+            ]
+        );
+
+        // ::ParsesOverbarInVectorBusPrefix (issue #22873)
+        assert_eq!(
+            NetSettings::parse_bus_vector("bus_~{label}[0..2]"),
+            Some((
+                "bus_label".to_string(),
+                vec![
+                    "bus_label0".to_string(),
+                    "bus_label1".to_string(),
+                    "bus_label2".to_string()
+                ]
+            ))
+        );
+
+        // ::ParsesSuperscriptInVectorBusPrefix
+        assert_eq!(
+            NetSettings::parse_bus_vector("bus_^{label}[0..2]"),
+            Some((
+                "bus_label".to_string(),
+                vec![
+                    "bus_label0".to_string(),
+                    "bus_label1".to_string(),
+                    "bus_label2".to_string()
+                ]
+            ))
+        );
+
+        // ::ParsesSubscriptInVectorBusPrefix
+        assert_eq!(
+            NetSettings::parse_bus_vector("bus__{label}[0..2]"),
+            Some((
+                "bus_label".to_string(),
+                vec![
+                    "bus_label0".to_string(),
+                    "bus_label1".to_string(),
+                    "bus_label2".to_string()
+                ]
+            ))
+        );
+
+        // ::ParsesOverbarInGroupBusPrefix
+        assert_eq!(
+            NetSettings::parse_bus_group("bus_~{label}{net1 net2}"),
+            Some((
+                "bus_label".to_string(),
+                vec!["net1".to_string(), "net2".to_string()]
+            ))
+        );
+
+        // ::ParsesSuperscriptInGroupBusPrefix
+        assert_eq!(
+            NetSettings::parse_bus_group("bus_^{label}{net1 net2}"),
+            Some((
+                "bus_label".to_string(),
+                vec!["net1".to_string(), "net2".to_string()]
+            ))
+        );
+
+        // ::ParsesSubscriptInGroupBusPrefix
+        assert_eq!(
+            NetSettings::parse_bus_group("bus__{label}{net1 net2}"),
+            Some((
+                "bus_label".to_string(),
+                vec!["net1".to_string(), "net2".to_string()]
+            ))
+        );
+    }
+
     #[test]
     fn wildcard_anchored_matcher_matches_whole_names() {
         assert!(wildcard_anchored_matches("/IN?", "/IN5"));

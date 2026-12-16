@@ -1,13 +1,13 @@
 #![allow(clippy::approx_constant)]
 #![allow(unused_imports)]
 
-mod support;
 #[path = "support/integration.rs"]
 mod integration;
+mod support;
 
 use integration::{
-    bom_fixture, env_lock, fixture, init_git_repo_with_head, ki2_binary, ki2_command, temp_dir_path,
-    temp_schematic,
+    bom_fixture, env_lock, fixture, init_git_repo_with_head, ki2_binary, ki2_command,
+    temp_dir_path, temp_schematic,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -2804,10 +2804,7 @@ fn erc_reports_missing_units_for_multiunit_symbols() {
         .collect::<Vec<_>>();
 
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(
-        diagnostics[0].message,
-        "Symbol U1 has unplaced units [ B ]"
-    );
+    assert_eq!(diagnostics[0].message, "Symbol U1 has unplaced units [ B ]");
 
     let _ = fs::remove_file(path);
 }
@@ -3953,9 +3950,7 @@ fn non_lib_symbol_diagnostic_count(diagnostics: &[ki2::diagnostic::Diagnostic]) 
             // TestFootprintFilters call).
             !matches!(
                 diagnostic.code,
-                "erc-lib-symbol-issues"
-                    | "erc-lib-symbol-mismatch"
-                    | "erc-footprint-link-issues"
+                "erc-lib-symbol-issues" | "erc-lib-symbol-mismatch" | "erc-footprint-link-issues"
             )
         })
         .count()
@@ -4707,8 +4702,7 @@ fn erc_legacy_lib_symbol_mismatch_classifies_like_upstream() {
     (path "/" (page "1"))))"#,
     )
     .expect("write schematic");
-    fs::write(dir.join("root.kicad_pro"), "{\"meta\": {\"version\": 1}}")
-        .expect("write project");
+    fs::write(dir.join("root.kicad_pro"), "{\"meta\": {\"version\": 1}}").expect("write project");
 
     let loaded = load_schematic_tree(&sch_path).expect("load schematic");
     let project = SchematicProject::from_load_result(loaded);
@@ -4813,8 +4807,7 @@ fn erc_lib_symbol_fields_match_by_identity_not_order_or_carrier() {
     (path "/" (page "1"))))"#,
     )
     .expect("write schematic");
-    fs::write(dir.join("root.kicad_pro"), "{\"meta\": {\"version\": 1}}")
-        .expect("write project");
+    fs::write(dir.join("root.kicad_pro"), "{\"meta\": {\"version\": 1}}").expect("write project");
 
     let loaded = load_schematic_tree(&sch_path).expect("load schematic");
     let project = SchematicProject::from_load_result(loaded);
@@ -4903,8 +4896,7 @@ fn erc_lib_symbol_shape_compare_uses_upstream_iu_epsilon() {
         ),
     )
     .expect("write schematic");
-    fs::write(dir.join("root.kicad_pro"), "{\"meta\": {\"version\": 1}}")
-        .expect("write project");
+    fs::write(dir.join("root.kicad_pro"), "{\"meta\": {\"version\": 1}}").expect("write project");
 
     let loaded = load_schematic_tree(&sch_path).expect("load schematic");
     let project = SchematicProject::from_load_result(loaded);
@@ -4940,12 +4932,7 @@ fn upstream_issue23058_file_loads_and_recalculates() {
     let mut codes: Vec<&str> = diagnostics
         .iter()
         .map(|diagnostic| diagnostic.code)
-        .filter(|code| {
-            matches!(
-                *code,
-                "erc-pin-not-connected" | "erc-lib-symbol-mismatch"
-            )
-        })
+        .filter(|code| matches!(*code, "erc-pin-not-connected" | "erc-lib-symbol-mismatch"))
         .collect();
     codes.sort_unstable();
     assert_eq!(
@@ -4958,3 +4945,67 @@ fn upstream_issue23058_file_loads_and_recalculates() {
     );
 }
 
+/// Upstream: qa/tests/eeschema/test_nc_pin_connectivity.cpp ::StackedNCPinsERC —
+/// two symbols whose single PT_NC pins are stacked at the same position produce
+/// zero TestPinToPin / TestNoConnectPins findings (pin-to-pin-warning, pin-to-pin
+/// error and noconnect-connected all enabled, as in the upstream case).
+#[test]
+fn erc_stacked_nc_pins_on_separate_symbols_report_no_findings() {
+    let path = temp_schematic(
+        "erc_stacked_nc_two_symbols",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "ki2")
+  (uuid "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+  (paper "A4")
+  (lib_symbols
+    (symbol "TEST:symnc1"
+      (pin_names (offset 0.127))
+      (in_bom yes) (on_board yes)
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "symnc1" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "symnc1_1_1"
+        (pin no_connect line (at 0 0 180) (length 2.54)
+          (name "NC" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1)))))))
+    (symbol "TEST:symnc2"
+      (pin_names (offset 0.127))
+      (in_bom yes) (on_board yes)
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "symnc2" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "symnc2_1_1"
+        (pin no_connect line (at 0 0 180) (length 2.54)
+          (name "NC" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1))))))))
+  (symbol (lib_id "TEST:symnc1") (at 10 10 0) (unit 1)
+    (uuid "53058000-0000-0000-0000-0000000000aa")
+    (property "Reference" "U1" (at 10 10 0) (effects (font (size 1 1))))
+    (property "Value" "symnc1" (at 10 10 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (reference "U1") (unit 1)))))
+  (symbol (lib_id "TEST:symnc2") (at 10 10 0) (unit 1)
+    (uuid "53058000-0000-0000-0000-0000000000bb")
+    (property "Reference" "U2" (at 10 10 0) (effects (font (size 1 1))))
+    (property "Value" "symnc2" (at 10 10 0) (effects (font (size 1 1))))
+    (instances (project "ki2" (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (reference "U2") (unit 1)))))
+  (sheet_instances (path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" (page "1")))
+)"#,
+    );
+
+    let load = load_schematic_tree(&path).expect("load tree");
+    let project = SchematicProject::from_load_result(load);
+    let diagnostics = erc::run(&project)
+        .into_iter()
+        .filter(|diagnostic| {
+            diagnostic.code == "erc-pin-to-pin"
+                || diagnostic.code == "erc-nc-pin-connected"
+                || diagnostic.code == "erc-no-connect-connected"
+        })
+        .collect::<Vec<_>>();
+
+    assert!(
+        diagnostics.is_empty(),
+        "stacked NC pins on separate symbols must not raise pin-to-pin/no-connect findings: {diagnostics:#?}"
+    );
+
+    let _ = fs::remove_file(path);
+}

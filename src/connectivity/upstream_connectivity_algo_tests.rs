@@ -12,9 +12,7 @@ fn load_graph(fixture: &str) -> std::rc::Rc<crate::connectivity::ReducedProjectN
 
 #[test]
 fn upstream_connectivity_algo_check_net_counts_issue18092() {
-    let graph = load_graph(
-        "tests/upstream/kicad/qa/data/eeschema/issue18092/issue18092.kicad_sch",
-    );
+    let graph = load_graph("tests/upstream/kicad/qa/data/eeschema/issue18092/issue18092.kicad_sch");
     // Upstream asserts GetNetMap().size() == 1 for this fixture.
     let named_codes: std::collections::BTreeSet<(usize, String)> = graph
         .subgraphs
@@ -66,12 +64,17 @@ fn upstream_crossing_label_drives_crossing_wires() {
         .iter()
         .filter(|sg| sg.points.contains(&h_start) || sg.points.contains(&v_start))
         .collect();
-    assert_eq!(owners.len(), 1, "crossing wires should share one subgraph: {owners:?}");
+    assert_eq!(
+        owners.len(),
+        1,
+        "crossing wires should share one subgraph: {owners:?}"
+    );
     let sg = owners[0];
     assert!(
-        sg.drivers.iter().any(|d| d.kind
-            == crate::connectivity::ReducedProjectDriverKind::Label
-            && d.connection.local_name == "N"),
+        sg.drivers.iter().any(
+            |d| d.kind == crate::connectivity::ReducedProjectDriverKind::Label
+                && d.connection.local_name == "N"
+        ),
         "label N should drive the crossing subgraph: {:?}",
         sg.drivers
     );
@@ -135,9 +138,8 @@ fn upstream_junction_at_wire_midpoint_connects_net() {
 #[test]
 fn upstream_bus_net_name_determinism_issue18606() {
     for _iteration in 0..3 {
-        let graph = load_graph(
-            "tests/upstream/kicad/qa/data/eeschema/issue18606/issue18606.kicad_sch",
-        );
+        let graph =
+            load_graph("tests/upstream/kicad/qa/data/eeschema/issue18606/issue18606.kicad_sch");
         let mut r201_names = Vec::<String>::new();
         for sg in &graph.subgraphs {
             for bp in &sg.base_pins {
@@ -236,8 +238,14 @@ fn upstream_stacked_nc_pins_not_connected() {
     let u2 = owner_of("U2");
     let u3 = owner_of("U3");
     assert_ne!(u1, u2, "stacked NC pins should be in different subgraphs");
-    assert_ne!(u3, u1, "normal pin stacked with NC pin should not connect to it");
-    assert_ne!(u3, u2, "normal pin stacked with NC pin should not connect to it");
+    assert_ne!(
+        u3, u1,
+        "normal pin stacked with NC pin should not connect to it"
+    );
+    assert_ne!(
+        u3, u2,
+        "normal pin stacked with NC pin should not connect to it"
+    );
 }
 
 // Upstream: qa/tests/eeschema/test_nc_pin_connectivity.cpp
@@ -292,8 +300,7 @@ fn upstream_stacked_nc_pins_on_same_symbol_not_connected() {
             .iter()
             .position(|sg| {
                 sg.base_pins.iter().any(|bp| {
-                    bp.reference.as_deref() == Some("U1")
-                        && bp.number.as_deref() == Some(number)
+                    bp.reference.as_deref() == Some("U1") && bp.number.as_deref() == Some(number)
                 })
             })
             .unwrap_or_else(|| panic!("no subgraph for U1 pin {number}"))
@@ -307,9 +314,9 @@ fn upstream_stacked_nc_pins_on_same_symbol_not_connected() {
     let diagnostics = crate::erc::run(&project);
     let _ = std::fs::remove_file(&path);
     assert!(
-        diagnostics.iter().all(|d| {
-            d.code != "erc-no-connect-connected" && d.code != "erc-pin-to-pin"
-        }),
+        diagnostics
+            .iter()
+            .all(|d| { d.code != "erc-no-connect-connected" && d.code != "erc-pin-to-pin" }),
         "stacked NC pins on same symbol must not raise pin-to-pin/no-connect findings: {:?}",
         diagnostics
             .iter()
@@ -477,9 +484,7 @@ fn upstream_free_pin_skips_pin_not_connected() {
             .duration_since(UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
-        let path = env::temp_dir().join(format!(
-            "ki2_free_pin_{pin_type}_{stamp}.kicad_sch"
-        ));
+        let path = env::temp_dir().join(format!("ki2_free_pin_{pin_type}_{stamp}.kicad_sch"));
         let sch = format!(
             r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
   (lib_symbols
@@ -1000,10 +1005,7 @@ fn upstream_duplicate_sheet_names_case_insensitive() {
         .filter(|d| d.code == "erc-duplicate-sheet-name")
         .map(|d| d.message.as_str())
         .collect();
-    assert_eq!(
-        messages,
-        vec!["Duplicate sheet names within a given sheet"]
-    );
+    assert_eq!(messages, vec!["Duplicate sheet names within a given sheet"]);
 }
 
 // Upstream: ERCE_NOCONNECT_NOT_CONNECTED ("no_connect_dangling")
@@ -1151,8 +1153,7 @@ fn upstream_footprint_filter_marker_suppressed_by_link_issue() {
     )
     .expect("write project");
     let run = |dir: &std::path::Path| {
-        let loaded =
-            crate::loader::load_schematic_tree(&dir.join("root.kicad_sch")).expect("load");
+        let loaded = crate::loader::load_schematic_tree(&dir.join("root.kicad_sch")).expect("load");
         let project = crate::core::SchematicProject::from_load_result(loaded);
         crate::erc::run(&project)
             .into_iter()
@@ -1408,8 +1409,16 @@ fn upstream_unresolved_variable_uses_default_message() {
             .iter()
             .all(|d| d.message == "Unresolved text variable")
     );
-    assert!(unresolved.iter().any(|d| d.marker_position_iu == Some((200000, 200000))));
-    assert!(unresolved.iter().any(|d| d.marker_position_iu == Some((300000, 300000))));
+    assert!(
+        unresolved
+            .iter()
+            .any(|d| d.marker_position_iu == Some((200000, 200000)))
+    );
+    assert!(
+        unresolved
+            .iter()
+            .any(|d| d.marker_position_iu == Some((300000, 300000)))
+    );
 }
 
 // Upstream: CONNECTION_GRAPH::ercCheckBusToBusEntryConflicts()
@@ -1507,7 +1516,8 @@ fn upstream_duplicate_sheet_marker_survives_len2_collision() {
     assert!(
         diagnostics
             .iter()
-            .any(|d| d.code == "erc-duplicate-sheet-name" && d.marker_position_iu == Some((300000, 100000))),
+            .any(|d| d.code == "erc-duplicate-sheet-name"
+                && d.marker_position_iu == Some((300000, 100000))),
         "{diagnostics:#?}"
     );
     // the (10mm,30mm) endpoint shares dup-sheet marker's squared
@@ -1517,7 +1527,8 @@ fn upstream_duplicate_sheet_marker_survives_len2_collision() {
     assert!(
         diagnostics
             .iter()
-            .any(|d| d.code == "erc-unconnected-wire-endpoint" && d.marker_position_iu == Some((100000, 350000))),
+            .any(|d| d.code == "erc-unconnected-wire-endpoint"
+                && d.marker_position_iu == Some((100000, 350000))),
         "{diagnostics:#?}"
     );
 }
@@ -1659,12 +1670,10 @@ fn upstream_lex_error_child_items_before_error_survive() {
     let diagnostics = crate::erc::run(&project);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.code == "erc-label-dangling"
-                && d.path
-                    .as_ref()
-                    .is_some_and(|path| path.ends_with("child.kicad_sch"))),
+        diagnostics.iter().any(|d| d.code == "erc-label-dangling"
+            && d.path
+                .as_ref()
+                .is_some_and(|path| path.ends_with("child.kicad_sch"))),
         "pre-error child items must survive: {diagnostics:#?}"
     );
     assert!(
@@ -1763,9 +1772,7 @@ fn upstream_per_symbol_instance_value_applies_at_parse() {
                 crate::model::SchItem::Symbol(symbol) => symbol
                     .properties
                     .iter()
-                    .find(|property| {
-                        property.kind == crate::model::PropertyKind::SymbolValue
-                    })
+                    .find(|property| property.kind == crate::model::PropertyKind::SymbolValue)
                     .map(|property| property.value.clone()),
                 _ => None,
             })
@@ -1781,9 +1788,7 @@ fn upstream_per_symbol_instance_value_applies_at_parse() {
 // (BUS1 through OUT_1 to GND via stale bus-member replay).
 #[test]
 fn upstream_issue18119_bus_hierarchy() {
-    let graph = load_graph(
-        "tests/upstream/kicad/qa/data/eeschema/issue18119/issue18119.kicad_sch",
-    );
+    let graph = load_graph("tests/upstream/kicad/qa/data/eeschema/issue18119/issue18119.kicad_sch");
     let mut codes: BTreeMap<String, usize> = BTreeMap::new();
     for sg in &graph.subgraphs {
         for bp in &sg.base_pins {
@@ -1798,11 +1803,17 @@ fn upstream_issue18119_bus_hierarchy() {
         }
     }
     for expected in ["J1", "J2", "J3", "J4", "R1.1", "#PWR01", "#PWR02"] {
-        assert!(codes.contains_key(expected), "missing {expected}: {codes:?}");
+        assert!(
+            codes.contains_key(expected),
+            "missing {expected}: {codes:?}"
+        );
     }
     assert_eq!(codes["J1"], codes["#PWR01"], "J1 should be on VCC");
     assert_eq!(codes["J2"], codes["#PWR02"], "J2 should be on GND");
-    assert_eq!(codes["J3"], codes["R1.1"], "J3 (BUS0) should be on R1.1 via OUT_0");
+    assert_eq!(
+        codes["J3"], codes["R1.1"],
+        "J3 (BUS0) should be on R1.1 via OUT_0"
+    );
     assert_eq!(
         codes["J4"], codes["#PWR02"],
         "J4 (BUS1) should be on GND via OUT_1 stale bus-member replay"
@@ -1847,7 +1858,10 @@ fn upstream_issue18299_bus_member_rename() {
         label_codes.get("test2:b"),
         "test1:b and test2:b should share a net code: {label_codes:?}"
     );
-    assert!(label_codes.contains_key("test1:b"), "missing test1:b: {label_codes:?}");
+    assert!(
+        label_codes.contains_key("test1:b"),
+        "missing test1:b: {label_codes:?}"
+    );
 }
 
 // Upstream: CONNECTION_GRAPH::processSubGraphs() weak-driver rename
@@ -1890,15 +1904,36 @@ fn upstream_adapter_weak_rename_suffixes_duplicate_pin_names() {
 
 #[test]
 fn upstream_connectivity_algo_issue17771_bus_implicit_hierarchy() {
-    let graph = load_graph(
-        "tests/upstream/kicad/qa/data/eeschema/issue17771/issue1771.kicad_sch",
-    );
+    let graph = load_graph("tests/upstream/kicad/qa/data/eeschema/issue17771/issue1771.kicad_sch");
     // Upstream asserts TP101==TP401 and TP102==TP402 net codes
     // (implicit bus member expansion across hierarchy, issue #17771).
     let mut tp_codes: BTreeMap<String, usize> = BTreeMap::new();
     for (i, sg) in graph.subgraphs.iter().enumerate() {
         if sg.name.contains("BUS") || sg.name.contains("GND") || sg.name.contains("OUT") {
-            eprintln!("SG{} name={:?} code={} hier_pins={:?} hier_ports={:?} parent={:?} children={:?}", i, sg.name, sg.code, sg.hier_sheet_pins.iter().map(|p| (p.at, p.connection.local_name.clone(), p.connection.name.clone())).collect::<Vec<_>>(), sg.hier_ports.iter().map(|p| (p.at, p.connection.local_name.clone(), p.connection.name.clone())).collect::<Vec<_>>(), sg.hier_parent_index, sg.hier_child_indexes);
+            eprintln!(
+                "SG{} name={:?} code={} hier_pins={:?} hier_ports={:?} parent={:?} children={:?}",
+                i,
+                sg.name,
+                sg.code,
+                sg.hier_sheet_pins
+                    .iter()
+                    .map(|p| (
+                        p.at,
+                        p.connection.local_name.clone(),
+                        p.connection.name.clone()
+                    ))
+                    .collect::<Vec<_>>(),
+                sg.hier_ports
+                    .iter()
+                    .map(|p| (
+                        p.at,
+                        p.connection.local_name.clone(),
+                        p.connection.name.clone()
+                    ))
+                    .collect::<Vec<_>>(),
+                sg.hier_parent_index,
+                sg.hier_child_indexes
+            );
         }
         for bp in &sg.base_pins {
             if let Some(reference) = &bp.reference {
@@ -1917,4 +1952,114 @@ fn upstream_connectivity_algo_issue17771_bus_implicit_hierarchy() {
         tp_codes["TP102"], tp_codes["TP402"],
         "TP102 and TP402 should be on the same net (m.X.Y.Z2)"
     );
+}
+
+// Upstream: qa/tests/eeschema/test_label_bus_connectivity.cpp
+// (BOOST_FIXTURE_TEST_CASE LabelNetToBusConnectivity / BusLabelFullRecalculation,
+// issue #18605): a label naming a vector bus attached to a bus wire gives the
+// wire's connection the full member expansion after Recalculate; while the label
+// still names a plain net the bus wire has no members. ki2's batch CLI path always
+// runs a full Recalculate, so the post-rename steady state equals the fresh-recalc
+// shape asserted here; the incremental SetText-then-Recalculate(false) sequence is
+// editor-only. The bus-wire connection state is observed through the subgraph the
+// label and wire share (upstream checks SCH_CONNECTION on the wire at the same path).
+#[test]
+fn upstream_bus_label_gives_connected_bus_wire_its_members() {
+    fn build_with_label(
+        label_text: &str,
+    ) -> (
+        std::path::PathBuf,
+        std::rc::Rc<crate::connectivity::ReducedProjectNetGraph>,
+    ) {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let path = env::temp_dir().join(format!(
+            "ki2_label_bus_{}_{}.kicad_sch",
+            label_text.replace(['[', ']', '.'], "_"),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            format!(
+                r#"(kicad_sch
+  (version 20260306)
+  (generator "ki2")
+  (uuid "73060000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (bus (pts (xy 0 0) (xy 50 0)))
+  (label "{label_text}" (at 25 0 0) (effects (font (size 1 1)))))
+"#
+            ),
+        )
+        .expect("write schematic");
+        let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let graph = project.reduced_project_net_graph(false);
+        (path, graph)
+    }
+
+    // Initial state of ::LabelNetToBusConnectivity: plain net name on the bus
+    // wire — the shared connection is not a bus and has no members.
+    let (path, graph) = build_with_label("test");
+    assert!(
+        graph
+            .subgraphs
+            .iter()
+            .filter(|sg| sg.name == "/test")
+            .all(|sg| sg.resolved_connection.members.is_empty()
+                && !crate::connectivity::reduced_connection_is_bus(
+                    sg.resolved_connection.connection_type
+                )),
+        "plain label on bus wire must not produce bus members"
+    );
+    let _ = std::fs::remove_file(&path);
+
+    // ::LabelNetToBusConnectivity final state: label renamed to "test[0..7]"
+    // gives the wire's connection 8 members (test0..test7) after Recalculate.
+    let (path, graph) = build_with_label("test[0..7]");
+    let subgraph = graph
+        .subgraphs
+        .iter()
+        .find(|sg| sg.name == "/test[0..7]")
+        .expect("bus subgraph for test[0..7]");
+    assert!(crate::connectivity::reduced_connection_is_bus(
+        subgraph.resolved_connection.connection_type
+    ));
+    let member_names: Vec<&str> = subgraph
+        .resolved_connection
+        .members
+        .iter()
+        .map(|member| member.full_local_name.as_str())
+        .collect();
+    assert_eq!(
+        member_names,
+        vec![
+            "/test0", "/test1", "/test2", "/test3", "/test4", "/test5", "/test6", "/test7"
+        ],
+        "bus wire should have the 8 members of test[0..7] after the label rename"
+    );
+    let _ = std::fs::remove_file(&path);
+
+    // ::BusLabelFullRecalculation: label "DATA[0..3]" gives 4 members (DATA0..DATA3).
+    let (path, graph) = build_with_label("DATA[0..3]");
+    let subgraph = graph
+        .subgraphs
+        .iter()
+        .find(|sg| sg.name == "/DATA[0..3]")
+        .expect("bus subgraph for DATA[0..3]");
+    let member_names: Vec<&str> = subgraph
+        .resolved_connection
+        .members
+        .iter()
+        .map(|member| member.full_local_name.as_str())
+        .collect();
+    assert_eq!(
+        member_names,
+        vec!["/DATA0", "/DATA1", "/DATA2", "/DATA3"],
+        "bus wire should have the 4 members of DATA[0..3]"
+    );
+    let _ = std::fs::remove_file(&path);
 }
