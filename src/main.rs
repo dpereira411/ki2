@@ -12,6 +12,14 @@ use ki2::netlist::{render_reduced_kicad_netlist, render_reduced_xml_netlist};
 use ki2::parser::parse_schematic_file;
 use serde_json::json;
 
+// upstream: CLI::EXIT_CODES (include/cli/exit_codes.h)
+const EXIT_SUCCESS: i32 = 0;
+const EXIT_ERR_ARGS: i32 = 1;
+const EXIT_ERR_UNKNOWN: i32 = 2;
+const EXIT_ERR_INVALID_INPUT_FILE: i32 = 3;
+const EXIT_ERR_INVALID_OUTPUT_CONFLICT: i32 = 4;
+const EXIT_ERR_RC_VIOLATIONS: i32 = 5;
+
 fn main() {
     raise_process_stack_limit_best_effort();
     let exit_code = run_cli_command();
@@ -137,7 +145,8 @@ impl ErcSeverityMask {
 // command-owned argument parsing instead of ad-hoc test helpers.
 fn print_usage_and_exit() -> ! {
     eprint!("{}", usage_text());
-    std::process::exit(2);
+    // upstream: CLI::EXIT_CODES::ERR_ARGS for argparser failures
+    std::process::exit(EXIT_ERR_ARGS);
 }
 
 // upstream: CLI argparser --help handling (prints usage to stdout, exit 0)
@@ -368,8 +377,8 @@ fn run_erc_command(args: Vec<String>) -> i32 {
                 "report" | "text" => ErcOutputFormat::Text,
                 "json" => ErcOutputFormat::Json,
                 _ => {
-                    eprintln!("invalid report format");
-                    return 2;
+                    eprintln!("Invalid report format");
+                    return EXIT_ERR_ARGS;
                 }
             };
         } else if arg == "--units" {
@@ -381,8 +390,8 @@ fn run_erc_command(args: Vec<String>) -> i32 {
                 "in" => ErcReportUnits::Inches,
                 "mils" => ErcReportUnits::Mils,
                 _ => {
-                    eprintln!("invalid units specified");
-                    return 2;
+                    eprintln!("Invalid units specified");
+                    return EXIT_ERR_ARGS;
                 }
             };
         } else if arg == "--severity-all" {
@@ -475,9 +484,9 @@ fn execute_erc_command_on_worker_stack(config: ErcCommandConfig) -> i32 {
 fn execute_erc_command_inner(config: ErcCommandConfig) -> i32 {
     let loaded = match load_schematic_tree(Path::new(&config.path)) {
         Ok(loaded) => loaded,
-        Err(err) => {
-            eprintln!("{err}");
-            return 1;
+        Err(_) => {
+            eprintln!("Failed to load schematic");
+            return EXIT_ERR_INVALID_INPUT_FILE;
         }
     };
 
@@ -523,13 +532,13 @@ fn execute_erc_command_inner(config: ErcCommandConfig) -> i32 {
 
     if let Err(err) = fs::write(&output_path, report) {
         eprintln!("failed to write ERC report: {err}");
-        return 1;
+        return EXIT_ERR_INVALID_OUTPUT_CONFLICT;
     }
 
     if config.exit_code_violations && !filtered_diagnostics.is_empty() {
-        1
+        EXIT_ERR_RC_VIOLATIONS
     } else {
-        0
+        EXIT_SUCCESS
     }
 }
 
@@ -569,8 +578,8 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
                 "xml" | "kicadxml" => NetlistOutputFormat::Xml,
                 "kicad" | "kicadsexpr" => NetlistOutputFormat::Kicad,
                 _ => {
-                    eprintln!("invalid netlist format");
-                    return 2;
+                    eprintln!("Invalid format");
+                    return EXIT_ERR_ARGS;
                 }
             };
         } else if path.is_none() {
@@ -586,15 +595,19 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
     };
 
     let path = PathBuf::from(path);
+    if !path.exists() {
+        eprintln!("Schematic file does not exist or is not accessible");
+        return EXIT_ERR_INVALID_INPUT_FILE;
+    }
     let output_path = output.map(PathBuf::from).unwrap_or_else(|| match format {
         NetlistOutputFormat::Xml => path.with_extension("xml"),
         NetlistOutputFormat::Kicad => path.with_extension("net"),
     });
     let loaded = match load_schematic_tree(&path) {
         Ok(loaded) => loaded,
-        Err(err) => {
-            eprintln!("{err}");
-            return 1;
+        Err(_) => {
+            eprintln!("Failed to load schematic");
+            return EXIT_ERR_INVALID_INPUT_FILE;
         }
     };
     let mut project = SchematicProject::from_load_result(loaded);
@@ -620,22 +633,26 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
             Ok(content) => content,
             Err(error) => {
                 eprintln!("failed to render netlist: {error}");
-                return 1;
+                return EXIT_ERR_UNKNOWN;
             }
         },
     };
 
-    if let Err(err) = ensure_output_parent_dir(&output_path).and_then(|()| fs::write(&output_path, content)) {
+    if ensure_output_parent_dir(&output_path).is_err() {
+        eprintln!("Failed to create output directory");
+        return EXIT_ERR_INVALID_OUTPUT_CONFLICT;
+    }
+    if let Err(err) = fs::write(&output_path, content) {
         eprintln!(
             "failed to write netlist '{}': {}",
             output_path.display(),
             err
         );
-        return 1;
+        return EXIT_ERR_UNKNOWN;
     }
 
     println!("wrote netlist {}", output_path.display());
-    0
+    EXIT_SUCCESS
 }
 
 // upstream: EESCHEMA_JOBS_HANDLER::JobExportBom() (CLI-selected options via
@@ -730,11 +747,15 @@ fn run_bom_command(args: Vec<String>) -> i32 {
     };
     let path = PathBuf::from(path);
 
+    if !path.exists() {
+        eprintln!("Schematic file does not exist or is not accessible");
+        return EXIT_ERR_INVALID_INPUT_FILE;
+    }
     let loaded = match load_schematic_tree(&path) {
         Ok(loaded) => loaded,
-        Err(err) => {
-            eprintln!("{err}");
-            return 1;
+        Err(_) => {
+            eprintln!("Failed to load schematic");
+            return EXIT_ERR_INVALID_INPUT_FILE;
         }
     };
     let mut project = SchematicProject::from_load_result(loaded);
@@ -793,7 +814,7 @@ fn run_bom_command(args: Vec<String>) -> i32 {
                 },
                 None => {
                     eprintln!("BOM preset '{preset_name}' not found");
-                    return 1;
+                    return EXIT_ERR_UNKNOWN;
                 }
             },
         }
@@ -853,7 +874,7 @@ fn run_bom_command(args: Vec<String>) -> i32 {
             Some(fmt) => format = fmt,
             None => {
                 eprintln!("BOM format preset '{fmt_preset_name}' not found");
-                return 1;
+                return EXIT_ERR_UNKNOWN;
             }
         }
     }
@@ -898,9 +919,13 @@ fn run_bom_command(args: Vec<String>) -> i32 {
         };
 
         let content = ki2::bom::render_bom(&project, &preset, &format);
-        if let Err(err) = ensure_output_parent_dir(&output_path).and_then(|()| fs::write(&output_path, content)) {
+        if ensure_output_parent_dir(&output_path).is_err() {
+            eprintln!("Failed to create output directory");
+            return EXIT_ERR_INVALID_OUTPUT_CONFLICT;
+        }
+        if let Err(err) = fs::write(&output_path, content) {
             eprintln!("failed to write bill of materials '{}': {}", output_path.display(), err);
-            return 1;
+            return EXIT_ERR_UNKNOWN;
         }
         println!("Wrote bill of materials to '{}'.", output_path.display());
     }
@@ -955,11 +980,15 @@ fn run_python_bom_command(args: Vec<String>) -> i32 {
         default
     });
 
+    if !path.exists() {
+        eprintln!("Schematic file does not exist or is not accessible");
+        return EXIT_ERR_INVALID_INPUT_FILE;
+    }
     let loaded = match load_schematic_tree(&path) {
         Ok(loaded) => loaded,
-        Err(err) => {
-            eprintln!("{err}");
-            return 1;
+        Err(_) => {
+            eprintln!("Failed to load schematic");
+            return EXIT_ERR_INVALID_INPUT_FILE;
         }
     };
     let project = SchematicProject::from_load_result(loaded);
@@ -974,13 +1003,17 @@ fn run_python_bom_command(args: Vec<String>) -> i32 {
     }
 
     let content = ki2::netlist::render_reduced_python_bom_xml_netlist(&project);
-    if let Err(err) = ensure_output_parent_dir(&output_path).and_then(|()| fs::write(&output_path, content)) {
+    if ensure_output_parent_dir(&output_path).is_err() {
+        eprintln!("Failed to create output directory");
+        return EXIT_ERR_INVALID_OUTPUT_CONFLICT;
+    }
+    if let Err(err) = fs::write(&output_path, content) {
         eprintln!(
             "failed to write bill of materials '{}': {}",
             output_path.display(),
             err
         );
-        return 1;
+        return EXIT_ERR_UNKNOWN;
     }
     println!("Wrote bill of materials to '{}'.", output_path.display());
     0

@@ -6716,6 +6716,94 @@ fn erc_custom_drawing_sheet_skips_dummy_context_on_cli_path() {
     let _ = fs::remove_dir(dir);
 }
 
+// upstream: CLI::EXIT_CODES (include/cli/exit_codes.h) — ERR_ARGS=1,
+//   ERR_UNKNOWN=2, ERR_INVALID_INPUT_FILE=3,
+//   ERR_INVALID_OUTPUT_CONFLICT=4, ERR_RC_VIOLATIONS=5 — as returned by
+//   SCH_EXPORT_NETLIST_COMMAND/SCH_ERC_COMMAND doPerform and the
+//   EESCHEMA_JOBS_HANDLER job functions. Verified against kicad-cli
+//   10.0.0 exit codes and stderr messages.
+#[test]
+fn cli_exit_codes_match_kicad_cli() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_exit_codes_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let bad_path = dir.join("bad.kicad_sch");
+    fs::write(&bad_path, "(kicad_sch (bogus_token 1 2))").expect("write bad schematic");
+    let run = |args: &[&str]| {
+        let output = Command::new(ki2_binary())
+            .args(args)
+            .output()
+            .expect("run ki2");
+        (
+            output.status.code().expect("exit code"),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+
+    let (code, stderr) = run(&[
+        "netlist",
+        "--format",
+        "xml",
+        "--output",
+        dir.join("out.xml").to_str().expect("path"),
+        dir.join("missing.kicad_sch").to_str().expect("path"),
+    ]);
+    assert_eq!(code, 3, "{stderr}");
+    assert!(stderr.contains("Schematic file does not exist or is not accessible"), "{stderr}");
+
+    let (code, stderr) = run(&[
+        "netlist",
+        "--format",
+        "xml",
+        "--output",
+        dir.join("out.xml").to_str().expect("path"),
+        bad_path.to_str().expect("path"),
+    ]);
+    assert_eq!(code, 3, "{stderr}");
+    assert!(stderr.contains("Failed to load schematic"), "{stderr}");
+
+    let (code, stderr) = run(&[
+        "netlist",
+        "--format",
+        "bogus",
+        "--output",
+        dir.join("out.xml").to_str().expect("path"),
+        bad_path.to_str().expect("path"),
+    ]);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("Invalid format"), "{stderr}");
+
+    let (code, _) = run(&["netlist"]);
+    assert_eq!(code, 1);
+
+    // ERC with violations: 0 normally, ERR_RC_VIOLATIONS (5) with the flag.
+    let fixture = support::upstream_fixture(
+        "netlists/noconnects/noconnects.kicad_sch",
+    );
+    let (code, _) = run(&[
+        "erc",
+        "--output",
+        dir.join("erc.rpt").to_str().expect("path"),
+        fixture.to_str().expect("path"),
+    ]);
+    assert_eq!(code, 0);
+    let (code, _) = run(&[
+        "erc",
+        "--exit-code-violations",
+        "--output",
+        dir.join("erc.rpt").to_str().expect("path"),
+        fixture.to_str().expect("path"),
+    ]);
+    assert_eq!(code, 5);
+
+    let _ = fs::remove_dir_all(dir);
+}
+
 #[test]
 fn worksheet_parser_rejects_unknown_items_and_tbtext_children() {
     // upstream: DRAWING_SHEET_PARSER::Parse() default: Unexpected();

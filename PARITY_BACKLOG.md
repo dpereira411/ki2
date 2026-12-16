@@ -2208,6 +2208,13 @@ Simulation:
    - remaining CLI/report work is schema/config fidelity, not local connectivity rebuilds
 
 5. Final parser diagnostic wording polish
+   - CLI exit codes aligned 2026-12-16 (`CLI::EXIT_CODES`: args=1,
+     unknown/write-fail=2, invalid input=3, output-conflict=4,
+     violations=5) with native stderr messages for netlist/erc/bom/
+     python-bom failure modes (regression
+     `cli_exit_codes_match_kicad_cli`); remaining wording gaps are the
+     flat ki2 usage text vs native per-command argparse help and wx
+     timestamped write-error lines
 
 6. Simulation-model parity last
 
