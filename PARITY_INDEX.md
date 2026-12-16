@@ -473,9 +473,10 @@ Allowed `local_kind` values:
       value differential for pin functions
   blocker: real operating-point data unported (OP branches port the
     no-operating-point-data placeholders only, symbol and label sides);
-    rule-area containment uses the reduced field-box projection (raw field
-    text width), so symbols near an area border can differ from upstream's
-    shown-text boxes
+    rule-area containment uses live (instance-applied) field texts but
+    still measures text-variable tokens at literal width, so symbols near
+    an area border whose shown text differs in width can differ from
+    upstream's shown-text boxes
   notes: token matching is case-sensitive (IsSameAs) after the
     case-insensitive field loop, matching upstream branch order
 

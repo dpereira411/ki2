@@ -36282,6 +36282,58 @@ fn cli_bom_variant_excludes_variant_excluded_from_bom() {
 }
 
 #[test]
+fn cli_bom_excludes_symbol_contained_in_excluded_rule_area() {
+    // upstream: SCH_ITEM::ResolveExcludedFromBOM consults rule areas
+    // in the item's rule-area cache; a symbol whose field box enters
+    // an (in_bom no) rule area is excluded. Native-verified with
+    // kicad-cli 10.0.0 (R1 contained via long Value field, excluded;
+    // control R2 outside remains).
+    let dir = env::temp_dir().join(format!(
+        "ki2_bom_rule_area_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("root.kicad_sch");
+    let output_path = root_path.with_extension("csv");
+    let src = r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "74000000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (lib_symbols
+    (symbol "TEST:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "R_1_1"
+        (pin passive line (at 5.08 0 0) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))))))
+  (rule_area (polyline (pts (xy 0 0) (xy 30 0) (xy 30 20) (xy 0 20)) (stroke (width 0) (type dash)) (fill (type none)) (uuid "74000000-0000-0000-0000-0000000000aa")) (in_bom no))
+  (symbol (lib_id "TEST:R") (at 42 10 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a1")
+    (property "Reference" "R1" (id 0) (at 42 8 0) (effects (font (size 1 1))))
+    (property "Value" "VERYLONGVALUESTRINGGGGGGGGG" (id 1) (at 45 10 0) (effects (font (size 1.27 1.27)) (justify right)))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-000000000001/74000000-0000-0000-0000-0000000000a1" (reference "R1") (unit 1)))))
+  (symbol (lib_id "TEST:R") (at 60 10 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a2")
+    (property "Reference" "R2" (id 0) (at 60 8 0) (effects (font (size 1 1))))
+    (property "Value" "control" (id 1) (at 60 12 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-000000000001/74000000-0000-0000-0000-0000000000a2" (reference "R2") (unit 1)))))
+)"#;
+    fs::write(&root_path, src).expect("write root");
+
+    let output = Command::new(ki2_binary())
+        .args(["bom", root_path.to_str().expect("path string")])
+        .output()
+        .expect("run ki2 bom");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report = fs::read_to_string(&output_path).expect("read bom");
+    assert!(!report.contains("\"R1\""), "{report}");
+    assert!(report.contains("\"R2\",\"control\""), "{report}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn cli_python_bom_filters_excluded_stacked_pin_nodes() {
     let path = temp_schematic(
         "cli_python_bom_stacked",

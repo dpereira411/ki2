@@ -291,23 +291,62 @@ fn symbol_flag_for_variant(
         BomFlag::ExcludedFromSim => excluded_from_sim,
     };
 
-    if let Some(variant_name) = project.current_variant() {
+    let own_flag = if let Some(variant_name) = project.current_variant() {
         if let Some(variant) = symbol
             .instances
             .iter()
             .find(|instance| instance.path == sheet_path.instance_path)
             .and_then(|instance| instance.variants.get(variant_name))
         {
-            return pick(
+            pick(
                 variant.dnp,
                 variant.in_bom,
                 variant.on_board,
                 variant.excluded_from_sim,
-            );
+            )
+        } else {
+            pick(base.0, base.1, base.2, base.3)
         }
-    }
+    } else {
+        pick(base.0, base.1, base.2, base.3)
+    };
 
-    pick(base.0, base.1, base.2, base.3)
+    // upstream: SCH_ITEM::ResolveExcludedFromBOM/Board/Sim/DNP also
+    //   consults rule areas in the item's rule-area cache
+    own_flag
+        || {
+            let schematic = project.schematic(&sheet_path.schematic_path);
+            let item_index = schematic.and_then(|schematic| {
+                symbol
+                    .uuid
+                    .as_deref()
+                    .and_then(|uuid| project.symbol_item_index_for_uuid(schematic, uuid))
+            });
+            match (schematic, item_index) {
+                (Some(schematic), Some(item_index)) => {
+                    crate::connectivity::reduced_symbol_in_excluded_rule_area(
+                        schematic,
+                        sheet_path,
+                        item_index,
+                        match flag {
+                            BomFlag::Dnp => {
+                                crate::connectivity::ReducedRuleAreaExcludeFlag::Dnp
+                            }
+                            BomFlag::ExcludedFromBom => {
+                                crate::connectivity::ReducedRuleAreaExcludeFlag::Bom
+                            }
+                            BomFlag::ExcludedFromBoard => {
+                                crate::connectivity::ReducedRuleAreaExcludeFlag::Board
+                            }
+                            BomFlag::ExcludedFromSim => {
+                                crate::connectivity::ReducedRuleAreaExcludeFlag::Sim
+                            }
+                        },
+                    )
+                }
+                _ => false,
+            }
+        }
 }
 
 // upstream: SCH_REFERENCE::Split() in eeschema/sch_reference_list.cpp
