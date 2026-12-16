@@ -3244,3 +3244,324 @@ fn live_label_name_caches_use_shown_text_names() {
     assert!(!caches.global_names.contains("RESOLVED"));
 }
 
+
+// upstream: CONNECTION_GRAPH::updateItemConnectivity() layered point copies +
+//   processSubGraphs() m_connected_bus_item bus linking (Stage 1 owner:
+//   connection_subgraph.rs::synthesize_layered_connection_components)
+#[test]
+fn layered_synthesis_links_bus_entry_across_bus_and_wire_layers() {
+    // Bus along y=0 (item 0), bus entry at the bus midpoint (item 1,
+    // wire side hanging down to y=-2.54), wire along y=-2.54 (item 2).
+    let schematic = Schematic {
+        path: std::path::PathBuf::from("root.kicad_sch"),
+        version: 20260306,
+        generator: "ki2".to_string(),
+        generator_version: None,
+        root_sheet: crate::model::RootSheet {
+            uuid: Some("root-sheet".to_string()),
+        },
+        screen: Screen {
+            file_format_version_at_load: None,
+            uuid: None,
+            paper: None,
+            page: None,
+            root_sheet_page: None,
+            page_number: None,
+            page_count: None,
+            virtual_page_number: None,
+            content_modified: false,
+            title_block: None,
+            embedded_fonts: None,
+            embedded_files: Vec::new(),
+            parse_warnings: Vec::new(),
+            bus_aliases: Vec::new(),
+            lib_symbols: Vec::new(),
+            text_offset_ratio: 0.15,
+            is_root_screen: false,
+            sheet_path_occurrences: 1,
+            default_wire_width_iu: 1524,
+            default_bus_width_iu: 3048,
+            items: vec![
+                SchItem::Bus(crate::model::Line {
+                    kind: crate::model::LineKind::Bus,
+                    points: vec![[0.0, 0.0], [10.0, 0.0]],
+                    has_stroke: false,
+                    stroke: None,
+                    uuid: None,
+                }),
+                SchItem::BusEntry(crate::model::BusEntry {
+                    at: [5.0, 0.0],
+                    size: [0.0, -2.54],
+                    has_stroke: false,
+                    stroke: None,
+                    uuid: None,
+                }),
+                SchItem::Wire(crate::model::Line {
+                    kind: crate::model::LineKind::Wire,
+                    points: vec![[5.0, -2.54], [12.0, -2.54]],
+                    has_stroke: false,
+                    stroke: None,
+                    uuid: None,
+                }),
+            ],
+            sheet_instances: Vec::new(),
+            symbol_instances: Vec::new(),
+        },
+    };
+    let sheet_path = crate::loader::LoadedSheetPath {
+        schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+        instance_path: String::new(),
+        symbol_path: "/root".to_string(),
+        sheet_uuid: Some("root-sheet".to_string()),
+        sheet_name: Some("Root".to_string()),
+        page: None,
+        sheet_number: 1,
+        sheet_count: 1,
+    };
+    let inputs = ReducedProjectGraphInputs {
+        schematics: std::slice::from_ref(&schematic),
+        sheet_paths: std::slice::from_ref(&sheet_path),
+        project: None,
+        current_variant: None,
+    };
+    let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
+    let occurrence =
+        crate::connectivity::update_item_connectivity(&inputs, &schematic, &sheet_path, &screen_index, None);
+
+    // upstream: m_connected_bus_item — the entry's bus-side midpoint has
+    // no ConnectedItems edge to the bus; the link lives in the cache map.
+    assert_eq!(
+        occurrence.connected_bus_items.len(),
+        1,
+        "entry-to-bus link recorded"
+    );
+
+    let (components, _, _) = crate::connectivity::cache_derived_connection_components(
+        &occurrence,
+        &schematic,
+        &sheet_path,
+        None,
+        None,
+    );
+
+    let has_pair = |a: usize, ka: crate::connectivity::ConnectionMemberKind,
+                    b: usize, kb: crate::connectivity::ConnectionMemberKind| {
+        components.iter().any(|component| {
+            component.source_items.get(&a).is_some_and(|kinds| kinds.contains(&ka))
+                && component.source_items.get(&b).is_some_and(|kinds| kinds.contains(&kb))
+        })
+    };
+    // Bus entry joins the bus on the bus layer (midpoint m_connected_bus_item
+    // linking) and the wire on the wire layer, but bus and wire never share
+    // a component: the layered split keeps them apart.
+    assert!(
+        has_pair(1, crate::connectivity::ConnectionMemberKind::BusEntry,
+                 0, crate::connectivity::ConnectionMemberKind::Bus),
+        "bus entry must share a component with the bus: {components:#?}"
+    );
+    assert!(
+        has_pair(1, crate::connectivity::ConnectionMemberKind::BusEntry,
+                 2, crate::connectivity::ConnectionMemberKind::Wire),
+        "bus entry must share a component with the wire: {components:#?}"
+    );
+    assert!(
+        !has_pair(0, crate::connectivity::ConnectionMemberKind::Bus,
+                  2, crate::connectivity::ConnectionMemberKind::Wire),
+        "bus and wire sides must stay in separate layered components: {components:#?}"
+    );
+}
+
+// upstream: CONNECTION_GRAPH::updateItemConnectivity() — a symbol pin at a bus
+//   interior point propagates to nothing (the bus item has no member there and
+//   SCH_PIN pins do not pair with bus segments), so it stays its own component
+#[test]
+fn layered_synthesis_keeps_interior_symbol_pin_out_of_bus_component() {
+    let mut symbol = crate::model::Symbol::new();
+    symbol.at = [7.0, 0.0];
+    let mut lib_symbol = crate::model::LibSymbol::new("Test:Part".to_string());
+    let mut pin = crate::model::LibDrawItem::new("pin", 1, 1);
+    pin.number = Some("1".to_string());
+    pin.name = Some("P".to_string());
+    pin.electrical_type = Some("passive".to_string());
+    pin.at = Some([0.0, 0.0]);
+    lib_symbol.units[0].draw_items.push(pin);
+    symbol.lib_symbol = Some(lib_symbol);
+    symbol.pins = vec![crate::model::SymbolPin::new("1".to_string())];
+
+    let schematic = Schematic {
+        path: std::path::PathBuf::from("root.kicad_sch"),
+        version: 20260306,
+        generator: "ki2".to_string(),
+        generator_version: None,
+        root_sheet: crate::model::RootSheet {
+            uuid: Some("root-sheet".to_string()),
+        },
+        screen: Screen {
+            file_format_version_at_load: None,
+            uuid: None,
+            paper: None,
+            page: None,
+            root_sheet_page: None,
+            page_number: None,
+            page_count: None,
+            virtual_page_number: None,
+            content_modified: false,
+            title_block: None,
+            embedded_fonts: None,
+            embedded_files: Vec::new(),
+            parse_warnings: Vec::new(),
+            bus_aliases: Vec::new(),
+            lib_symbols: Vec::new(),
+            text_offset_ratio: 0.15,
+            is_root_screen: false,
+            sheet_path_occurrences: 1,
+            default_wire_width_iu: 1524,
+            default_bus_width_iu: 3048,
+            items: vec![
+                SchItem::Bus(crate::model::Line {
+                    kind: crate::model::LineKind::Bus,
+                    points: vec![[0.0, 0.0], [10.0, 0.0]],
+                    has_stroke: false,
+                    stroke: None,
+                    uuid: None,
+                }),
+                SchItem::Symbol(symbol),
+            ],
+            sheet_instances: Vec::new(),
+            symbol_instances: Vec::new(),
+        },
+    };
+    let sheet_path = crate::loader::LoadedSheetPath {
+        schematic_path: std::path::PathBuf::from("root.kicad_sch"),
+        instance_path: String::new(),
+        symbol_path: "/root".to_string(),
+        sheet_uuid: Some("root-sheet".to_string()),
+        sheet_name: Some("Root".to_string()),
+        page: None,
+        sheet_number: 1,
+        sheet_count: 1,
+    };
+    let inputs = ReducedProjectGraphInputs {
+        schematics: std::slice::from_ref(&schematic),
+        sheet_paths: std::slice::from_ref(&sheet_path),
+        project: None,
+        current_variant: None,
+    };
+    let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
+    let occurrence =
+        crate::connectivity::update_item_connectivity(&inputs, &schematic, &sheet_path, &screen_index, None);
+    let (components, _, _) = crate::connectivity::cache_derived_connection_components(
+        &occurrence,
+        &schematic,
+        &sheet_path,
+        None,
+        None,
+    );
+
+    // The pin lands on the bus interior (7.0, 0.0); the bus item only has
+    // members at its endpoints, so the pin must not join the bus component.
+    let pin_component = components.iter().find(|component| {
+        component
+            .members
+            .iter()
+            .any(|member| member.kind == crate::connectivity::ConnectionMemberKind::SymbolPin)
+    });
+    let pin_component = pin_component.expect("pin member present in synthesis");
+    assert!(
+        !pin_component
+            .source_items
+            .contains_key(&0),
+        "interior pin must not join the bus component: {components:#?}"
+    );
+}
+
+// upstream: bus_connection fixture — layered synthesis must keep bus and wire
+//   members at shared points in separate layered components (bus_connection
+//   plus bus_entries coverage over a real upstream screen)
+#[test]
+fn layered_synthesis_keeps_bus_wire_layers_apart_on_bus_connection_fixture() {
+    let path = std::path::Path::new(
+        "tests/upstream/kicad/qa/data/eeschema/netlists/bus_connection/bus_connection.kicad_sch",
+    );
+    let loaded = crate::loader::load_schematic_tree(path).expect("load");
+    let project = crate::core::SchematicProject::from_load_result(loaded);
+    let inputs = ReducedProjectGraphInputs {
+        schematics: &project.schematics,
+        sheet_paths: &project.sheet_paths,
+        project: project.project.as_ref(),
+        current_variant: None,
+    };
+    for sch in &project.schematics {
+        let sheet_path = project
+            .sheet_paths
+            .iter()
+            .find(|p| p.schematic_path == sch.path)
+            .expect("sheet path");
+        let screen_index = crate::screen_rtree::ScreenItemIndex::new(&sch.screen);
+        let occurrence =
+            crate::connectivity::update_item_connectivity(&inputs, sch, sheet_path, &screen_index, None);
+        let (components, _, _) = crate::connectivity::cache_derived_connection_components(
+            &occurrence,
+            sch,
+            sheet_path,
+            None,
+            None,
+        );
+        // Layering invariant: no component holds a Bus member and a Wire
+        // member at the same point (they must be split into layer copies).
+        for component in &components {
+            for left in &component.members {
+                for right in &component.members {
+                    if left.kind == crate::connectivity::ConnectionMemberKind::Bus
+                        && right.kind == crate::connectivity::ConnectionMemberKind::Wire
+                        && crate::connectivity::point_key(left.at)
+                            == crate::connectivity::point_key(right.at)
+                    {
+                        panic!(
+                            "bus and wire members share a layered component at {:?}: {component:#?}",
+                            left.at
+                        );
+                    }
+                }
+            }
+        }
+        // Bus entries ride their bus via the connected_bus_items midpoint
+        // link: each entry shares a component with a bus item.
+        let entry_indexes: Vec<usize> = sch
+            .screen
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                matches!(item, SchItem::BusEntry(_)).then_some(index)
+            })
+            .collect();
+        for entry_index in entry_indexes {
+            assert!(
+                components.iter().any(|component| {
+                    component
+                        .source_items
+                        .get(&entry_index)
+                        .is_some_and(|kinds| {
+                            kinds.contains(&crate::connectivity::ConnectionMemberKind::BusEntry)
+                        })
+                        && component
+                            .source_items
+                            .iter()
+                            .any(|(other, kinds)| {
+                                *other != entry_index
+                                    && sch
+                                        .screen
+                                        .items
+                                        .get(*other)
+                                        .is_some_and(|item| matches!(item, SchItem::Bus(_)))
+                                    && kinds
+                                        .contains(&crate::connectivity::ConnectionMemberKind::Bus)
+                            })
+                }),
+                "bus entry {entry_index} must share a component with its bus on {}: {components:#?}",
+                sch.path.display()
+            );
+        }
+    }
+}
