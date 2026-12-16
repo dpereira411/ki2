@@ -23037,7 +23037,7 @@ pub(crate) fn reduced_project_pin_not_connected_candidates(
 
         if !has_other_connections
             && pin.electrical_type.as_deref() != Some("no_connect")
-            && pin.electrical_type.as_deref() != Some("not_connected")
+            && pin.electrical_type.as_deref() != Some("free")
         {
             candidates.push(ReducedProjectPinNotConnectedCandidate {
                 pin_schematic_path: pin.schematic_path.clone(),
@@ -23056,7 +23056,7 @@ pub(crate) fn reduced_project_pin_not_connected_candidates(
             for test_pin in &pins {
                 if test_pin.is_power_symbol
                     && test_pin.electrical_type.as_deref() != Some("no_connect")
-                    && test_pin.electrical_type.as_deref() != Some("not_connected")
+                    && test_pin.electrical_type.as_deref() != Some("free")
                     && !reduced_project_pin_has_point_local_connection(&subgraph, test_pin)
                 {
                     candidates.push(ReducedProjectPinNotConnectedCandidate {
@@ -23204,7 +23204,7 @@ fn live_reduced_project_pin_not_connected_candidates(
 
         if !has_other_connections
             && pin.borrow().pin.electrical_type.as_deref() != Some("no_connect")
-            && pin.borrow().pin.electrical_type.as_deref() != Some("not_connected")
+            && pin.borrow().pin.electrical_type.as_deref() != Some("free")
         {
             let pin_borrowed = pin.borrow();
             candidates.push(ReducedProjectPinNotConnectedCandidate {
@@ -23225,7 +23225,7 @@ fn live_reduced_project_pin_not_connected_candidates(
                 let test_pin_borrowed = test_pin.borrow();
                 if test_pin_borrowed.pin.is_power_symbol
                     && test_pin_borrowed.pin.electrical_type.as_deref() != Some("no_connect")
-                    && test_pin_borrowed.pin.electrical_type.as_deref() != Some("not_connected")
+                    && test_pin_borrowed.pin.electrical_type.as_deref() != Some("free")
                     && !live_reduced_pin_has_point_local_connection(
                         &subgraph,
                         &test_pin_borrowed,
@@ -58880,6 +58880,52 @@ mod upstream_connectivity_algo_tests {
                 .filter(|d| d.code.contains("no-connect"))
                 .collect::<Vec<_>>()
         );
+    }
+
+    // Upstream: CONNECTION_GRAPH::ercCheckNoConnects pin-not-connected
+    // branch skips PT_NC and PT_NIC ("free") pins. ki2 gated on a dead
+    // "not_connected" string instead of canonical "free", so lone free
+    // pins incorrectly fired erc-pin-not-connected. Native-verified
+    // with kicad-cli 10.0.0 (free/NC silent, passive fires).
+    #[test]
+    fn upstream_free_pin_skips_pin_not_connected() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let run_case = |pin_type: &str| -> usize {
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos();
+            let path = env::temp_dir().join(format!(
+                "ki2_free_pin_{pin_type}_{stamp}.kicad_sch"
+            ));
+            let sch = format!(
+                r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (lib_symbols
+    (symbol "TEST:one"
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "one" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "one_1_1"
+        (pin {pin_type} line (at 5.08 0 0) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))))))
+  (symbol (lib_id "TEST:one") (at 20 20 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a1")
+    (property "Reference" "U1" (id 0) (at 20 20 0) (effects (font (size 1 1))))
+    (property "Value" "one" (id 1) (at 20 20 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-0000000000a1" (reference "U1") (unit 1)))))
+)"#
+            );
+            std::fs::write(&path, sch).expect("write schematic");
+            let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+            let project = crate::core::SchematicProject::from_load_result(loaded);
+            let diagnostics = crate::erc::run(&project);
+            let _ = std::fs::remove_file(&path);
+            diagnostics
+                .iter()
+                .filter(|d| d.code == "erc-pin-not-connected")
+                .count()
+        };
+        assert_eq!(run_case("free"), 0, "PT_NIC (free) pin must be skipped");
+        assert_eq!(run_case("no_connect"), 0, "PT_NC pin must be skipped");
+        assert_eq!(run_case("passive"), 1, "passive pin must fire");
     }
 
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp
