@@ -274,9 +274,12 @@ Allowed `local_kind` values:
   blocker: fuller graph-owned pin context, live sheet-path identity, and broader ERC settings surface
   notes: reduced nearest-conflict ordering now matches upstream `SCH_SHEET_PATH::Cmp()` gating,
     nearest same-sheet distance, and cross-sheet replacement/tie behavior under the default
-    heuristic metric; current KiCad source initializes `SM_HEURISTICS` and has no setter or
-    persistence path for its alternate enum branch, so `SM_VIOLATION_COUNT` is tracked as dormant
-    upstream code rather than an active config mismatch; marker attachment remains reduced
+    heuristic metric; net iteration follows the simulated m_nets hash order (same simulation as
+    TestMultUnitPinConflicts; video ERC still 1656=1656 against native); current KiCad source
+    initializes `SM_HEURISTICS` and has no setter or persistence path for its alternate enum
+    branch, so `SM_VIOLATION_COUNT` is tracked as dormant upstream code rather than an active
+    config mismatch; marker attachment remains reduced and the pin-context hash fallback
+    (pointer-ordered) is not simulated
 
 - upstream: CONNECTION_GRAPH::ercCheckLabels
   local: `src/connectivity.rs::reduced_project_label_connectivity_diagnostics` and

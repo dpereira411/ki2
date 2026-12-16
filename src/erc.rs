@@ -3288,22 +3288,29 @@ pub fn check_pin_to_pin(project: &SchematicProject) -> Vec<Diagnostic> {
     //   emits at most one missing-driver marker per name (the first
     //   non-power needing-driver pin, or the upgraded needsDriver pin).
     //   The reduced net map carries one entry per subgraph, so group here.
+    //   m_nets is an unordered_map: simulate its iteration order over the
+    //   collected entries (same codes as TestMultUnitPinConflicts) so
+    //   marker generation order matches upstream.
+    let collected_entries = collect_reduced_project_net_map(project, false);
+    let entry_keys: Vec<(String, i32)> = collected_entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (entry.name.clone(), (index + 1) as i32))
+        .collect();
+    let simulated_order = simulated_net_map_order(&entry_keys);
     let mut name_order: Vec<String> = Vec::new();
+    for entry_index in simulated_order {
+        let name = &collected_entries[entry_index].name;
+        if !name_order.contains(name) {
+            name_order.push(name.clone());
+        }
+    }
     let mut entries_by_name: std::collections::BTreeMap<
         String,
         Vec<crate::connectivity::ReducedProjectNetEntry>,
     > = std::collections::BTreeMap::new();
-    for entry in collect_reduced_project_net_map(project, false) {
-        if !entries_by_name.contains_key(&entry.name) {
-            name_order.push(entry.name.clone());
-        }
-        if !entries_by_name.contains_key(entry.name.as_str()) {
-            entries_by_name.insert(entry.name.clone(), Vec::new());
-        }
-        entries_by_name
-            .get_mut(entry.name.as_str())
-            .expect("net-map name bucket just ensured")
-            .push(entry);
+    for entry in collected_entries {
+        entries_by_name.entry(entry.name.clone()).or_default().push(entry);
     }
 
     for name in &name_order {
