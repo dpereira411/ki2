@@ -20809,7 +20809,10 @@ fn load_tree_normalizes_explicit_sim_param_field_values() {
             .as_ref()
             .map(|sim_model| sim_model.param_pairs.clone()),
         Some(vec![
-            ("gain".to_string(), "1M".to_string()),
+            // upstream: "1Meg" fails the SI grammar and is stored
+            //   verbatim (kicad-cli spice export probe218: roff=1MEG
+            //   and roff=1meg round-trip unchanged)
+            ("gain".to_string(), "1Meg".to_string()),
             ("bias".to_string(), "3300u".to_string()),
             ("extra".to_string(), "x y".to_string()),
         ])
@@ -20822,7 +20825,7 @@ fn load_tree_normalizes_explicit_sim_param_field_values() {
         Some(BTreeMap::from([
             ("bias".to_string(), "3300u".to_string()),
             ("extra".to_string(), "x y".to_string()),
-            ("gain".to_string(), "1M".to_string()),
+            ("gain".to_string(), "1Meg".to_string()),
         ]))
     );
 

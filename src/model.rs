@@ -2818,6 +2818,12 @@ fn normalize_sim_si_value(value: &str) -> Option<String> {
 }
 
 fn normalize_sim_si_suffix(suffix: &str) -> Option<String> {
+    // upstream: SIM_VALUE_PARSER SI grammar accepts only a single
+    //   unit-prefix char (a f p n u m k K M G T P E) or µ/μ after the
+    //   significand (garbageSuffix<SI> is empty); anything else
+    //   ("1Meg", "1MEG", "4.7nF") fails the parse and the value is
+    //   stored verbatim (verified against kicad-cli spice export:
+    //   roff=1MEG and roff=1meg round-trip unchanged)
     if suffix.is_empty() {
         return Some(String::new());
     }
@@ -2826,44 +2832,14 @@ fn normalize_sim_si_suffix(suffix: &str) -> Option<String> {
         return Some("u".to_string());
     }
 
-    if suffix.eq_ignore_ascii_case("Meg") {
-        return Some("M".to_string());
-    }
-
-    if !suffix.chars().all(|ch| {
-        matches!(
-            ch,
-            'f' | 'F'
-                | 'p'
-                | 'P'
-                | 'n'
-                | 'N'
-                | 'u'
-                | 'U'
-                | 'm'
-                | 'M'
-                | 'k'
-                | 'K'
-                | 'g'
-                | 'G'
-                | 't'
-                | 'T'
-                | 'r'
-                | 'R'
-                | 'h'
-                | 'H'
-                | 'o'
-                | 'O'
-                | 'v'
-                | 'V'
-                | 'a'
-                | 'A'
-                | 'Ω'
-                | 'Ω'
-                | 'µ'
-                | 'μ'
+    let mut chars = suffix.chars();
+    let first = chars.next().unwrap();
+    if chars.next().is_some()
+        || !matches!(
+            first,
+            'a' | 'f' | 'p' | 'n' | 'u' | 'm' | 'k' | 'K' | 'M' | 'G' | 'T' | 'P' | 'E'
         )
-    }) {
+    {
         return None;
     }
 
@@ -3710,7 +3686,9 @@ mod tests {
                 .as_ref()
                 .map(|sim_model| sim_model.param_pairs.clone()),
             Some(vec![
-                ("gain".to_string(), "1M".to_string()),
+                // upstream: "1Meg" fails the SI grammar (garbage
+                //   suffix) and is stored verbatim
+                ("gain".to_string(), "1Meg".to_string()),
                 ("bias".to_string(), "3300u".to_string()),
                 ("extra".to_string(), "x y".to_string()),
             ])
@@ -3723,7 +3701,7 @@ mod tests {
             Some(BTreeMap::from([
                 ("bias".to_string(), "3300u".to_string()),
                 ("extra".to_string(), "x y".to_string()),
-                ("gain".to_string(), "1M".to_string()),
+                ("gain".to_string(), "1Meg".to_string()),
             ]))
         );
     }

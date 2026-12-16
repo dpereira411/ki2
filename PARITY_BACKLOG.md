@@ -2665,10 +2665,11 @@ those routes.
   remaining EE_RTREE rect fidelity gaps (non-symbol item rects
   and/or symbol rects for specific field shapes; insert-time
   shown-text field boxes ported this unit fixed rlc/directives).
-  SW_I item lines and generic NGSPICE .model lines have no
-  enabled-fixture evidence yet (SW_I ported from source;
-  NGSPICE model-line param order follows Sim.Params order, not
-  ModelInfo definition order). Spicemodel shares the body with
+  SW_I item lines verified 2026-12-16 (probe218: enabled SW_I
+  switch with named pins + params byte-identical incl. CSW model
+  line and WK2 two-line form); generic NGSPICE .model lines have
+  no enabled-fixture evidence yet (NGSPICE model-line param order
+  follows Sim.Params order, not ModelInfo definition order). Spicemodel shares the body with
   sim-command directives suppressed (no OPTION_SIM_COMMAND),
   companion-.kicad_pro project name (empty without one), and
   model-less symbols emitted as `Ref __Ref` placeholders;
