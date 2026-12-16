@@ -1886,6 +1886,7 @@ pub(super) fn push_connection_member(
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
+#[cfg(test)]
 pub(super) fn move_source_item_kind(
     source: &mut BTreeMap<usize, BTreeSet<ConnectionMemberKind>>,
     destination: &mut BTreeMap<usize, BTreeSet<ConnectionMemberKind>>,
@@ -1908,6 +1909,7 @@ pub(super) fn move_source_item_kind(
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
+#[cfg(test)]
 pub(super) fn copy_source_item_kind(
     source: &BTreeMap<usize, BTreeSet<ConnectionMemberKind>>,
     destination: &mut BTreeMap<usize, BTreeSet<ConnectionMemberKind>>,

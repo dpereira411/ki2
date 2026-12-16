@@ -22,7 +22,7 @@ Out of scope for Phase 1 (see `SCOPE.md` and `AGENTS.md` Phase 1 Scope Gate):
 - **BOM:** byte-identical on `video` (including `--sort-field Value`).
 - **ERC corpus:** 33/33 QA projects category-exact (5 by code-name alias), full `video` 1656=1656,
   `complex_hierarchy_shared` 144=144.
-- **Cache-derived components:** 0 DSU fallbacks across 119 measured inputs (DSU retained as gate oracle).
+- **Cache-derived components:** sole production path (0 DSU fallbacks across 119 measured inputs before the gate was removed; DSU oracle is `#[cfg(test)]`-only).
 - **Hermetic test suite:** `just test` / `cargo test` passes 100% hermetically (1,328 tests);
   `just test-host` (`--include-ignored`) covers the 11 stock-KiCad-library tests.
 
@@ -66,7 +66,12 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
 ### Priority 2 — Connection-graph cutover & retiring `src/connectivity/reduced.rs`
 1. **Freeze `src/connectivity/reduced.rs` and `SchematicProject` caches** — add no new transitional
    fields, helpers, or unmeasured caches.
-2. **Move the DSU oracle under `#[cfg(test)]`** (0 production fallbacks across 119 measured inputs).
+2. [x] **Move the DSU oracle under `#[cfg(test)]`** — done 2026-12-16: production
+   DSU fallback branch removed (cache-derived components are the sole
+   production path in the net-graph build and at-point lookups); `DisjointSet`
+   and `collect_connection_components*` are `#[cfg(test)]` differential oracles
+   only. Measured 0 production fallbacks across 119 inputs before removal;
+   full suite + 31/31 byte-identical netlist corpus retained after.
 3. **Complete live `CONNECTION_SUBGRAPH` / `SCH_CONNECTION` ownership** (Gates 1–3): move
    remaining `connection_graph.rs` and `connection_subgraph.rs` consumers off reduced projections
    in `reduced.rs`, including `SCH_SYMBOL`/`SCH_PIN` live ownership and `SCH_SHEET_PATH` live chain.
@@ -96,8 +101,9 @@ Filter against `tools/phase1_reachability.py` to skip GUI/editor/save-as/SPICE-o
    - **Blocker:** Subgraph construction, same-name absorption, and some netclass/pin-to-pin queries
      still run through reduced carriers and index snapshots rather than live `m_items` /
      `SCH_CONNECTION` / `CONNECTION_SUBGRAPH` objects.
-   - **Unblock path:** Move DSU to `#[cfg(test)]` → cut over `build_item_subgraphs` / `Absorb()` /
-     driver resolution onto live cache-backed subgraphs → delete superseded helpers in `reduced.rs`.
+   - **Unblock path:** ~~Move DSU to `#[cfg(test)]`~~ (done 2026-12-16) → cut over
+     `build_item_subgraphs` / `Absorb()` / driver resolution onto live cache-backed
+     subgraphs → delete superseded helpers in `reduced.rs`.
 
 2. **Full library plugin/cache ownership (`src/symbol_library.rs`)**
    - **Blocker:** Global/project tables and `LIB_DATA` status caching exist, but full KiCad

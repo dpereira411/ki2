@@ -4189,12 +4189,12 @@ pub fn check_mult_unit_pin_conflicts(project: &SchematicProject) -> Vec<Diagnost
 
     // upstream: TestMultUnitPinConflicts() iterates m_nets (NET_MAP) in
     //   unordered_map iteration order, then subgraph items. Simulate that
-    //   order over collected net entries with sequential insertion codes.
+    //   order over collected net entries keyed by their real net codes
+    //   (the upstream hash combines the name with the assigned Netcode).
     let entries = collect_reduced_project_net_map(project, false);
     let keys: Vec<(String, i32)> = entries
         .iter()
-        .enumerate()
-        .map(|(index, entry)| (entry.name.clone(), (index + 1) as i32))
+        .map(|entry| (entry.name.clone(), entry.code as i32))
         .collect();
     let order = simulated_net_map_order(&keys);
 

@@ -2103,11 +2103,14 @@ fn erc_reports_multiunit_pin_number_on_different_nets() {
     let project = SchematicProject::from_load_result(loaded);
     let diagnostics = erc::run(&project);
 
+    // The two net names appear in unordered_map iteration order upstream
+    // (pointer-ordered subgraph creation feeding NET_MAP), so only their
+    // presence in the message is asserted, not their relative order.
     assert!(diagnostics.iter().any(|diagnostic| {
         diagnostic.code == "erc-different-unit-net"
-            && diagnostic
-                .message
-                .contains("Pin 1 is connected to both NET_B and NET_A")
+            && diagnostic.message.contains("Pin 1 is connected to both")
+            && diagnostic.message.contains("NET_A")
+            && diagnostic.message.contains("NET_B")
     }));
 
     let _ = fs::remove_file(path);

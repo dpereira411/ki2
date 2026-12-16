@@ -535,10 +535,11 @@ fn merge_inputs_from_cache_resolve_drivers_ranking() {
 }
 
 // upstream: CONNECTION_GRAPH::buildConnectionGraph() component source
-//   cutover seam: cache-derived components are adopted only when the
-//   universe-restricted partitions match the DSU components exactly
+//   cutover seam: the DSU oracle is test-only now; cache-derived
+//   components are the sole production path and must reproduce the
+//   oracle's universe-restricted partition exactly on these fixtures.
 #[test]
-fn cache_derived_components_adopted_only_when_partitions_match() {
+fn cache_derived_components_match_dsu_oracle_partition() {
     let path = std::path::Path::new(
         "tests/upstream/kicad/qa/data/eeschema/netlists/complex_hierarchy_shared/complex_hierarchy.kicad_sch",
     );
@@ -562,20 +563,58 @@ fn cache_derived_components_adopted_only_when_partitions_match() {
         let (dsu_components, split_bus_wires) =
             crate::connectivity::collect_reduced_graph_connection_components(sch, Some(sheet_path), None, None);
         assert!(!split_bus_wires, "fixture screen unexpectedly splits bus wires");
-        let derived = crate::connectivity::cache_derived_connection_components(
+        let (derived, _, _) = crate::connectivity::cache_derived_connection_components(
             &occurrence,
             sch,
             sheet_path,
-            &dsu_components,
-            &dsu_components,
             None,
             None,
         );
-        assert!(
-            derived.is_some(),
-            "cache-derived components should be adopted for {}",
+        let universe: std::collections::BTreeSet<usize> = occurrence
+            .item_order
+            .iter()
+            .map(|id| id.screen_item_index())
+            .collect();
+        let partition = |components: &[crate::connectivity::ConnectionComponent]| {
+            components
+                .iter()
+                .map(|c| {
+                    c.source_items
+                        .keys()
+                        .copied()
+                        .filter(|parent| universe.contains(parent))
+                        .collect::<std::collections::BTreeSet<usize>>()
+                })
+                .filter(|g: &std::collections::BTreeSet<usize>| !g.is_empty())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        // Differential: every derived group is an exact union of whole
+        // DSU oracle groups (adapter absorption merges only), and the
+        // two partitions cover the same universe.
+        let derived_partition = partition(&derived);
+        let dsu_partition = partition(&dsu_components);
+        let derived_union: std::collections::BTreeSet<usize> =
+            derived_partition.iter().flatten().copied().collect();
+        let dsu_union: std::collections::BTreeSet<usize> =
+            dsu_partition.iter().flatten().copied().collect();
+        assert_eq!(
+            derived_union, dsu_union,
+            "cache-derived and DSU partitions cover different universes for {}",
             sch.path.display()
         );
+        for group in &derived_partition {
+            let contained: std::collections::BTreeSet<usize> = dsu_partition
+                .iter()
+                .filter(|dsu_group| group.is_superset(*dsu_group))
+                .flatten()
+                .copied()
+                .collect();
+            assert_eq!(
+                &contained, group,
+                "derived group should be a union of DSU groups for {}",
+                sch.path.display()
+            );
+        }
     }
 
     // Bus-connection child sheets group bus entries through
@@ -605,26 +644,54 @@ fn cache_derived_components_adopted_only_when_partitions_match() {
     let screen_index = crate::screen_rtree::ScreenItemIndex::new(&sch.screen);
     let occurrence =
         crate::connectivity::update_item_connectivity(&inputs, sch, sheet_path, &screen_index, None);
-    // Production wiring shape: reduced DSU components (bus-entry
-    // segments excluded) as constituents, unsplit DSU components as
-    // the bus-linked gate oracle.
-    let (split_components, split_bus_wires) =
+    // Differential: cache-derived components for the bus-entry child
+    // sheet must refine the unsplit DSU oracle partition (layered
+    // copies may split bus/wire layers, never merge across nets).
+    let (_, split_bus_wires) =
         crate::connectivity::collect_reduced_graph_connection_components(sch, Some(sheet_path), None, None);
     assert!(!split_bus_wires, "fixture screen should not split bus wires");
     let dsu_components = crate::connectivity::collect_connection_components(sch);
-    assert!(
-        crate::connectivity::cache_derived_connection_components(
-            &occurrence,
-            sch,
-            sheet_path,
-            &split_components,
-            &dsu_components,
-            None,
-            None,
-        )
-        .is_some(),
-        "bus-entry child sheet adopts via bus-linked merged partition"
+    let (derived, _, _) = crate::connectivity::cache_derived_connection_components(
+        &occurrence,
+        sch,
+        sheet_path,
+        None,
+        None,
     );
+    let universe: std::collections::BTreeSet<usize> = occurrence
+        .item_order
+        .iter()
+        .map(|id| id.screen_item_index())
+        .collect();
+    let unsplit_identities: Vec<std::collections::BTreeSet<crate::connectivity::ConnectionItemIdentity>> =
+        dsu_components
+            .iter()
+            .map(|c| {
+                c.members
+                    .iter()
+                    .map(|m| m.source_item)
+                    .filter(|id| universe.contains(&id.screen_item_index()))
+                    .collect()
+            })
+            .collect();
+    for component in &derived {
+        let identities: std::collections::BTreeSet<crate::connectivity::ConnectionItemIdentity> =
+            component
+                .members
+                .iter()
+                .map(|m| m.source_item)
+                .filter(|id| universe.contains(&id.screen_item_index()))
+                .collect();
+        if identities.is_empty() {
+            continue;
+        }
+        assert!(
+            unsplit_identities
+                .iter()
+                .any(|unsplit| identities.is_subset(unsplit)),
+            "derived component should refine an unsplit DSU component"
+        );
+    }
 }
 
 #[test]
