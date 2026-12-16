@@ -2642,7 +2642,13 @@ those routes.
   unknown parameter), ported 2026-12-16 with pin matching in
   upstream order (exact model pin name before strtol 1-based
   index fallback — subckt formal pin "99" matches by name, fixing
-  false markers on legacy_sallen_key/legacy_laser_driver). SPICE library parse-error lines
+  false markers on legacy_sallen_key/legacy_laser_driver).
+  ReadTypeFromFields "No simulation model definition found."
+  branch ported 2026-12-16 for no-library symbols whose non-empty
+  Sim.Type matches no (Sim.Device, Sim.Type) pair from the full
+  TypeInfo/DeviceInfo table (probe226: R2/C1 report, R4 device-only
+  and V1 valid V/DC silent; missing-library + missing-Sim.Name
+  3-line form unchanged). SPICE library parse-error lines
   ported 2026-12-16 for `.model` statements (pegtl backtracking
   positions verified on probe220 U2 form `.model foo R(1)` ->
   1:14 expected newline; malformed files register zero models in

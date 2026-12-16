@@ -5641,6 +5641,20 @@ fn sim_model_issue_messages(
             }
         }
     }
+    // upstream: without a resolved library path CreateModel
+    //   selects SIM_MODEL::Create(fields...) whose
+    //   ReadTypeFromFields reports when a non-empty Sim.Type
+    //   matches no (Sim.Device, Sim.Type) pair; with a library
+    //   path the base-model overload ignores the fields for typing
+    if !library_path_nonempty {
+        let device_field = sim_model_shown_field(project, sheet_path, symbol, "Sim.Device");
+        let type_field = sim_model_shown_field(project, sheet_path, symbol, "Sim.Type");
+        if !type_field.is_empty()
+            && !crate::sim::sim_type_resolves_from_fields(&device_field, &type_field)
+        {
+            messages.push("No simulation model definition found.".to_string());
+        }
+    }
     // upstream: SIM_MODEL::ReadDataFields order — ParsePins
     //   (grammar, then assignments) before ParseParams (grammar,
     //   then sequential SetParamValue); the first throw wins. With

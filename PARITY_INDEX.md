@@ -342,8 +342,11 @@ Allowed `local_kind` values:
     - `tests/validate.rs::erc_simulation_model_issues_report_library_reading_errors`
       (base-model unknown pin/param + malformed Sim.Params, probe225)
     - `tests/validate.rs::erc_simulation_model_subckt_pin_names_match_before_index_fallback`
+    - `tests/validate.rs::erc_simulation_model_reports_unknown_type_definition`
+      (ReadTypeFromFields pair table, probe226)
   blocker: `.subckt` body `spiceUnit` validation beyond `.ends` presence; per-include
-    catch semantics for parse errors from included files are approximated
+    catch semantics for parse errors from included files are approximated; IBIS library
+    reporter branches not ported
 
 - upstream: assorted exercised `ERC_TESTER` leaf checks
   local: multiple public checks in `src/erc.rs`

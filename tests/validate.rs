@@ -5602,6 +5602,98 @@ fn erc_simulation_model_subckt_pin_names_match_before_index_fallback() {
 }
 
 #[test]
+fn erc_simulation_model_reports_unknown_type_definition() {
+    // upstream: SIM_MODEL::ReadTypeFromFields reports when a
+    //   non-empty Sim.Type matches no (Sim.Device, Sim.Type) pair;
+    //   a Sim.Library path routes through CreateModel(libraryPath)
+    //   instead, whose missing-library branch still reports the
+    //   missing Sim.Name. Verified against kicad-cli probe226.
+    let lib_symbol = r#"(symbol "Device:R"
+      (symbol "R_1_1"
+        (pin passive line (at 0 3.81 270) (length 1.27) (name "~" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 0 -3.81 90) (length 1.27) (name "~" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))))"#;
+    let symbol = |reference: &str, x: i32, fields: &[(&str, &str)]| {
+        let props = fields
+            .iter()
+            .map(|(key, value)| {
+                format!(
+                    "    (property \"{key}\" \"{value}\" (at {x} 50 0) (effects (font (size 1.27 1.27)) hide))\n"
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("");
+        let tag = format!("{:02x}", x);
+        format!(
+            r#"  (symbol (lib_id "Device:R") (at {x} 50 0) (unit 1)
+    (uuid "40000000-0000-0000-0000-0000000000{tag}")
+    (property "Reference" "{reference}" (at {x} 48 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "1k" (at {x} 52 0) (effects (font (size 1.27 1.27))))
+{props}    (pin "1" (uuid "40000000-0000-0000-0000-00000001{tag}00"))
+    (pin "2" (uuid "40000000-0000-0000-0000-00000002{tag}00"))
+  )"#
+        )
+    };
+    let s1 = symbol("S1", 30, &[("Sim.Type", "Foobar")]);
+    let s2 = symbol("S2", 50, &[("Sim.Device", "R"), ("Sim.Type", "Foobar")]);
+    let s3 = symbol(
+        "S3",
+        70,
+        &[("Sim.Device", "V"), ("Sim.Type", "DC"), ("Sim.Params", "dc=1")],
+    );
+    let s4 = symbol("S4", 90, &[("Sim.Device", "Foo")]);
+    let s5 = symbol("S5", 110, &[("Sim.Type", "DC")]);
+    let s6 = symbol("S6", 130, &[("Sim.Library", "missing.spice")]);
+    let src = format!(
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "40000000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (lib_symbols
+    {lib_symbol})
+{s1}
+{s2}
+{s3}
+{s4}
+{s5}
+{s6}
+)"#
+    );
+    let path = temp_schematic("erc_sim_model_unknown_type", &src);
+    let pro_path = path.with_extension("kicad_pro");
+    fs::write(
+        &pro_path,
+        r#"{"meta": {"filename": "x.kicad_pro", "version": 1}, "erc": {"rule_severities": {"simulation_model_issue": "error"}}, "sheets": [["40000000-0000-0000-0000-000000000001", "root"]]}"#,
+    )
+    .expect("write companion project");
+    let loaded = load_schematic_tree(Path::new(&path)).expect("must load");
+    let project = SchematicProject::from_load_result(loaded);
+    let diagnostics = erc::run(&project);
+    let mut messages: Vec<String> = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "erc-simulation-model-issue")
+        .map(|diagnostic| diagnostic.message.clone())
+        .collect();
+    messages.sort();
+    let dir = fs::canonicalize(path.parent().expect("temp dir"))
+        .expect("canonical temp dir")
+        .to_string_lossy()
+        .to_string();
+    let mut expected = vec![
+        format!(
+            "Simulation model library not found at '{dir}/missing.spice'\nFile 'missing.spice' does not exist.\nError loading simulation model: no 'Sim.Name' field"
+        ),
+        "No simulation model definition found.".to_string(),
+        "No simulation model definition found.".to_string(),
+        "No simulation model definition found.".to_string(),
+    ];
+    expected.sort();
+    assert_eq!(messages, expected);
+    let _ = fs::remove_file(&path);
+    let _ = fs::remove_file(&pro_path);
+}
+
+#[test]
 fn cli_netlist_spice_ngspice_model_lines_use_definition_order() {
     // upstream: SPICE_GENERATOR::ModelLine emits field-created
     //   NGSPICE model params in ModelInfo definition order with
