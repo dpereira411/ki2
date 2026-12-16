@@ -3246,8 +3246,13 @@ fn symbol_pin_queries_read_live_owner_state() {
     let _ = fs::remove_file(path);
 }
 
+// upstream: SCH_PIN::GetDefaultNetName() power branch +
+//   CONNECTION_GRAPH::generateGlobalPowerPinSubGraphs(): pins whose
+//   lib-pin parent is a global power symbol take the symbol Value as
+//   the net name, for every pin. Native-verified with kicad-cli
+//   10.0.0 (both nets of this fixture export as "SplitGround").
 #[test]
-fn reduced_project_driver_name_for_multi_pin_power_symbol_uses_per_pin_name() {
+fn reduced_project_driver_name_for_multi_pin_power_symbol_uses_value_name() {
     let path = env::temp_dir().join(format!(
         "ki2_connectivity_multi_power_pin_driver_name_{}.kicad_sch",
         SystemTime::now()
@@ -3329,8 +3334,8 @@ fn reduced_project_driver_name_for_multi_pin_power_symbol_uses_per_pin_name() {
     )
     .expect("agnd driver name");
 
-    assert_eq!(gnd_driver, "GND");
-    assert_eq!(agnd_driver, "AGND");
+    assert_eq!(gnd_driver, "SplitGround");
+    assert_eq!(agnd_driver, "SplitGround");
 
     let _ = fs::remove_file(path);
 }
@@ -8526,5 +8531,288 @@ fn reduced_process_subgraphs_rename_uses_ranked_primary_when_chosen_missing() {
     assert_eq!(by_name.get("/SIG"), Some(&vec![1]));
     assert!(!by_name.contains_key("/STALE_A"));
     assert!(!by_name.contains_key("/STALE_B"));
+}
+
+// upstream: qa/tests/eeschema/test_resolve_drivers.cpp::PowerSymbolPinPrecedence
+//   (RESOLVE_DRIVERS_FIXTURE::MakeRegularPin / MakeLocalPowerPin /
+//   MakeGlobalPowerPin, each pin named "P" on its own lib symbol):
+//   regular pin drives first, then the local power pin wins, then the
+//   global power pin wins. Driver names follow
+//   SCH_PIN::GetDefaultNetName()'s power branch (symbol Value for
+//   lib-pin parents that are global/local power symbols).
+#[test]
+fn resolve_drivers_power_symbol_pin_precedence() {
+    fn fixture(include_local: bool, include_global: bool) -> String {
+        let mut placed = String::from(
+            r##"  (symbol
+(lib_id "testlib:REG")
+(uuid "73050000-0000-0000-0000-000000000901")
+(at 0 0 0)
+(unit 1)
+(property "Reference" "U1" (at 0 0 0) (effects (font (size 1 1))))
+(property "Value" "REG" (at 0 0 0) (effects (font (size 1 1)))))
+"##,
+        );
+        if include_local {
+            placed.push_str(
+                r##"  (symbol
+(lib_id "testlib:L_PWR")
+(uuid "73050000-0000-0000-0000-000000000902")
+(at 0 0 0)
+(unit 1)
+(property "Reference" "#PWR02" (at 0 0 0) (effects (font (size 1 1))))
+(property "Value" "P" (at 0 0 0) (effects (font (size 1 1)))))
+"##,
+            );
+        }
+        if include_global {
+            placed.push_str(
+                r##"  (symbol
+(lib_id "testlib:G_PWR")
+(uuid "73050000-0000-0000-0000-000000000903")
+(at 0 0 0)
+(unit 1)
+(property "Reference" "#PWR01" (at 0 0 0) (effects (font (size 1 1))))
+(property "Value" "GLOBALVCC" (at 0 0 0) (effects (font (size 1 1)))))
+"##,
+            );
+        }
+        format!(
+            r##"(kicad_sch
+  (version 20260306)
+  (generator "ki2")
+  (paper "A4")
+  (lib_symbols
+(symbol "testlib:REG"
+  (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+  (property "Value" "REG" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+  (symbol "REG_1_1"
+    (pin output line (at 0 0 180) (length 2.54)
+      (name "P" (effects (font (size 1 1))))
+      (number "1" (effects (font (size 1 1)))))))
+(symbol "testlib:L_PWR" (power local)
+  (property "Reference" "#PWR" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+  (property "Value" "P" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+  (symbol "L_PWR_1_1"
+    (pin power_in line (at 0 0 270) (length 2.54)
+      (name "P" (effects (font (size 1 1))))
+      (number "1" (effects (font (size 1 1)))))))
+(symbol "testlib:G_PWR" (power)
+  (property "Reference" "#PWR" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+  (property "Value" "GLOBALVCC" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+  (symbol "G_PWR_1_1"
+    (pin power_in line (at 0 0 270) (length 2.54)
+      (name "P" (effects (font (size 1 1))))
+      (number "1" (effects (font (size 1 1)))))))
+  )
+{placed}  (wire (pts (xy 0 0) (xy 10 0))
+(stroke (width 0) (type default))
+(uuid "73050000-0000-0000-0000-000000000904")))
+"##
+        )
+    }
+
+    let resolve = |include_local: bool, include_global: bool| {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let path = env::temp_dir().join(format!(
+            "ki2_resolve_drivers_power_precedence_{nanos}.kicad_sch"
+        ));
+        fs::write(&path, fixture(include_local, include_global)).expect("write schematic");
+        let mut schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
+        // Annotate placed symbols on the root sheet occurrence (upstream
+        // fixture calls SCH_SYMBOL::UpdatePins/SetRef on live symbols).
+        for item in &mut schematic.screen.items {
+            if let crate::model::SchItem::Symbol(symbol) = item {
+                let reference = crate::connectivity::symbol_reference_text(symbol);
+                symbol.instances.push(crate::model::SymbolLocalInstance {
+                    project: String::new(),
+                    path: "/root".to_string(),
+                    reference,
+                    unit: Some(1),
+                    value: None,
+                    footprint: None,
+                    variants: std::collections::BTreeMap::new(),
+                });
+            }
+        }
+        let component =
+            crate::connectivity::connection_component_at(&schematic, [0.0, 0.0]).expect("component");
+        let candidate = crate::connectivity::resolve_reduced_driver_name_candidate_on_component(
+            &schematic,
+            &component,
+            None,
+            &std::cell::RefCell::new(std::collections::BTreeMap::new()),
+            |label| label.text.clone(),
+            |_sheet, pin| pin.name.clone(),
+            |symbol| crate::connectivity::symbol_reference_text(symbol),
+            None,
+        );
+        let drivers = crate::connectivity::collect_reduced_strong_drivers(
+            &schematic,
+            &schematic.screen.bus_aliases,
+            &path,
+            "/root",
+            None,
+            &std::cell::RefCell::new(std::collections::BTreeMap::new()),
+            &component,
+            "/",
+            |label| label.text.clone(),
+            |_sheet, pin| pin.name.clone(),
+            |_symbol| true,
+            str::to_owned,
+            |symbol| crate::connectivity::symbol_reference_text(symbol),
+            None,
+        );
+        let _ = fs::remove_file(&path);
+        (candidate, drivers)
+    };
+
+    // Step 1: the regular pin alone drives.
+    let (candidate, drivers) = resolve(false, false);
+    let candidate = candidate.expect("regular pin candidate");
+    assert_eq!(
+        candidate.identity,
+        Some(crate::connectivity::ReducedLocalDriverIdentity::SymbolPin {
+            symbol_uuid: Some("73050000-0000-0000-0000-000000000901".to_string()),
+            at: crate::connectivity::point_key([0.0, 0.0]),
+            pin_number: Some("1".to_string()),
+        })
+    );
+    assert_eq!(candidate.priority, crate::connectivity::reduced_pin_driver_priority());
+    assert_eq!(drivers.len(), 1);
+    assert_eq!(drivers[0].kind, ReducedProjectDriverKind::Pin);
+
+    // Step 2: the local power pin wins over the regular pin.
+    let (candidate, drivers) = resolve(true, false);
+    let candidate = candidate.expect("local power candidate");
+    assert_eq!(
+        candidate.priority,
+        crate::connectivity::reduced_local_power_pin_driver_priority()
+    );
+    assert_eq!(candidate.text, "P");
+    assert_eq!(
+        crate::connectivity::reduced_driver_candidate_full_name(&candidate, "/"),
+        "/P"
+    );
+    assert_eq!(drivers[0].kind, ReducedProjectDriverKind::PowerPin);
+    assert_eq!(
+        drivers[0].priority,
+        crate::connectivity::reduced_local_power_pin_driver_priority()
+    );
+
+    // Step 3: the global power pin wins over local power and regular pins,
+    // and its driver name is the symbol Value (GLOBALVCC), not the pin
+    // name "P".
+    let (candidate, drivers) = resolve(true, true);
+    let candidate = candidate.expect("global power candidate");
+    assert_eq!(
+        candidate.identity,
+        Some(crate::connectivity::ReducedLocalDriverIdentity::SymbolPin {
+            symbol_uuid: Some("73050000-0000-0000-0000-000000000903".to_string()),
+            at: crate::connectivity::point_key([0.0, 0.0]),
+            pin_number: Some("1".to_string()),
+        })
+    );
+    assert_eq!(
+        candidate.priority,
+        crate::connectivity::reduced_global_power_pin_driver_priority()
+    );
+    assert_eq!(candidate.text, "GLOBALVCC");
+    assert_eq!(
+        crate::connectivity::reduced_driver_candidate_full_name(&candidate, "/"),
+        "GLOBALVCC"
+    );
+    assert_eq!(drivers[0].kind, ReducedProjectDriverKind::PowerPin);
+    assert_eq!(
+        drivers[0].priority,
+        crate::connectivity::reduced_global_power_pin_driver_priority()
+    );
+    assert_eq!(drivers[0].connection.local_name, "GLOBALVCC");
+    assert_eq!(drivers[0].connection.name, "GLOBALVCC");
+}
+
+// upstream: qa/tests/eeschema/test_resolve_drivers.cpp::SheetPinOutputBias
+//   (MakeSheetPin("IN", L_INPUT) vs MakeSheetPin("OUT", L_OUTPUT)):
+//   at equal SHEET_PIN priority the output shape wins before the
+//   "-Pad" quality and alphabetical name rules.
+#[test]
+fn resolve_drivers_sheet_pin_output_bias() {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let path = env::temp_dir().join(format!(
+        "ki2_resolve_drivers_sheet_pin_bias_{nanos}.kicad_sch"
+    ));
+    fs::write(
+        &path,
+        r##"(kicad_sch
+  (version 20260306)
+  (generator "ki2")
+  (paper "A4")
+  (wire (pts (xy 620 110) (xy 610 110))
+(stroke (width 0) (type default))
+(uuid "73050000-0000-0000-0000-000000000a04"))
+  (sheet (at 600 100) (size 20 20)
+(stroke (width 0.1524) (type default))
+(uuid "73050000-0000-0000-0000-000000000a01")
+(property "Sheet name" "SUB" (id 0) (at 600 100 0) (effects (font (size 1.27 1.27))))
+(property "Sheet file" "sub.kicad_sch" (id 1) (at 600 100 0) (effects (font (size 1.27 1.27))))
+(pin "IN" input (at 620 110 0) (effects (font (size 1.27 1.27))) (uuid "73050000-0000-0000-0000-000000000a02"))
+(pin "OUT" output (at 620 110 0) (effects (font (size 1.27 1.27))) (uuid "73050000-0000-0000-0000-000000000a03")))
+)"##,
+    )
+    .expect("write schematic");
+
+    let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
+    let component =
+        crate::connectivity::connection_component_at(&schematic, [620.0, 110.0]).expect("component");
+
+    let candidate = crate::connectivity::resolve_reduced_driver_name_candidate_on_component(
+        &schematic,
+        &component,
+        None,
+        &std::cell::RefCell::new(std::collections::BTreeMap::new()),
+        |label| label.text.clone(),
+        |_sheet, pin| pin.name.clone(),
+        |symbol| crate::connectivity::symbol_reference_text(symbol),
+        None,
+    )
+    .expect("sheet pin candidate");
+    assert_eq!(
+        candidate.priority,
+        crate::connectivity::reduced_sheet_pin_driver_priority()
+    );
+    assert_eq!(candidate.text, "OUT");
+    assert_eq!(
+        crate::connectivity::reduced_driver_candidate_full_name(&candidate, "/"),
+        "/OUT"
+    );
+
+    let drivers = crate::connectivity::collect_reduced_strong_drivers(
+        &schematic,
+        &schematic.screen.bus_aliases,
+        &path,
+        "/root",
+        None,
+        &std::cell::RefCell::new(std::collections::BTreeMap::new()),
+        &component,
+        "/",
+        |label| label.text.clone(),
+        |_sheet, pin| pin.name.clone(),
+        |_symbol| true,
+        str::to_owned,
+        |symbol| crate::connectivity::symbol_reference_text(symbol),
+        None,
+    );
+    assert_eq!(drivers.len(), 2);
+    assert_eq!(drivers[0].kind, ReducedProjectDriverKind::SheetPin);
+    assert_eq!(drivers[0].connection.local_name, "OUT");
+    assert_eq!(drivers[0].connection.name, "/OUT");
+
+    let _ = fs::remove_file(&path);
 }
 

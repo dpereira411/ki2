@@ -109,6 +109,9 @@ Allowed `local_kind` values:
     - `connectivity::tests::bus_connection_child_cache_refines_dsu_only_at_bus_entries`
       (child-sheet cache/DSU disagreements are exactly DSU-only merges inside
       bus-entry components: a=100, a2=12, b=140 pairs)
+    - `connectivity::tests::subgraphs_and_drivers::resolve_drivers_power_symbol_pin_precedence`
+      + `::resolve_drivers_sheet_pin_output_bias` (test_resolve_drivers.cpp fixture sequence;
+      power driver name = symbol Value per `SCH_PIN::GetDefaultNetName`, native-verified)
     - `connectivity::tests::gate1_bus_fixture_adjacency_matches_native_capture`
       (re-signed kicad-cli LLDB AddConnectionTo capture on the focused bus
       fixture: native undirected membership matches ki2's cache 7/7 pairs;

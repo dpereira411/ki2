@@ -37,10 +37,16 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
 `upstream-tests-baseline` worktree was pruned without merging `test_port_inventory/*.tsv` or
 `tests/upstream_port_*.rs` to `main`):
 
-- [ ] `test_resolve_drivers.cpp::PowerSymbolPinPrecedence` — global power-pin precedence in
-  `ResolveDrivers` (expected `GLOBALVCC`, got `/P`).
-- [ ] `test_resolve_drivers.cpp::SheetPinOutputBias` — output sheet-pin bias in `ResolveDrivers`
-  (expected `/OUT`, got `/IN`).
+- [x] `test_resolve_drivers.cpp::PowerSymbolPinPrecedence` — global power-pin precedence in
+  `ResolveDrivers` (expected `GLOBALVCC`, got `/P`). Fixed by porting
+  `SCH_PIN::GetDefaultNetName()`'s power branch (symbol Value for global/local
+  power lib parents) into `reduced_power_pin_driver_text` and the
+  `merge_inputs_from_cache` adapter; regression
+  `connectivity::tests::subgraphs_and_drivers::resolve_drivers_power_symbol_pin_precedence`.
+- [x] `test_resolve_drivers.cpp::SheetPinOutputBias` — output sheet-pin bias in `ResolveDrivers`
+  (expected `/OUT`, got `/IN`). Ranking already matched upstream in all paths; locked in with
+  `connectivity::tests::subgraphs_and_drivers::resolve_drivers_sheet_pin_output_bias`
+  (plus existing merge-path G5).
 - [ ] `erc/test_erc_four_way.cpp::ERCFourWayJunctions` — `issue17870` four-way junction count
   (4 locally vs upstream 6; shares point classification with `JUNCTION_HELPERS::AnalyzePoint`).
 - [ ] `test_lib_part.cpp::DefaultDrawings` — `LIB_SYMBOL` default fields vs draw items

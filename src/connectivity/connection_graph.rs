@@ -8716,18 +8716,34 @@ pub(super) fn reduced_power_pin_driver_priority(symbol: &Symbol, pin: &Projected
     }
 }
 
-// Upstream parity: reduced local analogue for the shown-name text KiCad seeds onto power-pin
-// `SCH_CONNECTION`s. This still runs on projected pin data instead of a live `SCH_PIN`, but it
-// now prefers the projected pin shown name before falling back to the symbol value, which keeps
-// exercised multi-pin power symbols on per-pin names instead of collapsing every power pin on the
-// symbol to one shared value string.
+// upstream: SCH_PIN::GetDefaultNetName( aSheet ) power branch, via
+//   CONNECTION_SUBGRAPH::driverName() SCH_PIN_T branch
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: symbol Value is the raw field text (no shown-text/variant
+//   resolution); an empty/missing Value falls back to the pin name
+//   instead of upstream's empty name, and live pin alternates are not
+//   modelled. For lib-pin parents that are global/local power symbols
+//   upstream returns the symbol Value for every pin; only legacy
+//   implicit-power pins on non-power lib symbols use the pin name.
 pub(super) fn reduced_power_pin_driver_text(symbol: &Symbol, pin: &ProjectedSymbolPin) -> Option<String> {
-    pin.name
+    let pin_name = pin
+        .name
         .as_deref()
         .map(str::trim)
         .filter(|name| !name.is_empty() && *name != "~")
-        .map(str::to_string)
-        .or_else(|| symbol_value_text(symbol))
+        .map(str::to_string);
+    let is_power_lib = symbol
+        .lib_symbol
+        .as_ref()
+        .is_some_and(|library| library.power || library.local_power);
+    if is_power_lib {
+        symbol_value_text(symbol)
+            .filter(|value| !value.trim().is_empty())
+            .or(pin_name)
+    } else {
+        pin_name.or_else(|| symbol_value_text(symbol))
+    }
 }
 
 pub(super) fn symbol_value_text(symbol: &Symbol) -> Option<String> {

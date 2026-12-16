@@ -425,11 +425,13 @@ pub(crate) fn merge_inputs_from_cache(
                 screen_item_index,
                 pin_index,
             } => {
-                // Reduced power-pin driver names use the per-pin name
-                // (see reduced_power_pin_driver_text), so adapter
+                // upstream: SCH_PIN::GetDefaultNetName() power branch
+                //   (symbol Value for pins whose lib-pin parent is a
+                //   global/local power symbol, else the pin name;
+                //   see reduced_power_pin_driver_text), so adapter
                 // secondary-driver matching must use the same text or
-                // multi-pin power symbols will not absorb like the
-                // downstream processSubGraphs pass.
+                // power pins will not absorb like the downstream
+                // processSubGraphs pass.
                 if occurrence.global_power_pins.contains(&item) {
                     if let Some(SchItem::Symbol(symbol)) =
                         schematic.screen.items.get(screen_item_index)
@@ -453,15 +455,9 @@ pub(crate) fn merge_inputs_from_cache(
                             }
                         };
                         if let Some(pin) = projected_pin_by_index(&pins, pin_index)
+                            && let Some(name) = reduced_power_pin_driver_text(symbol, pin)
                         {
-                            if let Some(name) = pin
-                                .name
-                                .as_deref()
-                                .map(str::trim)
-                                .filter(|name| !name.is_empty() && *name != "~")
-                            {
-                                return name.to_string();
-                            }
+                            return name;
                         }
                     }
                 }
