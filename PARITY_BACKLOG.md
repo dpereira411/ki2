@@ -2814,7 +2814,12 @@ Footprint-link ERC issues:
     instead of dispatching), opened-library probe before the enabled check,
     then FootprintExists; LIB_DATA load-status cache ported (settled
     LOADED/LOAD_ERROR never re-probed, FootprintExists still hits the FS).
-    Remaining: other plugin implementations (CadStar/...;
+    Remaining: other plugin implementations (none with a footprint
+    enumerate override left unported — Allegro/Fabmaster/P-Cad/
+    Solidworks/IPC-2581/ODB++/PADS inherit the base NOT_IMPLEMENTED
+    enumerate, which ki2's MissingLibrary matches; CadStar ported
+    2026-12-16 with structural SYMDEF scan, native-verified against
+    the upstream footprint-with-thermal-pad.cpa);
     Legacy .mod dispatch ported 2026-12-15 with header/module-block
     probe; dispatch spelling corrected 2026-12-16 to the registered
     "Legacy" — "KiCad-Legacy" is unknown upstream, verified natively

@@ -1832,6 +1832,127 @@ pub(crate) fn easyeda_pro_footprint_names(path: &Path) -> Vec<String> {
         .collect()
 }
 
+// upstream: PCB_IO_CADSTAR_ARCHIVE::checkBoardHeader() +
+//   CADSTAR_PCB_ARCHIVE_LOADER::LoadLibrary() component definitions
+//   (LIBRARY section SYMDEF names -> footprint templates)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: structural scan only — full archive parse (stackup,
+//   figures/pads conversion, documentation-symbol layer skip) is not
+//   modeled; ki2-kicad-cli header-only archives crash upstream in
+//   loadBoardStackup where ki2 reports LOAD_ERROR
+fn cadstar_footprint_names(path: &Path) -> Option<Vec<String>> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let first_line = raw
+        .lines()
+        .map(|line| line.trim_start())
+        .find(|line| !line.is_empty())?;
+    if !first_line.starts_with("(CADSTARPCB") {
+        return None;
+    }
+    #[derive(Debug, PartialEq)]
+    enum Tok {
+        Left,
+        Right,
+        Atom(String),
+        Str(String),
+    }
+    let mut toks: Vec<Tok> = Vec::new();
+    let mut chars = raw.chars().peekable();
+    let mut depth: i32 = 0;
+    while let Some(ch) = chars.next() {
+        match ch {
+            '(' => {
+                depth += 1;
+                toks.push(Tok::Left);
+            }
+            ')' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+                toks.push(Tok::Right);
+            }
+            '"' => {
+                let mut text = String::new();
+                let mut closed = false;
+                while let Some(next) = chars.next() {
+                    match next {
+                        '"' => {
+                            closed = true;
+                            break;
+                        }
+                        '\\' => match chars.next() {
+                            Some(escaped) => text.push(escaped),
+                            None => return None,
+                        },
+                        other => text.push(other),
+                    }
+                }
+                if !closed {
+                    return None;
+                }
+                toks.push(Tok::Str(text));
+            }
+            c if c.is_whitespace() => {}
+            _ => {
+                let mut atom = ch.to_string();
+                while let Some(&next) = chars.peek() {
+                    if next.is_whitespace() || next == '(' || next == ')' || next == '"' {
+                        break;
+                    }
+                    atom.push(chars.next().expect("peeked char"));
+                }
+                toks.push(Tok::Atom(atom));
+            }
+        }
+    }
+    if depth != 0 {
+        return None;
+    }
+    let mut in_library = false;
+    let mut names = Vec::new();
+    let mut i = 0;
+    while i < toks.len() {
+        if toks[i] == Tok::Left {
+            if let Some(Tok::Atom(head)) = toks.get(i + 1) {
+                if head == "LIBRARY" {
+                    in_library = true;
+                } else if in_library && head == "SYMDEF" {
+                    if let (Some(Tok::Atom(_)), Some(Tok::Str(name))) =
+                        (toks.get(i + 2), toks.get(i + 3))
+                    {
+                        names.push(name.clone());
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    if !in_library {
+        return None;
+    }
+    Some(names)
+}
+
+// upstream: PCB_IO_CADSTAR_ARCHIVE::FootprintEnumerate() via
+//   ensureLoadedLibrary() (LoadLibrary throws on malformed archives)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: see cadstar_footprint_names
+pub(crate) fn cadstar_footprint_library_opens(path: &Path) -> bool {
+    cadstar_footprint_names(path).is_some()
+}
+
+// upstream: PCB_IO_CADSTAR_ARCHIVE::FootprintExists() — template map
+//   lookup by lib item name (clean false on miss)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: see cadstar_footprint_names
+pub(crate) fn cadstar_footprint_names_list(path: &Path) -> Vec<String> {
+    cadstar_footprint_names(path).unwrap_or_default()
+}
+
 pub(crate) fn easyeda_pro_footprint_exists(path: &Path, footprint: &str) -> bool {
     if path.extension().map(|e| e.to_string_lossy()) != Some(std::borrow::Cow::Borrowed("efoo")) {
         return false;

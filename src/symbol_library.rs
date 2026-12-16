@@ -772,6 +772,8 @@ fn footprint_probe(path: &Path, row_type: &str) -> bool {
         crate::parser::easyeda_std_footprint_library_opens(path)
     } else if row_type.eq_ignore_ascii_case("EasyEDA / JLCEDA Pro") {
         crate::parser::easyeda_pro_footprint_library_opens(path)
+    } else if row_type.eq_ignore_ascii_case("CADSTAR PCB Archive") {
+        crate::parser::cadstar_footprint_library_opens(path)
     } else {
         footprint_library_opens(path)
     }
@@ -2390,6 +2392,7 @@ impl FootprintLibraryManager {
                 && !row.row_type.eq_ignore_ascii_case("Altium Designer")
                 && !row.row_type.eq_ignore_ascii_case("EasyEDA / JLCEDA Std")
                 && !row.row_type.eq_ignore_ascii_case("EasyEDA / JLCEDA Pro")
+                && !row.row_type.eq_ignore_ascii_case("CADSTAR PCB Archive")
             {
                 continue;
             }
@@ -2620,12 +2623,14 @@ impl FootprintLibraryManager {
         let is_altium_designer = row.row_type.eq_ignore_ascii_case("Altium Designer");
         let is_easyeda_std = row.row_type.eq_ignore_ascii_case("EasyEDA / JLCEDA Std");
         let is_easyeda_pro = row.row_type.eq_ignore_ascii_case("EasyEDA / JLCEDA Pro");
+        let is_cadstar = row.row_type.eq_ignore_ascii_case("CADSTAR PCB Archive");
         if !is_legacy
             && !is_eagle
             && !is_geda
             && !is_altium_designer
             && !is_easyeda_std
             && !is_easyeda_pro
+            && !is_cadstar
             && !row.row_type.eq_ignore_ascii_case("KiCad")
         {
             return Err(FootprintLinkError::MissingLibrary(library.to_string()));
@@ -2673,6 +2678,10 @@ impl FootprintLibraryManager {
                 .any(|name| name == footprint)
         } else if is_easyeda_pro {
             crate::parser::easyeda_pro_footprint_exists(&library_path, footprint)
+        } else if is_cadstar {
+            crate::parser::cadstar_footprint_names_list(&library_path)
+                .iter()
+                .any(|name| name == footprint)
         } else if is_eagle {
             crate::parser::eagle_footprint_packages(&library_path)
                 .iter()
@@ -4064,6 +4073,85 @@ mod tests {
         ));
         assert!(matches!(
             manager.check("OffGood:FOO"),
+            Err(FootprintLinkError::DisabledLibrary(_))
+        ));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: PCB_IO_CADSTAR_ARCHIVE dispatch (registered
+    //   "CADSTAR PCB Archive", case-insensitive) — LoadLibrary parses
+    //   the whole archive (throws -> LOAD_ERROR); existence is a clean
+    //   template-map lookup. Verified against kicad-cli 10.0.0 ERC
+    //   probes with the upstream footprint-with-thermal-pad.cpa.
+    //   Note: kicad-cli segfaults on a header-only archive in
+    //   loadBoardStackup; ki2 reports LOAD_ERROR there instead.
+    #[test]
+    fn footprint_check_dispatches_cadstar_plugin() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("cadstardispatchfp");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        let archive = "(CADSTARPCB\n (HEADER\n  (FORMAT LIBRARY 2 21)\n )\n (LIBRARY\n  (SYMDEF L0 \"CP_32_7\" \"\" (PT 50000000 50000000))\n )\n)\n";
+        write(&project.join("good.cpa"), archive);
+        write(
+            &project.join("headeronly.cpa"),
+            "(CADSTARPCB\n (HEADER\n  (FORMAT LIBRARY 2 21)\n )\n)\n",
+        );
+        write(&project.join("garbage.cpa"), "not an archive\n");
+        write(
+            &project.join("unbalanced.cpa"),
+            "(CADSTARPCB\n (LIBRARY\n  (SYMDEF L0 \"CP_32_7\" \"\"\n )\n",
+        );
+        write(
+            &project.join("fp-lib-table"),
+            &format!(
+                "(fp_lib_table (lib (name \"Good\")(type \"CADSTAR PCB Archive\")(uri \"{}\")) \
+                 (lib (name \"Lower\")(type \"cadstar pcb archive\")(uri \"{}\")) \
+                 (lib (name \"Short\")(type \"CADSTAR\")(uri \"{}\")) \
+                 (lib (name \"HeaderOnly\")(type \"CADSTAR PCB Archive\")(uri \"{}\")) \
+                 (lib (name \"Garbage\")(type \"CADSTAR PCB Archive\")(uri \"{}\")) \
+                 (lib (name \"Unbalanced\")(type \"CADSTAR PCB Archive\")(uri \"{}\")) \
+                 (lib (name \"Absent\")(type \"CADSTAR PCB Archive\")(uri \"{}\")) \
+                 (lib (name \"OffGood\")(type \"CADSTAR PCB Archive\")(uri \"{}\")(disabled)))",
+                project.join("good.cpa").display(),
+                project.join("good.cpa").display(),
+                project.join("good.cpa").display(),
+                project.join("headeronly.cpa").display(),
+                project.join("garbage.cpa").display(),
+                project.join("unbalanced.cpa").display(),
+                project.join("absent.cpa").display(),
+                project.join("good.cpa").display(),
+            ),
+        );
+        let manager = FootprintLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+
+        assert_eq!(manager.check("Good:CP_32_7"), Ok(()));
+        assert_eq!(manager.check("Lower:CP_32_7"), Ok(()));
+        assert!(matches!(
+            manager.check("Good:NOPE"),
+            Err(FootprintLinkError::MissingFootprint { .. })
+        ));
+        for identifier in [
+            "Short:CP_32_7",
+            "HeaderOnly:CP_32_7",
+            "Garbage:CP_32_7",
+            "Unbalanced:CP_32_7",
+            "Absent:CP_32_7",
+        ] {
+            assert!(
+                matches!(
+                    manager.check(identifier),
+                    Err(FootprintLinkError::MissingLibrary(_))
+                ),
+                "{identifier}"
+            );
+        }
+        assert!(matches!(
+            manager.check("OffGood:CP_32_7"),
             Err(FootprintLinkError::DisabledLibrary(_))
         ));
 
