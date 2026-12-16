@@ -22471,11 +22471,11 @@ pub(crate) fn reduced_project_bus_to_net_conflicts(
 // remove_when: no-connect classification can deduplicate live pin owners directly
 fn reduced_base_pins_are_stacked(lhs: &ReducedProjectBasePin, rhs: &ReducedProjectBasePin) -> bool {
     // upstream: SCH_PIN::IsStacked() — same parent, same position, same
-    // name, and types equal or either side passive/no_connect.
+    // name, and types equal or either side passive/free (PT_NIC).
     let is_passive_or_nic = |electrical_type: &Option<String>| {
         matches!(
             electrical_type.as_deref(),
-            Some("passive") | Some("no_connect")
+            Some("passive") | Some("free")
         )
     };
     lhs.key.sheet_instance_path == rhs.key.sheet_instance_path
@@ -22504,7 +22504,7 @@ fn live_base_pins_are_stacked(lhs: &LiveReducedBasePin, rhs: &LiveReducedBasePin
     let is_passive_or_nic = |electrical_type: &Option<String>| {
         matches!(
             electrical_type.as_deref(),
-            Some("passive") | Some("no_connect")
+            Some("passive") | Some("free")
         )
     };
     lhs.pin.key.sheet_instance_path == rhs.pin.key.sheet_instance_path
@@ -58825,6 +58825,60 @@ mod upstream_connectivity_algo_tests {
             run_case(false).len(),
             0,
             "PT_NC pin first at the flag position must suppress (GetPin(pos))"
+        );
+    }
+
+    // Upstream: SCH_PIN::IsStacked() type compatibility is
+    // PT_PASSIVE or PT_NIC ("free") as wildcard — NOT PT_NC. A
+    // jumper-linked input pin and PT_NC pin sharing name+position
+    // are therefore NOT stacked, so ercCheckNoConnects counts two
+    // unique pins and fires ERCE_NOCONNECT_CONNECTED for a flag at
+    // that position. Native-verified with kicad-cli 10.0.0.
+    #[test]
+    fn upstream_jumper_input_and_nc_same_name_pos_are_not_stacked() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let path = env::temp_dir().join(format!(
+            "ki2_nc_jumper_stack_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (lib_symbols
+    (symbol "TEST:jx"
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "jx" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (jumper_pin_groups ("1" "2"))
+      (symbol "jx_1_1"
+        (pin input line (at 5.08 0 0) (length 2.54) (name "IO" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1)))))
+        (pin no_connect line (at 5.08 0 0) (length 2.54) (name "IO" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1))))))))
+  (symbol (lib_id "TEST:jx") (at 20 20 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a1")
+    (property "Reference" "U1" (id 0) (at 20 20 0) (effects (font (size 1 1))))
+    (property "Value" "jx" (id 1) (at 20 20 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-0000000000a1" (reference "U1") (unit 1)))))
+  (wire (pts (xy 25.08 20) (xy 34.92 20)) (stroke (width 0) (type default)) (uuid "74000000-0000-0000-0000-0000000000b1"))
+  (label "NET1" (at 30 20 0) (effects (font (size 1 1)) (justify left bottom)) (uuid "74000000-0000-0000-0000-0000000000c1"))
+  (no_connect (at 25.08 20) (uuid "74000000-0000-0000-0000-0000000000d1"))
+)"#,
+        )
+        .expect("write schematic");
+        let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let diagnostics = crate::erc::run(&project);
+        let _ = std::fs::remove_file(&path);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code == "erc-no-connect-connected"),
+            "input+PT_NC same name/pos must count as two unique pins: {:?}",
+            diagnostics
+                .iter()
+                .filter(|d| d.code.contains("no-connect"))
+                .collect::<Vec<_>>()
         );
     }
 
