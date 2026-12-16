@@ -2697,8 +2697,19 @@ those routes.
   PWL raw fallback, TRNOISE/TRRANDOM SpiceInfo mapping, BJT .model
   pin templates C/B/E): spice_netlists/legacy_sources,
   legacy_laser_driver, and issue13112 export byte-identical.
-  Remaining sim gaps: non-BJT .model pin templates, full
-  CreateModel reporter branches, operating-point data.
+  Remaining sim gaps: full
+  CreateModel reporter branches, operating-point data. The
+  non-BJT .model pin-template gap closed 2026-12-16: the remaining
+  divergence was the library-token + level combination (NPN/PNP
+  level 4 = VBIC, 8 = HICUM2 vs default/1 GUMMELPOON; other
+  families share pin names across levels and were already covered)
+  — `spice_ngspice_bjt_pin_template` (ReadTypeFromSpiceStrings +
+  ModelInfo pinNames) now drives the ERC unknown-pin check and the
+  netlist unknown-pin/param gating in addition to the exporter's
+  pin sequence (probes 229/229b: level-8 NPN with Sim.Pins 5=S
+  produces no marker, level-1/default reports Unknown simulation
+  model pin 'S'; regression
+  `erc_simulation_model_level_selects_bjt_pin_template`).
   SPICE/spicemodel netlist exporters ported 2026-12-16
   (NETLIST_EXPORTER_SPICE/_MODEL, SPICE_GENERATOR{,_SOURCE,_IDEAL,
   _RAW_SPICE,_SUBCKT,_SWITCH,_R_POT,_TLINE} branches over

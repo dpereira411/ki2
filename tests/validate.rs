@@ -5659,6 +5659,87 @@ fn erc_simulation_model_reports_include_grammar_error() {
 }
 
 #[test]
+fn erc_simulation_model_level_selects_bjt_pin_template() {
+    // upstream: SPICE_MODEL_PARSER::ReadTypeFromSpiceStrings maps the
+    //   .model token NPN + level to the NGSPICE MODEL_TYPE whose
+    //   pinNames are the known model pins — level 8 is HICUM2
+    //   (C B E S TJ) so Sim.Pins "5=S" is valid (probe229: no
+    //   marker), while level 1/default is GUMMELPOON (C B E <S>) so
+    //   "S" is unknown (probe229b)
+    let lib_symbol = r#"(symbol "Device:Q"
+      (symbol "Q_1_1"
+        (pin input line (at -5.08 0 0) (length 2.54)
+          (name "B" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 5.08 2.54 180) (length 2.54)
+          (name "C" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 5.08 -2.54 180) (length 2.54)
+          (name "E" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))))"#;
+    let symbol = |uuid_suffix: &str| {
+        format!(
+            r#"  (symbol (lib_id "Device:Q") (at 100 50 0) (unit 1)
+    (uuid "40000000-0000-0000-0000-0000000000{uuid_suffix}")
+    (property "Reference" "Q1" (at 100 44 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "Q" (at 100 56 0) (effects (font (size 1.27 1.27))))
+    (property "Sim.Device" "NPN" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Library" "q229.lib.spice" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Name" "qn" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Pins" "1=B 3=C 2=E 5=S" (at 100 50 0) (effects (font (size 1.27 1.27)) hide))
+    (pin "1" (uuid "40000000-0000-0000-0000-0000000000{uuid_suffix}1"))
+    (pin "2" (uuid "40000000-0000-0000-0000-0000000000{uuid_suffix}2"))
+    (pin "3" (uuid "40000000-0000-0000-0000-0000000000{uuid_suffix}3")))
+"#
+        )
+    };
+    let src = format!(
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "40000000-0000-0000-0000-0000000000c1")
+  (paper "A4")
+  (lib_symbols
+    {lib_symbol})
+{symbol_v1}
+)"#,
+        symbol_v1 = symbol("c2"),
+    );
+    let path = temp_schematic("erc_sim_level_bjt_pins", &src);
+    let dir = path.parent().expect("temp dir").to_path_buf();
+    let lib = dir.join("q229.lib.spice");
+    let pro_path = path.with_extension("kicad_pro");
+    fs::write(
+        &pro_path,
+        r#"{"meta": {"filename": "x.kicad_pro", "version": 1}, "erc": {"rule_severities": {"simulation_model_issue": "error"}}, "sheets": [["40000000-0000-0000-0000-0000000000c1", "root"]]}"#,
+    )
+    .expect("write companion project");
+
+    let run = |model_line: &str| {
+        fs::write(&lib, format!("{model_line}\n")).expect("write library");
+        let loaded = load_schematic_tree(Path::new(&path)).expect("must load");
+        let project = SchematicProject::from_load_result(loaded);
+        erc::run(&project)
+            .into_iter()
+            .filter(|diagnostic| diagnostic.code == "erc-simulation-model-issue")
+            .map(|diagnostic| diagnostic.message.clone())
+            .collect::<Vec<_>>()
+    };
+
+    let messages = run(".model qn NPN(level=8)");
+    assert!(messages.is_empty(), "level 8 HICUM2 accepts pin S");
+
+    let messages = run(".model qn NPN(level=1)");
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].contains("Unknown simulation model pin 'S'"));
+
+    let messages = run(".model qn NPN");
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].contains("Unknown simulation model pin 'S'"));
+
+    let _ = fs::remove_file(&path);
+    let _ = fs::remove_file(&pro_path);
+    let _ = fs::remove_file(&lib);
+}
+
+#[test]
 fn erc_simulation_model_subckt_pin_names_match_before_index_fallback() {
     // upstream: SIM_MODEL::AssignSymbolPinNumberToModelPin matches
     //   the exact model pin name first ("99" is a subckt formal pin

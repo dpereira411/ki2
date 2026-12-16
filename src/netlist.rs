@@ -3566,6 +3566,56 @@ pub(crate) fn spice_ngspice_template(
     }
 }
 
+// upstream: SIM_MODEL::SpiceInfo level column + NGSPICE_MODEL_INFO_MAP
+//   pinNames — the library .model token NPN/PNP selects GUMMELPOON
+//   (default/level 1), VBIC (level 4) or HICUM2 (level 8) via
+//   SPICE_MODEL_PARSER::ReadTypeFromSpiceStrings; the other families'
+//   levels share pin names. A Sim.Type of VBIC/HICUM2 overrides the
+//   raw token the same way.
+pub(crate) fn spice_ngspice_bjt_pin_template(
+    token: &str,
+    field_type: &str,
+    level: Option<&str>,
+) -> Option<(&'static str, Vec<&'static str>)> {
+    if !matches!(token.to_ascii_uppercase().as_str(), "NPN" | "PNP") {
+        return None;
+    }
+
+    let level_num = level.and_then(|level| {
+        level
+            .split('.')
+            .next()?
+            .trim()
+            .parse::<i32>()
+            .ok()
+    });
+    let field = field_type.trim().to_ascii_uppercase();
+
+    if level_num == Some(8) || field == "HICUM2" {
+        Some(("Q", vec!["C", "B", "E", "S", "TJ"]))
+    } else if level_num == Some(4) || field == "VBIC" {
+        Some(("Q", vec!["C", "B", "E", "<S>", "<TJ>"]))
+    } else {
+        Some(("Q", vec!["C", "B", "E", "<S>"]))
+    }
+}
+
+// upstream: the .model line's level parameter (read by
+//   SPICE_MODEL_PARSER::ReadTypeFromSpiceStrings from the model
+//   source's param list)
+pub(crate) fn sim_model_line_level(sim: &crate::model::SimModel) -> Option<String> {
+    sim.generated_param_pairs
+        .iter()
+        .find_map(|(name, value)| {
+            if name.eq_ignore_ascii_case("level") {
+                Some(value.clone())
+            } else {
+                None
+            }
+        })
+        .flatten()
+}
+
 // upstream: SPICE_GENERATOR::ItemParams — instance params in model
 //   definition order (NGSPICE ModelInfo instanceParams inputs only;
 //   DIR_OUT entries never carry user values)
@@ -4011,8 +4061,13 @@ fn spice_model_line(item: &SpiceItemData) -> String {
     }
     let key = spice_ngspice_key(sim, resolved_token, model_type);
     let defs = key.and_then(crate::ngspice_model_params::ngspice_param_defs);
-    let unknown_pin = spice_ngspice_template(resolved_token, model_type, device)
-        .is_some_and(|(_, pins)| spice_has_unknown_pin(sim, &pins));
+    let unknown_pin = spice_ngspice_bjt_pin_template(
+        resolved_token,
+        model_type,
+        sim_model_line_level(sim).as_deref(),
+    )
+    .or_else(|| spice_ngspice_template(resolved_token, model_type, device))
+    .is_some_and(|(_, pins)| spice_has_unknown_pin(sim, &pins));
     let effective_pairs = spice_effective_pairs(item, sim, defs, unknown_pin);
     if sim.resolved_library.is_none()
         && (!item.pins_parse_ok
@@ -4625,24 +4680,13 @@ fn spice_item_line(item: &SpiceItemData) -> String {
     // upstream: the NGSPICE model type (hence pin template) is
     //   selected by the .model level: NPN/PNP level 4 = VBIC,
     //   level 8 = HICUM2, otherwise GUMMELPOON
-    let template = if matches!(resolved_token.as_str(), "NPN" | "PNP") {
-        let level = sim.generated_param_pairs.iter().find_map(|(name, value)| {
-            if name.eq_ignore_ascii_case("level") {
-                value.as_deref().and_then(|v| v.trim().parse::<i32>().ok())
-            } else {
-                None
-            }
-        });
-        if level == Some(8) || model_type_upper == "HICUM2" {
-            Some(vec!["C", "B", "E", "S", "TJ"])
-        } else if level == Some(4) || model_type_upper == "VBIC" {
-            Some(vec!["C", "B", "E", "<S>", "<TJ>"])
-        } else {
-            template
-        }
-    } else {
-        template
-    };
+    let template = spice_ngspice_bjt_pin_template(
+        &resolved_token,
+        model_type,
+        sim_model_line_level(sim).as_deref(),
+    )
+    .map(|(_, pins)| pins)
+    .or(template);
     let (sequence, sequence_ok) = match &template {
         Some(pins) => spice_pin_sequence(item, sim, Some(pins), false, true),
         None => spice_pin_sequence(item, sim, None, false, false),

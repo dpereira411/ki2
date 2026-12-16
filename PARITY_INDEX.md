@@ -344,6 +344,11 @@ Allowed `local_kind` values:
     - `tests/validate.rs::erc_simulation_model_subckt_pin_names_match_before_index_fallback`
     - `tests/validate.rs::erc_simulation_model_reports_unknown_type_definition`
       (ReadTypeFromFields pair table, probe226)
+    - `tests/validate.rs::erc_simulation_model_level_selects_bjt_pin_template`
+      (.model token+level pin templates: NPN/PNP level 4 = VBIC,
+      8 = HICUM2, default/1 GUMMELPOON; probes 229/229b;
+      `netlist.rs::spice_ngspice_bjt_pin_template` +
+      `sim_model_line_level` shared with the netlist exporter)
     - `src/sim.rs::tests::spice_library_grammar_probe227_and_227b_match_native_reports`,
       `spice_library_grammar_parses_body_units_and_controls`,
       `spice_library_grammar_reports_exact_native_error_shapes`

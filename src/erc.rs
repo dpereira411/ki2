@@ -5782,9 +5782,20 @@ fn sim_library_reading_message(
                 sim.generated_pin_names.clone()
             }
             Some(crate::model::ResolvedSimModelKind::SpiceModel) => {
-                crate::netlist::spice_ngspice_template(resolved_token, model_type, device)
-                    .map(|(_, pins)| pins.iter().map(|p| p.to_string()).collect())
-                    .unwrap_or_default()
+                // upstream: the .model line's level selects the
+                //   NGSPICE MODEL_TYPE (NPN/PNP: GUMMELPOON default/1,
+                //   VBIC 4, HICUM2 8) whose pinNames are the known
+                //   model pins (probe229)
+                crate::netlist::spice_ngspice_bjt_pin_template(
+                    resolved_token,
+                    model_type,
+                    crate::netlist::sim_model_line_level(sim).as_deref(),
+                )
+                .or_else(|| {
+                    crate::netlist::spice_ngspice_template(resolved_token, model_type, device)
+                })
+                .map(|(_, pins)| pins.iter().map(|p| p.to_string()).collect())
+                .unwrap_or_default()
             }
             _ => Vec::new(),
         };
