@@ -759,6 +759,11 @@ fn symbol_probe(path: &Path, row_type: &str) -> bool {
 fn footprint_probe(path: &Path, row_type: &str) -> bool {
     if row_type.eq_ignore_ascii_case("Legacy") {
         legacy_footprint_modules(path).is_some()
+    } else if row_type.eq_ignore_ascii_case("Eagle") {
+        // upstream: PCB_IO_EAGLE::cacheLib() swallows every load error,
+        //   so FootprintEnumerate never throws and LoadOne always
+        //   settles LOADED (existence is decided per-footprint instead)
+        true
     } else {
         footprint_library_opens(path)
     }
@@ -2140,8 +2145,8 @@ pub(crate) enum FootprintLinkError {
 // parity_status: partial
 // local_kind: upstream-native
 // divergence: rows are flattened at load (upstream keeps per-scope
-//   LIBRARY_TABLE objects behind the row cache); only the KiCad sexpr
-//   plugin is implemented — known non-KiCad plugin types report
+//   LIBRARY_TABLE objects behind the row cache); KiCad, Legacy and
+//   Eagle plugins are implemented — other known plugin types report
 //   MissingLibrary instead of dispatching
 // local_only_reason: none
 // replaced_by: none
@@ -2229,6 +2234,7 @@ impl FootprintLibraryManager {
             };
             if !row.row_type.eq_ignore_ascii_case("KiCad")
                 && !row.row_type.eq_ignore_ascii_case("Legacy")
+                && !row.row_type.eq_ignore_ascii_case("Eagle")
             {
                 continue;
             }
@@ -2420,11 +2426,11 @@ impl FootprintLibraryManager {
     //   HasLibrary(true) (enabled) -> FootprintExists
     // parity_status: partial
     // local_kind: upstream-native
-    // divergence: KiCad and Legacy plugins are implemented — other
-    //   registered plugin types (Eagle/GEDA/...) and unknown types report
-    //   MissingLibrary here, where upstream dispatches to the registered
-    //   plugin; legacy module bodies are header/balance-probed only
-    //   (upstream loadFOOTPRINT token-parses each module)
+    // divergence: KiCad, Legacy and Eagle plugins are implemented —
+    //   other registered plugin types (GEDA/...) and unknown types
+    //   report MissingLibrary here, where upstream dispatches to the
+    //   registered plugin; legacy module bodies are header/balance-
+    //   probed only (upstream loadFOOTPRINT token-parses each module)
     // local_only_reason: none
     // replaced_by: none
     // remove_when: none
@@ -2447,10 +2453,14 @@ impl FootprintLibraryManager {
         // upstream: FOOTPRINT_LIBRARY_ADAPTER::createPlugin() —
         //   EnumFromStr(row->Type()) case-insensitive plugin dispatch;
         //   PCB_FILE_UNKNOWN fails before any LIB_DATA exists, so the
-        //   tester sees NO_LIBRARY. KiCad and Legacy plugins are
+        //   tester sees NO_LIBRARY. KiCad, Legacy and Eagle plugins are
         //   ported; other registered plugins are not.
         let is_legacy = row.row_type.eq_ignore_ascii_case("Legacy");
-        if !is_legacy && !row.row_type.eq_ignore_ascii_case("KiCad") {
+        let is_eagle = row.row_type.eq_ignore_ascii_case("Eagle");
+        if !is_legacy
+            && !is_eagle
+            && !row.row_type.eq_ignore_ascii_case("KiCad")
+        {
             return Err(FootprintLinkError::MissingLibrary(library.to_string()));
         }
 
@@ -2475,12 +2485,16 @@ impl FootprintLibraryManager {
         }
 
         // upstream: KiCad plugin FootprintExists() probes the filesystem
-        //   for <name>.kicad_mod; Legacy plugin FootprintExists() is the
-        //   default PCB_IO impl — FootprintLoad() against the LP_CACHE
-        //   module map (exact module-name match).
+        //   for <name>.kicad_mod; Legacy/Eagle FootprintExists() are the
+        //   default PCB_IO impl — FootprintLoad() against the plugin's
+        //   template/module map (exact name match)
         let exists = if is_legacy {
             legacy_footprint_modules(&library_path)
                 .is_some_and(|names| names.iter().any(|name| name == footprint))
+        } else if is_eagle {
+            crate::parser::eagle_footprint_packages(&library_path)
+                .iter()
+                .any(|name| name == footprint)
         } else {
             library_path
                 .join(format!("{footprint}.kicad_mod"))
@@ -3365,6 +3379,97 @@ mod tests {
         ));
         assert!(matches!(
             manager.check("OffOld:R_0805"),
+            Err(FootprintLinkError::DisabledLibrary(_))
+        ));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // upstream: PCB_IO_EAGLE dispatch (EnumFromStr "Eagle",
+    //   case-insensitive) — FootprintEnumerate via cacheLib() swallows
+    //   every load error (LoadOne always LOADED; missing/garbage files
+    //   enumerate empty), FootprintExists via template map lookup.
+    //   Verified against kicad-cli 10.0.0 ERC probes (missing file,
+    //   garbage, malformed XML, empty <layers/>, EAGLE/eagle spellings).
+    #[test]
+    fn footprint_check_dispatches_eagle_plugin() {
+        let _env_lock = env_lock();
+        let dir = temp_dir("eagledispatchfp");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        let layered_lbr = r#"<?xml version="1.0" encoding="utf-8"?>
+<eagle version="6.2">
+<drawing>
+<layers>
+<layer number="1" name="Top" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="17" name="Pads" color="2" fill="1" visible="yes" active="yes"/>
+</layers>
+<library>
+<packages>
+<package name="FOO"><description>test</description></package>
+<package name="BAR"/>
+</packages>
+</library>
+</drawing>
+</eagle>
+"#;
+        let layerless_lbr = r#"<?xml version="1.0" encoding="utf-8"?>
+<eagle version="6.2">
+<drawing>
+<layers/>
+<library>
+<packages>
+<package name="FOO"><description>test</description></package>
+</packages>
+</library>
+</drawing>
+</eagle>
+"#;
+        write(&project.join("good.lbr"), layered_lbr);
+        write(&project.join("layerless.lbr"), layerless_lbr);
+        write(&project.join("garbage.lbr"), "this is not xml at all\n");
+        write(
+            &project.join("fp-lib-table"),
+            &format!(
+                "(fp_lib_table (lib (name \"Good\")(type \"Eagle\")(uri \"{}\")) \
+                 (lib (name \"Upper\")(type \"EAGLE\")(uri \"{}\")) \
+                 (lib (name \"Lower\")(type \"eagle\")(uri \"{}\")) \
+                 (lib (name \"NoLayers\")(type \"Eagle\")(uri \"{}\")) \
+                 (lib (name \"Missing\")(type \"Eagle\")(uri \"{}\")) \
+                 (lib (name \"Garbage\")(type \"Eagle\")(uri \"{}\")) \
+                 (lib (name \"OffGood\")(type \"Eagle\")(uri \"{}\")(disabled)))",
+                project.join("good.lbr").display(),
+                project.join("good.lbr").display(),
+                project.join("good.lbr").display(),
+                project.join("layerless.lbr").display(),
+                project.join("absent.lbr").display(),
+                project.join("garbage.lbr").display(),
+                project.join("good.lbr").display(),
+            ),
+        );
+        let manager = FootprintLibraryManager::load_with_global_table(
+            &project.join("root.kicad_sch"),
+            None,
+        );
+
+        assert_eq!(manager.check("Good:FOO"), Ok(()));
+        assert_eq!(manager.check("Good:BAR"), Ok(()));
+        assert_eq!(manager.check("Upper:FOO"), Ok(()));
+        assert_eq!(manager.check("Lower:FOO"), Ok(()));
+        // cacheLib swallows load errors: missing/garbage/layerless
+        // libraries settle LOADED and report MissingFootprint, never
+        // MissingLibrary (kicad-cli verified)
+        for identifier in ["Good:NOPE", "NoLayers:FOO", "Missing:FOO", "Garbage:FOO"] {
+            assert!(
+                matches!(
+                    manager.check(identifier),
+                    Err(FootprintLinkError::MissingFootprint { .. })
+                ),
+                "{identifier}"
+            );
+        }
+        assert!(matches!(
+            manager.check("OffGood:FOO"),
             Err(FootprintLinkError::DisabledLibrary(_))
         ));
 

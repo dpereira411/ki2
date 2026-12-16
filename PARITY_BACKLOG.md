@@ -2814,11 +2814,16 @@ Footprint-link ERC issues:
     instead of dispatching), opened-library probe before the enabled check,
     then FootprintExists; LIB_DATA load-status cache ported (settled
     LOADED/LOAD_ERROR never re-probed, FootprintExists still hits the FS).
-    Remaining: other plugin implementations (Eagle/GEDA/Altium/...;
+    Remaining: other plugin implementations (GEDA/Altium/...;
     Legacy .mod dispatch ported 2026-12-15 with header/module-block
     probe; dispatch spelling corrected 2026-12-16 to the registered
     "Legacy" — "KiCad-Legacy" is unknown upstream, verified natively
-    with kicad-cli on a two-row probe), full .kicad_mod object parsing (enumerate probe is
+    with kicad-cli on a two-row probe; Eagle dispatch ported
+    2026-12-16 — cacheLib swallows all load errors so LoadOne always
+    settles LOADED and missing/garbage/layerless libraries report
+    MissingFootprint, verified against kicad-cli ERC probes incl.
+    EAGLE/eagle spellings and a layered minimal .lbr; regression
+    `footprint_check_dispatches_eagle_plugin`), full .kicad_mod object parsing (enumerate probe is
     token-level validation incl. dedicated zone/filled_polygon/
     fill_segments/group/table/image/barcode/dimension-flavor/point
     grammars, verified against all 155 stock .pretty dirs),

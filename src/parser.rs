@@ -604,6 +604,51 @@ pub(crate) fn eagle_symbol_library_opens(path: &Path) -> bool {
     root.name == "eagle" && xml_descendant(&root, "library").is_some()
 }
 
+// upstream: PCB_IO_EAGLE::cacheLib() + loadLibrary() package templates
+//   (FootprintEnumerate/FootprintLoad) — templates keyed by package name
+//   with illegal filename chars replaced; cacheLib swallows every load
+//   error, so unopenable/malformed files simply yield no templates
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: structural scan only — package bodies are not converted
+//   (a package whose body conversion throws upstream still enumerates
+//   here), and <layers> must contain at least one <layer> (kicad-cli
+//   probe: empty <layers/> yields no templates upstream)
+pub(crate) fn eagle_footprint_packages(path: &Path) -> Vec<String> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Some(root) = parse_eagle_xml(&raw) else {
+        return Vec::new();
+    };
+    if root.name != "eagle" {
+        return Vec::new();
+    }
+    let Some(drawing) = xml_child(&root, "drawing") else {
+        return Vec::new();
+    };
+    let Some(layers) = xml_child(drawing, "layers") else {
+        return Vec::new();
+    };
+    if !layers.children.iter().any(|child| child.name == "layer") {
+        return Vec::new();
+    }
+    let Some(library) = xml_child(drawing, "library") else {
+        return Vec::new();
+    };
+    let Some(packages) = xml_child(library, "packages") else {
+        return Vec::new();
+    };
+    packages
+        .children
+        .iter()
+        .filter(|child| child.name == "package")
+        .filter_map(|child| child.attrs.get("name"))
+        .filter(|name| !name.is_empty())
+        .map(|name| name.replace(['/', ':'], "_"))
+        .collect()
+}
+
 // upstream: SCH_IO_EAGLE::loadLibrary() + loadSymbol()/loadPin() for the
 //   requested deviceset+device: gates become units (sorted by gate name,
 //   upstream std::map iteration), pins numbered sequentially per gate
