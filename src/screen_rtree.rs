@@ -733,6 +733,7 @@ fn build_screen_rtree(screen: &Screen) -> ScreenRTree {
 // divergence: two-point line boxes follow the integer-IU SCH_LINE formula; non-line boxes and
 // effective loaded widths remain reduced projections, though item types and group insertion timing
 // match the KiCad enum and parser sequence
+#[cfg_attr(not(test), allow(dead_code))]
 fn indexed_item_rect(item: &SchItem, before_library_link: bool) -> Rect {
     // Standalone screens carry the SCHEMATIC_SETTINGS default ratio.
     indexed_item_rect_inner(item, before_library_link, false, 0.15, 1524, 3048)
@@ -2023,6 +2024,7 @@ fn symbol_bounds_with(symbol: &Symbol, restore_file_values: bool) -> Option<Boun
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
+#[allow(dead_code)]
 pub(crate) fn symbol_bounding_box_iu(
     symbol: &Symbol,
     unit: i32,
@@ -2212,6 +2214,7 @@ pub(crate) fn symbol_bounding_box_iu_live(
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
+#[allow(dead_code)]
 pub(crate) fn sheet_bounding_box_iu(
     sheet: &crate::model::Sheet,
 ) -> Option<([i32; 2], [i32; 2])> {
@@ -3221,6 +3224,7 @@ mod rtree_type_axis_tests {
     }
 
     #[test]
+    #[allow(clippy::approx_constant)]
     fn legacy_library_arc_adjustment_swaps_major_arc_to_complement() {
         // Start 90deg -> end 0deg sweeps 270deg CCW with the midpoint on the
         // major arc; upstream swaps the ends and recomputes the center, which
@@ -3253,6 +3257,7 @@ mod rtree_type_axis_tests {
     }
 
     #[test]
+    #[allow(clippy::approx_constant)]
     fn legacy_library_arc_adjustment_leaves_minor_arc_untouched() {
         assert!(legacy_library_arc_adjustment_mm(
             [1.0, 0.0],

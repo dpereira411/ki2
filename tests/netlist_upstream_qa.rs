@@ -128,6 +128,7 @@ fn bus_entries_keep_overlapping_wire_nets_separate() {
 }
 
 #[test]
+#[ignore = "requires the installed KiCad symbol and footprint libraries"]
 fn unequal_descending_vectors_preserve_pin_membership() {
     let project = qa_project(
         "netlists/weak_vector_bus_disambiguation/weak_vector_bus_disambiguation.kicad_sch",
@@ -217,6 +218,7 @@ fn unannotated_nodes_on_named_nets_survive_xml_export() {
 }
 
 #[test]
+#[ignore = "requires the installed KiCad symbol and footprint libraries"]
 fn prefixed_alias_members_do_not_trigger_bus_entry_erc() {
     let project = qa_project("netlists/prefix_bus_alias/prefix_bus_alias.kicad_sch");
     let findings = run(&project);

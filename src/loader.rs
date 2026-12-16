@@ -5347,7 +5347,7 @@ pub(crate) fn property_matches_upper_name(property: &Property, upper: &str) -> b
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn canonical_text_var_name(property: &Property) -> String {
     if property.kind.is_mandatory() {
         property.kind.canonical_key().to_ascii_uppercase()

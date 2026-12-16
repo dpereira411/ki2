@@ -501,7 +501,6 @@ fn pcm_apply_global(
         });
         if global_rows.len() != before {
             global_order.retain(|nickname| global_rows.contains_key(nickname));
-            modified = true;
             if let Some(path) = global_table_path {
                 let ordered: Vec<&LibraryTableRow> =
                     global_order.iter().map(|n| &global_rows[n]).collect();
@@ -622,6 +621,7 @@ impl AsyncLibData {
         self.global.lock().unwrap().get(nickname).copied()
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     fn clear(&self) {
         self.project.lock().unwrap().clear();
         self.global.lock().unwrap().clear();
@@ -700,6 +700,7 @@ impl AsyncLibData {
     }
 
     // upstream: LIBRARY_MANAGER_ADAPTER::abortLoad()
+    #[cfg_attr(not(test), allow(dead_code))]
     fn abort_load(&self) {
         if self.handles.lock().unwrap().is_empty() {
             return;
@@ -712,6 +713,7 @@ impl AsyncLibData {
     }
 
     // upstream: LIBRARY_MANAGER_ADAPTER::AsyncLoadProgress()
+    #[cfg_attr(not(test), allow(dead_code))]
     fn async_load_progress(&self) -> Option<f32> {
         let total = self.load_total.load(Ordering::SeqCst);
         if total == 0 {
@@ -984,6 +986,7 @@ fn legacy_footprint_modules(path: &Path) -> Option<Vec<String>> {
 // remove_when: none
 pub(crate) struct SymbolLibraryManager {
     project_dir: PathBuf,
+    #[cfg_attr(not(test), allow(dead_code))]
     global_table_path: Option<PathBuf>,
     global_rows: BTreeMap<String, LibraryTableRow>,
     project_rows: BTreeMap<String, LibraryTableRow>,
@@ -1039,6 +1042,7 @@ impl SymbolLibraryManager {
     // local_only_reason: none
     // replaced_by: none
     // remove_when: none
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn reload(&mut self) {
         // upstream: ProjectChanged() aborts async loads before replacing
         //   tables (workers hold row pointers that would dangle).
@@ -1063,6 +1067,7 @@ impl SymbolLibraryManager {
     // local_only_reason: none
     // replaced_by: none
     // remove_when: none
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn async_load(&self) {
         let mut work: Vec<(String, bool, PathBuf, String)> = Vec::new();
         for nickname in &self.row_order {
@@ -1101,16 +1106,19 @@ impl SymbolLibraryManager {
     }
 
     // upstream: LIBRARY_MANAGER_ADAPTER::abortLoad()
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn abort_load(&self) {
         self.lib_data.abort_load();
     }
 
     // upstream: LIBRARY_MANAGER_ADAPTER::AsyncLoadProgress()
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn async_load_progress(&self) -> Option<f32> {
         self.lib_data.async_load_progress()
     }
 
     // upstream: LIBRARY_MANAGER_ADAPTER::GetLibraryStatus()
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn library_status(&self, nickname: &str) -> Option<LibLoadStatus> {
         self.lib_data.status(nickname)
     }
@@ -1229,6 +1237,7 @@ impl SymbolLibraryManager {
     // local_only_reason: none
     // replaced_by: none
     // remove_when: none
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn rows(&self) -> Vec<&LibraryTableRow> {
         self.row_order
             .iter()
@@ -2319,6 +2328,7 @@ pub(crate) enum FootprintLinkError {
 // remove_when: none
 pub(crate) struct FootprintLibraryManager {
     project_dir: PathBuf,
+    #[cfg_attr(not(test), allow(dead_code))]
     global_table_path: Option<PathBuf>,
     global_rows: BTreeMap<String, LibraryTableRow>,
     project_rows: BTreeMap<String, LibraryTableRow>,
@@ -2370,6 +2380,7 @@ impl FootprintLibraryManager {
     // local_only_reason: none
     // replaced_by: none
     // remove_when: none
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn reload(&mut self) {
         // upstream: ProjectChanged() aborts async loads before reload.
         self.lib_data.abort_load();
@@ -2389,6 +2400,7 @@ impl FootprintLibraryManager {
     // local_only_reason: none
     // replaced_by: none
     // remove_when: none
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn async_load(&self) {
         let mut work: Vec<(String, bool, PathBuf, String)> = Vec::new();
         for nickname in self.rows.keys() {
@@ -2425,18 +2437,22 @@ impl FootprintLibraryManager {
         self.lib_data.async_load(work, footprint_probe);
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn block_until_loaded(&self) {
         self.lib_data.block_until_loaded();
     }
 
+    #[allow(dead_code)]
     pub(crate) fn abort_load(&self) {
         self.lib_data.abort_load();
     }
 
+    #[allow(dead_code)]
     pub(crate) fn async_load_progress(&self) -> Option<f32> {
         self.lib_data.async_load_progress()
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn library_status(&self, nickname: &str) -> Option<LibLoadStatus> {
         self.lib_data.status(nickname)
     }

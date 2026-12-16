@@ -2288,6 +2288,7 @@ pub(crate) fn easyeda_pro_footprint_library_opens(path: &Path) -> bool {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn easyeda_pro_footprint_names(path: &Path) -> Vec<String> {
     let ext = path.extension().map(|e| e.to_string_lossy().into_owned());
     match ext.as_deref() {
@@ -2519,6 +2520,7 @@ pub(crate) fn easyeda_pro_symbol_library_opens(path: &Path) -> bool {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn easyeda_pro_symbol_names(path: &Path) -> Vec<String> {
     let ext = path.extension().map(|e| e.to_string_lossy().into_owned());
     match ext.as_deref() {
@@ -3311,7 +3313,7 @@ fn parse_easyeda_pin_shape(
         let parse_path = |text: &str| -> Option<(f64, f64, bool, f64)> {
             let body = text.strip_prefix('M')?;
             let mut chars = body.chars().peekable();
-            let mut skip = |chars: &mut std::iter::Peekable<std::str::Chars>| {
+            let skip = |chars: &mut std::iter::Peekable<std::str::Chars>| {
                 while matches!(chars.peek(), Some(c) if c.is_whitespace() || *c == ',') {
                     chars.next();
                 }
@@ -10070,6 +10072,7 @@ impl KiCadSchematicParser {
     // local_only_reason: none
     // replaced_by: integer IU storage on schematic model fields
     // remove_when: schematic model coordinates and dimensions use integer IU directly
+    #[allow(clippy::approx_constant)]
     fn parse_internal_units_atom(&mut self, field: impl Into<String>) -> Result<f64, Error> {
         let value = self.parse_f64_atom(field)?;
         let int_limit = f64::from(i32::MAX) * 0.7071;
@@ -11294,7 +11297,7 @@ mod parser_tests {
                  (stroke (width 0) (type default)) (fill (type none)))))"
             );
             let tokens = lex(&source).expect("lex");
-            let mut parser =
+            let parser =
                 KiCadSchematicParser::new(PathBuf::from("legacy.kicad_sym"), source, tokens);
             let symbols = parser.parse_symbol_library().expect("parse symbol library");
             symbols[0]

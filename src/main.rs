@@ -179,7 +179,7 @@ fn usage_text() -> String {
         "       ki2 netlist <path> [--output <path>] [--format <kicad|kicadsexpr|xml|kicadxml|cadstar|pads|orcadpcb2|spice|spicemodel|allegro>] [--variant <name>]\n",
         "       ki2 bom <path> [--output <path>] [--variant <name>]... [--preset <name>] [--format-preset <name>]\n",
         "               [--fields <list>] [--labels <list>] [--group-by <list>] [--sort-field <name>]\n",
-        "               [--sort-field <name>] [--sort-asc] [--filter <text>] [--exclude-dnp]\n",
+        "               [--sort-asc] [--filter <text>] [--exclude-dnp]\n",
         "               [--field-delimiter <s>] [--string-delimiter <s>] [--ref-delimiter <s>]\n",
         "               [--ref-range-delimiter <s>] [--keep-tabs] [--keep-line-breaks]\n",
         "       ki2 python-bom <path> [--output <path>]\n",
@@ -203,10 +203,6 @@ fn ensure_output_parent_dir(output_path: &Path) -> Result<(), std::io::Error> {
     Ok(())
 }
 
-// upstream: none
-// parity_status: local-only
-// local_kind: local-only-transitional
-// divergence: KiCad's CLI does not need an explicit worker thread stack shim, but the local Rust
 // upstream: none
 // parity_status: partial
 // local_kind: local-only-transitional

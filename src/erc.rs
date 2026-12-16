@@ -3513,7 +3513,7 @@ pub fn check_pin_to_pin(project: &SchematicProject) -> Vec<Diagnostic> {
             conflict: PinConflict,
         }
 
-        let mut pins = nets
+        let pins = nets
             .iter()
             .flat_map(|net| net.base_pins.iter())
             .filter_map(reduced_erc_pin_context_from_base_pin)
@@ -4045,7 +4045,7 @@ impl LibcxxHashTableSim {
         self.buckets = vec![None; new_bc];
         self.bucket_count = new_bc;
         let mut pp: usize = 0;
-        let Some(mut cp) = self.nodes[pp].next else { return };
+        let Some(cp) = self.nodes[pp].next else { return };
         let chash = Self::constrain(self.nodes[cp].hash, new_bc);
         self.buckets[chash] = Some(pp);
         let mut phash = chash;
@@ -4432,9 +4432,12 @@ enum SimilarLabelItemKind {
 struct SimilarLabelEntry {
     kind: SimilarLabelItemKind,
     shown_text: String,
+    #[allow(dead_code)]
     path: std::path::PathBuf,
     sheet_instance_path: String,
+    #[allow(dead_code)]
     at: crate::connectivity::PointKey,
+    #[allow(dead_code)]
     identity: String,
 }
 
@@ -5558,9 +5561,8 @@ fn sim_pins_grammar_error(text: &str) -> Option<(usize, usize)> {
     let mut line = 1usize;
     let mut line_start = 0usize;
     let mut token_start: Option<(usize, usize)> = None;
-    let mut token_has_equals_pair = false;
     let mut token_pair_valid = true;
-    let mut check_token = |line: usize,
+    let check_token = |line: usize,
                            line_start: usize,
                            token_start: Option<(usize, usize)>,
                            pair_valid: bool|

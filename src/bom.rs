@@ -1081,7 +1081,7 @@ pub(crate) fn libcpp_sort<T: Clone, F: FnMut(&T, &T) -> bool>(values: &mut [T], 
                 }
             }
         }
-        let mut already_partitioned = first >= last;
+        let already_partitioned = first >= last;
         while first < last {
             v.swap(first as usize, last as usize);
             loop {

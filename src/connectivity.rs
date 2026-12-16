@@ -33,7 +33,7 @@ pub(crate) enum ConnectionMemberKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum ConnectionItemIdentity {
+pub(crate) enum ConnectionItemIdentity {
     ScreenItem {
         screen_item_index: usize,
     },
@@ -1598,7 +1598,7 @@ struct ConnectedItemsCache {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct ConnectedItemsForOccurrence {
+pub(crate) struct ConnectedItemsForOccurrence {
     // Follows `CONNECTION_GRAPH::m_items` insertion order.
     item_order: Vec<ConnectionItemIdentity>,
     // Native pointer order is unavailable in this projection; entries are source-identity ordered.
@@ -1671,7 +1671,7 @@ pub(crate) fn build_item_subgraphs(
         // candidate driver is replaced by set insertion, with the
         // push happening exactly on first insertion.
         let mut driver_set: BTreeSet<ConnectionItemIdentity> = BTreeSet::new();
-        let mut add_item = |subgraph: &mut BuiltItemSubgraph,
+        let add_item = |subgraph: &mut BuiltItemSubgraph,
                             code_of: &mut BTreeMap<ConnectionItemIdentity, i32>,
                             driver_set: &mut BTreeSet<ConnectionItemIdentity>,
                             candidate: ConnectionItemIdentity| {
@@ -1686,7 +1686,7 @@ pub(crate) fn build_item_subgraphs(
         // CONNECTIVITY_CANDIDATE flags, scoped to this subgraph build like upstream
         let mut flagged: BTreeSet<ConnectionItemIdentity> = BTreeSet::new();
         let mut memberlist: Vec<ConnectionItemIdentity> = Vec::new();
-        let mut get_items = |candidate: ConnectionItemIdentity,
+        let get_items = |candidate: ConnectionItemIdentity,
                              code_of: &BTreeMap<ConnectionItemIdentity, i32>,
                              flagged: &mut BTreeSet<ConnectionItemIdentity>|
          -> bool {
@@ -1857,7 +1857,7 @@ pub(crate) fn merge_subgraphs(
             let sg = &by_code[code];
             to_check.push(("self".to_string(), sg.driver_connection.clone()));
         }
-        let mut add_connections_to_check = |sg_code: i32,
+        let add_connections_to_check = |sg_code: i32,
                                             by_code: &BTreeMap<i32, MergeSubgraph>,
                                             to_check: &mut Vec<(String, MergeConnection)>| {
             let Some(sg) = by_code.get(&sg_code) else {
@@ -2817,6 +2817,7 @@ pub(crate) fn bus_entry_end_point(entry: &crate::model::BusEntry) -> [f64; 2] {
     ]
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn connection_component_at(schematic: &Schematic, at: [f64; 2]) -> Option<ConnectionComponent> {
     connection_component_at_for_sheet(schematic, at, None)
 }
@@ -5460,6 +5461,7 @@ fn live_optional_driver_snapshot_cmp(
     }
 }
 
+#[allow(dead_code)]
 fn live_optional_driver_snapshot(
     driver: &Option<LiveProjectStrongDriverHandle>,
 ) -> Option<ReducedProjectStrongDriver> {
@@ -7879,7 +7881,7 @@ fn live_base_pin_handle_snapshot(base_pin: &LiveReducedBasePinHandle) -> Reduced
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 fn live_base_pin_handles_to_snapshots(
     base_pins: &[LiveReducedBasePinHandle],
 ) -> Vec<ReducedProjectBasePin> {
@@ -8720,9 +8722,6 @@ fn apply_live_reduced_driver_connections_from_handles(
     for (index, handle) in live_subgraphs.iter().enumerate() {
         let live = handle.borrow();
         let reduced = &mut reduced_subgraphs[index];
-        if index == 4 || index == 6 || index == 3 {
-            let eff = live_reduced_subgraph_effective_driver_connection(&live);
-        }
         live.project_onto_reduced(
             reduced,
             handle,
@@ -8768,7 +8767,7 @@ fn build_live_reduced_name_handle_caches_from_handles(
     let mut subgraphs_by_sheet_and_name =
         BTreeMap::<String, BTreeMap<String, Vec<LiveReducedSubgraphHandle>>>::new();
 
-    for (subgraph_seq, handle) in live_subgraphs.iter().enumerate() {
+    for (_subgraph_seq, handle) in live_subgraphs.iter().enumerate() {
         let subgraph = handle.borrow();
         subgraph.insert_into_handle_name_caches(
             &mut subgraphs_by_name,
@@ -10379,6 +10378,7 @@ fn connection_member_matches_projected_symbol_pin(
 // local_only_reason: preserves existing shared snapshot consumers during graph migration
 // replaced_by: live graph item lookup and connected-item ownership
 // remove_when: all snapshot consumers have moved to graph-owned items
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn collect_connection_points(
     schematic: &Schematic,
 ) -> BTreeMap<PointKey, ConnectionPointSnapshot> {
@@ -10983,7 +10983,7 @@ fn cache_derived_connection_components(
         .iter()
         .map(|id| id.screen_item_index())
         .collect();
-    let (mut merged_groups, mut merged_identities) = if merged_on_variable_name {
+    let (merged_groups, merged_identities) = if merged_on_variable_name {
         (
             built
                 .iter()
@@ -11763,7 +11763,7 @@ fn cache_derived_connection_components(
         let mut members: Vec<ConnectionMember> = Vec::new();
         let mut source_items: BTreeMap<usize, BTreeSet<ConnectionMemberKind>> = BTreeMap::new();
         let mut anchor: Option<[f64; 2]> = None;
-        for (((component, parents), universe_identities)) in dsu_components
+        for ((component, parents), universe_identities) in dsu_components
             .iter()
             .zip(component_parents.iter())
             .zip(component_universe_identities.iter())
@@ -12418,6 +12418,7 @@ impl DisjointSet {
 //   per-item cache (Gate 1) becomes the subgraph owner
 // replaced_by: buildItemSubGraphs()/AddItem() over native ConnectedItems adjacency
 // remove_when: Gate 2 cutover replaces DSU grouping with live subgraph membership
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn collect_connection_components(schematic: &Schematic) -> Vec<ConnectionComponent> {
     collect_connection_components_with_options(schematic, true, None, None, None).0
 }
@@ -19967,6 +19968,7 @@ pub(crate) struct ReducedProjectLabelConnectivitySubgraph {
     pub(crate) all_pins: usize,
     pub(crate) local_pins: usize,
     pub(crate) has_no_connect: bool,
+    #[allow(dead_code)]
     pub(crate) has_multiple_drivers: bool,
     pub(crate) has_local_hierarchy: bool,
     pub(crate) has_bus_member_hierarchy_route: bool,
@@ -21316,7 +21318,7 @@ pub(crate) fn reduced_project_driver_conflicts(
     let mut conflicts = Vec::new();
 
     if !graph.live_subgraphs.is_empty() {
-        for (rank, subgraph) in live_reduced_project_run_erc_subgraph_handles(graph)
+        for (_rank, subgraph) in live_reduced_project_run_erc_subgraph_handles(graph)
             .iter().cloned()
             .enumerate()
         {
@@ -34506,8 +34508,6 @@ mod tests {
     //   edge, so raw cache components legitimately differ from DSU bus
     //   groupings on bus_connection child sheets.
     #[test]
-
-    #[test]
     fn connected_items_cache_matches_dsu_components_on_upstream_fixtures() {
         use std::collections::{BTreeMap, BTreeSet};
 
@@ -34572,8 +34572,7 @@ mod tests {
                         }
                     }
                 }
-                let mut cache_groups: Vec<BTreeSet<usize>> = Vec::new();
-                {
+                let cache_groups: Vec<BTreeSet<usize>> = {
                     let mut by_root: BTreeMap<
                         super::ConnectionItemIdentity,
                         BTreeSet<usize>,
@@ -34585,8 +34584,8 @@ mod tests {
                             .or_default()
                             .insert(id.screen_item_index());
                     }
-                    cache_groups = by_root.into_values().collect();
-                }
+                    by_root.into_values().collect()
+                };
                 let dsu = super::collect_connection_components(sch);
                 let universe: BTreeSet<usize> = occurrence
                     .item_order
@@ -35077,13 +35076,13 @@ mod tests {
                 );
 
                 // Post-merge: adapter + merge_subgraphs vs production final.
-                let mut merged = super::merge_inputs_from_cache(
+                let merged = super::merge_inputs_from_cache(
                     &occurrence,
                     &built,
                     sch,
                     sheet_path,
                 );
-                                let merged_groups: BTreeSet<BTreeSet<usize>> = merged
+                let _merged_groups: BTreeSet<BTreeSet<usize>> = merged
                     .iter()
                     .filter(|sg| !sg.absorbed)
                     .map(|sg| {
@@ -59802,24 +59801,24 @@ mod upstream_connectivity_algo_tests {
                 .map(|d| d.message.clone())
                 .collect::<Vec<_>>()
         };
+        let pretty = dir.join("Package_SO.pretty");
+        std::fs::create_dir_all(&pretty).expect("mkdir pretty");
+        std::fs::write(
+            dir.join("fp-lib-table"),
+            r#"(fp_lib_table (lib (name "Package_SO")(type "KiCad")(uri "Package_SO.pretty")(options "")(descr "")))"#,
+        )
+        .expect("write fp-lib-table");
         assert_eq!(
             run(&dir),
             vec!["Footprint 'SOIC-8' not found in library 'Package_SO'"],
             "missing fp library: filter marker suppressed by link marker"
         );
 
-        let pretty = dir.join("Package_SO.pretty");
-        std::fs::create_dir_all(&pretty).expect("mkdir pretty");
         std::fs::write(
             pretty.join("SOIC-8.kicad_mod"),
             r#"(footprint "SOIC-8" (layer "F.Cu"))"#,
         )
         .expect("write footprint");
-        std::fs::write(
-            dir.join("fp-lib-table"),
-            r#"(fp_lib_table (lib (name "Package_SO")(type "KiCad")(uri "Package_SO.pretty")(options "")(descr "")))"#,
-        )
-        .expect("write fp-lib-table");
         assert_eq!(
             run(&dir),
             vec!["Assigned footprint (soic-8) doesn't match footprint filters (R_*)"],

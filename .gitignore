@@ -2,5 +2,4 @@ target/
 .DS_Store
 .env
 .envrc
-LOCAL_PARSER_PARITY_NOTES.md
-LOCAL_FUNCTION_PARITY_MAP.md
+tests/upstream/**/*.kicad_prl

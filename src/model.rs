@@ -463,7 +463,7 @@ pub fn normalize_arc_winding(points: &mut [[f64; 2]]) {
     // upstream: CalcArcAngles + RotatePoint(start, center, -arcAngle/2)
     //   with EDA_ANGLE(vector) = atan2(dy, dx) in stored coordinates
     let angle_of = |p: [f64; 2]| (p[1] - center[1]).atan2(p[0] - center[0]);
-    let mut start_angle = angle_of(s);
+    let start_angle = angle_of(s);
     let mut end_angle = angle_of(e);
     if end_angle == start_angle {
         end_angle = start_angle + std::f64::consts::TAU;
@@ -3175,6 +3175,7 @@ mod tests {
         assert_eq!(semicircle, [[0.0, 0.0], [1.0, -1.0], [2.0, 0.0]]);
     }
 
+    #[test]
     fn unit_pin_info_emits_one_unit_for_symbols_without_units() {
         let symbol = LibSymbol::new("Lib:EMPTY".to_string());
         let info = symbol.unit_pin_info();
