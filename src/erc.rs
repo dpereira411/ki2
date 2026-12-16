@@ -3999,14 +3999,34 @@ pub fn check_mult_unit_pin_conflicts(project: &SchematicProject) -> Vec<Diagnost
     diagnostics
 }
 
+// upstream: SCH_CONNECTION::GetNetName() for ERC pin checks — an
+//   unnamed subgraph reads empty here even though ki2's graph assigns
+//   it a synthetic default name (unconnected-(...) / Net-(...) as the
+//   last path segment)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: a user label literally named Net-(...) as the last
+//   segment would also read empty (ki2 cannot distinguish it from a
+//   synthetic default in the reduced driver name either)
+fn upstream_pin_net_name(net_name: &str) -> String {
+    let last_segment = net_name.rsplit('/').next().unwrap_or(net_name);
+    if last_segment.starts_with("unconnected-(") || last_segment.starts_with("Net-(") {
+        String::new()
+    } else {
+        net_name.to_string()
+    }
+}
+
 // Upstream parity: reduced local analogue for `ERC_TESTER::TestDuplicatePinNets()`. This is not a
 // 1:1 KiCad marker pass because the Rust tree still groups reduced graph-owned symbol-pin
 // inventory instead of live `SCH_PIN::Connection()` objects, but it now consumes the shared
 // graph-owned symbol-pin inventory, including unconnected pins, instead of re-projecting lib pins
 // at report time. It preserves the exercised rule: duplicate numbered pins on the same placed
 // symbol must not resolve to different nets unless the lib symbol explicitly treats duplicate
-// numbers as jumper pins. Remaining divergence is fuller connection-graph ownership and KiCad
-// marker/item attachment.
+// numbers as jumper pins. The error message follows upstream literally: the second displayed
+// net is pinNetPairs[1]'s net (not the first differing pin's), empty nets render as
+// "<no net>", and the marker sits at the first pin's position. Remaining divergence is fuller
+// connection-graph ownership and KiCad marker/item attachment.
 pub fn check_duplicate_pin_nets(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let graph = project.reduced_project_net_graph(false);
@@ -4022,14 +4042,17 @@ pub fn check_duplicate_pin_nets(project: &SchematicProject) -> Vec<Diagnostic> {
             .find_map(|pin| pin.reference.clone())
             .unwrap_or_else(|| "?".to_string());
 
-        let mut pins_by_number = BTreeMap::<String, Vec<(Option<String>, String)>>::new();
+        let mut pins_by_number =
+            BTreeMap::<String, Vec<(Option<String>, String, crate::connectivity::PointKey, Option<String>)>>::new();
 
         for pin in &pin_inventory.pins {
             let Some(ref pin_number) = pin.number else {
                 continue;
             };
 
-            let net_name = reduced_project_symbol_pin_net_name(&graph, pin);
+            let net_name = upstream_pin_net_name(&reduced_project_symbol_pin_net_name(
+                &graph, pin,
+            ));
 
             if !pins_by_number.contains_key(pin_number.as_str()) {
                 pins_by_number.insert(pin_number.clone(), Vec::new());
@@ -4037,7 +4060,7 @@ pub fn check_duplicate_pin_nets(project: &SchematicProject) -> Vec<Diagnostic> {
             pins_by_number
                 .get_mut(pin_number.as_str())
                 .expect("pins-by-number bucket just ensured")
-                .push((pin.name.clone(), net_name));
+                .push((pin.name.clone(), net_name, pin.at, pin.symbol_uuid.clone()));
         }
 
         for (pin_number, pin_net_pairs) in pins_by_number {
@@ -4052,23 +4075,21 @@ pub fn check_duplicate_pin_nets(project: &SchematicProject) -> Vec<Diagnostic> {
                 first_net.clone()
             };
 
-            let mut conflict_net = None;
+            let has_conflict = pin_net_pairs[1..]
+                .iter()
+                .any(|(_, net_name, _, _)| *net_name != first_net);
 
-            for (_, net_name) in pin_net_pairs.iter().skip(1) {
-                if *net_name != first_net {
-                    conflict_net = Some(net_name.clone());
-                    break;
-                }
+            if !has_conflict {
+                continue;
             }
 
-            let Some(conflict_net) = conflict_net else {
-                continue;
-            };
-
-            let conflict_display = if conflict_net.is_empty() {
+            // upstream: message prints pinNetPairs[1]'s net even when it
+            //   equals the first net (conflict found at a later pin)
+            let second_net = pin_net_pairs[1].1.clone();
+            let second_display = if second_net.is_empty() {
                 "<no net>".to_string()
             } else {
-                conflict_net
+                second_net
             };
 
             diagnostics.push(Diagnostic {
@@ -4077,7 +4098,7 @@ pub fn check_duplicate_pin_nets(project: &SchematicProject) -> Vec<Diagnostic> {
                 kind: crate::diagnostic::DiagnosticKind::Validation,
                 message: format!(
                     "Pin {} on symbol '{}' is connected to different nets: {} and {}",
-                    pin_number, reference, first_display, conflict_display
+                    pin_number, reference, first_display, second_display
                 ),
                 path: pin_inventory
                     .pins
@@ -4087,8 +4108,20 @@ pub fn check_duplicate_pin_nets(project: &SchematicProject) -> Vec<Diagnostic> {
                 line: None,
                 column: None,
                 marker_subgraph_rank: None,
-                marker_position_iu: None,
-                marker_identity: None,
+                marker_position_iu: Some(marker_iu_from_point_key(pin_net_pairs[0].2)),
+                marker_identity: Some(format!(
+                    "{}#{}#{}",
+                    pin_net_pairs[0]
+                        .3
+                        .clone()
+                        .unwrap_or_default(),
+                    pin_number,
+                    pin_inventory
+                        .pins
+                        .first()
+                        .map(|pin| pin.schematic_path.display().to_string())
+                        .unwrap_or_default()
+                )),
             });
         }
     }
@@ -4563,7 +4596,8 @@ pub fn check_ground_pins(project: &SchematicProject) -> Vec<Diagnostic> {
                 continue;
             }
 
-            let net_name = reduced_project_symbol_pin_net_name(&graph, pin);
+            let net_name =
+                upstream_pin_net_name(&reduced_project_symbol_pin_net_name(&graph, pin));
             let net_is_ground = contains_ascii_case_insensitive(&net_name, "GND");
 
             if net_is_ground {
