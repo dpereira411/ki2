@@ -59548,6 +59548,81 @@ mod upstream_connectivity_algo_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // Upstream: ERC_TESTER::TestFootprintFilters() findings carry
+    // ERCE_FOOTPRINT_LINK_ISSUES with the symbol as sole item, gated
+    // by ERCE_FOOTPRINT_FILTERS (default ignore). When the footprint
+    // library is missing, the link-issues marker at the same symbol
+    // suppresses the filter marker in visitMarkers' ordered set;
+    // with the library present the filter finding fires.
+    // Native-verified with kicad-cli 10.0.0.
+    #[test]
+    fn upstream_footprint_filter_marker_suppressed_by_link_issue() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = env::temp_dir().join(format!("ki2_fp_filter_{stamp}"));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let sch = r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (lib_symbols
+    (symbol "TEST:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Footprint" "" (id 2) (at 0 0 0) (effects (font (size 1 1)) hide))
+      (property "ki_fp_filters" "R_*" (id 4) (at 0 0 0) (effects (font (size 1 1)) hide))
+      (symbol "R_1_1"
+        (pin passive line (at 5.08 0 0) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))))))
+  (symbol (lib_id "TEST:R") (at 20 20 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a1")
+    (property "Reference" "R1" (id 0) (at 20 20 0) (effects (font (size 1 1))))
+    (property "Value" "10k" (id 1) (at 20 20 0) (effects (font (size 1 1))))
+    (property "Footprint" "Package_SO:SOIC-8" (id 2) (at 20 20 0) (effects (font (size 1 1)) hide))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-0000000000a1" (reference "R1") (unit 1)))))
+)"#;
+        std::fs::write(dir.join("root.kicad_sch"), sch).expect("write schematic");
+        std::fs::write(
+            dir.join("root.kicad_pro"),
+            r#"{ "meta": { "filename": "root.kicad_pro", "version": 1 }, "erc": { "rule_severities": { "footprint_filter": "error" } }, "sheets": [["74000000-0000-0000-0000-000000000001", "root"]] }"#,
+        )
+        .expect("write project");
+        let run = |dir: &std::path::Path| {
+            let loaded =
+                crate::loader::load_schematic_tree(&dir.join("root.kicad_sch")).expect("load");
+            let project = crate::core::SchematicProject::from_load_result(loaded);
+            crate::erc::run(&project)
+                .into_iter()
+                .filter(|d| d.code == "erc-footprint-link-issues")
+                .map(|d| d.message.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            run(&dir),
+            vec!["Footprint 'SOIC-8' not found in library 'Package_SO'"],
+            "missing fp library: filter marker suppressed by link marker"
+        );
+
+        let pretty = dir.join("Package_SO.pretty");
+        std::fs::create_dir_all(&pretty).expect("mkdir pretty");
+        std::fs::write(
+            pretty.join("SOIC-8.kicad_mod"),
+            r#"(footprint "SOIC-8" (layer "F.Cu"))"#,
+        )
+        .expect("write footprint");
+        std::fs::write(
+            dir.join("fp-lib-table"),
+            r#"(fp_lib_table (lib (name "Package_SO")(type "KiCad")(uri "Package_SO.pretty")(options "")(descr "")))"#,
+        )
+        .expect("write fp-lib-table");
+        assert_eq!(
+            run(&dir),
+            vec!["Assigned footprint (soic-8) doesn't match footprint filters (R_*)"],
+            "fp library present: filter finding fires"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp
     // (BUS1 through OUT_1 to GND via stale bus-member replay).
     #[test]

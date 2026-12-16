@@ -501,7 +501,9 @@ fn apply_configured_rule_severity(
         "erc-lib-symbol-issues" => {
             configured_rule_severity(project, "lib_symbol_issues", Some(Severity::Warning))
         }
-        "erc-footprint-filter" => configured_rule_severity(project, "footprint_filter", None),
+        // upstream: footprint-filter findings carry
+        // ERCE_FOOTPRINT_LINK_ISSUES (gated upstream by
+        // ERCE_FOOTPRINT_FILTERS inside the check itself)
         "erc-footprint-link-issues" => {
             configured_rule_severity(project, "footprint_link_issues", Some(Severity::Warning))
         }
@@ -4500,6 +4502,13 @@ pub fn check_same_local_global_label(project: &SchematicProject) -> Vec<Diagnost
 pub fn check_footprint_filters(project: &SchematicProject) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
 
+    // upstream: RunTests gates TestFootprintFilters on
+    // ERCE_FOOTPRINT_FILTERS being enabled (default ignore); the
+    // findings themselves carry ERCE_FOOTPRINT_LINK_ISSUES
+    if configured_rule_severity(project, "footprint_filter", None).is_none() {
+        return diagnostics;
+    }
+
     for sheet_path in &project.sheet_paths {
         let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
             continue;
@@ -4546,7 +4555,12 @@ pub fn check_footprint_filters(project: &SchematicProject) -> Vec<Diagnostic> {
 
             diagnostics.push(Diagnostic {
                 severity: Severity::Warning,
-                code: "erc-footprint-filter",
+                // upstream: ERCE_FOOTPRINT_LINK_ISSUES items with the
+                // symbol as the sole item — identical code/items/
+                // position to footprint-link findings, so the
+                // visitMarkers equivalence filter keeps only the
+                // first when both fire at the same symbol
+                code: "erc-footprint-link-issues",
                 kind: crate::diagnostic::DiagnosticKind::Validation,
                 message: format!(
                     "Assigned footprint ({}) doesn't match footprint filters ({})",
@@ -4558,8 +4572,13 @@ pub fn check_footprint_filters(project: &SchematicProject) -> Vec<Diagnostic> {
                 line: None,
                 column: None,
                 marker_subgraph_rank: None,
-                marker_position_iu: None,
-                marker_identity: None,
+                marker_position_iu: Some(marker_iu(symbol.at)),
+                marker_identity: Some(
+                    symbol
+                        .uuid
+                        .clone()
+                        .unwrap_or_else(|| symbol.lib_id.clone()),
+                ),
             });
         }
     }

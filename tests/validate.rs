@@ -4688,17 +4688,25 @@ fn erc_reports_footprint_filter_mismatches() {
     (property "Footprint" "Package_SO:SOIC-8" (at 0 0 0) (effects (font (size 1 1))))))"#,
     );
 
+    let pro_path = path.with_extension("kicad_pro");
+    fs::write(
+        &pro_path,
+        r#"{"erc": {"rule_severities": {"footprint_filter": "error"}}}"#,
+    )
+    .expect("write project");
+
     let loaded = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(loaded);
     let diagnostics = erc::check_footprint_filters(&project);
 
     assert!(diagnostics.iter().any(|diagnostic| {
-        diagnostic.code == "erc-footprint-filter"
+        diagnostic.code == "erc-footprint-link-issues"
             && diagnostic
                 .message
                 .contains("Assigned footprint (soic-8) doesn't match footprint filters (R_* 0603)")
     }));
 
+    let _ = fs::remove_file(pro_path);
     let _ = fs::remove_file(path);
 }
 
@@ -4724,6 +4732,13 @@ fn erc_allows_matching_footprint_filters() {
     (property "Footprint" "Resistor_SMD:R_0603_1608Metric" (at 0 0 0) (effects (font (size 1 1))))))"#,
     );
 
+    let pro_path = path.with_extension("kicad_pro");
+    fs::write(
+        &pro_path,
+        r#"{"erc": {"rule_severities": {"footprint_filter": "error"}}}"#,
+    )
+    .expect("write project");
+
     let loaded = load_schematic_tree(&path).expect("load tree");
     let project = SchematicProject::from_load_result(loaded);
     let diagnostics = erc::check_footprint_filters(&project);
@@ -4731,10 +4746,11 @@ fn erc_allows_matching_footprint_filters() {
     assert!(
         !diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "erc-footprint-filter"),
+            .any(|diagnostic| diagnostic.code == "erc-footprint-link-issues"),
         "{diagnostics:#?}"
     );
 
+    let _ = fs::remove_file(pro_path);
     let _ = fs::remove_file(path);
 }
 
