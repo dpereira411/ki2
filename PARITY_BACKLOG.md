@@ -2614,12 +2614,13 @@ those routes.
   the `SIM_LIB_MGR`/`SIM_MODEL` creation branches (device inference,
   parameter grammar, SPICE library search) as a subsystem, not a slice;
   ki2 currently emits no `simulation_model_issue` markers (matching the
-  default-ignore state on the corpus). Related netlist divergence:
-  legacy Spice_Model migration with a resolvable library generates
-  Sim.Pins from the model's own pins upstream (issue13112: BC546.lib
-  .model BC546B -> "1=C 2=B 3=E"); ki2's migration falls back to
-  index pins ("1=1 2=2 3=3") because the SPICE library model search
-  is unported.
+  default-ignore state on the corpus). Legacy Spice_Model migration
+  formatting ported 2026-12-16 (SI notation conversion, V/I +/- pins,
+  PWL raw fallback, TRNOISE/TRRANDOM SpiceInfo mapping, BJT .model
+  pin templates C/B/E): spice_netlists/legacy_sources,
+  legacy_laser_driver, and issue13112 export byte-identical.
+  Remaining sim gaps: non-BJT .model pin templates, full
+  CreateModel reporter branches, operating-point data.
 - Defer unrelated CLI/report schema work only when it would depend on unfinished graph ownership;
   independent parser, library, and formatting tasks remain available in parallel.
 - Do not defer discovery of upstream branches, identity semantics, or fixtures. Those are needed
