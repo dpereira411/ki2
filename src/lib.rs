@@ -9,6 +9,7 @@ pub mod loader;
 pub mod model;
 pub mod net_settings;
 pub mod netlist;
+pub mod ngspice_model_params;
 pub mod parser;
 pub(crate) mod rule_area;
 mod screen_rtree;

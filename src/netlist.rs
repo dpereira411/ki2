@@ -3225,6 +3225,285 @@ fn spice_param_lookup<'a>(sim: &'a crate::model::SimModel, name: &str) -> Option
         .or_else(|| spice_param_value(sim, name))
 }
 
+// upstream: SIM_MODEL_NGSPICE::getModelType() mapping from the
+//   .model type token + level (library models) or the Sim.Type
+//   field (field-created models) to MODEL_TYPE keys of the
+//   generated param tables
+fn spice_ngspice_key(
+    sim: &crate::model::SimModel,
+    resolved_token: &str,
+    model_type: &str,
+) -> Option<&'static str> {
+    let token = resolved_token.trim().to_ascii_uppercase();
+    let field = model_type.trim().to_ascii_uppercase();
+    let level = sim
+        .generated_param_pairs
+        .iter()
+        .find_map(|(name, value)| {
+            if name.eq_ignore_ascii_case("level") {
+                value.as_deref().and_then(|v| v.trim().parse::<i32>().ok())
+            } else {
+                None
+            }
+        })
+        .or_else(|| spice_ngspice_field_level(&field));
+    let mos_key = |level: i32| -> Option<&'static str> {
+        Some(match level {
+            1 => "MOS1",
+            2 => "MOS2",
+            3 => "MOS3",
+            4 => "BSIM1",
+            5 => "BSIM2",
+            6 => "MOS6",
+            8 => "BSIM3",
+            9 => "MOS9",
+            10 => "B4SOI",
+            14 => "BSIM4",
+            55 => "B3SOIFD",
+            56 => "B3SOIDD",
+            57 => "B3SOIPD",
+            68 => "HISIM2",
+            73 => {
+                if field == "HISIMHV2" {
+                    "HISIMHV2"
+                } else {
+                    "HISIMHV1"
+                }
+            }
+            _ => return None,
+        })
+    };
+    match token.as_str() {
+        "NPN" | "PNP" => Some(match (level, field.as_str()) {
+            (Some(4), _) | (_, "VBIC") => "VBIC",
+            (Some(8), _) | (_, "HICUM2") => "HICUM2",
+            _ => "BJT",
+        }),
+        "D" => Some("DIODE"),
+        "NJF" | "PJF" => Some(if level == Some(2) || field == "PARKERSKELLERN" {
+            "JFET2"
+        } else {
+            "JFET"
+        }),
+        "NMOS" | "PMOS" => level.and_then(mos_key),
+        "NMF" | "PMF" => Some(match level {
+            Some(2) => "MESA",
+            Some(5) => "HFET1",
+            Some(6) => "HFET2",
+            _ => "MES",
+        }),
+        "VDMOS" => Some("VDMOS"),
+        _ => match field.as_str() {
+            "MOS1" | "MOS2" | "MOS3" | "MOS6" | "MOS9" | "BSIM1" | "BSIM2" | "BSIM3"
+            | "BSIM4" | "B4SOI" | "B3SOIFD" | "B3SOIDD" | "B3SOIPD" | "HISIM2"
+            | "HISIMHV1" | "HISIMHV2" => {
+                match field.as_str() {
+                    "MOS1" => Some("MOS1"),
+                    "MOS2" => Some("MOS2"),
+                    "MOS3" => Some("MOS3"),
+                    "MOS6" => Some("MOS6"),
+                    "MOS9" => Some("MOS9"),
+                    "BSIM1" => Some("BSIM1"),
+                    "BSIM2" => Some("BSIM2"),
+                    "BSIM3" => Some("BSIM3"),
+                    "BSIM4" => Some("BSIM4"),
+                    "B4SOI" => Some("B4SOI"),
+                    "B3SOIFD" => Some("B3SOIFD"),
+                    "B3SOIDD" => Some("B3SOIDD"),
+                    "B3SOIPD" => Some("B3SOIPD"),
+                    "HISIM2" => Some("HISIM2"),
+                    "HISIMHV1" => Some("HISIMHV1"),
+                    _ => Some("HISIMHV2"),
+                }
+            }
+            "GUMMELPOON" => Some("BJT"),
+            "VBIC" => Some("VBIC"),
+            "HICUM2" => Some("HICUM2"),
+            "SHICHMANHODGES" => Some("JFET"),
+            "PARKERSKELLERN" => Some("JFET2"),
+            "STATZ" => Some("MES"),
+            "YTTERDAL" => Some("MESA"),
+            "HFET1" => Some("HFET1"),
+            "HFET2" => Some("HFET2"),
+            "VDMOS" => Some("VDMOS"),
+            _ => None,
+        },
+    }
+}
+
+fn spice_ngspice_field_level(field: &str) -> Option<i32> {
+    Some(match field {
+        "MOS2" => 2,
+        "MOS3" => 3,
+        "BSIM1" => 4,
+        "BSIM2" => 5,
+        "MOS6" => 6,
+        "BSIM3" => 8,
+        "MOS9" => 9,
+        "B4SOI" => 10,
+        "BSIM4" => 14,
+        "B3SOIFD" => 55,
+        "B3SOIDD" => 56,
+        "B3SOIPD" => 57,
+        "HISIM2" => 68,
+        "HISIMHV1" | "HISIMHV2" => 73,
+        "PARKERSKELLERN" => 2,
+        "YTTERDAL" => 2,
+        "HFET1" => 5,
+        "HFET2" => 6,
+        _ => return None,
+    })
+}
+
+fn spice_def_name_known(defs: &crate::ngspice_model_params::NgspiceParamDef, name: &str) -> bool {
+    // upstream: doFindParam first pass exact (case-insensitive)
+    //   name match, second pass escaped trailing-underscore names
+    let matches_def = |def_name: &str| {
+        def_name.eq_ignore_ascii_case(name)
+            || (def_name.ends_with('_')
+                && def_name[..def_name.len() - 1].eq_ignore_ascii_case(name))
+            || format!("{name}_").eq_ignore_ascii_case(def_name)
+    };
+    defs.model_params.iter().any(|(n, _)| matches_def(n))
+        || defs.instance_params.iter().any(|(n, _, _)| matches_def(n))
+}
+
+fn spice_lookup_def_pair<'a>(
+    pairs: &'a [(String, String)],
+    def_name: &str,
+) -> Option<&'a str> {
+    pairs
+        .iter()
+        .rev()
+        .find(|(param_name, _)| {
+            param_name.eq_ignore_ascii_case(def_name)
+                || (def_name.ends_with('_')
+                    && param_name.eq_ignore_ascii_case(&def_name[..def_name.len() - 1]))
+        })
+        .map(|(_, value)| value.as_str())
+}
+
+// upstream: SIM_MODEL::Create(fields) raw-spice fallback triggers
+//   when ReadDataFields throws (unknown parameter, unknown model
+//   pin, malformed Sim.Params grammar) and no base model exists;
+//   the raw item uses the ref name, all symbol pins, and the
+//   Sim.Params (or Value) field text as the model text
+fn spice_raw_fallback_line(item: &SpiceItemData, sim: &crate::model::SimModel) -> String {
+    let pins_text: String = item
+        .pins
+        .iter()
+        .map(|(_, net)| format!(" {net}"))
+        .collect();
+    let model_data = sim
+        .params
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| sim_value_to_spice(&item.value_shown));
+    let model_text = sim_value_to_spice(&model_data);
+    format!("{}{} {}\n", item.ref_name, pins_text, model_text)
+}
+
+// upstream: SIM_MODEL_SERIALIZER fieldParamValuePairsGrammar
+//   (flagParam words off/thermal/xpart, or param sep* '=' sep*
+//   value pairs separated by sep); whole-field failure throws
+fn sim_params_grammar_malformed(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let mut pos = 0usize;
+    let skip_sep = |pos: &mut usize| {
+        while *pos < chars.len() && matches!(chars[*pos], ' ' | '\t' | '(' | ')' | ',') {
+            *pos += 1;
+        }
+    };
+    skip_sep(&mut pos);
+    while pos < chars.len() {
+        // flagParam?
+        let rest: String = chars[pos..].iter().take(9).collect::<String>().to_ascii_lowercase();
+        let mut is_flag = false;
+        for flag in ["off", "thermal", "xpart"] {
+            if rest.starts_with(flag) {
+                let after = chars.get(pos + flag.len());
+                if after.is_none_or(|ch| !ch.is_ascii_alphanumeric()) {
+                    pos += flag.len();
+                    is_flag = true;
+                    break;
+                }
+            }
+        }
+        if is_flag {
+            skip_sep(&mut pos);
+            continue;
+        }
+        // identifier
+        let first = chars[pos];
+        if !(first.is_ascii_alphabetic() || first == '_') {
+            return true;
+        }
+        while pos < chars.len()
+            && (chars[pos].is_ascii_alphanumeric() || chars[pos] == '_' || chars[pos] == '.')
+        {
+            pos += 1;
+        }
+        skip_sep(&mut pos);
+        if pos >= chars.len() || chars[pos] != '=' {
+            return true;
+        }
+        pos += 1;
+        skip_sep(&mut pos);
+        if pos >= chars.len() {
+            break;
+        }
+        if chars[pos] == '"' {
+            match chars[pos + 1..].iter().position(|ch| *ch == '"') {
+                Some(end) => pos += end + 2,
+                None => return true,
+            }
+        } else if chars[pos] == '{' {
+            match chars[pos..].iter().position(|ch| *ch == '}') {
+                Some(end) => pos += end + 1,
+                None => return true,
+            }
+        } else if chars[pos] == '[' {
+            match chars[pos..].iter().position(|ch| *ch == ']') {
+                Some(end) => pos += end + 1,
+                None => return true,
+            }
+        } else {
+            // unquotedString: run of non-separator chars
+            let value_start = pos;
+            while pos < chars.len() && !matches!(chars[pos], ' ' | '\t' | '(' | ')' | ',') {
+                pos += 1;
+            }
+            if pos == value_start {
+                return true;
+            }
+        }
+        skip_sep(&mut pos);
+    }
+    false
+}
+
+fn spice_has_unknown_pin(sim: &crate::model::SimModel, template: &[&str]) -> bool {
+    fn strip(name: &str) -> &str {
+        name.strip_prefix('<')
+            .and_then(|s| s.strip_suffix('>'))
+            .unwrap_or(name)
+    }
+    for (_, model_pin) in &sim.pin_pairs {
+        let model_pin = model_pin.trim();
+        if let Ok(index) = model_pin.parse::<usize>() {
+            if index == 0 || index > template.len() {
+                return true;
+            }
+            continue;
+        }
+        if !template.iter().any(|name| strip(name) == model_pin) {
+            return true;
+        }
+    }
+    false
+}
+
 // upstream: SIM_MODEL_NGSPICE ModelInfo pinNames templates and
 //   SIM_MODEL::SpiceInfo itemType/modelType tables, keyed by the
 //   .model type token / Sim.Type field / Sim.Device field
@@ -3273,10 +3552,89 @@ fn spice_ngspice_template(
 // upstream: SPICE_GENERATOR::ItemParams — instance params in model
 //   definition order (NGSPICE ModelInfo instanceParams inputs only;
 //   DIR_OUT entries never carry user values)
+// upstream: SIM_MODEL::ReadDataFields sequential param setting —
+//   ParsePins runs before ParseParams, and ParseParams stops at
+//   the first unknown parameter (SetParamValue throws), so the
+//   effective set is the known prefix of Sim.Params (empty when
+//   pins grammar or params grammar failed the whole parse)
+fn spice_effective_pairs(
+    item: &SpiceItemData,
+    sim: &crate::model::SimModel,
+    defs: Option<&crate::ngspice_model_params::NgspiceParamDef>,
+    unknown_pin: bool,
+) -> Vec<(String, String)> {
+    if !item.pins_parse_ok
+        || unknown_pin
+        || sim_params_grammar_malformed(sim.params.as_deref().unwrap_or(""))
+    {
+        return Vec::new();
+    }
+    match defs {
+        Some(defs) => {
+            let mut out = Vec::new();
+            for pair in &sim.param_pairs {
+                if !spice_def_name_known(defs, &pair.0) {
+                    break;
+                }
+                out.push(pair.clone());
+            }
+            out
+        }
+        None => sim.param_pairs.clone(),
+    }
+}
+
+// upstream: SIM_MODEL::Create(fields) raw-spice fallback when
+//   ReadDataFields throws and no base model exists; with a base
+//   model the partially-read model is kept instead
+fn spice_raw_applies(
+    item: &SpiceItemData,
+    sim: &crate::model::SimModel,
+    known_names: &[&str],
+    template: Option<&[&str]>,
+) -> bool {
+    if sim.resolved_library.is_some() {
+        return false;
+    }
+    if !item.pins_parse_ok || sim_params_grammar_malformed(sim.params.as_deref().unwrap_or("")) {
+        return true;
+    }
+    if sim
+        .param_pairs
+        .iter()
+        .any(|(name, _)| !known_names.iter().any(|known| known.eq_ignore_ascii_case(name)))
+    {
+        return true;
+    }
+    template.is_some_and(|pins| spice_has_unknown_pin(sim, pins))
+}
+
 fn spice_instance_params(
     sim: &crate::model::SimModel,
     category: &str,
+    defs: Option<&crate::ngspice_model_params::NgspiceParamDef>,
+    effective_pairs: &[(String, String)],
 ) -> String {
+    let mut result = String::new();
+    if let Some(defs) = defs {
+        for (name, is_flag, instance_name) in defs.instance_params {
+            let Some(raw_value) = spice_lookup_def_pair(effective_pairs, name) else {
+                continue;
+            };
+            let value = sim_value_to_spice(raw_value);
+            if *is_flag {
+                if value == "1" {
+                    result.push_str(&format!(" {instance_name}"));
+                }
+                continue;
+            }
+            if !value.is_empty() {
+                result.push_str(&format!(" {instance_name}={value}"));
+            }
+        }
+        return result;
+    }
+    let _ = sim;
     let names: &[&str] = match category {
         "MOS" => &[
             "m", "l", "w", "ad", "as", "pd", "ps", "nrd", "nrs", "nf", "sa", "sb", "sd",
@@ -3294,9 +3652,8 @@ fn spice_instance_params(
         ],
         _ => &[],
     };
-    let mut result = String::new();
     for name in names {
-        let Some(raw_value) = spice_param_lookup(sim, name) else {
+        let Some(raw_value) = spice_lookup_def_pair(effective_pairs, name) else {
             continue;
         };
         let value = sim_value_to_spice(raw_value);
@@ -3320,6 +3677,8 @@ fn spice_requires_model_line(
     sim: &crate::model::SimModel,
     category: &str,
     params_ok: bool,
+    defs: Option<&crate::ngspice_model_params::NgspiceParamDef>,
+    effective_pairs: &[(String, String)],
 ) -> bool {
     let base_name = sim.name.as_deref().unwrap_or_default();
     if base_name.trim().is_empty() {
@@ -3328,29 +3687,35 @@ fn spice_requires_model_line(
     if !params_ok {
         return false;
     }
-    let instance_names: &[&str] = match category {
-        "MOS" => &[
-            "m", "l", "w", "ad", "as", "pd", "ps", "nrd", "nrs", "nf", "sa", "sb", "sd",
-            "sca", "scb", "scc", "off", "icvds", "icvgs", "icvbs", "temp", "dtemp", "ic",
-        ],
-        "BJT" => &[
-            "off", "icvbe", "icvce", "m", "area", "areab", "areac", "ic", "sens_area",
-            "temp", "dtemp",
-        ],
-        "DIODE" => &[
-            "off", "temp", "dtemp", "ic", "m", "area", "pj", "w", "l", "lm", "lp", "wm", "wp",
-        ],
-        "JFET" | "MES" => &[
-            "off", "ic", "m", "area", "l", "w", "temp", "dtemp", "icvds", "icvgs",
-        ],
-        _ => &[],
-    };
-    for (name, value) in &sim.param_pairs {
-        if value.trim().is_empty()
-            || instance_names
+    let is_instance = |name: &str| -> bool {
+        if let Some(defs) = defs {
+            return defs
+                .instance_params
                 .iter()
-                .any(|instance| instance.eq_ignore_ascii_case(name))
-        {
+                .any(|(inst_name, _, _)| inst_name.eq_ignore_ascii_case(name));
+        }
+        let names: &[&str] = match category {
+            "MOS" => &[
+                "m", "l", "w", "ad", "as", "pd", "ps", "nrd", "nrs", "nf", "sa", "sb", "sd",
+                "sca", "scb", "scc", "off", "icvds", "icvgs", "icvbs", "temp", "dtemp", "ic",
+            ],
+            "BJT" => &[
+                "off", "icvbe", "icvce", "m", "area", "areab", "areac", "ic", "sens_area",
+                "temp", "dtemp",
+            ],
+            "DIODE" => &[
+                "off", "temp", "dtemp", "ic", "m", "area", "pj", "w", "l", "lm", "lp", "wm",
+                "wp",
+            ],
+            "JFET" | "MES" => &[
+                "off", "ic", "m", "area", "l", "w", "temp", "dtemp", "icvds", "icvgs",
+            ],
+            _ => &[],
+        };
+        names.iter().any(|instance| instance.eq_ignore_ascii_case(name))
+    };
+    for (name, value) in effective_pairs {
+        if value.trim().is_empty() || is_instance(name) {
             continue;
         }
         let base_value = sim
@@ -3478,6 +3843,9 @@ fn spice_model_line(item: &SpiceItemData) -> String {
     let model_name = format!("__{}", item.ref_name);
 
     if device_upper == "R" && model_type_upper == "POT" {
+        if spice_raw_applies(item, sim, &["r", "pos"], Some(&["r0", "wiper", "r1"])) {
+            return String::new();
+        }
         let r = spice_effective_param(sim, "r", params_ok)
             .map(sim_value_to_spice)
             .unwrap_or_else(|| {
@@ -3502,6 +3870,14 @@ fn spice_model_line(item: &SpiceItemData) -> String {
     }
 
     if device_upper == "SW" {
+        if spice_raw_applies(
+            item,
+            sim,
+            &["thr", "his", "ron", "roff", "ic"],
+            Some(&["ctrl+", "ctrl-", "no+", "no-"]),
+        ) {
+            return String::new();
+        }
         let is_current = model_type_upper == "I";
         let model_type_str = if is_current { "CSW" } else { "SW" };
         let param_defs: [(&str, &str); 4] = if is_current {
@@ -3534,6 +3910,14 @@ fn spice_model_line(item: &SpiceItemData) -> String {
     }
 
     if device_upper == "TLINE" {
+        let known: &[&str] = if model_type_upper == "RLGC" {
+            &["len", "r", "l", "g", "c"]
+        } else {
+            &["z0", "td"]
+        };
+        if spice_raw_applies(item, sim, known, Some(&["1+", "1-", "2+", "2-"])) {
+            return String::new();
+        }
         if model_type_upper == "RLGC" {
             let get = |name: &str| -> String {
                 spice_effective_param(sim, name, params_ok)
@@ -3587,7 +3971,8 @@ fn spice_model_line(item: &SpiceItemData) -> String {
     }
 
     // generic NGSPICE/FALLBACK models: only when a model line is
-    // required (no base model or a differing non-instance param)
+    //   required (no base model or a differing non-instance param);
+    //   params emit in ModelInfo definition order
     let resolved_token = sim.resolved_model_type.as_deref().unwrap_or_default();
     let (item_type, _) = match spice_ngspice_template(
         resolved_token,
@@ -3607,8 +3992,26 @@ fn spice_model_line(item: &SpiceItemData) -> String {
     if sim.resolved_kind == Some(crate::model::ResolvedSimModelKind::SpiceSubckt) {
         return String::new();
     }
+    let key = spice_ngspice_key(sim, resolved_token, model_type);
+    let defs = key.and_then(crate::ngspice_model_params::ngspice_param_defs);
+    let unknown_pin = spice_ngspice_template(resolved_token, model_type, device)
+        .is_some_and(|(_, pins)| spice_has_unknown_pin(sim, &pins));
+    let effective_pairs = spice_effective_pairs(item, sim, defs, unknown_pin);
+    if sim.resolved_library.is_none()
+        && (!item.pins_parse_ok
+            || sim_params_grammar_malformed(sim.params.as_deref().unwrap_or(""))
+            || unknown_pin
+            || defs.is_some_and(|defs| {
+                sim.param_pairs
+                    .iter()
+                    .any(|(name, _)| !spice_def_name_known(defs, name))
+            }))
+    {
+        // upstream: raw-spice fallback writes no .model line
+        return String::new();
+    }
     let base_name = sim.name.as_deref().unwrap_or_default().trim();
-    if !spice_requires_model_line(sim, category, params_ok) {
+    if !spice_requires_model_line(sim, category, params_ok, defs, &effective_pairs) {
         return String::new();
     }
     let line_model_name = if base_name.is_empty() {
@@ -3617,7 +4020,7 @@ fn spice_model_line(item: &SpiceItemData) -> String {
         format!("{}.{}", item.ref_name, base_name)
     };
     let (model_type_str, level, version) =
-        spice_ngspice_model_type_level(sim, resolved_token, model_type);
+        spice_ngspice_model_type_level(sim, resolved_token, model_type, key);
     let head = format!(".model {} ", line_model_name);
     let indent = head.len();
     let mut result = format!("{}{}", head, model_type_str);
@@ -3628,7 +4031,28 @@ fn spice_model_line(item: &SpiceItemData) -> String {
         result.push_str(&format!(" version={}", version));
     }
     result.push('\n');
-    if params_ok {
+    if let Some(defs) = defs {
+        for (name, is_flag) in defs.model_params {
+            let Some(raw_value) = spice_lookup_def_pair(&effective_pairs, name) else {
+                continue;
+            };
+            let value = sim_value_to_spice(raw_value);
+            if value.is_empty() {
+                continue;
+            }
+            let spice_name = name.strip_suffix('_').unwrap_or(name);
+            if *is_flag && value == "1" {
+                result.push_str(&format!("+{spice_name}\n"));
+            } else {
+                result.push_str(&format!(
+                    "+{}{}={}\n",
+                    " ".repeat(indent - 1),
+                    spice_name,
+                    value
+                ));
+            }
+        }
+    } else if params_ok {
         let instance_names: &[&str] = match category {
             "MOS" => &[
                 "m", "l", "w", "ad", "as", "pd", "ps", "nrd", "nrs", "nf", "sa", "sb", "sd",
@@ -3646,7 +4070,7 @@ fn spice_model_line(item: &SpiceItemData) -> String {
                 "off", "ic", "m", "area", "l", "w", "temp", "dtemp", "icvds", "icvgs",
             ],
         };
-        for (name, raw_value) in &sim.param_pairs {
+        for (name, raw_value) in &effective_pairs {
             if instance_names
                 .iter()
                 .any(|instance| instance.eq_ignore_ascii_case(name))
@@ -3673,12 +4097,77 @@ fn spice_model_line(item: &SpiceItemData) -> String {
 }
 
 // upstream: SIM_MODEL::SpiceInfo(TYPE) modelType/level/version for
-//   the NGSPICE types, keyed by .model token + level, field type
+//   the NGSPICE types, keyed by the effective MODEL_TYPE
 fn spice_ngspice_model_type_level(
     sim: &crate::model::SimModel,
     resolved_token: &str,
     model_type: &str,
+    key: Option<&str>,
 ) -> (String, Option<String>, Option<String>) {
+    let device_upper = sim
+        .device
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_uppercase();
+    let token_upper = resolved_token.trim().to_ascii_uppercase();
+    let is_p_variant = device_upper.starts_with('P')
+        || matches!(token_upper.as_str(), "PNP" | "PMOS" | "PJF" | "PMF");
+    if let Some(key) = key {
+        let pick = |np: &str, pp: &str| {
+            if is_p_variant {
+                pp.to_string()
+            } else {
+                np.to_string()
+            }
+        };
+        return match key {
+            "BJT" => (pick("NPN", "PNP"), None, None),
+            "VBIC" => (pick("NPN", "PNP"), Some("4".to_string()), None),
+            "HICUM2" => (pick("NPN", "PNP"), Some("8".to_string()), None),
+            "DIODE" => ("D".to_string(), None, None),
+            "JFET" => (pick("NJF", "PJF"), None, None),
+            "JFET2" => (pick("NJF", "PJF"), Some("2".to_string()), None),
+            "MES" => (pick("NMF", "PMF"), None, None),
+            "MESA" => (pick("NMF", "PMF"), Some("2".to_string()), None),
+            "HFET1" => (pick("NMF", "PMF"), Some("5".to_string()), None),
+            "HFET2" => (pick("NMF", "PMF"), Some("6".to_string()), None),
+            "MOS1" => (pick("NMOS", "PMOS"), None, None),
+            "MOS2" => (pick("NMOS", "PMOS"), Some("2".to_string()), None),
+            "MOS3" => (pick("NMOS", "PMOS"), Some("3".to_string()), None),
+            "BSIM1" => (pick("NMOS", "PMOS"), Some("4".to_string()), None),
+            "BSIM2" => (pick("NMOS", "PMOS"), Some("5".to_string()), None),
+            "MOS6" => (pick("NMOS", "PMOS"), Some("6".to_string()), None),
+            "BSIM3" => (pick("NMOS", "PMOS"), Some("8".to_string()), None),
+            "MOS9" => (pick("NMOS", "PMOS"), Some("9".to_string()), None),
+            "B4SOI" => (pick("NMOS", "PMOS"), Some("10".to_string()), None),
+            "BSIM4" => (pick("NMOS", "PMOS"), Some("14".to_string()), None),
+            "B3SOIFD" => (pick("NMOS", "PMOS"), Some("55".to_string()), None),
+            "B3SOIDD" => (pick("NMOS", "PMOS"), Some("56".to_string()), None),
+            "B3SOIPD" => (pick("NMOS", "PMOS"), Some("57".to_string()), None),
+            "HISIM2" => (pick("NMOS", "PMOS"), Some("68".to_string()), None),
+            "HISIMHV1" => (
+                pick("NMOS", "PMOS"),
+                Some("73".to_string()),
+                Some("1.2.4".to_string()),
+            ),
+            "HISIMHV2" => (
+                pick("NMOS", "PMOS"),
+                Some("73".to_string()),
+                Some("2.2.0".to_string()),
+            ),
+            "VDMOS" => (
+                if is_p_variant {
+                    "VDMOS PCHAN".to_string()
+                } else {
+                    "VDMOS NCHAN".to_string()
+                },
+                None,
+                None,
+            ),
+            _ => (token_upper.clone(), None, None),
+        };
+    }
     let token = resolved_token.trim().to_ascii_uppercase();
     let field = model_type.trim().to_ascii_uppercase();
     let level_param = sim
@@ -3815,6 +4304,9 @@ fn spice_item_line(item: &SpiceItemData) -> String {
     let is_pot = device_upper == "R" && model_type_upper == "POT";
     if matches!(device_upper.as_str(), "R" | "L" | "C") && !is_library && !is_pot {
         let key = device_upper.to_ascii_lowercase();
+        if spice_raw_applies(item, sim, &[&key], Some(&["+", "-"])) {
+            return spice_raw_fallback_line(item, sim);
+        }
         let value = spice_param_value(sim, &key)
             .map(sim_value_to_spice)
             .filter(|value| !value.is_empty())
@@ -3831,6 +4323,9 @@ fn spice_item_line(item: &SpiceItemData) -> String {
     // upstream: SIM_MODEL_R_POT (potentiometer model line written by
     //   writeModels; item carries the generated __{ref} model name)
     if is_pot {
+        if spice_raw_applies(item, sim, &["r", "pos"], Some(&["r0", "wiper", "r1"])) {
+            return spice_raw_fallback_line(item, sim);
+        }
         let (sequence, _) =
             spice_pin_sequence(item, sim, Some(&["r0", "wiper", "r1"]), false, false);
         let pins_text = spice_pins_text(item, &sequence);
@@ -3843,6 +4338,14 @@ fn spice_item_line(item: &SpiceItemData) -> String {
     //   [no+, no-, ctrl+, ctrl-] and SW_I to [no+, no-], and its
     //   ItemParams emits the positional ic value when not "none"
     if device_upper == "SW" {
+        if spice_raw_applies(
+            item,
+            sim,
+            &["thr", "his", "ron", "roff", "ic"],
+            Some(&["ctrl+", "ctrl-", "no+", "no-"]),
+        ) {
+            return spice_raw_fallback_line(item, sim);
+        }
         let (sequence, _) = spice_pin_sequence(
             item,
             sim,
@@ -3899,6 +4402,14 @@ fn spice_item_line(item: &SpiceItemData) -> String {
 
     // upstream: SIM_MODEL_TLINE (LTRA model line via writeModels)
     if device_upper == "TLINE" {
+        let known: &[&str] = if model_type_upper == "RLGC" {
+            &["len", "r", "l", "g", "c"]
+        } else {
+            &["z0", "td"]
+        };
+        if spice_raw_applies(item, sim, known, Some(&["1+", "1-", "2+", "2-"])) {
+            return spice_raw_fallback_line(item, sim);
+        }
         let (sequence, _) =
             spice_pin_sequence(item, sim, Some(&["1+", "1-", "2+", "2-"]), false, false);
         let pins_text = spice_pins_text(item, &sequence);
@@ -3933,6 +4444,25 @@ fn spice_item_line(item: &SpiceItemData) -> String {
             }
         };
         let is_voltage_controlled = item_type == "E" || item_type == "G";
+        if !matches!(model_type_upper.as_str(), "BEHAVIORAL" | "=") {
+            let mut known_owned: Vec<String> = spice_source_param_definitions(device, model_type)
+                .iter()
+                .map(|(name, _)| name.to_string())
+                .collect();
+            if matches!(model_type_upper.as_str(), "VCL" | "CCL") {
+                known_owned.push("gain".to_string());
+                known_owned.push("control".to_string());
+            }
+            let known_refs: Vec<&str> = known_owned.iter().map(String::as_str).collect();
+            let template: &[&str] = if is_voltage_controlled {
+                &["+", "-", "C+", "C-"]
+            } else {
+                &["+", "-"]
+            };
+            if spice_raw_applies(item, sim, &known_refs, Some(template)) {
+                return spice_raw_fallback_line(item, sim);
+            }
+        }
         let (sequence, _) = spice_pin_sequence(
             item,
             sim,
@@ -3992,6 +4522,28 @@ fn spice_item_line(item: &SpiceItemData) -> String {
             .iter()
             .map(|name| name.as_str())
             .collect();
+        let unknown_pin = spice_has_unknown_pin(sim, &generated);
+        let known_param_names: Vec<&str> = sim
+            .generated_param_pairs
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        let malformed = sim_params_grammar_malformed(sim.params.as_deref().unwrap_or(""));
+        if sim.resolved_library.is_none()
+            && (!item.pins_parse_ok
+                || malformed
+                || unknown_pin
+                || sim
+                    .param_pairs
+                    .iter()
+                    .any(|(name, _)| {
+                        !known_param_names
+                            .iter()
+                            .any(|known| known.eq_ignore_ascii_case(name))
+                    }))
+        {
+            return spice_raw_fallback_line(item, sim);
+        }
         let (sequence, _) = if generated.is_empty() {
             spice_pin_sequence(item, sim, None, false, false)
         } else {
@@ -4001,10 +4553,28 @@ fn spice_item_line(item: &SpiceItemData) -> String {
         };
         let pins_text = spice_pins_text(item, &sequence);
         let item_name = spice_item_name("X", &item.ref_name);
+        // upstream: ParseParams stops at the first unknown
+        //   parameter; values after it stay unset
+        let mut effective_pairs: Vec<(String, String)> = Vec::new();
+        for pair in &sim.param_pairs {
+            if !known_param_names
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(&pair.0))
+            {
+                break;
+            }
+            effective_pairs.push(pair.clone());
+        }
+        let subckt_params_ok =
+            params_ok && !unknown_pin && !malformed && item.pins_parse_ok;
         let mut params_text = String::new();
-        if params_ok {
+        if subckt_params_ok {
             for (param_name, default) in &sim.generated_param_pairs {
-                let value = spice_param_value(sim, param_name)
+                let value = effective_pairs
+                    .iter()
+                    .rev()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(param_name))
+                    .map(|(_, value)| value.as_str())
                     .map(sim_value_to_spice)
                     .filter(|value| !value.is_empty())
                     .or_else(|| {
@@ -4060,8 +4630,6 @@ fn spice_item_line(item: &SpiceItemData) -> String {
         Some(pins) => spice_pin_sequence(item, sim, Some(pins), false, true),
         None => spice_pin_sequence(item, sim, None, false, false),
     };
-    let pins_text = spice_pins_text(item, &sequence);
-    let item_name = spice_item_name(&item_type, &item.ref_name);
     let category = match item_type.as_str() {
         "M" => "MOS",
         "Q" => "BJT",
@@ -4069,18 +4637,46 @@ fn spice_item_line(item: &SpiceItemData) -> String {
         "J" | "Z" => "JFET",
         _ => "",
     };
+    let defs_key = spice_ngspice_key(sim, &resolved_token, model_type);
+    let defs = defs_key.and_then(crate::ngspice_model_params::ngspice_param_defs);
+    let unknown_pin = template
+        .as_ref()
+        .is_some_and(|pins| spice_has_unknown_pin(sim, pins));
+    // upstream: SIM_MODEL::Create(fields) raw fallback when
+    //   ReadDataFields throws and no base model exists
+    if sim.resolved_library.is_none()
+        && (!item.pins_parse_ok
+            || sim_params_grammar_malformed(sim.params.as_deref().unwrap_or(""))
+            || unknown_pin
+            || defs.is_some_and(|defs| {
+                sim.param_pairs
+                    .iter()
+                    .any(|(name, _)| !spice_def_name_known(defs, name))
+            }))
+    {
+        return spice_raw_fallback_line(item, sim);
+    }
+    let effective_pairs = spice_effective_pairs(item, sim, defs, unknown_pin);
+    let pins_text = spice_pins_text(item, &sequence);
+    let item_name = spice_item_name(&item_type, &item.ref_name);
     // upstream: SPICE_GENERATOR::ModelName prefixes the reference
     //   when a .model line will be written for a based model
     let model_name = if !category.is_empty()
         && sim.name.as_deref().is_some_and(|name| !name.trim().is_empty())
-        && spice_requires_model_line(sim, category, item.pins_parse_ok)
+        && spice_requires_model_line(
+            sim,
+            category,
+            item.pins_parse_ok,
+            defs,
+            &effective_pairs,
+        )
     {
         format!("{}.{}", item.ref_name, sim.name.as_deref().unwrap_or_default().trim())
     } else {
         model_name
     };
     let params_text = if params_ok && sequence_ok {
-        spice_instance_params(sim, category)
+        spice_instance_params(sim, category, defs, &effective_pairs)
     } else {
         String::new()
     };

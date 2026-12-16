@@ -5433,6 +5433,74 @@ fn erc_simulation_model_issues_report_create_model_messages() {
 }
 
 #[test]
+fn cli_netlist_spice_ngspice_model_lines_use_definition_order() {
+    // upstream: SPICE_GENERATOR::ModelLine emits field-created
+    //   NGSPICE model params in ModelInfo definition order with
+    //   SpiceInfo type/level (MOS1 default level elided, BSIM3
+    //   level=8); verified byte-identical to kicad-cli 10.0.0
+    let path = temp_schematic(
+        "cli_netlist_spice_ngspice",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "40000000-0000-0000-0000-000000000001")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Device:NMOS"
+      (symbol "NMOS_1_1"
+        (pin passive line (at 0 5.08 0) (length 2.54) (name "D" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at -2.54 0 0) (length 2.54) (name "G" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 0 -5.08 0) (length 2.54) (name "S" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 2.54 0 0) (length 2.54) (name "B" (effects (font (size 1.27 1.27)))) (number "4" (effects (font (size 1.27 1.27))))))))
+  (symbol (lib_id "Device:NMOS") (at 50 50 0) (unit 1)
+    (uuid "40000000-0000-0000-0000-000000000010")
+    (property "Reference" "M1" (at 50 48 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "NMOS" (at 50 52 0) (effects (font (size 1.27 1.27))))
+    (property "Sim.Device" "NMOS" (at 50 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Type" "MOS1" (at 50 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Params" "lambda=0.1 w=2u kp=1e-4 vto=0.7 l=3u gamma=0.5" (at 50 50 0) (effects (font (size 1.27 1.27)) hide))
+    (pin "1" (uuid "40000000-0000-0000-0000-000000000110"))
+    (pin "2" (uuid "40000000-0000-0000-0000-000000000210"))
+    (pin "3" (uuid "40000000-0000-0000-0000-000000000310"))
+    (pin "4" (uuid "40000000-0000-0000-0000-000000000410"))
+  )
+  (symbol (lib_id "Device:NMOS") (at 90 50 0) (unit 1)
+    (uuid "40000000-0000-0000-0000-000000000020")
+    (property "Reference" "M2" (at 90 48 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "NMOS" (at 90 52 0) (effects (font (size 1.27 1.27))))
+    (property "Sim.Device" "NMOS" (at 90 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Type" "BSIM3" (at 90 50 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Sim.Params" "tox=2e-8 vth0=0.5 capmod=2 w=1u" (at 90 50 0) (effects (font (size 1.27 1.27)) hide))
+    (pin "1" (uuid "40000000-0000-0000-0000-000000000120"))
+    (pin "2" (uuid "40000000-0000-0000-0000-000000000220"))
+    (pin "3" (uuid "40000000-0000-0000-0000-000000000320"))
+    (pin "4" (uuid "40000000-0000-0000-0000-000000000420"))
+  )
+)"#,
+    );
+    let output_path = Path::new(&path).with_extension("cir");
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "spice",
+            "--output",
+            output_path.to_str().expect("path string"),
+            path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report = fs::read_to_string(&output_path).expect("read netlist");
+    assert_eq!(
+        report,
+        ".title KiCad schematic\n.model __M1 NMOS\n+           vto=0.7\n+           kp=100u\n+           gamma=0.5\n+           lambda=0.1\n.model __M2 NMOS level=8\n+           capmod=2\n+           tox=20n\n+           vth0=0.5\nM1 /_NO_NET_ /_NO_NET_ /_NO_NET_ /_NO_NET_ __M1 l=3u w=2u\nM2 /_NO_NET_ /_NO_NET_ /_NO_NET_ /_NO_NET_ __M2 w=1u\n.end\n"
+    );
+    let _ = fs::remove_file(&path);
+    let _ = fs::remove_file(&output_path);
+}
+
+#[test]
 fn erc_allows_bus_alias_member_entries() {
     let path = temp_schematic(
         "erc_bus_entry_alias_member",

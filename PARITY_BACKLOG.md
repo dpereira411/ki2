@@ -2673,9 +2673,13 @@ those routes.
   shown-text field boxes ported this unit fixed rlc/directives).
   SW_I item lines verified 2026-12-16 (probe218: enabled SW_I
   switch with named pins + params byte-identical incl. CSW model
-  line and WK2 two-line form); generic NGSPICE .model lines have
-  no enabled-fixture evidence yet (NGSPICE model-line param order
-  follows Sim.Params order, not ModelInfo definition order). Spicemodel shares the body with
+  line and WK2 two-line form); NGSPICE definition-order model
+  lines ported 2026-12-16 (generated ModelInfo param tables in
+  src/ngspice_model_params.rs drive .model emission order,
+  ctor-filtered instance params, SpiceInfo type/level, and
+  unknown-parameter truncation / raw-spice fallback when no
+  base model exists; probe224 byte-identical). Spicemodel shares
+  the body with
   sim-command directives suppressed (no OPTION_SIM_COMMAND),
   companion-.kicad_pro project name (empty without one), and
   model-less symbols emitted as `Ref __Ref` placeholders;
