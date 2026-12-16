@@ -59442,6 +59442,40 @@ mod upstream_connectivity_algo_tests {
         );
     }
 
+    // Upstream: ERCE_NOCONNECT_NOT_CONNECTED ("no_connect_dangling")
+    // defaults to WARNING in ERC_SETTINGS. Native-verified with
+    // kicad-cli 10.0.0 (lone no-connect flag -> warning).
+    #[test]
+    fn upstream_dangling_no_connect_flag_is_warning() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let path = env::temp_dir().join(format!(
+            "ki2_dangle_nc_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (no_connect (at 25.08 20) (uuid "74000000-0000-0000-0000-0000000000d1"))
+)"#,
+        )
+        .expect("write schematic");
+        let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let diagnostics = crate::erc::run(&project);
+        let _ = std::fs::remove_file(&path);
+        let found: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.code == "erc-no-connect-dangling")
+            .collect();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].severity, crate::diagnostic::Severity::Warning);
+        assert_eq!(found[0].message, "Unconnected \"no connection\" flag");
+    }
+
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp
     // (BUS1 through OUT_1 to GND via stale bus-member replay).
     #[test]

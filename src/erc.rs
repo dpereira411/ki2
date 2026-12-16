@@ -514,6 +514,21 @@ fn apply_configured_rule_severity(
         "erc-field-name-whitespace" => {
             configured_rule_severity(project, "field_name_whitespace", Some(Severity::Warning))
         }
+        "erc-no-connect-dangling" => {
+            configured_rule_severity(project, "no_connect_dangling", Some(Severity::Warning))
+        }
+        "erc-stacked-pin-syntax" => {
+            configured_rule_severity(project, "stacked_pin_syntax", Some(Severity::Warning))
+        }
+        "erc-duplicate-pin-nets" => {
+            configured_rule_severity(project, "duplicate_pins", Some(Severity::Error))
+        }
+        "erc-different-unit-net" => {
+            configured_rule_severity(project, "different_unit_net", Some(Severity::Error))
+        }
+        "erc-different-unit-footprint" => {
+            configured_rule_severity(project, "different_unit_footprint", Some(Severity::Error))
+        }
         "erc-unresolved-variable" => {
             configured_rule_severity(project, "unresolved_variable", Some(Severity::Error))
         }
