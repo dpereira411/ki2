@@ -297,6 +297,19 @@ Allowed `local_kind` values:
   notes: the graph owner now decides the exercised dangling-label and single-pin-label branches;
     ERC only maps owner events to diagnostic presentation
 
+- upstream: ERC_TESTER::TestSimilarLabels
+  local: `src/erc.rs::check_similar_labels`
+  status: partial
+  local_kind: upstream-native
+  evidence:
+    - `src/connectivity.rs::upstream_connectivity_algo_tests::upstream_similar_labels_and_power_pins_warn_by_case_pair`
+      (GND/gnd power pins + GnD label: 2x label-and-power + 1x power, markers at label/second
+      pin matching native m_nets order; native-verified against kicad-cli 10.0.0)
+    - `tests/validate.rs::erc_reports_similar_labels_that_differ_only_by_case`,
+      `erc_allows_similar_local_labels_on_different_sheets`
+  blocker: within-net item order still approximates upstream subgraph m_items order
+    (collection order labels-then-pins per net); marker sheet-path metadata is reduced
+
 - upstream: CONNECTION_GRAPH::ercCheckMultipleDrivers
   local: `src/erc.rs::check_driver_conflicts`
   status: partial

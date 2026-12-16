@@ -19937,6 +19937,7 @@ pub(crate) struct ReducedProjectNamedLabelEntry {
     pub(crate) schematic_path: std::path::PathBuf,
     pub(crate) at: PointKey,
     pub(crate) label_uuid: Option<String>,
+    pub(crate) net_name: String,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -22172,6 +22173,7 @@ fn live_reduced_project_named_label_entries_from_handles(
                         schematic_path: label.schematic_path.clone(),
                         at: label.at,
                         label_uuid: label.label_uuid.clone(),
+                        net_name: label.driver_connection.borrow().name.clone(),
                     });
                 }
                 LabelKind::Directive => {}
@@ -22200,6 +22202,7 @@ fn reduced_project_named_label_entries_in_reduced_graph(
                 schematic_path: label.schematic_path.clone(),
                 at: label.at,
                 label_uuid: label.label_uuid.clone(),
+                net_name: label.connection.name.clone(),
             });
         }
     }
@@ -59240,6 +59243,19 @@ mod upstream_connectivity_algo_tests {
                 "erc-similar-label-and-power",
                 "erc-similar-power"
             ]
+        );
+        // upstream m_nets order: the label nets sort after both power
+        // pin nets, so both label-and-power markers sit at the label
+        // (35mm, 40mm) and the power marker at the second pin (50mm, 20mm)
+        let mut positions: Vec<(i32, i32)> = diagnostics
+            .iter()
+            .filter(|d| d.code.starts_with("erc-similar"))
+            .filter_map(|d| d.marker_position_iu)
+            .collect();
+        positions.sort_unstable();
+        assert_eq!(
+            positions,
+            vec![(350000, 400000), (350000, 400000), (500000, 200000)]
         );
     }
 
