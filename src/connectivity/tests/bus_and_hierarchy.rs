@@ -4694,7 +4694,7 @@ fn plain_bus_alias_name_is_not_a_bus_label_syntax_match() {
     .expect("write schematic");
     let schematic = parse_schematic_file(&path).expect("parse schematic");
 
-    let label_bus_kinds = crate::connectivity::collect_connection_points(&schematic)
+    let label_bus_kinds = crate::connectivity::collect_connection_points_for_sheet(&schematic, None)
         .into_values()
         .flat_map(|point| point.members)
         .filter(|member| member.kind == crate::connectivity::ConnectionMemberKind::Label)

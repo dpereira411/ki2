@@ -1908,7 +1908,7 @@ fn collect_connection_points_keeps_stacked_symbol_pins_distinct() {
     .expect("write schematic");
 
     let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
-    let points = crate::connectivity::collect_connection_points(&schematic);
+    let points = crate::connectivity::collect_connection_points_for_sheet(&schematic, None);
     let point = points
         .get(&crate::connectivity::point_key([0.0, 0.0]))
         .expect("stacked pin point");

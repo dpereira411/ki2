@@ -960,20 +960,6 @@ pub(super) fn clone_live_bus_member_into_live_connection_owner(
     target.clone_from_live_bus_member(source, sheet_instance_path);
 }
 
-// upstream: CONNECTION_GRAPH::updateItemConnectivity() point-member snapshot surface
-// parity_status: partial
-// local_kind: local-only-transitional
-// divergence: callers outside the graph still consume reduced point/member snapshots
-// local_only_reason: preserves existing shared snapshot consumers during graph migration
-// replaced_by: live graph item lookup and connected-item ownership
-// remove_when: all snapshot consumers have moved to graph-owned items
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn collect_connection_points(
-    schematic: &Schematic,
-) -> BTreeMap<PointKey, ConnectionPointSnapshot> {
-    collect_connection_points_for_sheet(schematic, None)
-}
-
 // upstream: CONNECTION_GRAPH::updateItemConnectivity() connection-map point gathering
 // parity_status: partial
 // local_kind: local-only-transitional
@@ -3916,30 +3902,24 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             });
         // Cache-derived components are the sole production path (the DSU
         // oracle lives on under #[cfg(test)] for differential tests).
-        let (components, adapter_merged) = match connected_items
+        // The occurrence was inserted into by_occurrence above for this
+        // same instance path, so the lookup cannot miss.
+        let occurrence = connected_items
             .by_occurrence
             .get(&sheet_path.instance_path)
-        {
-            Some(occurrence) => {
-                let (derived, merged, variable_name_fallback) =
-                    cache_derived_connection_components(
-                        occurrence,
-                        schematic,
-                        sheet_path,
-                        Some(&point_snapshot),
-                        Some(&segments_view),
-                    );
-                if !variable_name_fallback {
-                    cache_adopted_sheets.insert(sheet_path.instance_path.clone());
-                }
-                (derived, Some(merged))
-            }
-            None => (Vec::new(), None),
-        };
-        let adapter_item_index = adapter_merged
-            .as_ref()
-            .map(|sgs| build_adapter_item_index(sgs))
-            .unwrap_or_default();
+            .expect("occurrence just inserted for this sheet");
+        let (components, adapter_merged, variable_name_fallback) =
+            cache_derived_connection_components(
+                occurrence,
+                schematic,
+                sheet_path,
+                Some(&point_snapshot),
+                Some(&segments_view),
+            );
+        if !variable_name_fallback {
+            cache_adopted_sheets.insert(sheet_path.instance_path.clone());
+        }
+        let adapter_item_index = build_adapter_item_index(&adapter_merged);
         // upstream: CONNECTION_GRAPH::ercCheckDirectiveLabels gates on
         // SCH_DIRECTIVE_LABEL::IsDangling() (dangling state, no connected
         // rule area) over every component of this occurrence, including
@@ -4056,9 +4036,9 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 // chosen driver (upstream driver-connection ownership);
                 // unresolved-variable names fall through to the shown-text
                 // resolver below.
-                if let Some(adapter_sgs) = &adapter_merged {
+                {
                     if let Some(sg) = adapter_sg_for_component(
-                        adapter_sgs,
+                        &adapter_merged,
                         &adapter_item_index,
                         &source_component.members,
                     ) {
@@ -4315,17 +4295,15 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 );
                 // Adapter-driven chosen-driver seed (identity only;
                 // downstream name derivation for that driver is unchanged).
-                let adapter_seed_index = adapter_merged.as_ref().and_then(|sgs| {
-                    adapter_seed_index_for(
-                        sgs,
-                        &adapter_item_index,
-                        connected_component,
-                        &strong_drivers,
-                        schematic,
-                        sheet_path,
-                        &pin_projection_cache,
-                    )
-                });
+                let adapter_seed_index = adapter_seed_index_for(
+                    &adapter_merged,
+                    &adapter_item_index,
+                    connected_component,
+                    &strong_drivers,
+                    schematic,
+                    sheet_path,
+                    &pin_projection_cache,
+                );
                 // Seed the pin owner with the occurrence-specific connection before
                 // the live graph binds the corresponding strong driver to it.
                 for driver in strong_drivers.iter().filter(|driver| {
@@ -4424,13 +4402,11 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                             .get(seed)
                             .is_some_and(|d| d.kind == ReducedProjectDriverKind::Pin);
                         if is_pin_driver {
-                            if let Some(sg) = adapter_merged.as_ref().and_then(|sgs| {
-                                adapter_sg_for_component(
-                                    sgs,
-                                    &adapter_item_index,
-                                    &connected_component.members,
-                                )
-                            }) {
+                            if let Some(sg) = adapter_sg_for_component(
+                                &adapter_merged,
+                                &adapter_item_index,
+                                &connected_component.members,
+                            ) {
                                 let adapter_short = sg.driver_connection.short_name.clone();
                                 let local = strong_drivers[seed].connection.local_name.clone();
                                 let renamed = adapter_short.strip_prefix(&local).is_some_and(|suffix| {
