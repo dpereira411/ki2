@@ -1,31 +1,31 @@
 file	case	status	detail	phase1_classes
-erc/test_erc_bus_member_label_local_pins.cpp	ERCBusMemberLabelLocalPins	gap	erc	SCHEMATIC
-erc/test_erc_four_way.cpp	ERCFourWayJunctions	gap	erc	SCHEMATIC
-erc/test_erc_global_labels.cpp	ERCGlobalLabels	gap	erc	SCHEMATIC
-erc/test_erc_global_labels.cpp	ERCSingleGlobalLabels	gap	erc	SCHEMATIC
-erc/test_erc_ground_pins.cpp	ERCGroundPinMismatch	gap	erc	SCHEMATIC
-erc/test_erc_ground_pins.cpp	ERCGroundPinCorrect	gap	erc	SCHEMATIC
-erc/test_erc_ground_pins.cpp	ERCGroundPinMixed	gap	erc	SCHEMATIC
-erc/test_erc_ground_pins.cpp	ERCGroundPinNoGroundNet	gap	erc	SCHEMATIC
-erc/test_erc_ground_pins.cpp	ERCGroundPinToggle	gap	erc	SCHEMATIC
-erc/test_erc_ground_pins.cpp	ERCGroundPinErrorMessage	gap	erc	SCHEMATIC
-erc/test_erc_ground_pins.cpp	ERCGroundPinComprehensive	gap	erc	SCHEMATIC
-erc/test_erc_hierarchical_schematics.cpp	ERCHierarchicalSchematics	gap	erc	SCHEMATIC
-erc/test_erc_label_multiple_wires.cpp	ERCLabelMultipleWires	gap	erc	SCHEMATIC
-erc/test_erc_label_names.cpp	ERCLabelCapitalization	gap	erc	SCHEMATIC
-erc/test_erc_label_names.cpp	ERCSameLocalGlobalLabel	gap	erc	SCHEMATIC
-erc/test_erc_label_not_connected.cpp	ERCLabelNotConnected	gap	erc	SCHEMATIC
-erc/test_erc_multiple_pin_to_pin.cpp	ERCMultiplePinToPin	gap	erc	SCHEMATIC
-erc/test_erc_no_connect.cpp	ERCNoConnect	gap	erc	SCHEMATIC
-erc/test_erc_rule_area.cpp	ERCRuleAreaItemDeletion	gap	erc	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-erc/test_erc_shared_pin_multiunit.cpp	Issue1768_SharedPinDifferentNets	gap	erc	SCHEMATIC
-erc/test_erc_shared_pin_multiunit.cpp	Issue1768_NetlistPreferUserNet	gap	erc	SCHEMATIC
-erc/test_erc_shared_pin_multiunit.cpp	Issue1768_NetlistPreferUserNet_ReverseOrder	gap	erc	SCHEMATIC
-erc/test_erc_signal_pin_to_pin.cpp	ERCSignalPinToPin	gap	erc	CONNECTION_GRAPH,SCHEMATIC,SCH_ITEM,SCH_PIN
-erc/test_erc_signal_pin_to_pin.cpp	ERCSignalPowerInputDrivenAcrossSignal	gap	erc	CONNECTION_GRAPH,SCHEMATIC,SCH_ITEM,SCH_PIN
-erc/test_erc_stacking_pins.cpp	ERCStackingPins	gap	erc	SCHEMATIC
-erc/test_erc_unconnected_wire_endpoints.cpp	ERCUnconnectedWireEndpoints	gap	erc	SCHEMATIC
-erc/test_erc_wire_bus_entry.cpp	ERCWireBusEntry	gap	erc	SCHEMATIC
+erc/test_erc_bus_member_label_local_pins.cpp	ERCBusMemberLabelLocalPins	gap	erc	ERC_ITEM,ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_four_way.cpp	ERCFourWayJunctions	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_global_labels.cpp	ERCGlobalLabels	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SCH_SHEET_LIST,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_global_labels.cpp	ERCSingleGlobalLabels	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SCH_SHEET_LIST,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_ground_pins.cpp	ERCGroundPinMismatch	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_ground_pins.cpp	ERCGroundPinCorrect	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_ground_pins.cpp	ERCGroundPinMixed	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_ground_pins.cpp	ERCGroundPinNoGroundNet	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_ground_pins.cpp	ERCGroundPinToggle	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_ground_pins.cpp	ERCGroundPinErrorMessage	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_ground_pins.cpp	ERCGroundPinComprehensive	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_hierarchical_schematics.cpp	ERCHierarchicalSchematics	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_label_multiple_wires.cpp	ERCLabelMultipleWires	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_label_names.cpp	ERCLabelCapitalization	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_label_names.cpp	ERCSameLocalGlobalLabel	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_label_not_connected.cpp	ERCLabelNotConnected	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_multiple_pin_to_pin.cpp	ERCMultiplePinToPin	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_no_connect.cpp	ERCNoConnect	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_rule_area.cpp	ERCRuleAreaItemDeletion	gap	erc	ERC_TESTER,SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
+erc/test_erc_shared_pin_multiunit.cpp	Issue1768_SharedPinDifferentNets	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_shared_pin_multiunit.cpp	Issue1768_NetlistPreferUserNet	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_shared_pin_multiunit.cpp	Issue1768_NetlistPreferUserNet_ReverseOrder	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_signal_pin_to_pin.cpp	ERCSignalPinToPin	gap	erc	CONNECTION_GRAPH,CONNECTION_SUBGRAPH,ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SCH_ITEM,SCH_PIN
+erc/test_erc_signal_pin_to_pin.cpp	ERCSignalPowerInputDrivenAcrossSignal	gap	erc	CONNECTION_GRAPH,CONNECTION_SUBGRAPH,ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SCH_ITEM,SCH_PIN
+erc/test_erc_stacking_pins.cpp	ERCStackingPins	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_unconnected_wire_endpoints.cpp	ERCUnconnectedWireEndpoints	gap	erc	ERC_REPORT,ERC_SETTINGS,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
+erc/test_erc_wire_bus_entry.cpp	ERCWireBusEntry	gap	erc	ERC_REPORT,ERC_SETTINGS,ERC_TESTER,SCHEMATIC,SHEETLIST_ERC_ITEMS_PROVIDER
 sch_io/altium/test_altium_parser_sch.cpp	PropertiesReadKiCadUnitFracConversation	out-of-scope	out-of-scope: third-party CAD importer	SCH_TEXT
 sch_io/altium/test_altium_parser_sch.cpp	SheetNameSlashSanitization	out-of-scope	out-of-scope: third-party CAD importer	SCH_TEXT
 sch_io/altium/test_altium_parser_sch.cpp	SheetNameSlashRejection	out-of-scope	out-of-scope: third-party CAD importer	SCH_TEXT
@@ -33,72 +33,72 @@ sch_io/altium/test_altium_parser_sch.cpp	ExtensionlessFilenameDetection	out-of-s
 sch_io/altium/test_altium_parser_sch.cpp	ExtensionlessBaseNameMatching	out-of-scope	out-of-scope: third-party CAD importer	SCH_TEXT
 sch_io/altium/test_altium_parser_sch.cpp	SheetNameDerivationFromFilename	out-of-scope	out-of-scope: third-party CAD importer	SCH_TEXT
 sch_io/altium/test_altium_parser_sch.cpp	TextOrientationCompensation	out-of-scope	out-of-scope: third-party CAD importer	SCH_TEXT
-sch_io/geda/test_geda_sch_import.cpp	CanReadSchematicFile	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	RejectsNonSchExtension	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	RejectsNonGedaSchFiles	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	MinimalSchematicLoad	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	MinimalSchematicSymbolAttributes	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	MinimalSchematicWires	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	MinimalSchematicNetLabels	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	MinimalSchematicJunctions	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabSchematicLoad	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabSymbolAttributes	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabFootprintAttributes	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabCustomSymbolsLoaded	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabStdlibSymbolsLoaded	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	ProjectSymbolOverridesSystem	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabGlobalLabelsFromNetAttributes	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabGlobalLabelCounts	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabPowerSymbols	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabJunctionsPlaced	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabAllRefdesUnique	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabWireEndpointsInPositiveSpace	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabSymbolPositionsInPositiveSpace	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabComponentOrientations	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabTextAnnotations	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabWireConnectivity	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabGlobalLabelPositionsPositive	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabTotalGlobalLabelCount	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	RealWorldSchematicLoad	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	CommentLinesIgnored	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	OldFormatGraphicsParse	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	OldFormatBusPinParse	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	OldFormatTextParse	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	VeryOldFormatTextParse	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	BusLayerCorrect	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	NoConnectFromNcSymbol	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabNoConnectsCreated	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	NoConnectAtPinPosition	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	DocumentationToDatasheet	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabDescriptionFieldVisibility	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	AyabBusLayerFixed	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	TextOverbarConversion	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	BezierCurveSubdivision	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	EmbeddedPictureImport	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	TextSizeScaling	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	TextAngleNormalization	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	RelativePathCommands	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	EmbeddedPrefixStripped	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	LeptonConfLibraryDiscovery	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	GschemrcLibraryDiscovery	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	BusRipperCreation	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	SymversionMismatchWarning	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	FuzzyMatchSuggestion	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	HierarchicalSheetCreation	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	HierarchicalSheetMissingSource	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	MultiSlotPinRemapping	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	GraphicalAttributeExclusion	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	MultiPageSchematicImport	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	BuiltinSymbolsLoad	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	TJunctionDetection	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	PinOrientationCorrect	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	PageSizeAndContentPlacement	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	PowerDetectionWithProjectOverride	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/geda/test_geda_sch_import.cpp	PropertiesSearchPaths	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_ITEM,SCH_LABEL,SCH_LINE
-sch_io/pads/test_pads_sch_import.cpp	CanReadSchematicFile	out-of-scope	out-of-scope: third-party CAD importer	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-sch_io/pads/test_pads_sch_import.cpp	CanReadSchematicFile_RejectNonPads	out-of-scope	out-of-scope: third-party CAD importer	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-sch_io/pads/test_pads_sch_import.cpp	FindPlugin	out-of-scope	out-of-scope: third-party CAD importer	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-sch_io/pads/test_pads_sch_import.cpp	MultiGateImport	out-of-scope	out-of-scope: third-party CAD importer	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
+sch_io/geda/test_geda_sch_import.cpp	CanReadSchematicFile	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	RejectsNonSchExtension	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	RejectsNonGedaSchFiles	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	MinimalSchematicLoad	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	MinimalSchematicSymbolAttributes	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	MinimalSchematicWires	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	MinimalSchematicNetLabels	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	MinimalSchematicJunctions	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabSchematicLoad	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabSymbolAttributes	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabFootprintAttributes	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabCustomSymbolsLoaded	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabStdlibSymbolsLoaded	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	ProjectSymbolOverridesSystem	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabGlobalLabelsFromNetAttributes	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabGlobalLabelCounts	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabPowerSymbols	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabJunctionsPlaced	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabAllRefdesUnique	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabWireEndpointsInPositiveSpace	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabSymbolPositionsInPositiveSpace	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabComponentOrientations	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabTextAnnotations	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabWireConnectivity	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabGlobalLabelPositionsPositive	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabTotalGlobalLabelCount	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	RealWorldSchematicLoad	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	CommentLinesIgnored	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	OldFormatGraphicsParse	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	OldFormatBusPinParse	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	OldFormatTextParse	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	VeryOldFormatTextParse	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	BusLayerCorrect	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	NoConnectFromNcSymbol	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabNoConnectsCreated	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	NoConnectAtPinPosition	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	DocumentationToDatasheet	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabDescriptionFieldVisibility	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	AyabBusLayerFixed	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	TextOverbarConversion	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	BezierCurveSubdivision	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	EmbeddedPictureImport	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	TextSizeScaling	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	TextAngleNormalization	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	RelativePathCommands	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	EmbeddedPrefixStripped	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	LeptonConfLibraryDiscovery	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	GschemrcLibraryDiscovery	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	BusRipperCreation	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	SymversionMismatchWarning	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	FuzzyMatchSuggestion	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	HierarchicalSheetCreation	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	HierarchicalSheetMissingSource	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	MultiSlotPinRemapping	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	GraphicalAttributeExclusion	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	MultiPageSchematicImport	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	BuiltinSymbolsLoad	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	TJunctionDetection	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	PinOrientationCorrect	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	PageSizeAndContentPlacement	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	PowerDetectionWithProjectOverride	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/geda/test_geda_sch_import.cpp	PropertiesSearchPaths	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_FIELD,SCH_GLOBALLABEL,SCH_IO_GEDA,SCH_ITEM,SCH_LABEL
+sch_io/pads/test_pads_sch_import.cpp	CanReadSchematicFile	out-of-scope	out-of-scope: third-party CAD importer	SCHEMATIC,SCH_IO,SCH_IO_MGR,SCH_IO_PADS,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
+sch_io/pads/test_pads_sch_import.cpp	CanReadSchematicFile_RejectNonPads	out-of-scope	out-of-scope: third-party CAD importer	SCHEMATIC,SCH_IO,SCH_IO_MGR,SCH_IO_PADS,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
+sch_io/pads/test_pads_sch_import.cpp	FindPlugin	out-of-scope	out-of-scope: third-party CAD importer	SCHEMATIC,SCH_IO,SCH_IO_MGR,SCH_IO_PADS,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
+sch_io/pads/test_pads_sch_import.cpp	MultiGateImport	out-of-scope	out-of-scope: third-party CAD importer	SCHEMATIC,SCH_IO,SCH_IO_MGR,SCH_IO_PADS,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
 sch_io/pads/test_pads_sch_parser.cpp	CheckFileHeader_ValidLogicFile	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_FIELD,SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_ITEM,SCH_LINE,SCH_PIN
 sch_io/pads/test_pads_sch_parser.cpp	CheckFileHeader_ValidPowerLogicFile	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_FIELD,SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_ITEM,SCH_LINE,SCH_PIN
 sch_io/pads/test_pads_sch_parser.cpp	CheckFileHeader_InvalidFile	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_FIELD,SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_ITEM,SCH_LINE,SCH_PIN
@@ -199,22 +199,22 @@ sch_io/pads/test_pads_sch_parser.cpp	CreateHierLabel_ValidLabel	out-of-scope	out
 sch_io/pads/test_pads_sch_parser.cpp	IsGlobalSignal_PowerNets	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_FIELD,SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_ITEM,SCH_LINE,SCH_PIN
 sch_io/pads/test_pads_sch_parser.cpp	IsGlobalSignal_MultiSheet	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_FIELD,SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_ITEM,SCH_LINE,SCH_PIN
 sch_io/pads/test_pads_sch_parser.cpp	IsGlobalSignal_NotGlobal	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCHEMATIC,SCH_FIELD,SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_ITEM,SCH_LINE,SCH_PIN
-test_annotation_refdes_tracker_units.cpp	GetNextRefDesForUnits_BasicCases	out-of-scope	out-of-scope: interactive annotation	SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
-test_annotation_refdes_tracker_units.cpp	GetNextRefDesForUnits_EdgeCases	out-of-scope	out-of-scope: interactive annotation	SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
-test_annotation_refdes_tracker_units.cpp	GetNextRefDesForUnits_UsagePattern	out-of-scope	out-of-scope: interactive annotation	SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
-test_annotation_refdes_tracker_units.cpp	GetNextRefDesForUnits_ThreadSafety	out-of-scope	out-of-scope: interactive annotation	SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
-test_annotation_refdes_tracker_units.cpp	GetNextRefDesForUnits_Integration	out-of-scope	out-of-scope: interactive annotation	SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
-test_annotation_refdes_tracker_units.cpp	Serialization_WithTrackedReferences	out-of-scope	out-of-scope: interactive annotation	SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
-test_annotation_units_conflicts.cpp	ValidateUnitConflictDetection	out-of-scope	out-of-scope: interactive annotation	SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
-test_annotation_units_conflicts.cpp	GetNextRefDesForUnits_Integration	out-of-scope	out-of-scope: interactive annotation	SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
-test_annotation_units_conflicts.cpp	RefDesTracker_StateConsistency	out-of-scope	out-of-scope: interactive annotation	SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
-test_annotation_units_conflicts.cpp	CacheConsistency_AfterInserts	out-of-scope	out-of-scope: interactive annotation	SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
-test_annotation_units_conflicts.cpp	ThreadSafety_BasicValidation	out-of-scope	out-of-scope: interactive annotation	SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
-test_annotation_units_integration.cpp	UnitAnnotationWithRefDesTracker	out-of-scope	out-of-scope: interactive annotation	SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
-test_annotation_units_integration.cpp	RefDesTrackerIntegration	out-of-scope	out-of-scope: interactive annotation	SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
-test_annotation_units_integration.cpp	FindFirstUnusedReferenceWithUnits	out-of-scope	out-of-scope: interactive annotation	SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
-test_annotation_units_integration.cpp	SerializationWithComplexRefs	out-of-scope	out-of-scope: interactive annotation	SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
-test_annotation_units_integration.cpp	CachingEfficiency	out-of-scope	out-of-scope: interactive annotation	SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
+test_annotation_refdes_tracker_units.cpp	GetNextRefDesForUnits_BasicCases	out-of-scope	out-of-scope: interactive annotation	REFDES_TRACKER,SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
+test_annotation_refdes_tracker_units.cpp	GetNextRefDesForUnits_EdgeCases	out-of-scope	out-of-scope: interactive annotation	REFDES_TRACKER,SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
+test_annotation_refdes_tracker_units.cpp	GetNextRefDesForUnits_UsagePattern	out-of-scope	out-of-scope: interactive annotation	REFDES_TRACKER,SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
+test_annotation_refdes_tracker_units.cpp	GetNextRefDesForUnits_ThreadSafety	out-of-scope	out-of-scope: interactive annotation	REFDES_TRACKER,SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
+test_annotation_refdes_tracker_units.cpp	GetNextRefDesForUnits_Integration	out-of-scope	out-of-scope: interactive annotation	REFDES_TRACKER,SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
+test_annotation_refdes_tracker_units.cpp	Serialization_WithTrackedReferences	out-of-scope	out-of-scope: interactive annotation	REFDES_TRACKER,SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
+test_annotation_units_conflicts.cpp	ValidateUnitConflictDetection	out-of-scope	out-of-scope: interactive annotation	REFDES_TRACKER,SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
+test_annotation_units_conflicts.cpp	GetNextRefDesForUnits_Integration	out-of-scope	out-of-scope: interactive annotation	REFDES_TRACKER,SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
+test_annotation_units_conflicts.cpp	RefDesTracker_StateConsistency	out-of-scope	out-of-scope: interactive annotation	REFDES_TRACKER,SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
+test_annotation_units_conflicts.cpp	CacheConsistency_AfterInserts	out-of-scope	out-of-scope: interactive annotation	REFDES_TRACKER,SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
+test_annotation_units_conflicts.cpp	ThreadSafety_BasicValidation	out-of-scope	out-of-scope: interactive annotation	REFDES_TRACKER,SCH_REFERENCE,SCH_SHEET_PATH,SCH_SYMBOL
+test_annotation_units_integration.cpp	UnitAnnotationWithRefDesTracker	out-of-scope	out-of-scope: interactive annotation	REFDES_TRACKER,SCH_REFERENCE,SCH_REFERENCE_LIST,SCH_SHEET_PATH,SCH_SYMBOL
+test_annotation_units_integration.cpp	RefDesTrackerIntegration	out-of-scope	out-of-scope: interactive annotation	REFDES_TRACKER,SCH_REFERENCE,SCH_REFERENCE_LIST,SCH_SHEET_PATH,SCH_SYMBOL
+test_annotation_units_integration.cpp	FindFirstUnusedReferenceWithUnits	out-of-scope	out-of-scope: interactive annotation	REFDES_TRACKER,SCH_REFERENCE,SCH_REFERENCE_LIST,SCH_SHEET_PATH,SCH_SYMBOL
+test_annotation_units_integration.cpp	SerializationWithComplexRefs	out-of-scope	out-of-scope: interactive annotation	REFDES_TRACKER,SCH_REFERENCE,SCH_REFERENCE_LIST,SCH_SHEET_PATH,SCH_SYMBOL
+test_annotation_units_integration.cpp	CachingEfficiency	out-of-scope	out-of-scope: interactive annotation	REFDES_TRACKER,SCH_REFERENCE,SCH_REFERENCE_LIST,SCH_SHEET_PATH,SCH_SYMBOL
 test_autoplace_fields.cpp	RotatedSymbolFieldBoundingBox	out-of-scope	out-of-scope: GUI field autoplacement	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
 test_autoplace_fields.cpp	FieldDrawRotationForRotatedSymbol	out-of-scope	out-of-scope: GUI field autoplacement	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
 test_autoplace_fields.cpp	RotatedSymbolFieldAngleForHorizontalDisplay	out-of-scope	out-of-scope: GUI field autoplacement	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
@@ -226,8 +226,8 @@ test_bus_alias_whitespace.cpp	AddMemberRejectsEmpty	covered	connectivity	BUS_ALI
 test_bus_alias_whitespace.cpp	SetMembersTrimsWhitespace	covered	connectivity	BUS_ALIAS
 test_bus_alias_whitespace.cpp	ClonePreservesTrimmedValues	covered	connectivity	BUS_ALIAS
 test_bus_alias_whitespace.cpp	ClearMembersWorks	covered	connectivity	BUS_ALIAS
-test_bus_entry_concurrency.cpp	BusEntryConcurrency	gap	connectivity	SCHEMATIC,SCH_LINE,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
-test_bus_net_name_determinism.cpp	ShortedBusNetsHaveDeterministicName	partial	connectivity	SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET_PATH,SCH_SYMBOL
+test_bus_entry_concurrency.cpp	BusEntryConcurrency	gap	connectivity	SCHEMATIC,SCH_BUS_BUS_ENTRY,SCH_LINE,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH
+test_bus_net_name_determinism.cpp	ShortedBusNetsHaveDeterministicName	partial	connectivity	SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET_LIST,SCH_SHEET_PATH,SCH_SYMBOL
 test_bus_parsing.cpp	ParsesFormattedVectorBus	gap	connectivity	SCH_CONNECTION
 test_bus_parsing.cpp	ParsesFormattedGroupWithVectorMember	gap	connectivity	SCH_CONNECTION
 test_bus_parsing.cpp	RejectsUnescapedSpacesInBusVector	gap	connectivity	SCH_CONNECTION
@@ -249,26 +249,26 @@ test_bus_parsing.cpp	ParsesSuperscriptInGroupBusPrefix	gap	connectivity	SCH_CONN
 test_bus_parsing.cpp	ParsesSubscriptInGroupBusPrefix	gap	connectivity	SCH_CONNECTION
 test_bus_parsing.cpp	PrintBusForUIUnescapesBackslashSpaces	gap	connectivity	SCH_CONNECTION
 test_bus_parsing.cpp	PrintBusForUIHandlesMixedFormatting	gap	connectivity	SCH_CONNECTION
-test_connectivity_algo.cpp	CheckNetCounts	covered	connectivity	CONNECTION_GRAPH,SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SYMBOL
-test_connectivity_algo.cpp	Issue17771	covered	connectivity	CONNECTION_GRAPH,SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SYMBOL
-test_crossing_label.cpp	LabelDrivesCrossingWires	covered	connectivity	CONNECTION_GRAPH,SCHEMATIC,SCH_ITEM,SCH_LABEL,SCH_LINE,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
-test_design_block_duplicate.cpp	TestMultipleDesignBlocksGroupIntegrity	out-of-scope	out-of-scope: editor design-block save	SCHEMATIC,SCH_GROUP,SCH_IO_KICAD_SEXPR,SCH_ITEM,SCH_JUNCTION,SCH_LINE,SCH_SCREEN,SCH_SHEET
-test_design_block_duplicate.cpp	TestDesignBlockDuplicateUuidHandling	out-of-scope	out-of-scope: editor design-block save	SCHEMATIC,SCH_GROUP,SCH_IO_KICAD_SEXPR,SCH_ITEM,SCH_JUNCTION,SCH_LINE,SCH_SCREEN,SCH_SHEET
-test_eagle_plugin.cpp	FindPlugin	out-of-scope	out-of-scope: third-party CAD importer	
-test_eagle_plugin.cpp	Load	out-of-scope	out-of-scope: third-party CAD importer	
+test_connectivity_algo.cpp	CheckNetCounts	covered	connectivity	CONNECTION_GRAPH,CONNECTION_SUBGRAPH,SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SHEET_LIST,SCH_SYMBOL
+test_connectivity_algo.cpp	Issue17771	covered	connectivity	CONNECTION_GRAPH,CONNECTION_SUBGRAPH,SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SHEET_LIST,SCH_SYMBOL
+test_crossing_label.cpp	LabelDrivesCrossingWires	covered	connectivity	CONNECTION_GRAPH,CONNECTION_SUBGRAPH,SCHEMATIC,SCH_ITEM,SCH_LABEL,SCH_LINE,SCH_SCREEN,SCH_SHEET
+test_design_block_duplicate.cpp	TestMultipleDesignBlocksGroupIntegrity	out-of-scope	out-of-scope: editor design-block save	SCHEMATIC,SCH_GROUP,SCH_IO_KICAD_SEXPR,SCH_ITEM,SCH_JUNCTION,SCH_LINE,SCH_SCREEN,SCH_SCREENS
+test_design_block_duplicate.cpp	TestDesignBlockDuplicateUuidHandling	out-of-scope	out-of-scope: editor design-block save	SCHEMATIC,SCH_GROUP,SCH_IO_KICAD_SEXPR,SCH_ITEM,SCH_JUNCTION,SCH_LINE,SCH_SCREEN,SCH_SCREENS
+test_eagle_plugin.cpp	FindPlugin	out-of-scope	out-of-scope: third-party CAD importer	SCH_IO,SCH_IO_MGR
+test_eagle_plugin.cpp	Load	out-of-scope	out-of-scope: third-party CAD importer	SCH_IO,SCH_IO_MGR
 test_ee_grid_helper.cpp	ItemGridClassification	out-of-scope	out-of-scope: GUI grid helper	SCH_JUNCTION,SCH_LINE,SCH_TEXT
-test_ee_item.cpp	Move	gap	model_and_rtree	LIB_SYMBOL,SCH_BITMAP,SCH_BUS_WIRE_ENTRY,SCH_DIRECTIVE_LABEL,SCH_FIELD,SCH_GLOBALLABEL,SCH_GROUP,SCH_HIERLABEL
-test_ee_item.cpp	Rotate	gap	model_and_rtree	LIB_SYMBOL,SCH_BITMAP,SCH_BUS_WIRE_ENTRY,SCH_DIRECTIVE_LABEL,SCH_FIELD,SCH_GLOBALLABEL,SCH_GROUP,SCH_HIERLABEL
-test_ee_item.cpp	MirrorHorizontally	gap	model_and_rtree	LIB_SYMBOL,SCH_BITMAP,SCH_BUS_WIRE_ENTRY,SCH_DIRECTIVE_LABEL,SCH_FIELD,SCH_GLOBALLABEL,SCH_GROUP,SCH_HIERLABEL
-test_ee_item.cpp	MirrorVertically	gap	model_and_rtree	LIB_SYMBOL,SCH_BITMAP,SCH_BUS_WIRE_ENTRY,SCH_DIRECTIVE_LABEL,SCH_FIELD,SCH_GLOBALLABEL,SCH_GROUP,SCH_HIERLABEL
-test_flat_hierarchy.cpp	TestCreateDefaultScreens	gap	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET
-test_flat_hierarchy.cpp	TestAddTopLevelSheets	gap	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET
-test_flat_hierarchy.cpp	TestRemoveTopLevelSheet	gap	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET
-test_flat_hierarchy.cpp	TestBuildSheetList	gap	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET
-test_flat_hierarchy.cpp	TestProjectFileSerialization	gap	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET
-test_flat_hierarchy.cpp	TestRootScreen	gap	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET
+test_ee_item.cpp	Move	gap	model_and_rtree	ERC_ITEM,LIB_SYMBOL,SCH_BITMAP,SCH_BUS_BUS_ENTRY,SCH_BUS_WIRE_ENTRY,SCH_DIRECTIVE_LABEL,SCH_FIELD,SCH_GLOBALLABEL
+test_ee_item.cpp	Rotate	gap	model_and_rtree	ERC_ITEM,LIB_SYMBOL,SCH_BITMAP,SCH_BUS_BUS_ENTRY,SCH_BUS_WIRE_ENTRY,SCH_DIRECTIVE_LABEL,SCH_FIELD,SCH_GLOBALLABEL
+test_ee_item.cpp	MirrorHorizontally	gap	model_and_rtree	ERC_ITEM,LIB_SYMBOL,SCH_BITMAP,SCH_BUS_BUS_ENTRY,SCH_BUS_WIRE_ENTRY,SCH_DIRECTIVE_LABEL,SCH_FIELD,SCH_GLOBALLABEL
+test_ee_item.cpp	MirrorVertically	gap	model_and_rtree	ERC_ITEM,LIB_SYMBOL,SCH_BITMAP,SCH_BUS_BUS_ENTRY,SCH_BUS_WIRE_ENTRY,SCH_DIRECTIVE_LABEL,SCH_FIELD,SCH_GLOBALLABEL
+test_flat_hierarchy.cpp	TestCreateDefaultScreens	gap	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST
+test_flat_hierarchy.cpp	TestAddTopLevelSheets	gap	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST
+test_flat_hierarchy.cpp	TestRemoveTopLevelSheet	gap	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST
+test_flat_hierarchy.cpp	TestBuildSheetList	gap	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST
+test_flat_hierarchy.cpp	TestProjectFileSerialization	gap	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST
+test_flat_hierarchy.cpp	TestRootScreen	gap	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST
 test_history_autosave_legacy.cpp	SavesLegacySheetIntoHistoryPath	out-of-scope	out-of-scope: editor autosave / history	SCHEMATIC,SCH_SHEET
-test_incremental_netlister.cpp	RemoveAddItems	gap	netlist	CONNECTION_GRAPH,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
+test_incremental_netlister.cpp	RemoveAddItems	gap	netlist	CONNECTION_GRAPH,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST
 test_issue16915_bus_netclass.cpp	ForEachBusMemberExpansion	covered	connectivity	
 test_issue16915_bus_netclass.cpp	ParseBusVectorExpansion	covered	connectivity	
 test_issue16915_bus_netclass.cpp	BusPatternMatchesBusMembers	covered	connectivity	
@@ -278,12 +278,12 @@ test_issue16915_bus_netclass.cpp	BusGroupPatternExpansion	covered	connectivity
 test_issue16915_bus_netclass.cpp	BusWithMixedNetclassesFallsBackToDefault	covered	connectivity	
 test_issue16915_bus_netclass.cpp	NonBusPatternsStillWork	covered	connectivity	
 test_issue16915_bus_netclass.cpp	NetclassCacheInvalidation	covered	connectivity	
-test_issue18119_bus_hierarchy.cpp	Issue18119BusHierarchy	covered	connectivity	CONNECTION_GRAPH,SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SYMBOL
-test_issue18299_bus_member_rename.cpp	Issue18299BusMemberRename	covered	connectivity	CONNECTION_GRAPH,SCHEMATIC,SCH_ITEM,SCH_LABEL,SCH_SHEET,SCH_SHEET_PATH
-test_issue20173_paste_subsheet.cpp	Issue20173PruningAfterPaste	out-of-scope	out-of-scope: GUI paste action	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-test_issue20173_paste_subsheet.cpp	Issue20173ClearAnnotationFieldCorruption	out-of-scope	out-of-scope: GUI paste action	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-test_issue20173_paste_subsheet.cpp	Issue20173FieldTextCorruption	out-of-scope	out-of-scope: GUI paste action	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-test_issue20173_paste_subsheet.cpp	Issue20173SharedScreenInstances	out-of-scope	out-of-scope: GUI paste action	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
+test_issue18119_bus_hierarchy.cpp	Issue18119BusHierarchy	covered	connectivity	CONNECTION_GRAPH,CONNECTION_SUBGRAPH,SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SHEET_LIST,SCH_SYMBOL
+test_issue18299_bus_member_rename.cpp	Issue18299BusMemberRename	covered	connectivity	CONNECTION_GRAPH,CONNECTION_SUBGRAPH,SCHEMATIC,SCH_ITEM,SCH_LABEL,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH
+test_issue20173_paste_subsheet.cpp	Issue20173PruningAfterPaste	out-of-scope	out-of-scope: GUI paste action	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SCREENS,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH,SCH_SYMBOL
+test_issue20173_paste_subsheet.cpp	Issue20173ClearAnnotationFieldCorruption	out-of-scope	out-of-scope: GUI paste action	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SCREENS,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH,SCH_SYMBOL
+test_issue20173_paste_subsheet.cpp	Issue20173FieldTextCorruption	out-of-scope	out-of-scope: GUI paste action	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SCREENS,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH,SCH_SYMBOL
+test_issue20173_paste_subsheet.cpp	Issue20173SharedScreenInstances	out-of-scope	out-of-scope: GUI paste action	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SCREENS,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH,SCH_SYMBOL
 test_issue22286_pin_alternate.cpp	PinAlternateTypeAfterSchematicLoad	covered	symbol_and_library	SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET_PATH,SCH_SYMBOL
 test_issue22286_pin_alternate.cpp	ConnectionGraphHandlesPinAlternateType	covered	symbol_and_library	SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET_PATH,SCH_SYMBOL
 test_issue22576_subsheet_standalone.cpp	Issue22576MissingInstancesFallback	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
@@ -291,9 +291,9 @@ test_issue22576_subsheet_standalone.cpp	Issue22576NoInstancesFallback	gap	loader
 test_issue22576_subsheet_standalone.cpp	Issue22576MultipleSymbolsFallback	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
 test_issue22620_group_annotation.cpp	TestGroupRunOnChildrenFindsSymbols	out-of-scope	out-of-scope: interactive annotation	SCHEMATIC,SCH_GROUP,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SYMBOL
 test_issue22620_group_annotation.cpp	TestGroupRunOnChildrenWithNestedGroups	out-of-scope	out-of-scope: interactive annotation	SCHEMATIC,SCH_GROUP,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SYMBOL
-test_issue22651_sheet_annotation.cpp	TestSheetFoundInHierarchyAfterRefresh	out-of-scope	out-of-scope: interactive annotation	SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-test_issue22651_sheet_annotation.cpp	TestSymbolsFoundInNewSheetAfterRefresh	out-of-scope	out-of-scope: interactive annotation	SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-test_issue22651_sheet_annotation.cpp	TestSymbolsNotFoundWithoutRefresh	out-of-scope	out-of-scope: interactive annotation	SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
+test_issue22651_sheet_annotation.cpp	TestSheetFoundInHierarchyAfterRefresh	out-of-scope	out-of-scope: interactive annotation	SCHEMATIC,SCH_REFERENCE_LIST,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH,SCH_SYMBOL
+test_issue22651_sheet_annotation.cpp	TestSymbolsFoundInNewSheetAfterRefresh	out-of-scope	out-of-scope: interactive annotation	SCHEMATIC,SCH_REFERENCE_LIST,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH,SCH_SYMBOL
+test_issue22651_sheet_annotation.cpp	TestSymbolsNotFoundWithoutRefresh	out-of-scope	out-of-scope: interactive annotation	SCHEMATIC,SCH_REFERENCE_LIST,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH,SCH_SYMBOL
 test_issue22864_align_sheet_pins.cpp	AlignAllItemsStandardGrid	out-of-scope	out-of-scope: GUI sheet-pin alignment	SCHEMATIC,SCH_ITEM,SCH_LINE,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PIN
 test_issue22864_align_sheet_pins.cpp	AlignAllItemsFineGrid	out-of-scope	out-of-scope: GUI sheet-pin alignment	SCHEMATIC,SCH_ITEM,SCH_LINE,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PIN
 test_issue22864_align_sheet_pins.cpp	AlignAllItemsCoarseGrid	out-of-scope	out-of-scope: GUI sheet-pin alignment	SCHEMATIC,SCH_ITEM,SCH_LINE,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PIN
@@ -305,28 +305,28 @@ test_issue22864_align_sheet_pins.cpp	AlignMultipleGridSizes	out-of-scope	out-of-
 test_issue22864_align_sheet_pins.cpp	VerifyPinWireYCoordinateMatch	out-of-scope	out-of-scope: GUI sheet-pin alignment	SCHEMATIC,SCH_ITEM,SCH_LINE,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PIN
 test_issue22864_align_sheet_pins.cpp	AlignSheetsAndWiresTogether	out-of-scope	out-of-scope: GUI sheet-pin alignment	SCHEMATIC,SCH_ITEM,SCH_LINE,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PIN
 test_issue22864_align_sheet_pins.cpp	AlignSheetsAndWiresMultipleGrids	out-of-scope	out-of-scope: GUI sheet-pin alignment	SCHEMATIC,SCH_ITEM,SCH_LINE,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PIN
-test_issue22938_local_power.cpp	Issue22938_LocalPowerNotGlobal	covered	loader_hierarchy	CONNECTION_GRAPH,SCHEMATIC,SCH_ITEM,SCH_PIN
-test_issue23058_jumper_pin_groups.cpp	JumperPinGroupOutOfBounds	covered	connectivity	LIB_SYMBOL,SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-test_issue23058_jumper_pin_groups.cpp	JumperPinGroupAllInvalid	covered	connectivity	LIB_SYMBOL,SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-test_issue23058_jumper_pin_groups.cpp	JumperPinGroupValidPins	covered	connectivity	LIB_SYMBOL,SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-test_issue23058_jumper_pin_groups.cpp	Issue23058FileLoad	covered	connectivity	LIB_SYMBOL,SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-test_issue23143_junction_midpoint.cpp	JunctionAtWireMidpointConnectsNet	covered	connectivity	CONNECTION_GRAPH,SCHEMATIC,SCH_JUNCTION,SCH_LINE,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
+test_issue22938_local_power.cpp	Issue22938_LocalPowerNotGlobal	covered	loader_hierarchy	CONNECTION_GRAPH,CONNECTION_SUBGRAPH,SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SHEET_LIST
+test_issue23058_jumper_pin_groups.cpp	JumperPinGroupOutOfBounds	covered	connectivity	LIB_SYMBOL,SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH
+test_issue23058_jumper_pin_groups.cpp	JumperPinGroupAllInvalid	covered	connectivity	LIB_SYMBOL,SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH
+test_issue23058_jumper_pin_groups.cpp	JumperPinGroupValidPins	covered	connectivity	LIB_SYMBOL,SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH
+test_issue23058_jumper_pin_groups.cpp	Issue23058FileLoad	covered	connectivity	LIB_SYMBOL,SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH
+test_issue23143_junction_midpoint.cpp	JunctionAtWireMidpointConnectsNet	covered	connectivity	CONNECTION_GRAPH,CONNECTION_SUBGRAPH,SCHEMATIC,SCH_JUNCTION,SCH_LINE,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST
 test_issue23403_shared_subsheet_screen.cpp	SharedSubSheetScreenReuse	gap	loader_hierarchy	SCHEMATIC,SCH_IO_KICAD_SEXPR,SCH_ITEM,SCH_SCREEN,SCH_SHEET
-test_junction_helpers.cpp	Empty	gap	connectivity	EE_RTREE,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
-test_junction_helpers.cpp	SingleWireEnd	gap	connectivity	EE_RTREE,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
-test_junction_helpers.cpp	WireCorner	gap	connectivity	EE_RTREE,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
-test_junction_helpers.cpp	WireTee	gap	connectivity	EE_RTREE,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
-test_junction_helpers.cpp	BusEntryOnBus	gap	connectivity	EE_RTREE,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
-test_junction_helpers.cpp	BusEntryToWire	gap	connectivity	EE_RTREE,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
-test_junction_helpers.cpp	WireDirectToBus	gap	connectivity	EE_RTREE,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
-test_junction_helpers.cpp	WireCrossingBus	gap	connectivity	EE_RTREE,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
-test_junction_helpers.cpp	WireToBusEntryRoot	gap	connectivity	EE_RTREE,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
-test_junction_helpers.cpp	WireCrossingBusEntryRoot	gap	connectivity	EE_RTREE,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
-test_junction_helpers.cpp	WireCornerToBusEntry	gap	connectivity	EE_RTREE,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
-test_junction_helpers.cpp	WireTeeToBusEntry	gap	connectivity	EE_RTREE,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
-test_junction_helpers.cpp	SheetPinToOneWire	gap	connectivity	EE_RTREE,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
-test_junction_helpers.cpp	SheetPinToTwoWires	gap	connectivity	EE_RTREE,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
-test_junction_place.cpp	CrossingSegmentsKeepJunction	out-of-scope	out-of-scope: GUI junction placement	SCHEMATIC,SCH_JUNCTION,SCH_LINE,SCH_SCREEN
+test_junction_helpers.cpp	Empty	gap	connectivity	EE_RTREE,JUNCTION_HELPERS,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
+test_junction_helpers.cpp	SingleWireEnd	gap	connectivity	EE_RTREE,JUNCTION_HELPERS,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
+test_junction_helpers.cpp	WireCorner	gap	connectivity	EE_RTREE,JUNCTION_HELPERS,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
+test_junction_helpers.cpp	WireTee	gap	connectivity	EE_RTREE,JUNCTION_HELPERS,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
+test_junction_helpers.cpp	BusEntryOnBus	gap	connectivity	EE_RTREE,JUNCTION_HELPERS,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
+test_junction_helpers.cpp	BusEntryToWire	gap	connectivity	EE_RTREE,JUNCTION_HELPERS,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
+test_junction_helpers.cpp	WireDirectToBus	gap	connectivity	EE_RTREE,JUNCTION_HELPERS,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
+test_junction_helpers.cpp	WireCrossingBus	gap	connectivity	EE_RTREE,JUNCTION_HELPERS,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
+test_junction_helpers.cpp	WireToBusEntryRoot	gap	connectivity	EE_RTREE,JUNCTION_HELPERS,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
+test_junction_helpers.cpp	WireCrossingBusEntryRoot	gap	connectivity	EE_RTREE,JUNCTION_HELPERS,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
+test_junction_helpers.cpp	WireCornerToBusEntry	gap	connectivity	EE_RTREE,JUNCTION_HELPERS,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
+test_junction_helpers.cpp	WireTeeToBusEntry	gap	connectivity	EE_RTREE,JUNCTION_HELPERS,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
+test_junction_helpers.cpp	SheetPinToOneWire	gap	connectivity	EE_RTREE,JUNCTION_HELPERS,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
+test_junction_helpers.cpp	SheetPinToTwoWires	gap	connectivity	EE_RTREE,JUNCTION_HELPERS,SCH_BUS_WIRE_ENTRY,SCH_LINE,SCH_SHEET,SCH_SHEET_PIN
+test_junction_place.cpp	CrossingSegmentsKeepJunction	out-of-scope	out-of-scope: GUI junction placement	SCHEMATIC,SCH_COMMIT,SCH_JUNCTION,SCH_LINE,SCH_SCREEN
 test_label_bounding_box.cpp	TextBoundingBoxStrokeFont	gap	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL,SCH_LABEL_BASE,SCH_TEXT
 test_label_bounding_box.cpp	TextBoundingBoxOutlineFont	gap	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL,SCH_LABEL_BASE,SCH_TEXT
 test_label_bounding_box.cpp	TextBoundingBoxVariousStrings	gap	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL,SCH_LABEL_BASE,SCH_TEXT
@@ -336,9 +336,9 @@ test_label_bounding_box.cpp	GlobalLabelBodyBoundingBoxStrokeFont	gap	model_and_r
 test_label_bounding_box.cpp	GlobalLabelBodyBoundingBoxOutlineFont	gap	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL,SCH_LABEL_BASE,SCH_TEXT
 test_label_bounding_box.cpp	HierLabelBodyBoundingBoxStrokeFont	gap	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL,SCH_LABEL_BASE,SCH_TEXT
 test_label_bounding_box.cpp	HierLabelBodyBoundingBoxOutlineFont	gap	model_and_rtree	SCH_GLOBALLABEL,SCH_HIERLABEL,SCH_LABEL,SCH_LABEL_BASE,SCH_TEXT
-test_label_bus_connectivity.cpp	LabelNetToBusConnectivity	gap	connectivity	SCHEMATIC,SCH_CONNECTION,SCH_LABEL,SCH_LINE,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
-test_label_bus_connectivity.cpp	BusLabelFullRecalculation	gap	connectivity	SCHEMATIC,SCH_CONNECTION,SCH_LABEL,SCH_LINE,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
-test_legacy_load.cpp	TestLoadWithLogging	covered	loader_hierarchy	SCHEMATIC,SCH_IO_KICAD_SEXPR,SCH_ITEM,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
+test_label_bus_connectivity.cpp	LabelNetToBusConnectivity	gap	connectivity	SCHEMATIC,SCH_CONNECTION,SCH_LABEL,SCH_LINE,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH
+test_label_bus_connectivity.cpp	BusLabelFullRecalculation	gap	connectivity	SCHEMATIC,SCH_CONNECTION,SCH_LABEL,SCH_LINE,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH
+test_legacy_load.cpp	TestLoadWithLogging	covered	loader_hierarchy	SCHEMATIC,SCH_IO_KICAD_SEXPR,SCH_ITEM,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH,SCH_SYMBOL
 test_legacy_power_symbols.cpp	LegacyPowerFixup	gap	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SYMBOL
 test_legacy_power_symbols.cpp	LegacyPower4Fixup	gap	loader_hierarchy	SCHEMATIC,SCH_ITEM,SCH_SYMBOL
 test_lib_part.cpp	DefaultProperties	gap	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
@@ -353,44 +353,44 @@ test_lib_part.cpp	GetUnitDrawItems	gap	symbol_and_library	LIB_SYMBOL,SCH_FIELD,S
 test_lib_part.cpp	Inheritance	gap	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
 test_lib_part.cpp	CopyConstructor	gap	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
 test_lib_part.cpp	IsPowerTest	gap	symbol_and_library	LIB_SYMBOL,SCH_FIELD,SCH_ITEM,SCH_PIN,SCH_SHAPE
-test_multi_top_level_sheets.cpp	TestVirtualRootCreation	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET
-test_multi_top_level_sheets.cpp	TestAddTopLevelSheet	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET
-test_multi_top_level_sheets.cpp	TestAddMultipleTopLevelSheets	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET
-test_multi_top_level_sheets.cpp	TestRemoveTopLevelSheet	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET
-test_multi_top_level_sheets.cpp	TestBuildSheetListWithMultipleRoots	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET
-test_multi_top_level_sheets.cpp	TestHierarchyUpdatesOnSheetOperations	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET
-test_multi_top_level_sheets.cpp	TestTopLevelSheetInfoSerialization	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET
-test_nc_pin_connectivity.cpp	StackedNCPins	covered	connectivity	LIB_SYMBOL,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
-test_nc_pin_connectivity.cpp	NCPinStackedWithNormalPin	covered	connectivity	LIB_SYMBOL,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
-test_nc_pin_connectivity.cpp	StackedNCPinsOnSameSymbol	gap	connectivity	LIB_SYMBOL,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
-test_nc_pin_connectivity.cpp	StackedNCPinsERC	gap	connectivity	LIB_SYMBOL,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
-test_nc_pin_connectivity.cpp	StackedNCPinsOnSameSymbolERC	gap	connectivity	LIB_SYMBOL,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
-test_nc_pin_connectivity.cpp	NCPinStackedWithNormalPinERC	gap	connectivity	LIB_SYMBOL,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
-test_nc_pin_connectivity.cpp	Test1243	gap	connectivity	LIB_SYMBOL,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
-test_netlist_exporter_kicad.cpp	FindPlugin	gap	netlist	
-test_netlist_exporter_kicad.cpp	GlobalPromotion	gap	netlist	
-test_netlist_exporter_kicad.cpp	GlobalPromotion2	gap	netlist	
-test_netlist_exporter_kicad.cpp	Video	gap	netlist	
-test_netlist_exporter_kicad.cpp	ComplexHierarchy	gap	netlist	
-test_netlist_exporter_kicad.cpp	WeakVectorBusDisambiguation	gap	netlist	
-test_netlist_exporter_kicad.cpp	BusJunctions	gap	netlist	
-test_netlist_exporter_kicad.cpp	HierRenaming	gap	netlist	
-test_netlist_exporter_kicad.cpp	NoConnects	gap	netlist	
-test_netlist_exporter_kicad.cpp	PrefixBusAlias	gap	netlist	
-test_netlist_exporter_kicad.cpp	GroupBusMatching	gap	netlist	
-test_netlist_exporter_kicad.cpp	TopLevelHierPins	gap	netlist	
-test_netlist_exporter_kicad.cpp	BusEntries	gap	netlist	
-test_netlist_exporter_kicad.cpp	HierNoConnect	gap	netlist	
-test_netlist_exporter_kicad.cpp	BusConnection	gap	netlist	
-test_netlist_exporter_kicad.cpp	Issue14657	gap	netlist	
-test_netlist_exporter_kicad.cpp	HierarchyAliases	gap	netlist	
-test_netlist_exporter_kicad.cpp	Issue14818	gap	netlist	
-test_netlist_exporter_kicad.cpp	Issue16003	gap	netlist	
-test_netlist_exporter_kicad.cpp	Issue16439	gap	netlist	
-test_netlist_exporter_kicad.cpp	ComponentClasses	covered	netlist	
-test_netlist_exporter_kicad.cpp	HierarchicalComponentClasses	covered	netlist	
-test_netlist_exporter_kicad.cpp	Jumpers	gap	netlist	
-test_netlist_exporter_xml_stacked.cpp	NetlistExporterXML_StackedPinNomenclature	covered	netlist	SCHEMATIC
+test_multi_top_level_sheets.cpp	TestVirtualRootCreation	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST
+test_multi_top_level_sheets.cpp	TestAddTopLevelSheet	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST
+test_multi_top_level_sheets.cpp	TestAddMultipleTopLevelSheets	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST
+test_multi_top_level_sheets.cpp	TestRemoveTopLevelSheet	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST
+test_multi_top_level_sheets.cpp	TestBuildSheetListWithMultipleRoots	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST
+test_multi_top_level_sheets.cpp	TestHierarchyUpdatesOnSheetOperations	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST
+test_multi_top_level_sheets.cpp	TestTopLevelSheetInfoSerialization	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST
+test_nc_pin_connectivity.cpp	StackedNCPins	covered	connectivity	ERC_SETTINGS,ERC_TESTER,LIB_SYMBOL,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN
+test_nc_pin_connectivity.cpp	NCPinStackedWithNormalPin	covered	connectivity	ERC_SETTINGS,ERC_TESTER,LIB_SYMBOL,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN
+test_nc_pin_connectivity.cpp	StackedNCPinsOnSameSymbol	gap	connectivity	ERC_SETTINGS,ERC_TESTER,LIB_SYMBOL,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN
+test_nc_pin_connectivity.cpp	StackedNCPinsERC	gap	connectivity	ERC_SETTINGS,ERC_TESTER,LIB_SYMBOL,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN
+test_nc_pin_connectivity.cpp	StackedNCPinsOnSameSymbolERC	gap	connectivity	ERC_SETTINGS,ERC_TESTER,LIB_SYMBOL,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN
+test_nc_pin_connectivity.cpp	NCPinStackedWithNormalPinERC	gap	connectivity	ERC_SETTINGS,ERC_TESTER,LIB_SYMBOL,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN
+test_nc_pin_connectivity.cpp	Test1243	gap	connectivity	ERC_SETTINGS,ERC_TESTER,LIB_SYMBOL,SCHEMATIC,SCH_CONNECTION,SCH_ITEM,SCH_PIN,SCH_SCREEN
+test_netlist_exporter_kicad.cpp	FindPlugin	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	GlobalPromotion	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	GlobalPromotion2	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	Video	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	ComplexHierarchy	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	WeakVectorBusDisambiguation	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	BusJunctions	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	HierRenaming	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	NoConnects	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	PrefixBusAlias	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	GroupBusMatching	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	TopLevelHierPins	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	BusEntries	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	HierNoConnect	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	BusConnection	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	Issue14657	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	HierarchyAliases	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	Issue14818	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	Issue16003	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	Issue16439	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	ComponentClasses	covered	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	HierarchicalComponentClasses	covered	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_kicad.cpp	Jumpers	gap	netlist	NETLIST_EXPORTER_KICAD
+test_netlist_exporter_xml_stacked.cpp	NetlistExporterXML_StackedPinNomenclature	covered	netlist	NETLIST_EXPORTER_XML,SCHEMATIC
 test_pin_numbers.cpp	ComparePinNumbers	gap	symbol_and_library	
 test_pin_stacked_layout.cpp	PinNumbersNoOverlapAllRotations	out-of-scope	out-of-scope: GUI pin layout	LIB_SYMBOL,PIN_LAYOUT_CACHE,SCH_ITEM,SCH_PIN
 test_pin_stacked_layout.cpp	PinTextConsistentSidePlacement	out-of-scope	out-of-scope: GUI pin layout	LIB_SYMBOL,PIN_LAYOUT_CACHE,SCH_ITEM,SCH_PIN
@@ -398,7 +398,7 @@ test_pin_stacked_layout.cpp	PinTextSameBottomCoordinate	out-of-scope	out-of-scop
 test_pin_text_overlap.cpp	AdjacentPinTextNoOverlap	out-of-scope	out-of-scope: GUI text overlap	LIB_SYMBOL,PIN_LAYOUT_CACHE,SCH_ITEM,SCH_PIN
 test_pin_text_overlap.cpp	PerpendicularDistanceConsistentAcrossRotations	out-of-scope	out-of-scope: GUI text overlap	LIB_SYMBOL,PIN_LAYOUT_CACHE,SCH_ITEM,SCH_PIN
 test_pin_text_overlap.cpp	NameAndNumberOnOppositeSides	out-of-scope	out-of-scope: GUI text overlap	LIB_SYMBOL,PIN_LAYOUT_CACHE,SCH_ITEM,SCH_PIN
-test_project_name_instances.cpp	SymbolInstanceProjectName	gap	loader_hierarchy	SCHEMATIC,SCH_IO_KICAD_SEXPR,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
+test_project_name_instances.cpp	SymbolInstanceProjectName	gap	loader_hierarchy	SCHEMATIC,SCH_IO_KICAD_SEXPR,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH,SCH_SYMBOL
 test_remote_symbol_download_security.cpp	DigestMismatchRejected	out-of-scope	out-of-scope: remote/HTTP symbol download	
 test_remote_symbol_download_security.cpp	SizeMismatchRejected	out-of-scope	out-of-scope: remote/HTTP symbol download	
 test_remote_symbol_download_security.cpp	ContentTypeMismatchRejected	out-of-scope	out-of-scope: remote/HTTP symbol download	
@@ -407,21 +407,21 @@ test_remote_symbol_download_security.cpp	UrlBasedAssetsRequireDigest	out-of-scop
 test_remote_symbol_download_security.cpp	UrlBasedAssetsMustStayOnProviderOrigin	out-of-scope	out-of-scope: remote/HTTP symbol download	
 test_remote_symbol_import.cpp	ImportWritesDownloadedAssets	out-of-scope	out-of-scope: remote/HTTP symbol download	
 test_remote_symbol_import.cpp	ImportRejectsSymbolPayloadThatDoesNotContainExpectedName	out-of-scope	out-of-scope: remote/HTTP symbol download	
-test_resolve_drivers.cpp	BusSupersetPreference	covered	connectivity	CONNECTION_GRAPH,LIB_SYMBOL,SCH_CONNECTION,SCH_ITEM,SCH_LABEL,SCH_PIN,SCH_SHEET,SCH_SHEET_PATH
-test_resolve_drivers.cpp	PowerSymbolPinPrecedence	covered	connectivity	CONNECTION_GRAPH,LIB_SYMBOL,SCH_CONNECTION,SCH_ITEM,SCH_LABEL,SCH_PIN,SCH_SHEET,SCH_SHEET_PATH
-test_resolve_drivers.cpp	NameQualityHeuristic	covered	connectivity	CONNECTION_GRAPH,LIB_SYMBOL,SCH_CONNECTION,SCH_ITEM,SCH_LABEL,SCH_PIN,SCH_SHEET,SCH_SHEET_PATH
-test_resolve_drivers.cpp	AlphabeticalTiebreaker	covered	connectivity	CONNECTION_GRAPH,LIB_SYMBOL,SCH_CONNECTION,SCH_ITEM,SCH_LABEL,SCH_PIN,SCH_SHEET,SCH_SHEET_PATH
-test_resolve_drivers.cpp	SheetPinOutputBias	covered	connectivity	CONNECTION_GRAPH,LIB_SYMBOL,SCH_CONNECTION,SCH_ITEM,SCH_LABEL,SCH_PIN,SCH_SHEET,SCH_SHEET_PATH
-test_save_load_schematic.cpp	TestSaveLoadSimpleSchematic	out-of-scope	out-of-scope: schematic writer / save	SCHEMATIC,SCH_IO_KICAD_SEXPR,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-test_save_load_schematic.cpp	TestSaveLoadHierarchicalSchematic	out-of-scope	out-of-scope: schematic writer / save	SCHEMATIC,SCH_IO_KICAD_SEXPR,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-test_save_load_schematic.cpp	TestLoadLegacyHierarchicalSchematic	out-of-scope	out-of-scope: schematic writer / save	SCHEMATIC,SCH_IO_KICAD_SEXPR,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-test_saveas_copy_subsheets.cpp	CopyInternalReferenceExternal	out-of-scope	out-of-scope: schematic writer / save-as	SCH_SCREEN,SCH_SHEET_PATH
-test_saveas_copy_subsheets.cpp	CopyIncludingExternal	out-of-scope	out-of-scope: schematic writer / save-as	SCH_SCREEN,SCH_SHEET_PATH
-test_saveas_copy_subsheets.cpp	NoCopyKeepsOriginalPaths	out-of-scope	out-of-scope: schematic writer / save-as	SCH_SCREEN,SCH_SHEET_PATH
+test_resolve_drivers.cpp	BusSupersetPreference	covered	connectivity	CONNECTION_GRAPH,CONNECTION_SUBGRAPH,LIB_SYMBOL,SCH_CONNECTION,SCH_ITEM,SCH_LABEL,SCH_PIN,SCH_SHEET
+test_resolve_drivers.cpp	PowerSymbolPinPrecedence	covered	connectivity	CONNECTION_GRAPH,CONNECTION_SUBGRAPH,LIB_SYMBOL,SCH_CONNECTION,SCH_ITEM,SCH_LABEL,SCH_PIN,SCH_SHEET
+test_resolve_drivers.cpp	NameQualityHeuristic	covered	connectivity	CONNECTION_GRAPH,CONNECTION_SUBGRAPH,LIB_SYMBOL,SCH_CONNECTION,SCH_ITEM,SCH_LABEL,SCH_PIN,SCH_SHEET
+test_resolve_drivers.cpp	AlphabeticalTiebreaker	covered	connectivity	CONNECTION_GRAPH,CONNECTION_SUBGRAPH,LIB_SYMBOL,SCH_CONNECTION,SCH_ITEM,SCH_LABEL,SCH_PIN,SCH_SHEET
+test_resolve_drivers.cpp	SheetPinOutputBias	covered	connectivity	CONNECTION_GRAPH,CONNECTION_SUBGRAPH,LIB_SYMBOL,SCH_CONNECTION,SCH_ITEM,SCH_LABEL,SCH_PIN,SCH_SHEET
+test_save_load_schematic.cpp	TestSaveLoadSimpleSchematic	out-of-scope	out-of-scope: schematic writer / save	SCHEMATIC,SCH_IO_KICAD_SEXPR,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH,SCH_SYMBOL
+test_save_load_schematic.cpp	TestSaveLoadHierarchicalSchematic	out-of-scope	out-of-scope: schematic writer / save	SCHEMATIC,SCH_IO_KICAD_SEXPR,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH,SCH_SYMBOL
+test_save_load_schematic.cpp	TestLoadLegacyHierarchicalSchematic	out-of-scope	out-of-scope: schematic writer / save	SCHEMATIC,SCH_IO_KICAD_SEXPR,SCH_ITEM,SCH_SCREEN,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH,SCH_SYMBOL
+test_saveas_copy_subsheets.cpp	CopyInternalReferenceExternal	out-of-scope	out-of-scope: schematic writer / save-as	SCH_SCREEN,SCH_SCREENS,SCH_SHEET_LIST,SCH_SHEET_PATH
+test_saveas_copy_subsheets.cpp	CopyIncludingExternal	out-of-scope	out-of-scope: schematic writer / save-as	SCH_SCREEN,SCH_SCREENS,SCH_SHEET_LIST,SCH_SHEET_PATH
+test_saveas_copy_subsheets.cpp	NoCopyKeepsOriginalPaths	out-of-scope	out-of-scope: schematic writer / save-as	SCH_SCREEN,SCH_SCREENS,SCH_SHEET_LIST,SCH_SHEET_PATH
 test_sch_biu.cpp	ConvertToInternalUnits	gap	model_and_rtree	
 test_sch_biu.cpp	ConvertFromInternalUnits	gap	model_and_rtree	
-test_sch_commit.cpp	RecursesThroughGroups	out-of-scope	out-of-scope: editor undo/commit	SCH_GROUP,SCH_TEXT
-test_sch_commit.cpp	ClearsSelectedByDragFlag	out-of-scope	out-of-scope: editor undo/commit	SCH_GROUP,SCH_TEXT
+test_sch_commit.cpp	RecursesThroughGroups	out-of-scope	out-of-scope: editor undo/commit	SCH_COMMIT,SCH_GROUP,SCH_TEXT
+test_sch_commit.cpp	ClearsSelectedByDragFlag	out-of-scope	out-of-scope: editor undo/commit	SCH_COMMIT,SCH_GROUP,SCH_TEXT
 test_sch_group.cpp	Default	gap	model_and_rtree	EE_RTREE,LIB_SYMBOL,SCHEMATIC,SCH_GROUP,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
 test_sch_group.cpp	CreateGroup	gap	model_and_rtree	EE_RTREE,LIB_SYMBOL,SCHEMATIC,SCH_GROUP,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
 test_sch_group.cpp	LoadSchGroups	gap	model_and_rtree	EE_RTREE,LIB_SYMBOL,SCHEMATIC,SCH_GROUP,SCH_PIN,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH
@@ -442,10 +442,10 @@ test_sch_pin.cpp	GetTypeBeforeLibPinSet	gap	symbol_and_library	LIB_SYMBOL,SCH_PI
 test_sch_pin.cpp	ChangeSymbolFewerPinsNoCrash	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
 test_sch_pin.cpp	HasConnectivityChangesForPowerPinVisibility	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
 test_sch_pin.cpp	HasConnectivityChangesForPinTypeChange	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_reference_list.cpp	Reannotate	out-of-scope	out-of-scope: interactive annotation	SCH_ITEM,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_reference_list.cpp	ReannotateDuplicates	out-of-scope	out-of-scope: interactive annotation	SCH_ITEM,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_reference_list.cpp	ReferenceListDoesNotMutateEmptyValue	out-of-scope	out-of-scope: interactive annotation	SCH_ITEM,SCH_SHEET_PATH,SCH_SYMBOL
-test_sch_reference_list.cpp	ReannotateSameValueMultiUnitPreservesGrouping	out-of-scope	out-of-scope: interactive annotation	SCH_ITEM,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_reference_list.cpp	Reannotate	out-of-scope	out-of-scope: interactive annotation	SCH_ITEM,SCH_REFERENCE_LIST,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_reference_list.cpp	ReannotateDuplicates	out-of-scope	out-of-scope: interactive annotation	SCH_ITEM,SCH_REFERENCE_LIST,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_reference_list.cpp	ReferenceListDoesNotMutateEmptyValue	out-of-scope	out-of-scope: interactive annotation	SCH_ITEM,SCH_REFERENCE_LIST,SCH_SHEET_PATH,SCH_SYMBOL
+test_sch_reference_list.cpp	ReannotateSameValueMultiUnitPreservesGrouping	out-of-scope	out-of-scope: interactive annotation	SCH_ITEM,SCH_REFERENCE_LIST,SCH_SHEET_PATH,SCH_SYMBOL
 test_sch_rtree.cpp	Default	gap	model_and_rtree	EE_RTREE,SCH_ITEM,SCH_JUNCTION,SCH_NO_CONNECT
 test_sch_rtree.cpp	Junctions	gap	model_and_rtree	EE_RTREE,SCH_ITEM,SCH_JUNCTION,SCH_NO_CONNECT
 test_sch_rtree.cpp	MixedElements	gap	model_and_rtree	EE_RTREE,SCH_ITEM,SCH_JUNCTION,SCH_NO_CONNECT
@@ -459,36 +459,36 @@ test_sch_sheet.cpp	SchematicParent	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH
 test_sch_sheet.cpp	AddPins	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PIN
 test_sch_sheet.cpp	PinRenumbering	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PIN
 test_sch_sheet.cpp	EndconnectionPoints	gap	loader_hierarchy	SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PIN
-test_sch_sheet_list.cpp	TestSheetListPageProperties	gap	loader_hierarchy	SCH_SHEET
-test_sch_sheet_list.cpp	TestEditPageNumbersInSharedDesign	gap	loader_hierarchy	SCH_SHEET
-test_sch_sheet_path.cpp	Empty	gap	loader_hierarchy	SCHEMATIC,SCH_SHEET,SCH_SHEET_PATH
-test_sch_sheet_path.cpp	NonEmpty	gap	loader_hierarchy	SCHEMATIC,SCH_SHEET,SCH_SHEET_PATH
-test_sch_sheet_path.cpp	Compare	gap	loader_hierarchy	SCHEMATIC,SCH_SHEET,SCH_SHEET_PATH
-test_sch_sheet_path.cpp	SheetListGetOrdinalPath	gap	loader_hierarchy	SCHEMATIC,SCH_SHEET,SCH_SHEET_PATH
-test_sch_sheet_path.cpp	SheetPathPageProperties	gap	loader_hierarchy	SCHEMATIC,SCH_SHEET,SCH_SHEET_PATH
-test_sch_sheet_path.cpp	PathHumanReadableWithSlashes	gap	loader_hierarchy	SCHEMATIC,SCH_SHEET,SCH_SHEET_PATH
-test_sch_symbol.cpp	DefaultProperties	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	Orientation	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	SchSymbolVariantTest	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	FieldAdditionByName	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	VariantDescription	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	TextVariableVARIANT	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	TextVariableVARIANT_DESC	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	RenameVariantPreservesData	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	CopyVariantCreatesIndependentCopy	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	VariantFieldDifferenceDetection	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	VariantDNPFiltering	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	GetVariantNamesForUI	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	SetValueFieldTextPersistsVariantValue	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	SetFieldTextAndSetValueFieldTextConsistency	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	VariantNameHandling	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	VariantDeletionCascade	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	VariantFieldUnicodeAndSpecialChars	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	VariantSpecificFieldDereferencing	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	FootprintFieldVariantSupport	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	FootprintFieldVariantNoOpWhenSame	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	VariantSwitchInvalidatesBoundingBoxCache	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
-test_sch_symbol.cpp	VariantAttributeInitFromSymbol	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
+test_sch_sheet_list.cpp	TestSheetListPageProperties	gap	loader_hierarchy	SCH_SHEET,SCH_SHEET_LIST
+test_sch_sheet_list.cpp	TestEditPageNumbersInSharedDesign	gap	loader_hierarchy	SCH_SHEET,SCH_SHEET_LIST
+test_sch_sheet_path.cpp	Empty	gap	loader_hierarchy	EESCHEMA_HELPERS,SCHEMATIC,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH
+test_sch_sheet_path.cpp	NonEmpty	gap	loader_hierarchy	EESCHEMA_HELPERS,SCHEMATIC,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH
+test_sch_sheet_path.cpp	Compare	gap	loader_hierarchy	EESCHEMA_HELPERS,SCHEMATIC,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH
+test_sch_sheet_path.cpp	SheetListGetOrdinalPath	gap	loader_hierarchy	EESCHEMA_HELPERS,SCHEMATIC,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH
+test_sch_sheet_path.cpp	SheetPathPageProperties	gap	loader_hierarchy	EESCHEMA_HELPERS,SCHEMATIC,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH
+test_sch_sheet_path.cpp	PathHumanReadableWithSlashes	gap	loader_hierarchy	EESCHEMA_HELPERS,SCHEMATIC,SCH_SHEET,SCH_SHEET_LIST,SCH_SHEET_PATH
+test_sch_symbol.cpp	DefaultProperties	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	Orientation	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	SchSymbolVariantTest	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	FieldAdditionByName	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	VariantDescription	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	TextVariableVARIANT	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	TextVariableVARIANT_DESC	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	RenameVariantPreservesData	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	CopyVariantCreatesIndependentCopy	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	VariantFieldDifferenceDetection	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	VariantDNPFiltering	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	GetVariantNamesForUI	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	SetValueFieldTextPersistsVariantValue	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	SetFieldTextAndSetValueFieldTextConsistency	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	VariantNameHandling	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	VariantDeletionCascade	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	VariantFieldUnicodeAndSpecialChars	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	VariantSpecificFieldDereferencing	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	FootprintFieldVariantSupport	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	FootprintFieldVariantNoOpWhenSame	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	VariantSwitchInvalidatesBoundingBoxCache	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
+test_sch_symbol.cpp	VariantAttributeInitFromSymbol	gap	symbol_and_library	SCH_FIELD,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL,SCH_SYMBOL_VARIANT
 test_sch_table.cpp	TableCompareByPosition	gap	model_and_rtree	SCH_TABLE,SCH_TABLECELL
 test_sch_table.cpp	TableCompareOrdering	gap	model_and_rtree	SCH_TABLE,SCH_TABLECELL
 test_sch_table.cpp	TableCompareByCellCount	gap	model_and_rtree	SCH_TABLE,SCH_TABLECELL
@@ -529,50 +529,50 @@ test_stacked_pin_conversion.cpp	TestDuplicatePinDetectionWithStackedNotation	gap
 test_stacked_pin_conversion.cpp	TestStackedPinCountEfficiency	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN
 test_stacked_pin_conversion.cpp	TestExplodePowerInputDemotesToPassive	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN
 test_stacked_pin_conversion.cpp	TestExplodeNonPowerPinPreservesType	gap	symbol_and_library	LIB_SYMBOL,SCH_PIN
-test_stacked_pin_nomenclature.cpp	StackedPinNomenclature_ExpandsCorrectly	gap	symbol_and_library	SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SYMBOL
-test_symbol_clipboard_export.cpp	SvgExport_ContainsPins	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
-test_symbol_clipboard_export.cpp	SvgExport_ContainsRectangle	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
-test_symbol_clipboard_export.cpp	SvgExport_ContainsCircle	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
-test_symbol_clipboard_export.cpp	SvgExport_ContainsPolyline	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
-test_symbol_clipboard_export.cpp	SvgExport_ContainsText	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
-test_symbol_clipboard_export.cpp	BoundingBox_Pins	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
-test_symbol_clipboard_export.cpp	BoundingBox_Rectangle	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
-test_symbol_clipboard_export.cpp	BoundingBox_Circle	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
-test_symbol_clipboard_export.cpp	SvgExport_ComplexSymbol	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
-test_symbol_clipboard_export.cpp	PngExport_AlphaComputation_OpaquePixel	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
-test_symbol_clipboard_export.cpp	PngExport_AlphaComputation_TransparentPixel	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
-test_symbol_clipboard_export.cpp	PngExport_AlphaComputation_SemiTransparentPixel	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
-test_symbol_clipboard_export.cpp	SvgExport_EmptySymbol	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_SHAPE,SCH_TEXT
-test_symbol_embedded_files.cpp	DerivedSymbolEmbeddedFiles	gap	symbol_and_library	LIB_SYMBOL,SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-test_symbol_embedded_files.cpp	CopySymbolPreservesEmbeddedFiles	gap	symbol_and_library	LIB_SYMBOL,SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-test_symbol_embedded_files.cpp	AssignmentPreservesEmbeddedFiles	gap	symbol_and_library	LIB_SYMBOL,SCHEMATIC,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
-test_symbol_import_manager.cpp	LoadKiCadSymbolLibrary	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
-test_symbol_import_manager.cpp	LoadLegacyLibrary	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
-test_symbol_import_manager.cpp	DependencyMapKiCadSym	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
-test_symbol_import_manager.cpp	GetAncestorsSingleLevel	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
-test_symbol_import_manager.cpp	GetDescendants	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
-test_symbol_import_manager.cpp	SelectAutoSelectsAncestors	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
-test_symbol_import_manager.cpp	SelectParentDoesNotSelectDescendants	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
-test_symbol_import_manager.cpp	GetSelectedDescendants	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
-test_symbol_import_manager.cpp	DeselectWithDescendants	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
-test_symbol_import_manager.cpp	SelectAll	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
-test_symbol_import_manager.cpp	SelectAllWithFilter	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
-test_symbol_import_manager.cpp	DeselectAll	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
-test_symbol_import_manager.cpp	ConflictDetection	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
-test_symbol_import_manager.cpp	FilterMatching	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
-test_symbol_import_manager.cpp	SelectionCounts	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
-test_symbol_import_manager.cpp	ClearResetsState	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL
-test_symbol_library.cpp	ProjectLibraryTable	gap	symbol_and_library	LIB_SYMBOL,SYMBOL
-test_symbol_library.cpp	AsyncLoad	gap	symbol_and_library	LIB_SYMBOL,SYMBOL
-test_symbol_library.cpp	ProjectChangeDuringAsyncLoad	gap	symbol_and_library	LIB_SYMBOL,SYMBOL
-test_symbol_library_manager.cpp	SymbolBuffer	out-of-scope	out-of-scope: symbol editor buffer	LIB_SYMBOL,SCH_FIELD,SCH_IO_KICAD_SEXPR,SCH_SCREEN
-test_symbol_library_manager.cpp	LibBuffer	out-of-scope	out-of-scope: symbol editor buffer	LIB_SYMBOL,SCH_FIELD,SCH_IO_KICAD_SEXPR,SCH_SCREEN
-test_symbol_library_manager.cpp	NewSymbolCreation	out-of-scope	out-of-scope: symbol editor buffer	LIB_SYMBOL,SCH_FIELD,SCH_IO_KICAD_SEXPR,SCH_SCREEN
-test_symbol_library_manager.cpp	DeletedSymbolsAreRemovedFromFile	out-of-scope	out-of-scope: symbol editor buffer	LIB_SYMBOL,SCH_FIELD,SCH_IO_KICAD_SEXPR,SCH_SCREEN
-test_symbol_library_manager.cpp	SaveLibraryAsToNewFile	out-of-scope	out-of-scope: symbol editor buffer	LIB_SYMBOL,SCH_FIELD,SCH_IO_KICAD_SEXPR,SCH_SCREEN
+test_stacked_pin_nomenclature.cpp	StackedPinNomenclature_ExpandsCorrectly	gap	symbol_and_library	SCHEMATIC,SCH_ITEM,SCH_PIN,SCH_SCREEN,SCH_SHEET_LIST,SCH_SYMBOL
+test_symbol_clipboard_export.cpp	SvgExport_ContainsPins	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_RENDER_SETTINGS,SCH_SHAPE,SCH_TEXT
+test_symbol_clipboard_export.cpp	SvgExport_ContainsRectangle	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_RENDER_SETTINGS,SCH_SHAPE,SCH_TEXT
+test_symbol_clipboard_export.cpp	SvgExport_ContainsCircle	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_RENDER_SETTINGS,SCH_SHAPE,SCH_TEXT
+test_symbol_clipboard_export.cpp	SvgExport_ContainsPolyline	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_RENDER_SETTINGS,SCH_SHAPE,SCH_TEXT
+test_symbol_clipboard_export.cpp	SvgExport_ContainsText	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_RENDER_SETTINGS,SCH_SHAPE,SCH_TEXT
+test_symbol_clipboard_export.cpp	BoundingBox_Pins	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_RENDER_SETTINGS,SCH_SHAPE,SCH_TEXT
+test_symbol_clipboard_export.cpp	BoundingBox_Rectangle	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_RENDER_SETTINGS,SCH_SHAPE,SCH_TEXT
+test_symbol_clipboard_export.cpp	BoundingBox_Circle	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_RENDER_SETTINGS,SCH_SHAPE,SCH_TEXT
+test_symbol_clipboard_export.cpp	SvgExport_ComplexSymbol	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_RENDER_SETTINGS,SCH_SHAPE,SCH_TEXT
+test_symbol_clipboard_export.cpp	PngExport_AlphaComputation_OpaquePixel	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_RENDER_SETTINGS,SCH_SHAPE,SCH_TEXT
+test_symbol_clipboard_export.cpp	PngExport_AlphaComputation_TransparentPixel	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_RENDER_SETTINGS,SCH_SHAPE,SCH_TEXT
+test_symbol_clipboard_export.cpp	PngExport_AlphaComputation_SemiTransparentPixel	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_RENDER_SETTINGS,SCH_SHAPE,SCH_TEXT
+test_symbol_clipboard_export.cpp	SvgExport_EmptySymbol	out-of-scope	out-of-scope: GUI clipboard export	LIB_SYMBOL,SCH_ITEM,SCH_PIN,SCH_RENDER_SETTINGS,SCH_SHAPE,SCH_TEXT
+test_symbol_embedded_files.cpp	DerivedSymbolEmbeddedFiles	gap	symbol_and_library	LIB_SYMBOL,SCHEMATIC,SCH_IO,SCH_IO_MGR,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
+test_symbol_embedded_files.cpp	CopySymbolPreservesEmbeddedFiles	gap	symbol_and_library	LIB_SYMBOL,SCHEMATIC,SCH_IO,SCH_IO_MGR,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
+test_symbol_embedded_files.cpp	AssignmentPreservesEmbeddedFiles	gap	symbol_and_library	LIB_SYMBOL,SCHEMATIC,SCH_IO,SCH_IO_MGR,SCH_SCREEN,SCH_SHEET,SCH_SHEET_PATH,SCH_SYMBOL
+test_symbol_import_manager.cpp	LoadKiCadSymbolLibrary	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCH_IO,SCH_IO_MGR
+test_symbol_import_manager.cpp	LoadLegacyLibrary	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCH_IO,SCH_IO_MGR
+test_symbol_import_manager.cpp	DependencyMapKiCadSym	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCH_IO,SCH_IO_MGR
+test_symbol_import_manager.cpp	GetAncestorsSingleLevel	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCH_IO,SCH_IO_MGR
+test_symbol_import_manager.cpp	GetDescendants	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCH_IO,SCH_IO_MGR
+test_symbol_import_manager.cpp	SelectAutoSelectsAncestors	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCH_IO,SCH_IO_MGR
+test_symbol_import_manager.cpp	SelectParentDoesNotSelectDescendants	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCH_IO,SCH_IO_MGR
+test_symbol_import_manager.cpp	GetSelectedDescendants	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCH_IO,SCH_IO_MGR
+test_symbol_import_manager.cpp	DeselectWithDescendants	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCH_IO,SCH_IO_MGR
+test_symbol_import_manager.cpp	SelectAll	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCH_IO,SCH_IO_MGR
+test_symbol_import_manager.cpp	SelectAllWithFilter	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCH_IO,SCH_IO_MGR
+test_symbol_import_manager.cpp	DeselectAll	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCH_IO,SCH_IO_MGR
+test_symbol_import_manager.cpp	ConflictDetection	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCH_IO,SCH_IO_MGR
+test_symbol_import_manager.cpp	FilterMatching	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCH_IO,SCH_IO_MGR
+test_symbol_import_manager.cpp	SelectionCounts	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCH_IO,SCH_IO_MGR
+test_symbol_import_manager.cpp	ClearResetsState	out-of-scope	out-of-scope: third-party CAD importer	LIB_SYMBOL,SCH_IO,SCH_IO_MGR
+test_symbol_library.cpp	ProjectLibraryTable	gap	symbol_and_library	LIB_SYMBOL,SYMBOL,SYMBOL_LIBRARY_ADAPTER
+test_symbol_library.cpp	AsyncLoad	gap	symbol_and_library	LIB_SYMBOL,SYMBOL,SYMBOL_LIBRARY_ADAPTER
+test_symbol_library.cpp	ProjectChangeDuringAsyncLoad	gap	symbol_and_library	LIB_SYMBOL,SYMBOL,SYMBOL_LIBRARY_ADAPTER
+test_symbol_library_manager.cpp	SymbolBuffer	out-of-scope	out-of-scope: symbol editor buffer	LIB_BUFFER,LIB_SYMBOL,SCH_FIELD,SCH_IO,SCH_IO_KICAD_SEXPR,SCH_IO_MGR,SCH_SCREEN,SYMBOL_BUFFER
+test_symbol_library_manager.cpp	LibBuffer	out-of-scope	out-of-scope: symbol editor buffer	LIB_BUFFER,LIB_SYMBOL,SCH_FIELD,SCH_IO,SCH_IO_KICAD_SEXPR,SCH_IO_MGR,SCH_SCREEN,SYMBOL_BUFFER
+test_symbol_library_manager.cpp	NewSymbolCreation	out-of-scope	out-of-scope: symbol editor buffer	LIB_BUFFER,LIB_SYMBOL,SCH_FIELD,SCH_IO,SCH_IO_KICAD_SEXPR,SCH_IO_MGR,SCH_SCREEN,SYMBOL_BUFFER
+test_symbol_library_manager.cpp	DeletedSymbolsAreRemovedFromFile	out-of-scope	out-of-scope: symbol editor buffer	LIB_BUFFER,LIB_SYMBOL,SCH_FIELD,SCH_IO,SCH_IO_KICAD_SEXPR,SCH_IO_MGR,SCH_SCREEN,SYMBOL_BUFFER
+test_symbol_library_manager.cpp	SaveLibraryAsToNewFile	out-of-scope	out-of-scope: symbol editor buffer	LIB_BUFFER,LIB_SYMBOL,SCH_FIELD,SCH_IO,SCH_IO_KICAD_SEXPR,SCH_IO_MGR,SCH_SCREEN,SYMBOL_BUFFER
 test_symbol_library_parse_error.cpp	ValidLibraryLoadsCompletely	out-of-scope	out-of-scope: symbol editor save guard	
 test_symbol_library_parse_error.cpp	ParseErrorSkipsCorruptSymbol	out-of-scope	out-of-scope: symbol editor save guard	
 test_symbol_library_parse_error.cpp	SaveAfterParseErrorIsPrevented	out-of-scope	out-of-scope: symbol editor save guard	
 test_symbol_library_parse_error.cpp	CacheTracksParseErrorState	out-of-scope	out-of-scope: symbol editor save guard	
-test_update_items_connectivity.cpp	SymbolConnectivityLinksPins	covered	connectivity	CONNECTION_GRAPH,LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_CONNECTION,SCH_ITEM,SCH_LINE,SCH_PIN
-test_update_items_connectivity.cpp	GenericItemConnectivity	partial	connectivity	CONNECTION_GRAPH,LIB_SYMBOL,SCHEMATIC,SCH_BUS_WIRE_ENTRY,SCH_CONNECTION,SCH_ITEM,SCH_LINE,SCH_PIN
+test_update_items_connectivity.cpp	SymbolConnectivityLinksPins	covered	connectivity	CONNECTION_GRAPH,LIB_SYMBOL,SCHEMATIC,SCH_BUS_BUS_ENTRY,SCH_BUS_WIRE_ENTRY,SCH_CONNECTION,SCH_ITEM,SCH_LINE
+test_update_items_connectivity.cpp	GenericItemConnectivity	partial	connectivity	CONNECTION_GRAPH,LIB_SYMBOL,SCHEMATIC,SCH_BUS_BUS_ENTRY,SCH_BUS_WIRE_ENTRY,SCH_CONNECTION,SCH_ITEM,SCH_LINE
