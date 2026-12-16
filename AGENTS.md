@@ -55,6 +55,10 @@ Strategic rule:
    upstream-shaped path.
 9. After a successful work-unit commit, push that commit upstream before continuing unless a real
    blocker prevents pushing.
+10. Use the upstream test baseline (`TEST_PARITY.md`, `test_port_inventory/*.tsv`) to sequence
+    work: prefer code-areas that flip a `baseline-fail` case or unblock `blocked` cases over
+    cosmetic or unmeasured performance work. Do not retune test expectations or add production
+    structure only to satisfy a test; port the owning upstream routine from source.
 
 ## Native Evidence
 
@@ -106,8 +110,9 @@ Suggested template:
 4. Verify the port with focused regressions and applicable upstream tests. Copy any missing
    upstream test sources, fixtures, and expected outputs into the revisioned snapshot under
    `tests/upstream/kicad/` and use repository-relative paths. Map each applicable case in
-   `TEST_PARITY.md`, port missing assertions, and record partial or blocked cases with the
-   exact missing assertion and the next step.
+   `TEST_PARITY.md` / `test_port_inventory/*.tsv`, port missing assertions, and record partial
+   or blocked cases with the exact missing assertion and the next step. Treat the baseline's
+   `baseline-fail` and `blocked` rows as prioritization evidence, not as a TDD design driver.
 5. Run `cargo test`.
 6. Commit substantial parity work.
 7. Push the commit upstream before continuing to the next work unit unless a real blocker prevents

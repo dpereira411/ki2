@@ -2215,6 +2215,11 @@ Simulation:
 
 ## Active Queue
 
+Sequencing note (2026-12-16): consult the
+[Test-baseline priority code-areas](#test-baseline-priority-code-areas-2026-12-16)
+below first; those code-areas are the current priority map derived from the full
+upstream test baseline. Items 5 and 6 here are explicitly deprioritized.
+
 1. Connection-graph parity
    - prioritize the Gate 1 source port and focused tests
    - port later graph routines with explicit inputs while earlier acceptance cases are open
@@ -2254,7 +2259,8 @@ Simulation:
    - keep export consuming graph-owned net state
    - remaining CLI/report work is schema/config fidelity, not local connectivity rebuilds
 
-5. Final parser diagnostic wording polish
+5. Final parser diagnostic wording polish [LOW PRIORITY: no upstream-test
+   baseline leverage; take after the test-baseline priority code-areas]
    - CLI exit codes aligned 2026-12-16 (`CLI::EXIT_CODES`: args=1,
      unknown/write-fail=2, invalid input=3, output-conflict=4,
      violations=5) with native stderr messages for netlist/erc/bom/
@@ -2263,7 +2269,80 @@ Simulation:
      flat ki2 usage text vs native per-command argparse help and wx
      timestamped write-error lines
 
-6. Simulation-model parity last
+6. Simulation-model parity last [LOWEST PRIORITY; keep after priority code-areas]
+
+### Test-baseline priority code-areas (2026-12-16)
+
+Source of truth: `TEST_PARITY.md` full upstream baseline inventory and
+`test_port_inventory/*.tsv`, measured over all 578 upstream eeschema Boost cases:
+130 passing (111 newly ported green + 19 already-green), 5 baseline-fail,
+182 blocked, 261 out-of-scope. Use this as the sequencing signal for choosing the
+next work unit: prefer code-areas that flip a `baseline-fail` case or unblock a
+`blocked` case over cosmetic or unmeasured performance work. Keep ports source-driven
+and ownership-first; do not retune test expectations or add production structure only
+to satisfy a test.
+
+Priority 1 — flip the 5 remaining baseline-fail cases (faithful Rust ports already
+exist in `tests/upstream_port_*.rs`; upstream expected values are unchanged):
+- `test_resolve_drivers.cpp::PowerSymbolPinPrecedence` — global power-pin
+  precedence in ResolveDrivers (expected `GLOBALVCC`, got `/P`).
+- `test_resolve_drivers.cpp::SheetPinOutputBias` — output sheet-pin bias
+  (expected `/OUT`, got `/IN`).
+- `erc/test_erc_four_way.cpp::ERCFourWayJunctions` — issue17870 four-way junction
+  count is 4 locally vs upstream 6 (`erc-four-way-junction`; connection-graph
+  junction point semantics).
+- `test_lib_part.cpp::DefaultDrawings` — `LIB_SYMBOL` default fields must be
+  5 draw items; `LibSymbol::new` stores them as properties with 0 draw items.
+- `test_sch_sheet_list.cpp::TestSheetListPageProperties` — loader pre-assigns sheet
+  pages (children 1/2, root path None) instead of leaving all pages empty for
+  `SetInitialPageNumbers()` (root=1,2,3); add the `AllSheetPageNumbersEmpty` /
+  `SetInitialPageNumbers` API and loader initialization order.
+
+Priority 2 — largest blocked upstream-case clusters, ranked by case count:
+- Live object API surface (`SCH_PIN`, `SCH_SYMBOL`, `SCH_SHEET`, `SCH_SHEET_PATH`,
+  `SCH_SCREEN`, `SCH_ITEM`): `test_sch_pin.cpp` (15), `test_sch_symbol.cpp` (22,
+  incl. variant registry and field APIs), `test_sch_sheet.cpp` (5),
+  `test_sch_sheet_path.cpp` (5), `test_ee_item.cpp` (4), `test_sch_screen.cpp` (2),
+  `test_sch_group.cpp` (2), `test_pin_numbers.cpp` (1),
+  `test_stacked_pin_conversion.cpp` (2), `test_sch_netclass.cpp` (1). Expose
+  upstream-shaped live methods/mutators instead of snapshot-only carriers.
+- Annotation / reference subsystem: `REFDES_TRACKER`, `SCH_REFERENCE`,
+  `SCH_REFERENCE_LIST`, `SCHEMATIC::RefreshHierarchy` / stale `SHEET_LIST` — 25
+  blocked cases across `test_annotation_refdes_tracker_units.cpp` (6),
+  `test_annotation_units_conflicts.cpp` (5), `test_annotation_units_integration.cpp`
+  (5), `test_sch_reference_list.cpp` (4), `test_issue22651_sheet_annotation.cpp` (3),
+  `test_issue22620_group_annotation.cpp` (2).
+- `JUNCTION_HELPERS::AnalyzePoint(EE_RTREE)` / `POINT_INFO` — 14 blocked cases
+  (`test_junction_helpers.cpp`); shares point classification with the ERC four-way
+  junction baseline-fail above.
+- Multi-top-level-sheet subsystem: `SCHEMATIC` virtual root, `TOP_LEVEL_SHEET_INFO`,
+  project `top_level_sheets`, `BuildSheetList` over multiple roots — 15 blocked
+  (`test_multi_top_level_sheets.cpp` 7, `test_flat_hierarchy.cpp` 7,
+  `test_issue23403_shared_subsheet_screen.cpp` 1).
+- Library ownership / persistence: `LIB_SYMBOL` API (`test_lib_part.cpp` 9),
+  `LIBRARY_MANAGER` / `SYMBOL_LIBRARY_ADAPTER` tables+async
+  (`test_symbol_library.cpp` 3), symbol-editor library buffer
+  (`test_symbol_library_manager.cpp` 5), parse-error save prevention (2), embedded
+  symbol files (`test_symbol_embedded_files.cpp` 3).
+- Schematic writer / Save-As: `SCH_IO_KICAD_SEXPR::SaveSchematicFile`,
+  `PrepareSaveAsFiles`, duplicate-UUID save — `test_save_load_schematic.cpp` (3),
+  `test_saveas_copy_subsheets.cpp` (3), `test_design_block_duplicate.cpp` (2),
+  `test_project_name_instances.cpp` (1).
+- Smaller blocked clusters: `SCH_RTREE`/`EE_RTREE` public surface (4),
+  `SCH_TEXTBOX::GetMinSize` font metrics (6), `SCH_FIELD`/`SCH_SYMBOL` transform /
+  autoplace (5), `SCH_TABLE` `operator<` (3), `SCH_BIU` scale (2).
+
+Explicit non-priorities:
+- Parser diagnostic wording polish and flat CLI help wording: no blocked or failing
+  upstream case depends on it; keep after the test-baseline priorities.
+- Simulation-model parity stays last.
+- Unmeasured performance work (caching, indexing, borrowing refactors): the CLI is
+  one-shot and the largest fixture (`video`) already runs ERC ~3.3s / netlist ~2.9s
+  / BOM ~0.18s in a debug build; recent perf commits moved zero baseline rows.
+  Do only with a profile showing a real regression or timeout.
+- Runtime-fact-parked residuals (issue13431 weak-pin naming, standalone bus_pci
+  pin_not_connected run-variance, legacy_sources rect variant): keep recorded and
+  continue source-defined work; do not fit or chase without the missing native fact.
 
 ## CONNECTION_SUBGRAPH migration
 
