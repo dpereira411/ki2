@@ -2240,6 +2240,19 @@ pub struct Symbol {
     //   library symbol (placed pin children carry bound_lib_pin_index)
     pub pins_bound: bool,
     pub occurrence_base: Option<Box<SymbolOccurrenceBase>>,
+    // upstream: field texts as appended at parse time (the
+    //   EE_RTREE insert-time EDA_TEXT box cache is measured then;
+    //   later loader migrations must not retroactively change the
+    //   initial/linked index rectangles)
+    // parity_status: partial
+    // local_kind: local-only-transitional
+    // divergence: snapshot taken at parse completion instead of
+    //   live EDA_TEXT cache state on SCH_FIELD objects
+    // local_only_reason: supplies parse-time field texts for the
+    //   reduced screen R-tree replay
+    // replaced_by: live SCH_FIELD text-box cache
+    // remove_when: screen indexing consumes live symbol objects
+    pub parse_time_state: Option<Box<SymbolOccurrenceBase>>,
 }
 
 impl Symbol {
@@ -2278,6 +2291,7 @@ impl Symbol {
             pins: Vec::new(),
             pins_bound: false,
             occurrence_base: None,
+            parse_time_state: None,
         }
     }
 
@@ -2344,6 +2358,29 @@ impl Symbol {
     // selected instance and current-variant state during load/current-sheet switching.
     pub fn capture_occurrence_base(&mut self) {
         self.occurrence_base = Some(Box::new(SymbolOccurrenceBase {
+            unit: self.unit,
+            excluded_from_sim: self.excluded_from_sim,
+            in_bom: self.in_bom,
+            on_board: self.on_board,
+            in_pos_files: self.in_pos_files,
+            dnp: self.dnp,
+            properties: self.properties.clone(),
+            sim_model: self.sim_model.clone(),
+        }));
+    }
+
+    // upstream: none (parse-time snapshot for the reduced R-tree
+    //   replay; see parse_time_state field)
+    // parity_status: partial
+    // local_kind: local-only-transitional
+    // divergence: snapshot at parse completion instead of live
+    //   EDA_TEXT cache state
+    // local_only_reason: supplies parse-time field texts for the
+    //   initial/linked index rectangles
+    // replaced_by: live SCH_FIELD text-box cache
+    // remove_when: screen indexing consumes live symbol objects
+    pub fn capture_parse_time_state(&mut self) {
+        self.parse_time_state = Some(Box::new(SymbolOccurrenceBase {
             unit: self.unit,
             excluded_from_sim: self.excluded_from_sim,
             in_bom: self.in_bom,

@@ -2678,8 +2678,13 @@ those routes.
   (9144 IU) in EE_RTREE rects (was radius 1), which made
   fliege_filter, instance_params, legacy_pot, and potentiometers
   byte-identical too (19/20; legacy_sources remains order-only,
-  sets equal — remaining rect divergence in its source-symbol
-  field boxes, needs native rectangles). Broad corpus unchanged
+  sets equal — remaining rect divergence needs native rectangles).
+  Parse-time field snapshot 2026-12-16: parser captures
+  parse_time_state (properties+unit at Append time) and the
+  initial/linked R-tree passes project from it, so fields removed
+  by sim migration (e.g. visible Spice_Model) keep their
+  insert-time boxes upstream-style; broad corpus unchanged.
+  Broad corpus unchanged
   (84 OK, same 4 recorded DIFFs). Allegro exporter ported 2026-12-16
   (last CLI netlist format): main file + devices/*.txt
   byte-identical across the qa corpus except the recorded

@@ -2345,6 +2345,16 @@ fn symbol_initial_bounds(symbol: &Symbol) -> Option<Bounds> {
 
 fn symbol_with_file_field_values(symbol: &Symbol) -> Symbol {
     let mut symbol = symbol.clone();
+    // upstream: the initial EE_RTREE insert and both
+    //   UpdateLocalLibSymbolLinks passes measure field boxes from
+    //   the parse-time field set (insert-time EDA_TEXT cache),
+    //   before loader instance application and sim migration
+    //   rewrite or remove fields such as Spice_Model
+    if let Some(base) = &symbol.parse_time_state {
+        symbol.unit = base.unit;
+        symbol.properties.clone_from(&base.properties);
+        return symbol;
+    }
     if let Some(base) = &symbol.occurrence_base {
         // The screen R-tree is built during parsing, before the loader applies
         // selected-sheet occurrence and variant state. Restore the captured

@@ -8626,6 +8626,9 @@ impl KiCadSchematicParser {
 
         symbol.lib_name = lib_name.filter(|name| name != &symbol.lib_id);
         self.need_right()?;
+        // upstream: EE_RTREE insert-time field boxes are measured
+        //   from this parse-time state during Append()
+        symbol.capture_parse_time_state();
         Ok(symbol)
     }
 
