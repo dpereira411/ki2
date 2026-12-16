@@ -60,6 +60,21 @@ Allowed `local_kind` values:
   local_kind: local-only-transitional
   evidence:
     - current shared reduced connectivity carrier noted in `PARITY_BACKLOG.md`
+    - 2026-12-16 cutover units retired from `src/connectivity/reduced.rs`
+      (7064 → 6839 lines, `local-only-transitional` markers 29 → 27):
+      net-code assignment (`assign_reduced_connection_net_codes`,
+      `assign_reduced_bus_member_net_codes`) + `reduced_sheet_path_depth` +
+      `reduced_subgraph_driver_connection` (inlined) →
+      `src/connectivity/connection_subgraph.rs`; SCH_CONNECTION naming
+      (`schematic_subreference`, `schematic_subreference_with_separator`,
+      `reduced_short_net_name`, `is_auto_generated_net_name`,
+      `reduced_effective_pad_number`, `reduced_text_has_bus_syntax`,
+      `reduced_force_no_connect_net_name`) → `src/connectivity/sch_connection.rs`;
+      `PointKey` helpers + `ReducedProjectConnectionType` predicates →
+      `src/connectivity/mod.rs` beside their owning types. DSU oracle
+      (`DisjointSet` / `collect_connection_components*`) verified
+      `#[cfg(test)]`-gated with 0 production fallbacks. Full suite + 31/31
+      `compare_netlists.py --semantic` retained.
   blocker: fuller live `SCH_CONNECTION` / `CONNECTION_SUBGRAPH` analogue still missing
   notes: treat reduced snapshot helpers as scaffolding, not destination architecture
 

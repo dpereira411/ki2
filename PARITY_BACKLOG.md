@@ -97,6 +97,12 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
 3. **Complete live `CONNECTION_SUBGRAPH` / `SCH_CONNECTION` ownership** (Gates 1–3): move
    remaining `connection_graph.rs` and `connection_subgraph.rs` consumers off reduced projections
    in `reduced.rs`, including `SCH_SYMBOL`/`SCH_PIN` live ownership and `SCH_SHEET_PATH` live chain.
+   - [x] 2026-12-16 cutover units A–C (see `PARITY_INDEX.md` connection-graph entry for the exact
+     list): net-code assignment + subgraph snapshot helpers → `connection_subgraph.rs`;
+     SCH_CONNECTION naming helpers → `sch_connection.rs`; `PointKey` helpers +
+     `ReducedProjectConnectionType` predicates → `mod.rs`; `reduced_subgraph_driver_connection`
+     inlined away. `src/connectivity/reduced.rs`: 7064 → 6839 lines,
+     `local-only-transitional` markers 29 → 27; full suite green, 31/31 semantic netlist corpus.
 
 ### Priority 3 — CLI-reachable blocked upstream clusters
 Filter against `tools/phase1_reachability.py` to skip GUI/editor/save-as/SPICE-only cases:
