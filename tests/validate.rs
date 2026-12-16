@@ -8085,6 +8085,96 @@ fn erc_reports_hidden_unconnected_pins_in_issue6588_fixture() {
     );
 }
 
+// upstream: driverName() cross-reference pin-function resolution runs
+//   against the just-Reset pin connection (cached Name() ""), so a
+//   found ${REF:NET_CLASS(pin)} resolves to the default netclass alone
+//   (no pattern merge), a pin miss resolves "<Unresolved: pin N>", and
+//   a symbol miss resolves "<Unresolved: REF>" — all outranking local
+//   labels as GLOBAL drivers. Verified against kicad-cli 10.0.0
+//   netlist export on child-sheet variants with a "<NO NET>"->FAST
+//   pattern present (found case still names "Default").
+#[test]
+fn netlist_cross_reference_net_class_driver_naming() {
+    let lib_symbols = r#"(lib_symbols (symbol "Device:R" (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1)))) (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1)))) (symbol "R_1_1" (pin passive line (at 0 0 180) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))) (pin passive line (at 10 0 0) (length 2.54) (name "2" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1))))))))"#;
+    let run_case = |dir: &std::path::Path, global_text: &str| -> String {
+        fs::write(
+            dir.join("child.kicad_sch"),
+            format!(
+                r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73f00000-0000-0000-0000-000000000009") (paper "A4")
+  {lib_symbols}
+  (wire (pts (xy 0 0) (xy 5 0)))
+  (label "SIG1" (at 0 0 0))
+  (global_label "{global_text}" (shape bidirectional) (at 0 0 0))
+  (symbol (lib_id "Device:R") (at 5 0 0) (uuid "73f00000-0000-0000-0000-000000000004") (property "Reference" "U1" (at 5 -2 0) (effects (font (size 1 1)))) (property "Value" "${{NET_NAME(1)}}|${{NET_CLASS(1)}}" (at 5 2 0) (effects (font (size 1 1)))) (instances (project "probe" (path "/73f00000-0000-0000-0000-000000000002/73f00000-0000-0000-0000-000000000004" (reference "U1") (unit 1)))))
+)"##
+            ),
+        )
+        .expect("write child");
+        fs::write(
+            dir.join("root.kicad_sch"),
+            r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "73f00000-0000-0000-0000-000000000001") (paper "A4")
+  (sheet (at 0 10) (size 10 10) (uuid "73f00000-0000-0000-0000-000000000002") (property "Sheetname" "A") (property "Sheetfile" "child.kicad_sch"))
+  (sheet_instances (path "" (page "1")) (path "/73f00000-0000-0000-0000-000000000002" (page "2"))))"##,
+        )
+        .expect("write root");
+        fs::write(
+            dir.join("root.kicad_pro"),
+            r##"{ "meta": { "filename": "root.kicad_pro", "version": 1 }, "net_settings": { "classes": [{ "name": "Default", "priority": 2147483647 }, { "name": "FAST", "priority": 10 }], "meta": { "version": 3 }, "netclass_assignments": {}, "netclass_patterns": [{ "pattern": "<NO NET>", "netclass": "FAST" }] }, "sheets": [["73f00000-0000-0000-0000-000000000001", "root"]] }"##,
+        )
+        .expect("write project");
+        let report_path = dir.join("root.xml");
+        let output = Command::new(ki2_binary())
+            .args([
+                "netlist",
+                "--format",
+                "xml",
+                "--output",
+                report_path.to_str().expect("path string"),
+                dir.join("root.kicad_sch").to_str().expect("path string"),
+            ])
+            .output()
+            .expect("run ki2 netlist");
+        assert!(output.status.success(), "netlist must succeed");
+        fs::read_to_string(&report_path).expect("read netlist")
+    };
+    let fresh_dir = |tag: &str| {
+        let dir = env::temp_dir().join(format!(
+            "ki2_xref_net_class_{tag}_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).expect("mkdir");
+        dir
+    };
+
+    let dir = fresh_dir("found");
+    let xml = run_case(&dir, "${U1:NET_CLASS(1)}");
+    assert!(xml.contains(r#"name="Default" class="Default""#), "{xml}");
+    assert!(xml.contains("<value>Default|Default</value>"), "{xml}");
+    assert!(!xml.contains("SIG1"), "{xml}");
+    let _ = fs::remove_dir_all(&dir);
+
+    let dir = fresh_dir("pinmiss");
+    let xml = run_case(&dir, "${U1:NET_CLASS(9)}");
+    assert!(
+        xml.contains(r#"name="&lt;Unresolved: pin 9&gt;" class="Default""#),
+        "{xml}"
+    );
+    assert!(!xml.contains("SIG1"), "{xml}");
+    let _ = fs::remove_dir_all(&dir);
+
+    let dir = fresh_dir("symmiss");
+    let xml = run_case(&dir, "${R1:NET_CLASS(1)}");
+    assert!(
+        xml.contains(r#"name="&lt;Unresolved: R1&gt;" class="Default""#),
+        "{xml}"
+    );
+    assert!(!xml.contains("SIG1"), "{xml}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // upstream: CONNECTION_SUBGRAPH::ResolveDrivers() GLOBAL priority on
 //   bus-entry components — a wire-side ${NET_CLASS} global label
 //   outranks the local label and the bus-member rename: on a child

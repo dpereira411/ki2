@@ -24466,10 +24466,15 @@ where
     // upstream: ResolveDrivers keeps empty-name drivers (their connection
     //   Name() caches "<NO NET>", mapped into the full name at driver
     //   connection build); other '<'-prefixed placeholder names stay
-    //   filtered
+    //   filtered, except the resolved cross-reference miss forms
+    //   ("<Unresolved: ...>" / "<Unknown reference: ...>") which
+    //   driverName() can legitimately return as the driver name
     drivers.retain(|(driver, _sheet_pin_rank)| {
         let local_name = reduced_project_strong_driver_name(driver);
-        (!local_name.is_empty() && !local_name.starts_with('<'))
+        (!local_name.is_empty()
+            && (!local_name.starts_with('<')
+                || local_name.starts_with("<Unresolved: ")
+                || local_name.starts_with("<Unknown reference: ")))
             || driver.connection.name.ends_with("<NO NET>")
     });
 
@@ -24713,7 +24718,15 @@ where
         }
     }
 
-    candidates.retain(|candidate| !candidate.text.is_empty() && !candidate.text.starts_with('<'));
+    // "<Unresolved: ...>" / "<Unknown reference: ...>" cross-reference
+    // miss forms are legitimate ResolveDrivers driver names (verified
+    // against kicad-cli); other '<'-prefixed placeholders stay filtered
+    candidates.retain(|candidate| {
+        !candidate.text.is_empty()
+            && (!candidate.text.starts_with('<')
+                || candidate.text.starts_with("<Unresolved: ")
+                || candidate.text.starts_with("<Unknown reference: "))
+    });
 
     let mut decorated_candidates: Vec<_> = candidates
         .into_iter()

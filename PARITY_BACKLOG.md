@@ -2662,6 +2662,17 @@ Netclass ownership in the live connection graph:
      `netlist_net_class_global_wins_on_bus_entry_wire_side`; the former
      bus-member intersheet expectation encoded the skip and now expects
      the native "Default" key).
+     Also RESOLVED 2026-12-16: cross-reference ${REF:NET_CLASS(pin)}
+     driver naming — found pins resolve the default class alone (pin
+     connection cached Name() "" after Reset; no pattern merge), pin /
+     symbol misses resolve "<Unresolved: pin N>" / "<Unresolved: REF>"
+     and outrank local labels (regression
+     `netlist_cross_reference_net_class_driver_naming`, native-verified
+     incl. a "<NO NET>"->FAST pattern present). Remaining in family:
+     found-pin resolution for global-power pins (connection name is set
+     during updateItemConnectivity, unprobed), and a pre-existing
+     omission of single floating-pin "unconnected-(...)" nets observed
+     on these probes (ki2 emits them in the video corpus context)
      RESOLVED 2026-12-16: the XML/sexpr exporter net `class` attribute
      now follows upstream `makeNets` — the first driver-bearing
      subgraph's driver item resolves `GetEffectiveNetClass()` through

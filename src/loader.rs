@@ -6727,6 +6727,19 @@ fn resolve_symbol_pin_text_var(
                 .as_ref()
                 .map(|net| net.class.clone())
                 .filter(|value| !value.is_empty())
+                .or_else(|| {
+                    // upstream: without a graph (driver naming in
+                    //   ResolveDrivers) the pin connection was just Reset
+                    //   by InitializeConnection, so its cached Name() is
+                    //   "" and GetEffectiveNetClass("") returns the
+                    //   default netclass alone; with-graph reads above
+                    //   keep using the final net's class
+                    reduced_graph.is_none().then(|| {
+                        project
+                            .map(|project| project.schematic.default_netclass.clone())
+                            .unwrap_or_else(|| "Default".to_string())
+                    })
+                })
                 .or_else(|| Some(String::new())),
             _ => resolve_point_connectivity_text_var(
                 schematics,
