@@ -106,8 +106,9 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
 
 ### Priority 3 — CLI-reachable blocked upstream clusters
 Filter against `tools/phase1_reachability.py` to skip GUI/editor/save-as/SPICE-only cases:
-- [ ] `JUNCTION_HELPERS::AnalyzePoint(EE_RTREE)` / `POINT_INFO` (14 upstream cases; unblocks
-  `ERCFourWayJunctions` above).
+- [x] `JUNCTION_HELPERS::AnalyzePoint(EE_RTREE)` / `POINT_INFO` — ported to
+  `src/junction_helpers.rs` (`8a97eac`) with unit tests mirroring `test_junction_helpers.cpp`,
+  unblocking `ERCFourWayJunctions` above.
 - [x] Multi-top-level-sheet loading (`SCHEMATIC` virtual root, `TOP_LEVEL_SHEET_INFO`,
   `top_level_sheets`, `BuildSheetList` over multiple roots — 15 upstream cases) — done
   2026-12-16: `load_schematic_trees` multi-root load + `TopLevelSheetInfo` project-file
