@@ -426,6 +426,19 @@ Allowed `local_kind` values:
     not-found + File-does-not-exist for failed includes, nested grammar errors
     reported in place; failed includes never stop the outer loop).
 
+- upstream: Phase 1 CLI entrypoints (reachability scope evidence, no local port)
+  local: `tools/phase1_reachability.py` over upstream `eeschema/`
+  status: same
+  local_kind: local-only-permanent
+  evidence:
+    - `PHASE1_REACHABILITY.md` / `PHASE1_REACHABILITY_TREE.txt` (generated; seeds
+      `SCH_IO_KICAD_SEXPR::LoadSchematicFile`, `EESCHEMA_JOBS_HANDLER::JobSchErc`,
+      non-SPICE `JobExportNetlist`, `JobExportBom`, `JobExportPythonBom`)
+  notes: heuristic static analysis (no compile database for a Clang AST pass);
+    tiers exact/virtual/name/external documented in the summary. 1,462 of 7,265
+    defined methods reachable; sim/IBIS methods reachable via load-time text-var
+    resolution stay gated out by the Phase 1 Scope Gate.
+
 - upstream: assorted exercised `ERC_TESTER` leaf checks
   local: multiple public checks in `src/erc.rs`
   status: partial
