@@ -2689,7 +2689,19 @@ Netclass ownership in the live connection graph:
      (native emits the pin2 net only in that shape — plain literal
      globals do not trigger it; ki2 emits such nets in the video
      corpus context, so the trigger is a ResolveCrossReference side
-     effect on netmap eligibility, unidentified from source)
+     effect on netmap eligibility, unidentified from source).
+     LLDB recreation attempted 2026-12-16 and blocked by OS signing
+     policy: every get-task-allowed re-sign variant (ad-hoc, Apple
+     Development identity, merged/original entitlements, with/without
+     runtime flag) is SIGKILLed pre-dyld (exit 137, zero dyld output)
+     on macOS 26.6.2, including a clang-built hello control — while
+     the same hello without the entitlement debugs fine. The route
+     that worked on 2026-12-13..15 no longer launches; revisit if a
+     provisioning-profile-signed build path appears. Source audit
+     confirms GetPins/ResolveTextVar/GetName carry no pin2-relevant
+     mutation, so the mechanism likely sits in ResolveDrivers
+     thread-pool timing or driver-name caching, not text resolution
+     proper
      RESOLVED 2026-12-16: the XML/sexpr exporter net `class` attribute
      now follows upstream `makeNets` — the first driver-bearing
      subgraph's driver item resolves `GetEffectiveNetClass()` through
