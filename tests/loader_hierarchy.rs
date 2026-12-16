@@ -1,13 +1,13 @@
 #![allow(clippy::approx_constant)]
 #![allow(unused_imports)]
 
-mod support;
 #[path = "support/integration.rs"]
 mod integration;
+mod support;
 
 use integration::{
-    bom_fixture, env_lock, fixture, init_git_repo_with_head, ki2_binary, ki2_command, temp_dir_path,
-    temp_schematic,
+    bom_fixture, env_lock, fixture, init_git_repo_with_head, ki2_binary, ki2_command,
+    temp_dir_path, temp_schematic,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -139,10 +139,7 @@ fn cli_exit_codes_match_kicad_cli() {
     let bad_path = dir.join("bad.kicad_sch");
     fs::write(&bad_path, "(kicad_sch (bogus_token 1 2))").expect("write bad schematic");
     let run = |args: &[&str]| {
-        let output = ki2_command()
-            .args(args)
-            .output()
-            .expect("run ki2");
+        let output = ki2_command().args(args).output().expect("run ki2");
         (
             output.status.code().expect("exit code"),
             String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -158,7 +155,10 @@ fn cli_exit_codes_match_kicad_cli() {
         dir.join("missing.kicad_sch").to_str().expect("path"),
     ]);
     assert_eq!(code, 3, "{stderr}");
-    assert!(stderr.contains("Schematic file does not exist or is not accessible"), "{stderr}");
+    assert!(
+        stderr.contains("Schematic file does not exist or is not accessible"),
+        "{stderr}"
+    );
 
     let (code, stderr) = run(&[
         "netlist",
@@ -186,9 +186,7 @@ fn cli_exit_codes_match_kicad_cli() {
     assert_eq!(code, 1);
 
     // ERC with violations: 0 normally, ERR_RC_VIOLATIONS (5) with the flag.
-    let fixture = support::upstream_fixture(
-        "netlists/noconnects/noconnects.kicad_sch",
-    );
+    let fixture = support::upstream_fixture("netlists/noconnects/noconnects.kicad_sch");
     let (code, _) = run(&[
         "erc",
         "--output",
@@ -255,9 +253,8 @@ fn worksheet_parser_validates_graphic_item_bodies() {
     ));
     fs::create_dir_all(&dir).expect("mkdir");
     let path = dir.join("graphics.kicad_wks");
-    let parse = |raw: &str| {
-        ki2::worksheet::parse_reduced_worksheet_text_items(&path, raw, Some(1), None)
-    };
+    let parse =
+        |raw: &str| ki2::worksheet::parse_reduced_worksheet_text_items(&path, raw, Some(1), None);
 
     let valid = parse(
         "(kicad_wks (version 20210606) (generator pl_editor) \
@@ -4293,9 +4290,7 @@ fn intersheet_refs_mark_unknown_cross_references() {
     //   reference: REF>" is reserved for KIID-path references resolving to
     //   a non-symbol/non-sheet item)
     assert_eq!(
-        loaded
-            .intersheet_ref_pages_by_label
-            .get("<Unresolved: R9>"),
+        loaded.intersheet_ref_pages_by_label.get("<Unresolved: R9>"),
         Some(&BTreeSet::from([2]))
     );
     assert!(
@@ -4517,7 +4512,9 @@ fn intersheet_refs_group_global_labels_by_sheet_pin_name() {
     //   sheet pins, merging both root wires under "<NO NET>"
     //   (verified against kicad-cli 10.0.0 netlist export).
     assert!(
-        loaded.intersheet_ref_pages_by_label.contains_key("<NO NET>"),
+        loaded
+            .intersheet_ref_pages_by_label
+            .contains_key("<NO NET>"),
         "{:?}",
         loaded.intersheet_ref_pages_by_label
     );
@@ -12113,8 +12110,6 @@ fn global_label_iref_preserves_existing_intersheet_property_text() {
     let _ = fs::remove_file(path);
 }
 
-
-
 #[test]
 fn rule_area_containment_uses_insert_time_shown_field_text() {
     // upstream: SCH_FIELD::GetBoundingBox caches EDA_TEXT::GetTextBox at
@@ -12176,9 +12171,16 @@ fn rule_area_containment_uses_insert_time_shown_field_text() {
         ])
         .output()
         .expect("run ki2 netlist");
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let xml = fs::read_to_string(&xml_path).expect("read netlist");
-    assert!(xml.contains("<value>DNP|Excluded from board|Excluded from BOM|</value>"), "{xml}");
+    assert!(
+        xml.contains("<value>DNP|Excluded from board|Excluded from BOM|</value>"),
+        "{xml}"
+    );
     assert!(xml.contains("<value>|||</value>"), "{xml}");
 
     let csv_path = root_path.with_extension("csv");
@@ -12186,7 +12188,11 @@ fn rule_area_containment_uses_insert_time_shown_field_text() {
         .args(["bom", root_path.to_str().expect("path string")])
         .output()
         .expect("run ki2 bom");
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let csv = fs::read_to_string(&csv_path).expect("read bom");
     assert!(!csv.contains("\"R1\""), "{csv}");
     assert!(csv.contains("\"R2\",\"|||\""), "{csv}");
@@ -12258,7 +12264,11 @@ fn sheet_rule_area_containment_uses_insert_time_field_text() {
             ])
             .output()
             .expect("run ki2 netlist");
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         let xml = fs::read_to_string(&xml_path).expect("read netlist");
         let _ = fs::remove_dir_all(&dir);
         xml
@@ -12270,7 +12280,6 @@ fn sheet_rule_area_containment_uses_insert_time_field_text() {
     assert!(!tokens.contains("SHEETCLASS"), "{tokens}");
 }
 
-
 // upstream: qa/tests/eeschema/test_multi_top_level_sheets.cpp::TestAddTopLevelSheet
 //   ::TestAddMultipleTopLevelSheets ::TestBuildSheetListWithMultipleRoots and
 //   test_flat_hierarchy.cpp::TestAddTopLevelSheets ::TestBuildSheetList
@@ -12278,10 +12287,8 @@ fn sheet_rule_area_containment_uses_insert_time_field_text() {
 //   multiple roots; see TEST_PARITY.md)
 #[test]
 fn multi_top_level_sheets_build_combined_hierarchy_over_multiple_roots() {
-    let dir = std::env::temp_dir().join(format!(
-        "ki2_multi_top_level_sheets_{}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("ki2_multi_top_level_sheets_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("mkdir");
 
@@ -12360,8 +12367,7 @@ fn multi_top_level_sheets_build_combined_hierarchy_over_multiple_roots() {
     let child_a_path = child_a_path.canonicalize().expect("canonicalize child a");
     let child_b_path = child_b_path.canonicalize().expect("canonicalize child b");
 
-    let loaded =
-        load_schematic_trees(&[&root1_path, &root2_path]).expect("load both roots");
+    let loaded = load_schematic_trees(&[&root1_path, &root2_path]).expect("load both roots");
 
     // Two top-level sheets plus one child each: 4 sheet paths, matching the
     // upstream TestBuildSheetListWithMultipleRoots count of
@@ -12378,7 +12384,9 @@ fn multi_top_level_sheets_build_combined_hierarchy_over_multiple_roots() {
     assert_eq!(loaded.top_level_sheets[1].schematic_path, root2_path);
     assert_eq!(loaded.top_level_sheets[1].uuid.as_deref(), Some(ROOT2_UUID));
     assert_eq!(
-        loaded.root_screen().map(|schematic| schematic.path.as_path()),
+        loaded
+            .root_screen()
+            .map(|schematic| schematic.path.as_path()),
         Some(root1_path.as_path())
     );
 
@@ -12455,10 +12463,12 @@ fn multi_top_level_sheets_build_combined_hierarchy_over_multiple_roots() {
             .collect::<Vec<_>>(),
         vec![1, 2, 3, 4]
     );
-    assert!(loaded
-        .sheet_paths
-        .iter()
-        .all(|sheet_path| sheet_path.sheet_count == 4));
+    assert!(
+        loaded
+            .sheet_paths
+            .iter()
+            .all(|sheet_path| sheet_path.sheet_count == 4)
+    );
 
     // Parent ownership: each child's parent is its own root occurrence, and
     // both root occurrences are parentless (upstream IsTopLevelSheet()).
@@ -12475,9 +12485,11 @@ fn multi_top_level_sheets_build_combined_hierarchy_over_multiple_roots() {
             .map(|sheet_path| sheet_path.instance_path.as_str()),
         Some(format!("/{ROOT2_UUID}").as_str())
     );
-    assert!(project
-        .parent_sheet_path(&format!("/{ROOT2_UUID}"))
-        .is_none());
+    assert!(
+        project
+            .parent_sheet_path(&format!("/{ROOT2_UUID}"))
+            .is_none()
+    );
     assert!(project.is_top_level_schematic(&root1_path));
     assert!(project.is_top_level_schematic(&root2_path));
     assert!(!project.is_top_level_schematic(&child_a_path));
@@ -12588,10 +12600,7 @@ fn top_level_sheet_info_serialization_matches_project_file_param() {
         }
     );
 
-    let dir = std::env::temp_dir().join(format!(
-        "ki2_top_level_sheet_info_{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("ki2_top_level_sheet_info_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("mkdir");
     let root_path = dir.join("proj.kicad_sch");
@@ -12652,12 +12661,10 @@ fn top_level_sheet_info_serialization_matches_project_file_param() {
         r#"(kicad_sch (version 20231120) (generator "ki2"))"#,
     )
     .expect("write schematic");
-    let migrated_root = migrated_root.canonicalize().expect("canonicalize migrated root");
-    fs::write(
-        migration_dir.join("myproj.kicad_pro"),
-        r#"{ "meta": {} }"#,
-    )
-    .expect("write project");
+    let migrated_root = migrated_root
+        .canonicalize()
+        .expect("canonicalize migrated root");
+    fs::write(migration_dir.join("myproj.kicad_pro"), r#"{ "meta": {} }"#).expect("write project");
     let migrated = load_schematic_tree(&migrated_root).expect("load migrated tree");
     let migrated_sheets = &migrated
         .project
@@ -12708,4 +12715,277 @@ fn top_level_sheet_info_serialization_matches_project_file_param() {
     assert_eq!(stale_sheets[0].filename, "renamed.kicad_sch");
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+// upstream: SCH_IO_KICAD_SEXPR::loadHierarchy via SearchHierarchy +
+// m_loadedRootSheets (sch_io_kicad_sexpr.cpp:103-290), exercised by
+// test_issue23403_shared_subsheet_screen.cpp::SharedSubSheetScreenReuse:
+// two root sheets referencing the same sub-sheet file must load the shared
+// screen exactly once and reuse it for the second root.
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none for the CLI-reachable screen-reuse behavior; upstream's
+// SCH_SCREEN object identity maps to ki2's per-path schematic entries.
+#[test]
+fn load_two_roots_reuse_shared_subsheet_screen_issue23403() {
+    let fixture_dir = Path::new("tests/upstream/kicad/qa/data/eeschema/issue23403");
+    let root_a = fixture_dir.join("issue23403.kicad_sch");
+    let root_b = fixture_dir.join("top_level_sheet_1.kicad_sch");
+
+    let loaded = load_schematic_trees(&[&root_a, &root_b]).expect("load both roots");
+
+    // Each root plus exactly ONE loaded copy of the shared sub-sheet
+    // screen shared1.kicad_sch.
+    assert_eq!(loaded.schematics.len(), 3);
+    assert_eq!(
+        loaded
+            .schematics
+            .iter()
+            .filter(|schematic| schematic.path.ends_with("shared1.kicad_sch"))
+            .count(),
+        1
+    );
+
+    // Both roots carry a link into the shared sub-sheet; the second
+    // resolution reuses the already-loaded child (upstream SearchHierarchy
+    // hit on m_loadedRootSheets).
+    assert_eq!(loaded.links.len(), 2);
+    assert!(
+        loaded
+            .links
+            .iter()
+            .all(|link| link.child_path.ends_with("shared1.kicad_sch"))
+    );
+    assert_eq!(
+        loaded
+            .links
+            .iter()
+            .filter(|link| link.reused_existing_child)
+            .count(),
+        1
+    );
+
+    // The shared screen appears as an occurrence under both top-level
+    // hierarchies: 2 roots + 2 shared1 occurrences.
+    assert_eq!(loaded.top_level_sheets.len(), 2);
+    assert_eq!(loaded.sheet_paths.len(), 4);
+    assert_eq!(
+        loaded
+            .sheet_paths
+            .iter()
+            .filter(|sheet_path| sheet_path.schematic_path.ends_with("shared1.kicad_sch"))
+            .count(),
+        2
+    );
+}
+
+// upstream: SCH_SHEET_PATH::PathHumanReadable (sch_sheet_path.cpp) as
+// consumed by CLI net naming; exercised by
+// test_sch_sheet_path.cpp::PathHumanReadableWithSlashes (issue #21878).
+// parity_status: same
+// local_kind: upstream-native
+// divergence: the upstream unit test also asserts the aEscapeSheetNames=true
+// `{slash}` form, whose only consumer (SCH_CONNECTION::recacheName
+// prepend_path for local power pins, sch_connection.cpp:423) requires
+// ENTRY_LOCAL_POWER lib symbols that no file token can produce (set only via
+// the GUI property editor, lib_symbol.cpp), so it is unreachable from the
+// Phase 1 CLI; the CLI-reachable unescaped net name matches native kicad-cli
+// (probe: sheet named "Power/Supply" yields net "/Power/Supply/NETA" and
+// sheetpath names="/Power/Supply/" in both native and ki2 XML exports).
+#[test]
+fn load_slash_named_sheet_yields_upstream_sheet_path_in_netlist() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_slash_sheet_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+
+    const ROOT_UUID: &str = "31000000-0000-0000-0000-000000000001";
+    const SHEET_UUID: &str = "31000000-0000-0000-0000-000000000002";
+    const SUB_UUID: &str = "31000000-0000-0000-0000-000000000003";
+
+    let lib_symbols = r#"(lib_symbols
+    (symbol "Device:R"
+      (symbol "R_0_1"
+        (rectangle (start -1.016 -2.54) (end 1.016 2.54)
+          (stroke (width 0.254) (type default))
+          (fill (type none)))
+        (pin passive line (at -3.81 0 0) (length 2.794)
+          (name "~" (effects (font (size 1.27 1.27))))
+          (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 3.81 0 180) (length 2.794)
+          (name "~" (effects (font (size 1.27 1.27))))
+          (number "2" (effects (font (size 1.27 1.27))))))))"#;
+
+    let root_path = dir.join("root.kicad_sch");
+    fs::write(
+        &root_path,
+        format!(
+            r#"(kicad_sch
+  (version 20231120)
+  (generator "ki2")
+  (uuid "{ROOT_UUID}")
+  (paper "A4")
+  {lib_symbols}
+  (sheet (at 0 0) (size 10 10) (uuid "{SHEET_UUID}")
+    (property "Sheetname" "Power/Supply")
+    (property "Sheetfile" "sub.kicad_sch"))
+  (sheet_instances
+    (path "" (page "1"))
+    (path "/{ROOT_UUID}/{SHEET_UUID}" (page "2"))))
+"#
+        ),
+    )
+    .expect("write root");
+
+    let sub_path = dir.join("sub.kicad_sch");
+    fs::write(
+        &sub_path,
+        format!(
+            r#"(kicad_sch
+  (version 20231120)
+  (generator "ki2")
+  (uuid "{SUB_UUID}")
+  (paper "A4")
+  {lib_symbols}
+  (symbol (lib_id "Device:R") (at 10 10 0) (unit 1)
+    (uuid "31000000-0000-0000-0000-000000000004")
+    (property "Reference" "R1" (at 10 12 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "R" (at 10 8 0) (effects (font (size 1.27 1.27))))
+    (property "Footprint" "" (at 10 10 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Datasheet" "~" (at 10 10 0) (effects (font (size 1.27 1.27)) hide))
+    (instances (project "slash" (path "/{ROOT_UUID}/{SHEET_UUID}" (reference "R1") (unit 1)))))
+  (wire (pts (xy 13.81 10) (xy 22 10)) (stroke (width 0) (type default)) (uuid "31000000-0000-0000-0000-000000000010"))
+  (label "NETA" (at 18 10 0) (effects (font (size 1.27 1.27))) (uuid "31000000-0000-0000-0000-000000000011"))
+  (sheet_instances (path "" (page "2"))))
+"#
+        ),
+    )
+    .expect("write sub");
+
+    // upstream: PathHumanReadable joins sheet names with '/' without
+    // escaping for the CLI naming path; the loader must keep the slash
+    // inside the sheet name verbatim so the downstream net name is
+    // "/Power/Supply/NETA" (verified identical against native kicad-cli).
+    let loaded = load_schematic_tree(&root_path).expect("load slash fixture");
+    let project = SchematicProject::from_load_result(loaded);
+    let xml = render_reduced_xml_netlist(&project);
+    assert!(
+        xml.contains(r#"sheetpath names="/Power/Supply/""#),
+        "sheetpath must keep the slash sheet name verbatim: {xml}"
+    );
+    assert!(
+        xml.contains(r#"name="/Power/Supply/NETA""#),
+        "net name must embed the unescaped human-readable path: {xml}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// upstream: EESCHEMA_HELPERS::FixLegacyPowerSymbolMismatches
+// (eeschema_helpers.cpp, version gate < 20230221) on the bundled
+// netlists/legacy_power fixture exercised by
+// test_legacy_power_symbols.cpp::LegacyPowerFixup.
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none; the bundled fixture's power symbols (power:GND,
+// power:+3.3V with per-unit values) already carry post-fixup values equal
+// to their active-unit hidden power pin names.
+#[test]
+fn load_bundled_legacy_power_fixture_values_match_active_unit_pins() {
+    let path = Path::new(
+        "tests/upstream/kicad/qa/data/eeschema/netlists/legacy_power/legacy_power.kicad_sch",
+    );
+    let loaded = load_schematic_tree(path).expect("load bundled fixture");
+
+    let mut checked = 0;
+    for schematic in &loaded.schematics {
+        for item in &schematic.screen.items {
+            let SchItem::Symbol(symbol) = item else {
+                continue;
+            };
+            if !symbol.lib_id.starts_with("power:") {
+                continue;
+            }
+            let Some(lib_symbol) = symbol.lib_symbol.as_ref() else {
+                continue;
+            };
+            if !lib_symbol.power {
+                continue;
+            }
+            let unit_number = symbol.unit.unwrap_or(1);
+            let body_style = symbol.body_style.unwrap_or(1);
+            let pin_name = lib_symbol
+                .units
+                .iter()
+                .filter(|unit| unit.unit_number == unit_number && unit.body_style == body_style)
+                .flat_map(|unit| unit.draw_items.iter())
+                .find(|draw_item| draw_item.kind == "pin")
+                .and_then(|pin| pin.name.clone())
+                .expect("power pin name");
+            let value = symbol
+                .properties
+                .iter()
+                .find(|property| property.kind == PropertyKind::SymbolValue)
+                .map(|property| property.value.as_str())
+                .expect("power symbol value");
+            // After FixLegacyPowerSymbolMismatches the visible Value equals
+            // the hidden power pin name of the symbol's active unit.
+            assert_eq!(value, pin_name, "power symbol {}", symbol.lib_id);
+            checked += 1;
+        }
+    }
+    assert!(
+        checked >= 2,
+        "expected bundled power symbols, got {checked}"
+    );
+}
+
+// upstream: SCH_SHEET_LIST::BuildSheetListSortedByPageNumbers + GetPageNumber
+// over the complex_hierarchy_shared fixture, exercised by
+// test_sch_sheet_list.cpp::TestEditPageNumbersInSharedDesign (read-only half).
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: the CLI-reachable read-only assertions (standalone sub-sheet
+// load pages i/ii over 2 paths; root load pages 1..5 over 5 paths) are
+// covered below; the test's second half (SetPageNumber mutation +
+// SCH_IO_KICAD_SEXPR::SaveSchematicFile + reload) is the schematic writer,
+// which Phase 1 excludes (no save/save-as).
+#[test]
+fn load_shared_screen_design_keeps_upstream_page_numbers() {
+    // Standalone load of the shared sub-sheet: its own sheet_instances
+    // give roman-numeral pages.
+    let ampli_ht = Path::new(
+        "tests/upstream/kicad/qa/data/eeschema/netlists/complex_hierarchy_shared/ampli_ht/ampli_ht.kicad_sch",
+    );
+    let loaded = load_schematic_tree(ampli_ht).expect("load ampli_ht");
+    assert_eq!(loaded.sheet_paths.len(), 2);
+    let mut pages: Vec<Option<&str>> = loaded
+        .sheet_paths
+        .iter()
+        .map(|sheet_path| sheet_path.page.as_deref())
+        .collect();
+    pages.sort();
+    assert_eq!(pages, vec![Some("i"), Some("ii")]);
+
+    // Root load: shared screen appears under both branches, pages 1..5
+    // from the root file's sheet_instances.
+    let root = Path::new(
+        "tests/upstream/kicad/qa/data/eeschema/netlists/complex_hierarchy_shared/complex_hierarchy.kicad_sch",
+    );
+    let loaded = load_schematic_tree(root).expect("load complex_hierarchy");
+    assert_eq!(loaded.sheet_paths.len(), 5);
+    let mut pages: Vec<Option<&str>> = loaded
+        .sheet_paths
+        .iter()
+        .map(|sheet_path| sheet_path.page.as_deref())
+        .collect();
+    pages.sort();
+    assert_eq!(
+        pages,
+        vec![Some("1"), Some("2"), Some("3"), Some("4"), Some("5")]
+    );
 }
