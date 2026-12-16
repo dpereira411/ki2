@@ -2278,6 +2278,11 @@ fn create_base_pin_list(
             }
         };
         if multi_unit {
+            // upstream: findAllUnitsOfSymbol() walks
+            //   Hierarchy() sheets x Items().OfType(SCH_SYMBOL_T)
+            //   (EE_RTREE traversal order), so duplicate pin
+            //   numbers resolve in that collection order after the
+            //   stable number sort
             let own_reference =
                 symbol_reference_text_for_cadstar(project, sheet_path, symbol);
             for other_sheet in exporter_sheet_paths(project) {
@@ -2285,8 +2290,12 @@ fn create_base_pin_list(
                 else {
                     continue;
                 };
-                for item in &other_schematic.screen.items {
-                    let SchItem::Symbol(other) = item else {
+                for item_index in
+                    project.cached_symbol_iteration_order(other_schematic).iter().copied()
+                {
+                    let Some(SchItem::Symbol(other)) =
+                        other_schematic.screen.items.get(item_index)
+                    else {
                         continue;
                     };
                     let other_reference =
