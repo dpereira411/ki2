@@ -4417,7 +4417,7 @@ fn erc_reports_bus_entry_member_conflicts() {
     assert!(diagnostics.iter().any(|diagnostic| {
         diagnostic.code == "erc-bus-entry-conflict"
             && diagnostic.message
-                == "Net /ADDR9 is graphically connected to bus DATA[0..7] but is not a member of that bus at 0, 0"
+                == "Net /ADDR9 is graphically connected to bus DATA[0..7] but is not a member of that bus"
     }));
     assert!(
         !diagnostics
@@ -4519,7 +4519,7 @@ fn erc_reports_one_bus_entry_conflict_from_driver_name() {
     // ERC on this fixture (net_not_bus_member /ALT9).
     assert_eq!(
         conflicts[0].message,
-        "Net /ALT9 is graphically connected to bus DATA[0..7] but is not a member of that bus at 0, 0"
+        "Net /ALT9 is graphically connected to bus DATA[0..7] but is not a member of that bus"
     );
 
     let _ = fs::remove_file(path);

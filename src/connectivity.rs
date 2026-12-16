@@ -59891,6 +59891,51 @@ mod upstream_connectivity_algo_tests {
         assert!(unresolved.iter().any(|d| d.marker_position_iu == Some((300000, 300000))));
     }
 
+    // Upstream: CONNECTION_GRAPH::ercCheckBusToBusEntryConflicts()
+    // message has no coordinate suffix and runs in the phase-0
+    // per-subgraph sequence (before floating-wire/dangling checks),
+    // so its marker wins len2 collisions against later checks.
+    // Native-verified with kicad-cli 10.0.0.
+    #[test]
+    fn upstream_bus_entry_conflict_message_and_phase_order() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let dir = env::temp_dir().join(format!(
+            "ki2_bus_entry_order_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let root = dir.join("root.kicad_sch");
+        std::fs::write(
+            &root,
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (wire (pts (xy 25 15) (xy 30 10)) (stroke (width 0) (type default)) (uuid "74000000-0000-0000-0000-0000000000b2"))
+  (bus (pts (xy 10 10) (xy 50 10)) (stroke (width 0) (type default)) (uuid "74000000-0000-0000-0000-0000000000b1"))
+  (bus_entry (at 30 10) (size -5 5) (uuid "74000000-0000-0000-0000-0000000000e1"))
+  (label "B" (at 25 15 0) (effects (font (size 1 1)) (justify left bottom)) (uuid "74000000-0000-0000-0000-0000000000c1"))
+  (global_label "DATA[0..7]" (shape input) (at 50 10 0) (effects (font (size 1 1)) (justify left bottom)) (uuid "74000000-0000-0000-0000-0000000000c2") (property "Intersheet References" "${INTERSHEET_REFS}" (id 0) (at 50 10 0) (effects (font (size 1 1)) hide)))
+  (wire (pts (xy 10 30) (xy 10 35)) (stroke (width 0) (type default)) (uuid "74000000-0000-0000-0000-0000000000b3"))
+)"#,
+        )
+        .expect("write schematic");
+        let loaded = crate::loader::load_schematic_tree(&root).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let diagnostics = crate::erc::run(&project);
+        let _ = std::fs::remove_dir_all(&dir);
+        let messages: Vec<&str> = diagnostics
+            .iter()
+            .filter(|d| d.code == "erc-bus-entry-conflict")
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(
+            messages,
+            vec!["Net /B is graphically connected to bus DATA[0..7] but is not a member of that bus"]
+        );
+    }
+
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp
     // (BUS1 through OUT_1 to GND via stale bus-member replay).
     #[test]

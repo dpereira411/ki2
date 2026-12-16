@@ -571,12 +571,13 @@ fn apply_marker_equivalence_filter(
         match code {
             "erc-multiple-net-names"
             | "erc-bus-to-net-conflict"
-            | "erc-bus-to-bus-entry-conflict"
+            | "erc-bus-entry-conflict"
             | "erc-bus-to-bus-conflict"
             | "erc-wire-dangling"
             | "erc-unconnected-wire-endpoint"
             | "erc-pin-not-connected"
             | "erc-no-connect-connected"
+            | "erc-no-connect-dangling"
             | "erc-label-dangling"
             | "erc-isolated-pin-label" => 0,
             // ERC_TESTER::TestMultUnitPinConflicts() (after TestMissingUnits,
@@ -663,11 +664,12 @@ fn apply_marker_equivalence_filter(
                         let subrank = match diag.code {
                             "erc-multiple-net-names" => 0,
                             "erc-bus-to-net-conflict" => 1,
-                            "erc-bus-to-bus-entry-conflict" => 2,
+                            "erc-bus-entry-conflict" => 2,
                             "erc-bus-to-bus-conflict" => 3,
                             "erc-wire-dangling" => 4,
                             "erc-unconnected-wire-endpoint" => 5,
-                            "erc-pin-not-connected" | "erc-no-connect-connected" => 6,
+                            "erc-pin-not-connected" | "erc-no-connect-connected"
+                            | "erc-no-connect-dangling" => 6,
                             "erc-label-dangling" | "erc-isolated-pin-label" => 7,
                             _ => 0,
                         };
@@ -3292,17 +3294,23 @@ pub fn check_bus_to_bus_entry_conflicts(project: &SchematicProject) -> Vec<Diagn
             code: "erc-bus-entry-conflict",
             kind: crate::diagnostic::DiagnosticKind::Validation,
             message: format!(
-                "Net {net_name} is graphically connected to bus {} but is not a member of that bus at {}, {}",
-                conflict.bus_name, conflict.entry_at[0], conflict.entry_at[1],
+                "Net {net_name} is graphically connected to bus {} but is not a member of that bus",
+                conflict.bus_name,
                 net_name = conflict.net_name
             ),
-            path: Some(conflict.bus_entry_path),
+            path: Some(conflict.bus_entry_path.clone()),
             span: None,
             line: None,
             column: None,
             marker_subgraph_rank: None,
-            marker_position_iu: None,
-            marker_identity: None,
+            // upstream: marker at the bus entry position
+            marker_position_iu: Some(marker_iu(conflict.entry_at)),
+            marker_identity: Some(format!(
+                "bus-entry:{}:{}:{}",
+                conflict.bus_entry_path.display(),
+                conflict.entry_at[0].to_bits(),
+                conflict.entry_at[1].to_bits()
+            )),
         });
     }
 

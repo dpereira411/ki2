@@ -279,7 +279,9 @@ Allowed `local_kind` values:
     initializes `SM_HEURISTICS` and has no setter or persistence path for its alternate enum
     branch, so `SM_VIOLATION_COUNT` is tracked as dormant upstream code rather than an active
     config mismatch; marker attachment remains reduced and the pin-context hash fallback
-    (pointer-ordered) is not simulated
+    (pointer-ordered) is not simulated. The equivalence filter's phase-0 subrank order follows
+    RunERC's per-subgraph sequence (multiple-drivers, bus-to-net, bus-entry, bus-to-bus,
+    floating wires, dangling endpoints, no-connects, labels)
 
 - upstream: CONNECTION_GRAPH::ercCheckLabels
   local: `src/connectivity.rs::reduced_project_label_connectivity_diagnostics` and
