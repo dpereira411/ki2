@@ -360,8 +360,11 @@ impl LibSymbol {
     // upstream: LIB_SYMBOL::GetUnitPinInfo
     // parity_status: same
     // local_kind: upstream-native
-    // divergence: none beyond those of `graphical_pins`; position ties
-    //   resolve through the libc++ std::sort permutation (bom::libcpp_sort)
+    // divergence: walks pins unit-by-unit in the parser's (unit, body style) order rather than
+    //   upstream's single `m_drawings[SCH_PIN_T]` insertion order; derived symbols are not
+    //   redirected to their root. Upstream's position `std::sort` leaves equal-position
+    //   (stacked) pin ties to implementation-defined sort instability (determinism.md #2,
+    //   retired); ki2 breaks those ties deterministically by pin number, then parser order.
     // local_only_reason: none
     // replaced_by: none
     // remove_when: none
@@ -372,9 +375,10 @@ impl LibSymbol {
         for unit_idx in 1..=unit_count {
             let mut pin_list = self.graphical_pins(unit_idx, 0);
             // upstream: std::sort by VECTOR2I position (integer IU);
-            //   libc++ introsort instability decides ties, matching
-            //   the BOM row sort emulation in bom.rs
-            crate::bom::libcpp_sort(&mut pin_list, &mut |a: &&LibDrawItem, b: &&LibDrawItem| {
+            //   equal-position ties are upstream non-determinism
+            //   (determinism.md #2), broken here by pin number then
+            //   parser order.
+            pin_list.sort_by(|a, b| {
                 let pos = |pin: &LibDrawItem| {
                     let at = pin.at.unwrap_or([0.0, 0.0]);
                     (
@@ -382,7 +386,7 @@ impl LibSymbol {
                         (at[1] * 10_000.0).round() as i32,
                     )
                 };
-                pos(a) < pos(b)
+                pos(a).cmp(&pos(b)).then_with(|| a.number.cmp(&b.number))
             });
 
             let mut seen_numbers = std::collections::HashSet::new();

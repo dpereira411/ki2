@@ -3137,19 +3137,107 @@ fn netlist_xml_self_closes_empty_sections() {
 }
 
 // upstream: LIB_SYMBOL::GetUnitPinInfo position sort (std::sort by
-//   VECTOR2I) — equal-position ties resolve through the libc++
-//   introsort permutation; bundled test1243 fixture (100 pins)
+//   VECTOR2I) — equal-position (stacked) pin ties are upstream std::sort
+//   instability (determinism.md #2, retired); ki2 breaks them
+//   deterministically by pin number. Bundled test1243 fixture (100 pins).
 #[test]
-fn netlist_component_unit_pins_follow_libcpp_position_sort() {
+fn netlist_component_unit_pins_follow_deterministic_position_sort() {
     let schematic = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/upstream/kicad/qa/data/eeschema/test1243/test1243.kicad_sch");
+
+    // Owning routine (LIB_SYMBOL::GetUnitPinInfo): the sorted pin sequence
+    // must be strictly ordered between distinct positions, break
+    // equal-position ties deterministically by pin number, and preserve the
+    // full pin multiset.
+    let loaded = load_schematic_tree(&schematic).expect("load test1243");
+    let project = SchematicProject::from_load_result(loaded);
+    let schematic_file = project
+        .schematic(&project.root_path)
+        .expect("root schematic")
+        .clone();
+    let symbol = schematic_file.screen.items.iter().find_map(|item| {
+        let SchItem::Symbol(symbol) = item else {
+            return None;
+        };
+        let reference = symbol
+            .properties
+            .iter()
+            .find(|property| property.kind == PropertyKind::SymbolReference)
+            .map(|property| property.value.as_str())
+            .unwrap_or_default();
+        (reference == "U1").then_some(symbol)
+    })
+    .expect("U1 symbol");
+    let lib_symbol = symbol.lib_symbol.as_ref().expect("lib symbol");
+
+    let unsorted_pins: Vec<(i32, i32, String)> = lib_symbol
+        .graphical_pins(1, 0)
+        .into_iter()
+        .map(|pin| {
+            let at = pin.at.unwrap_or([0.0, 0.0]);
+            (
+                (at[0] * 10_000.0).round() as i32,
+                (at[1] * 10_000.0).round() as i32,
+                pin.number.clone().unwrap_or_default(),
+            )
+        })
+        .collect();
+
+    let info = lib_symbol.unit_pin_info();
+    assert_eq!(info.len(), 1, "test1243 U1 carries one unit");
+    let unit_a = &info[0];
+    assert_eq!(unit_a.unit_name, "A");
+
+    // Multiset preservation: no pin lost or duplicated by the sort.
+    let mut info_numbers = unit_a.pin_numbers.clone();
+    info_numbers.sort();
+    let mut expected_numbers: Vec<String> = unsorted_pins.iter().map(|pin| pin.2.clone()).collect();
+    expected_numbers.sort();
+    assert_eq!(info_numbers, expected_numbers, "unit A pin multiset");
+
+    // Semantic order: positions strictly non-decreasing across the sorted
+    // sequence, and equal-position (stacked) ties ordered by pin number.
+    let position_of = |number: &str| -> (i32, i32) {
+        unsorted_pins
+            .iter()
+            .find(|pin| pin.2 == number)
+            .map(|pin| (pin.0, pin.1))
+            .expect("pin position")
+    };
+    let positions: Vec<(i32, i32)> = unit_a
+        .pin_numbers
+        .iter()
+        .map(|number| position_of(number))
+        .collect();
+    for pair in positions.windows(2) {
+        assert!(
+            (pair[0].0 < pair[1].0)
+                || (pair[0].0 == pair[1].0 && pair[0].1 < pair[1].1)
+                || (pair[0] == pair[1]),
+            "positions must be non-decreasing: {positions:?}"
+        );
+    }
+    for pair in unit_a.pin_numbers.windows(2) {
+        if position_of(&pair[0]) == position_of(&pair[1]) {
+            assert!(
+                pair[0] <= pair[1],
+                "equal-position ties must be ordered by pin number: {} then {}",
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+
+    // CLI surface: the exported netlist reproduces the owning routine's
+    // deterministic unit-A pin sequence (order and multiset).
     let output_path = env::temp_dir().join(format!(
-        "ki2_test1243_units_{}.net",
+        "ki2_test1243_units_{}",
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock")
             .as_nanos()
     ));
+    let output_path = output_path.with_extension("net");
     let output = ki2_command()
         .args([
             "netlist",
@@ -3165,19 +3253,19 @@ fn netlist_component_unit_pins_follow_libcpp_position_sort() {
     let report = fs::read_to_string(&output_path).expect("read netlist");
     let comp_at = report.find("(ref \"U1\")").expect("U1 comp");
     let units_at = report[comp_at..].find("(units").expect("units section") + comp_at;
-    let first_pins: Vec<String> = report[units_at..]
+    let units_end = report[units_at..]
+        .find("(libparts")
+        .map(|index| units_at + index)
+        .unwrap_or(report.len());
+    let exported_pins: Vec<String> = report[units_at..units_end]
         .lines()
         .filter_map(|line| {
             let line = line.trim();
             line.strip_prefix("(num \"")
                 .map(|rest| rest.trim_end_matches("\")").to_string())
         })
-        .take(14)
         .collect();
-    assert_eq!(
-        first_pins,
-        ["47", "48", "54", "49", "55", "5", "6", "7", "8", "10", "11", "13", "15", "16"]
-    );
+    assert_eq!(exported_pins, unit_a.pin_numbers, "exported unit A pins");
     let _ = fs::remove_file(&output_path);
 }
 

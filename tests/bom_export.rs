@@ -170,14 +170,14 @@ fn cli_bom_grouped_by_value_uses_ref_ranges() {
 }
 
 #[test]
-fn cli_bom_sort_by_value_matches_native_equivalence_class_order() {
+fn cli_bom_sort_by_value_asserts_semantic_equivalence_classes() {
     // Regression: rows equivalent under ValueStringCompare modifiers
-    // ("22uF"/"22uH", "4,7uF"/"4.7uF", "2.2uF"/"2,2uH") are ordered only
-    // by libc++ std::sort instability over EE_RTREE traversal input
-    // order. The expected sequences below are native kicad-cli output
-    // for the upstream video fixture; they pin both the sort emulation
-    // and the occurrence-aware screen R-tree pass model
-    // (UpdateAllScreenReferences churn) that determines input order.
+    // ("22uF"/"22uH", "4,7uF"/"4.7uF", "2.2uF"/"2,2uH") are ordered upstream
+    // only by libc++ std::sort instability over EE_RTREE traversal input
+    // order (determinism.md #2, retired). The semantic contract is strict
+    // order between distinct sort keys plus multiset membership within each
+    // equal-sort-key equivalence class; rows inside a class are tied-break
+    // deterministically by first reference.
     let path = support::upstream_fixture("netlists/video/video.kicad_sch");
     let output_path = std::env::temp_dir().join("ki2_video_bom_value_sort.csv");
     let output = ki2_command()
@@ -197,33 +197,72 @@ fn cli_bom_sort_by_value_matches_native_equivalence_class_order() {
         String::from_utf8_lossy(&output.stderr)
     );
     let report = fs::read_to_string(&output_path).expect("read bom");
-    let refs: Vec<&str> = report
-        .lines()
-        .skip(1)
-        .map(|line| line.split('"').nth(1).unwrap_or(""))
+    let mut lines = report.lines();
+    let header = parse_bom_csv_line(lines.next().expect("bom header"));
+    let value_column = header
+        .iter()
+        .position(|field| field == "Value")
+        .expect("Value column");
+    let refs_column = header
+        .iter()
+        .position(|field| field == "Refs")
+        .expect("Refs column");
+    let rows: Vec<(String, String)> = lines
+        .map(|line| {
+            let fields = parse_bom_csv_line(line);
+            (fields[value_column].clone(), fields[refs_column].clone())
+        })
         .collect();
-    let subsequence = |wanted: &[&str]| -> Vec<&str> {
-        refs.iter()
-            .copied()
-            .filter(|reference| wanted.contains(reference))
-            .collect()
-    };
-    assert_eq!(
-        subsequence(&["C42", "L1"]),
-        vec!["C42", "L1"],
-        "2.2u equivalence class order"
-    );
-    assert_eq!(
-        subsequence(&["C38", "C54", "C55", "C56", "C57", "C67", "C68", "C69"]),
-        vec!["C38", "C67", "C68", "C69", "C54", "C55", "C56", "C57"],
-        "4.7u equivalence class order"
-    );
-    assert_eq!(
-        subsequence(&["C51", "C52", "L2", "L3", "L4", "L5"]),
-        vec!["L5", "L4", "L3", "C51", "L2", "C52"],
-        "22u equivalence class order"
+    integration::assert_bom_equivalence_class_order(
+        &rows,
+        ki2::string_utils::value_string_compare,
+        &[
+            ("2.2uF", &["C42", "L1"]),
+            (
+                "4.7uF",
+                &["C38", "C54", "C55", "C56", "C57", "C67", "C68", "C69"],
+            ),
+            ("22uF", &["C51", "C52", "L2", "L3", "L4", "L5"]),
+            ("470", &["R31", "R32", "R33", "R34", "R35", "R36"]),
+        ],
     );
     let _ = fs::remove_file(output_path);
+}
+
+// upstream: none - minimal RFC 4180 quoted-field reader for BOM CSV rows
+// parity_status: local-only
+// local_kind: local-only-permanent
+// divergence: none
+// local_only_reason: test-side CSV parsing; upstream has no equivalent routine
+// replaced_by: none
+// remove_when: none
+fn parse_bom_csv_line(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut field = String::new();
+    let mut chars = line.chars().peekable();
+    let mut in_quotes = false;
+    while let Some(character) = chars.next() {
+        if in_quotes {
+            if character == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    field.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                field.push(character);
+            }
+        } else if character == '"' {
+            in_quotes = true;
+        } else if character == ',' {
+            fields.push(std::mem::take(&mut field));
+        } else {
+            field.push(character);
+        }
+    }
+    fields.push(field);
+    fields
 }
 
 #[test]
