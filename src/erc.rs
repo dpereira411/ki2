@@ -1236,8 +1236,15 @@ fn erc_lib_symbols_match(lhs: &LibSymbol, rhs: &LibSymbol) -> bool {
     // `properties`, while the sexpr parser keeps mandatory fields there and user
     // fields as "field" draw items — unify both carriers into one signature set.
     let field_signatures = |symbol: &LibSymbol| -> Vec<String> {
+        // upstream: field positions compare as VECTOR2I (integer IU),
+        //   so -0.0mm and 0.0mm are the same position
         let at_signature = |at: Option<[f64; 2]>| {
-            at.map(|at| [erc_compare_f64_bits(at[0]), erc_compare_f64_bits(at[1])])
+            at.map(|at| {
+                [
+                    (at[0] * 10000.0).round() as i64,
+                    (at[1] * 10000.0).round() as i64,
+                ]
+            })
         };
         let mut signatures: Vec<String> = symbol
             .properties
@@ -1371,8 +1378,12 @@ fn erc_lib_symbols_match(lhs: &LibSymbol, rhs: &LibSymbol) -> bool {
         && lhs.body_styles_specified == rhs.body_styles_specified
         && lhs.body_style_names == rhs.body_style_names
         && lhs.has_demorgan == rhs.has_demorgan
-        && lhs.pin_name_offset.map(erc_compare_f64_bits)
-            == rhs.pin_name_offset.map(erc_compare_f64_bits)
+        && lhs
+            .pin_name_offset
+            .map(|offset| (offset * 10000.0).round() as i64)
+            == rhs
+                .pin_name_offset
+                .map(|offset| (offset * 10000.0).round() as i64)
         && lhs.duplicate_pin_numbers_are_jumpers == rhs.duplicate_pin_numbers_are_jumpers
         && lhs.jumper_pin_groups == rhs.jumper_pin_groups
         && lhs.keywords == rhs.keywords

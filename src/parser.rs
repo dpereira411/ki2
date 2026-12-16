@@ -5821,6 +5821,9 @@ impl KiCadSchematicParser {
         }
 
         if saw_mid {
+            let mut arc_points = [start_point, mid_point, end_point];
+            crate::model::normalize_arc_winding(&mut arc_points);
+            [start_point, mid_point, end_point] = arc_points;
             item.points = vec![start_point, mid_point, end_point];
             item.arc_center = None;
             item.radius = None;
@@ -7798,6 +7801,7 @@ impl KiCadSchematicParser {
         shape.points[0] = start_point;
         shape.points[1] = mid_point;
         shape.points[2] = end_point;
+        crate::model::normalize_arc_winding(&mut shape.points);
         self.need_right()?;
         Ok(shape)
     }

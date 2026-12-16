@@ -432,6 +432,61 @@ pub struct LibSymbolUnit {
     pub draw_items: Vec<LibDrawItem>,
 }
 
+// upstream: EDA_SHAPE::SetArcGeometry winding normalization — when the
+//   input winding does not match the internal (increasing EDA_ANGLE)
+//   winding, the calculated midpoint lands on the opposite arc side
+//   and start/end are swapped so both representations compare equal
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: computed in f64 millimeters instead of integer IU
+//   RotatePoint rounding (swap decision only; boundary cases within
+//   rounding distance of the center could differ)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub fn normalize_arc_winding(points: &mut [[f64; 2]]) {
+    if points.len() != 3 {
+        return;
+    }
+    let [s, m, e] = [points[0], points[1], points[2]];
+    let d = 2.0 * (s[0] * (m[1] - e[1]) + m[0] * (e[1] - s[1]) + e[0] * (s[1] - m[1]));
+    if d.abs() < 1e-12 {
+        return;
+    }
+    let s_sq = s[0] * s[0] + s[1] * s[1];
+    let m_sq = m[0] * m[0] + m[1] * m[1];
+    let e_sq = e[0] * e[0] + e[1] * e[1];
+    let center = [
+        (s_sq * (m[1] - e[1]) + m_sq * (e[1] - s[1]) + e_sq * (s[1] - m[1])) / d,
+        (s_sq * (e[0] - m[0]) + m_sq * (s[0] - e[0]) + e_sq * (m[0] - s[0])) / d,
+    ];
+    // upstream: CalcArcAngles + RotatePoint(start, center, -arcAngle/2)
+    //   with EDA_ANGLE(vector) = atan2(dy, dx) in stored coordinates
+    let angle_of = |p: [f64; 2]| (p[1] - center[1]).atan2(p[0] - center[0]);
+    let mut start_angle = angle_of(s);
+    let mut end_angle = angle_of(e);
+    if end_angle == start_angle {
+        end_angle = start_angle + std::f64::consts::TAU;
+    }
+    while end_angle < start_angle {
+        end_angle += std::f64::consts::TAU;
+    }
+    let theta = -(end_angle - start_angle) / 2.0;
+    let (sin_theta, cos_theta) = theta.sin_cos();
+    let dx = s[0] - center[0];
+    let dy = s[1] - center[1];
+    let computed_mid = [
+        center[0] + dx * cos_theta + dy * sin_theta,
+        center[1] + dy * cos_theta - dx * sin_theta,
+    ];
+    let dist_to_given_mid = (computed_mid[0] - m[0]).powi(2) + (computed_mid[1] - m[1]).powi(2);
+    let dist_to_center = (computed_mid[0] - center[0]).powi(2)
+        + (computed_mid[1] - center[1]).powi(2);
+    if dist_to_given_mid > dist_to_center {
+        points.swap(0, 2);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibDrawItem {
     pub kind: String,
@@ -3090,6 +3145,23 @@ mod tests {
     }
 
     #[test]
+    fn normalize_arc_winding_swaps_reversed_arcs_only() {
+        // upstream: EDA_SHAPE::SetArcGeometry — Device:L-style reversed
+        //   arc (start/end swapped relative to internal winding) flips
+        let mut reversed = [[0.0, -1.27], [0.6323, -1.905], [0.0, -2.54]];
+        normalize_arc_winding(&mut reversed);
+        assert_eq!(reversed, [[0.0, -2.54], [0.6323, -1.905], [0.0, -1.27]]);
+
+        let mut canonical = [[0.0, -2.54], [0.6323, -1.905], [0.0, -1.27]];
+        normalize_arc_winding(&mut canonical);
+        assert_eq!(canonical, [[0.0, -2.54], [0.6323, -1.905], [0.0, -1.27]]);
+
+        // semicircle from the parser fixture: already canonical
+        let mut semicircle = [[0.0, 0.0], [1.0, -1.0], [2.0, 0.0]];
+        normalize_arc_winding(&mut semicircle);
+        assert_eq!(semicircle, [[0.0, 0.0], [1.0, -1.0], [2.0, 0.0]]);
+    }
+
     fn unit_pin_info_emits_one_unit_for_symbols_without_units() {
         let symbol = LibSymbol::new("Lib:EMPTY".to_string());
         let info = symbol.unit_pin_info();
