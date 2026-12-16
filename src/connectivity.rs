@@ -22562,6 +22562,101 @@ fn reduced_unique_stacked_pin_count<'a>(
     unique_pins.len()
 }
 
+// upstream: CONNECTION_GRAPH::ercCheckNoConnects no-connect suppression
+//   via SCH_SYMBOL::GetPin(position) over screen-overlapping symbols —
+//   returns true when some symbol's FIRST pin at the position (m_pins
+//   order, unit/body-style filtered by the selected-unit projection)
+//   has type PT_NC. A PT_NC pin lives in its own subgraph, so the
+//   lookup must be graph-global on the sheet occurrence, not scoped
+//   to the flagged subgraph's base pins.
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: m_pins order for same-position pins is approximated by
+//   SCH_PIN::compare's StrNumCmp(number) key (same type/layer/unit
+//   after projection filtering); symbol identity falls back to
+//   reference when the pin carries no symbol uuid (hand-built graphs)
+fn reduced_nc_pin_suppresses_no_connect(
+    graph: &ReducedProjectNetGraph,
+    sheet_instance_path: &str,
+    at: PointKey,
+) -> bool {
+    // (symbol_uuid, reference) -> (number, electrical_type) of the
+    // first pin at the point in StrNumCmp order
+    let mut first_by_symbol: BTreeMap<
+        (Option<String>, Option<String>),
+        (String, Option<String>),
+    > = BTreeMap::new();
+    for subgraph in &graph.subgraphs {
+        for base_pin in &subgraph.base_pins {
+            if base_pin.key.sheet_instance_path != sheet_instance_path || base_pin.key.at != at {
+                continue;
+            }
+            let number = base_pin.number.clone().unwrap_or_default();
+            let group = (
+                base_pin.key.symbol_uuid.clone(),
+                base_pin.reference.clone(),
+            );
+            let replace = match first_by_symbol.get(&group) {
+                Some((best_number, _)) => {
+                    crate::netlist::str_num_cmp(&number, best_number, false)
+                        == std::cmp::Ordering::Less
+                }
+                None => true,
+            };
+            if replace {
+                first_by_symbol
+                    .insert(group, (number, base_pin.electrical_type.clone()));
+            }
+        }
+    }
+    first_by_symbol
+        .values()
+        .any(|(_, electrical_type)| electrical_type.as_deref() == Some("no_connect"))
+}
+
+// Live-handle form of the GetPin(position) suppression set, built
+// before any subgraph borrow is held (the outcome loop borrows each
+// subgraph while iterating it).
+fn live_nc_suppressed_points(
+    graph: &ReducedProjectNetGraph,
+) -> std::collections::BTreeSet<(String, PointKey)> {
+    let mut first_by_symbol: BTreeMap<
+        (String, PointKey, Option<String>, Option<String>),
+        (String, Option<String>),
+    > = BTreeMap::new();
+    for subgraph_handle in &graph.live_subgraphs {
+        for base_pin_handle in &subgraph_handle.borrow().base_pins {
+            let base_pin = base_pin_handle.borrow();
+            let payload = &base_pin.pin;
+            let number = payload.number.clone().unwrap_or_default();
+            let group = (
+                payload.key.sheet_instance_path.clone(),
+                payload.key.at,
+                payload.key.symbol_uuid.clone(),
+                payload.reference.clone(),
+            );
+            let replace = match first_by_symbol.get(&group) {
+                Some((best_number, _)) => {
+                    crate::netlist::str_num_cmp(&number, best_number, false)
+                        == std::cmp::Ordering::Less
+                }
+                None => true,
+            };
+            if replace {
+                first_by_symbol
+                    .insert(group, (number, payload.electrical_type.clone()));
+            }
+        }
+    }
+    first_by_symbol
+        .iter()
+        .filter(|(_, (_, electrical_type))| {
+            electrical_type.as_deref() == Some("no_connect")
+        })
+        .map(|((sheet, at, _, _), _)| (sheet.clone(), *at))
+        .collect()
+}
+
 #[cfg_attr(not(test), allow(dead_code))]
 // upstream: CONNECTION_GRAPH::ercCheckNoConnects explicit no-connect branch or none
 // parity_status: partial
@@ -22634,10 +22729,11 @@ pub(crate) fn reduced_project_no_connect_marker_outcomes(
                 .hier_ports
                 .iter()
                 .any(|label| label.at == no_connect_point.at);
-            let has_nc_pin = subgraph.base_pins.iter().any(|base_pin| {
-                base_pin.electrical_type.as_deref() == Some("no_connect")
-                    && base_pin.key.at == no_connect_point.at
-            });
+            let has_nc_pin = reduced_nc_pin_suppresses_no_connect(
+                graph,
+                &subgraph.sheet_instance_path,
+                no_connect_point.at,
+            );
 
             if has_sheet_pin || has_hierarchical_label || has_nc_pin {
                 continue;
@@ -22676,6 +22772,7 @@ fn live_reduced_project_no_connect_marker_outcomes(
 ) -> Vec<ReducedProjectNoConnectMarkerOutcome> {
     let mut outcomes = Vec::new();
     let mut seen = BTreeSet::new();
+    let nc_suppressed_points = live_nc_suppressed_points(graph);
     let subgraphs_by_name = live_reduced_subgraphs_by_name(graph);
 
     for subgraph_handle in graph
@@ -22686,7 +22783,7 @@ fn live_reduced_project_no_connect_marker_outcomes(
         let subgraph_id = live_subgraph_handle_id(&subgraph_handle);
         let sheet_instance_path = subgraph_handle.borrow().sheet_instance_path.clone();
 
-        if !seen.insert((sheet_instance_path, subgraph_id)) {
+        if !seen.insert((sheet_instance_path.clone(), subgraph_id)) {
             continue;
         }
 
@@ -22733,11 +22830,8 @@ fn live_reduced_project_no_connect_marker_outcomes(
                 .hier_ports
                 .iter()
                 .any(|label| label.borrow().at == no_connect_point.at);
-            let has_nc_pin = subgraph.base_pins.iter().any(|base_pin| {
-                let base_pin = base_pin.borrow();
-                base_pin.pin.electrical_type.as_deref() == Some("no_connect")
-                    && base_pin.pin.key.at == no_connect_point.at
-            });
+            let has_nc_pin = nc_suppressed_points
+                .contains(&(sheet_instance_path.clone(), no_connect_point.at));
 
             if has_sheet_pin || has_hierarchical_label || has_nc_pin {
                 continue;
@@ -58640,6 +58734,97 @@ mod upstream_connectivity_algo_tests {
                 .iter()
                 .filter(|d| d.code.contains("no-connect") || d.code.contains("pin-to-pin"))
                 .collect::<Vec<_>>()
+        );
+    }
+
+    // Upstream: CONNECTION_GRAPH::ercCheckNoConnects suppression via
+    // SCH_SYMBOL::GetPin(position) (connection_graph.cpp) — a no-connect
+    // flag on a multi-pin named net is suppressed only when some
+    // symbol's FIRST pin at the flag position (m_pins order =
+    // StrNumCmp number order for same-position pins after UpdatePins)
+    // is PT_NC. Native-verified with kicad-cli 10.0.0 synthetic probes
+    // (passive-first fires ERCE_NOCONNECT_CONNECTED, NC-first does not;
+    // erc-nc-pin-connected fires in both directions).
+    #[test]
+    fn upstream_no_connect_flag_suppressed_only_by_first_pin_at_position() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let run_case = |passive_first: bool| -> Vec<String> {
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos();
+            let path = env::temp_dir().join(format!(
+                "ki2_nc_flag_first_pin_{passive_first}_{stamp}.kicad_sch"
+            ));
+            let (second_type, third_type) = if passive_first {
+                ("passive", "no_connect")
+            } else {
+                ("no_connect", "passive")
+            };
+            let pin = |typ: &str, num: &str, x: f64, angle: i32| {
+                format!(
+                    "(pin {typ} line (at {x} 0 {angle}) (length 2.54) (name \"{num}\" (effects (font (size 1 1)))) (number \"{num}\" (effects (font (size 1 1)))))"
+                )
+            };
+            let sch = format!(
+                r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (lib_symbols
+    (symbol "TEST:ux"
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "ux" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "ux_1_1"
+        {}
+        {}
+        {}))
+    (symbol "TEST:uy"
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "uy" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "uy_1_1"
+        {})))
+  (symbol (lib_id "TEST:ux") (at 20 20 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a1")
+    (property "Reference" "U1" (id 0) (at 20 20 0) (effects (font (size 1 1))))
+    (property "Value" "ux" (id 1) (at 20 20 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-0000000000a1" (reference "U1") (unit 1)))))
+  (symbol (lib_id "TEST:uy") (at 40 20 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a2")
+    (property "Reference" "U2" (id 0) (at 40 20 0) (effects (font (size 1 1))))
+    (property "Value" "uy" (id 1) (at 40 20 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-0000000000a2" (reference "U2") (unit 1)))))
+  (symbol (lib_id "TEST:uy") (at 20 40 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a3")
+    (property "Reference" "U3" (id 0) (at 20 40 0) (effects (font (size 1 1))))
+    (property "Value" "uy" (id 1) (at 20 40 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-0000000000a3" (reference "U3") (unit 1)))))
+  (wire (pts (xy 25.08 20) (xy 34.92 20)) (stroke (width 0) (type default)) (uuid "74000000-0000-0000-0000-0000000000b1"))
+  (wire (pts (xy 14.92 40) (xy 24 40)) (stroke (width 0) (type default)) (uuid "74000000-0000-0000-0000-0000000000b2"))
+  (label "NET1" (at 30 20 0) (effects (font (size 1 1)) (justify left bottom)) (uuid "74000000-0000-0000-0000-0000000000c1"))
+  (label "NET1" (at 20 40 0) (effects (font (size 1 1)) (justify left bottom)) (uuid "74000000-0000-0000-0000-0000000000c2"))
+  (no_connect (at 25.08 20) (uuid "74000000-0000-0000-0000-0000000000d1"))
+)"#,
+                pin("passive", "1", -5.08, 180),
+                pin(second_type, "2", 5.08, 0),
+                pin(third_type, "3", 5.08, 0),
+                pin("passive", "1", -5.08, 180),
+            );
+            std::fs::write(&path, sch).expect("write schematic");
+            let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+            let project = crate::core::SchematicProject::from_load_result(loaded);
+            let diagnostics = crate::erc::run(&project);
+            let _ = std::fs::remove_file(&path);
+            diagnostics
+                .iter()
+                .filter(|d| d.code == "erc-no-connect-connected")
+                .map(|d| d.code.to_string())
+                .collect()
+        };
+        assert_eq!(
+            run_case(true).len(),
+            1,
+            "passive pin first at the flag position must not suppress"
+        );
+        assert_eq!(
+            run_case(false).len(),
+            0,
+            "PT_NC pin first at the flag position must suppress (GetPin(pos))"
         );
     }
 
