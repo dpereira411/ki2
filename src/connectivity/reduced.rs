@@ -508,17 +508,6 @@ pub(crate) fn project_symbol_pin_at(symbol: &Symbol, local_at: [f64; 2]) -> [f64
     ]
 }
 
-pub(super) fn is_auto_generated_net_name(net_name: &str) -> bool {
-    net_name.starts_with("unconnected-(") || net_name.starts_with("Net-(")
-}
-
-pub(super) fn reduced_short_net_name(net_name: &str) -> String {
-    net_name
-        .rsplit(['.', '/'])
-        .next()
-        .unwrap_or(net_name)
-        .to_string()
-}
 
 // upstream: CONNECTION_GRAPH::ercCheckBusToBusConflicts / ercCheckBusToBusEntryConflicts
 // effective member-name matching or none
@@ -589,14 +578,6 @@ pub(super) fn reduced_connection_kind_mismatch(
             && reduced_connection_is_bus(item_connection))
 }
 
-// Upstream parity: reduced local analogue for `SCH_PIN::GetEffectivePadNumber()`. This still
-// uses reduced stacked-pin text instead of live `SCH_PIN` state, but it now applies the same
-// exercised "smallest logical number" branch to default-net naming instead of always using the
-// raw shown pin number. Remaining divergence is fuller stacked-pin parsing beyond the reduced
-// bracketed notation helper.
-pub(super) fn reduced_effective_pad_number(pin_number: &str) -> String {
-    crate::string_utils::stacked_pin_notation_first(pin_number).into_owned()
-}
 
 // upstream: SCH_CONNECTION::IsBusLabel and ConfigureFromLabel bus syntax branches
 // parity_status: partial
@@ -615,18 +596,6 @@ pub(crate) fn reduced_text_is_bus(schematic: &Schematic, text: &str) -> bool {
             .any(|alias| alias.name.eq_ignore_ascii_case(text))
 }
 
-// upstream: SCH_CONNECTION::IsBusLabel after UnescapeString
-// parity_status: same
-// local_kind: upstream-native
-// divergence: none for vector/group recognition
-// local_only_reason: none
-// replaced_by: none
-// remove_when: none
-pub(super) fn reduced_text_has_bus_syntax(text: &str) -> bool {
-    let unescaped = crate::string_utils::unescape_string_netname(text);
-    crate::net_settings::NetSettings::parse_bus_vector(&unescaped).is_some()
-        || crate::net_settings::NetSettings::parse_bus_group(&unescaped).is_some()
-}
 
 // upstream: SCH_CONNECTION::ConfigureFromLabel item-context alias branch or none
 // parity_status: partial
@@ -1291,53 +1260,6 @@ pub(super) fn projected_pin_default_net_name(
     )
 }
 
-// upstream: SCHEMATIC_SETTINGS::SubReference()
-// parity_status: partial
-// local_kind: local-only-transitional
-// divergence: reads the typed project settings slice rather than the live SCHEMATIC_SETTINGS
-// local_only_reason: supplies the configured per-unit token while the loader remains a parsed tree
-// replaced_by: live schematic settings owner when pin connections become native objects
-// remove_when: graph pin naming reads GetRef(aPath, true) from the occurrence-owned symbol
-pub(crate) fn schematic_subreference(
-    project: Option<&crate::loader::LoadedProjectSettings>,
-    unit_number: i32,
-) -> String {
-    schematic_subreference_with_separator(project, unit_number, true)
-}
-
-// upstream: SCHEMATIC_SETTINGS::SubReference( aUnit, aAddSeparator )
-// parity_status: partial
-// local_kind: local-only-transitional
-// divergence: reads the typed project settings slice rather than the live SCHEMATIC_SETTINGS
-// local_only_reason: supplies the configured per-unit token while the loader remains a parsed tree
-// replaced_by: live schematic settings owner when pin connections become native objects
-// remove_when: graph pin naming reads GetRef(aPath, true) from the occurrence-owned symbol
-pub(crate) fn schematic_subreference_with_separator(
-    project: Option<&crate::loader::LoadedProjectSettings>,
-    unit_number: i32,
-    add_separator: bool,
-) -> String {
-    if unit_number < 1 {
-        return String::new();
-    }
-
-    let settings = project.map(|project| &project.schematic);
-    let separator = settings.map_or(0, |settings| settings.subpart_id_separator);
-    let first_id = settings.map_or(i32::from(b'A'), |settings| settings.subpart_first_id);
-    let mut suffix = String::new();
-    if add_separator && separator != 0 {
-        if let Some(separator) = char::from_u32(separator as u32) {
-            suffix.push(separator);
-        }
-    }
-
-    if (i32::from(b'0')..=i32::from(b'9')).contains(&first_id) {
-        suffix.push_str(&unit_number.to_string());
-    } else if let Some(first_id) = char::from_u32(first_id as u32) {
-        suffix.push_str(&crate::model::letter_sub_reference(unit_number, first_id));
-    }
-    suffix
-}
 
 // upstream: SCH_SCREEN::GetBusesAndWires() candidate membership used by CONNECTION_GRAPH
 // parity_status: partial
@@ -6315,28 +6237,6 @@ where
         .next()
 }
 
-pub(super) fn reduced_force_no_connect_net_name(
-    name: &str,
-    pin: Option<&LiveReducedBasePinPayload>,
-) -> String {
-    let mut name = name.replacen("Net-(", "unconnected-(", 1);
-    if let Some(pin_number) = pin.and_then(|pin| pin.number.as_deref()) {
-        // GetDefaultNetName(forceNoConnect=true): the named-pin branch
-        //   (lib base name != number) always carries the pad suffix when
-        //   unconnected; generated names from that branch are exactly
-        //   the ones not already ending in "-Pad{effective}" (the pad
-        //   and duplicate branches already carry the suffix). The
-        //   emitted token is the lib base name, while key.name holds
-        //   the shown (alternate-aware) name, so match on the suffix.
-        let pad_suffix = format!("-Pad{})", reduced_effective_pad_number(pin_number));
-        if name.contains("unconnected-(") && !name.contains(&pad_suffix) {
-            if let Some(end) = name.rfind(')') {
-                name.insert_str(end, &pad_suffix[..pad_suffix.len() - 1]);
-            }
-        }
-    }
-    name
-}
 
 // Upstream parity: reduced local analogue for the driver-owned naming side of
 // `CONNECTION_SUBGRAPH::driverName()` / `SCH_CONNECTION::Name(false)`. This is not a 1:1 KiCad
