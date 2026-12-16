@@ -59841,6 +59841,56 @@ mod upstream_connectivity_algo_tests {
         );
     }
 
+    // Upstream: ERC_TESTER::TestTextVars() unresolved branches use
+    // the ERCE_UNRESOLVED_VARIABLE default message ("Unresolved text
+    // variable") with markers at the field/text position.
+    // Native-verified with kicad-cli 10.0.0.
+    #[test]
+    fn upstream_unresolved_variable_uses_default_message() {
+        use std::env;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let path = env::temp_dir().join(format!(
+            "ki2_unresolved_var_{}.kicad_sch",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            r#"(kicad_sch (version 20260306) (generator "eeschema") (uuid "74000000-0000-0000-0000-000000000001") (paper "A4")
+  (lib_symbols
+    (symbol "TEST:one"
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "one" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "one_1_1"
+        (pin passive line (at 5.08 0 0) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))))))
+  (symbol (lib_id "TEST:one") (at 20 20 0) (unit 1) (uuid "74000000-0000-0000-0000-0000000000a1")
+    (property "Reference" "U1" (id 0) (at 20 20 0) (effects (font (size 1 1))))
+    (property "Value" "${BOGUS_TOKEN}" (id 1) (at 20 20 0) (effects (font (size 1 1))))
+    (instances (project "probe" (path "/74000000-0000-0000-0000-0000000000a1" (reference "U1") (unit 1)))))
+  (text "${ALSO_BOGUS}" (at 30 30 0) (effects (font (size 1 1))))
+)"#,
+        )
+        .expect("write schematic");
+        let loaded = crate::loader::load_schematic_tree(&path).expect("load tree");
+        let project = crate::core::SchematicProject::from_load_result(loaded);
+        let diagnostics = crate::erc::run(&project);
+        let _ = std::fs::remove_file(&path);
+        let unresolved: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.code == "erc-unresolved-variable")
+            .collect();
+        assert_eq!(unresolved.len(), 2);
+        assert!(
+            unresolved
+                .iter()
+                .all(|d| d.message == "Unresolved text variable")
+        );
+        assert!(unresolved.iter().any(|d| d.marker_position_iu == Some((200000, 200000))));
+        assert!(unresolved.iter().any(|d| d.marker_position_iu == Some((300000, 300000))));
+    }
+
     // Upstream: qa/tests/eeschema/test_issue18119_bus_hierarchy.cpp
     // (BUS1 through OUT_1 to GND via stale bus-member replay).
     #[test]

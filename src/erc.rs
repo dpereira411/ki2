@@ -1553,7 +1553,12 @@ pub fn check_lib_symbol_issues(project: &SchematicProject) -> Vec<Diagnostic> {
     diagnostics
 }
 
-fn unresolved_variable_diagnostic(path: &std::path::Path, message: String) -> Diagnostic {
+fn unresolved_variable_diagnostic(
+    path: &std::path::Path,
+    message: String,
+    at: Option<[f64; 2]>,
+    identity: String,
+) -> Diagnostic {
     Diagnostic {
         severity: Severity::Error,
         code: "erc-unresolved-variable",
@@ -1564,8 +1569,8 @@ fn unresolved_variable_diagnostic(path: &std::path::Path, message: String) -> Di
         line: None,
         column: None,
         marker_subgraph_rank: None,
-        marker_position_iu: None,
-        marker_identity: None,
+        marker_position_iu: at.map(marker_iu),
+        marker_identity: Some(identity),
     }
 }
 
@@ -1931,11 +1936,17 @@ pub fn check_unresolved_text_variables(project: &SchematicProject) -> Vec<Diagno
                             shown_symbol_property_text_with_state(project, sheet_path, symbol, &state, property);
 
                         if shown.contains("${") {
+                            // upstream: ERC_ITEM default message, marker
+                            // at the field position
                             diagnostics.push(unresolved_variable_diagnostic(
                                 &schematic.path,
+                                "Unresolved text variable".to_string(),
+                                property.at,
                                 format!(
-                                    "Unresolved text variable in symbol field '{}'",
-                                    property.key
+                                    "{}#{}#{}",
+                                    symbol.uuid.clone().unwrap_or_default(),
+                                    property.key,
+                                    schematic.path.display()
                                 ),
                             ));
                         }
@@ -1959,9 +1970,15 @@ pub fn check_unresolved_text_variables(project: &SchematicProject) -> Vec<Diagno
                             if shown.contains("${") {
                                 diagnostics.push(unresolved_variable_diagnostic(
                                     &schematic.path,
+                                    "Unresolved text variable".to_string(),
+                                    draw_item.at.map(|at| {
+                                        crate::connectivity::project_symbol_pin_at(symbol, at)
+                                    }),
                                     format!(
-                                        "Unresolved text variable in library {}",
-                                        draw_item.kind
+                                        "{}#{}#{}",
+                                        symbol.uuid.clone().unwrap_or_default(),
+                                        draw_item.kind,
+                                        schematic.path.display()
                                     ),
                                 ));
                             }
@@ -1978,9 +1995,13 @@ pub fn check_unresolved_text_variables(project: &SchematicProject) -> Vec<Diagno
                         if shown.contains("${") {
                             diagnostics.push(unresolved_variable_diagnostic(
                                 &schematic.path,
+                                "Unresolved text variable".to_string(),
+                                property.at,
                                 format!(
-                                    "Unresolved text variable in label field '{}'",
-                                    property.key
+                                    "{}#{}#{}",
+                                    label.uuid.clone().unwrap_or_default(),
+                                    property.key,
+                                    schematic.path.display()
                                 ),
                             ));
                         }
@@ -1993,9 +2014,13 @@ pub fn check_unresolved_text_variables(project: &SchematicProject) -> Vec<Diagno
                         if shown.contains("${") {
                             diagnostics.push(unresolved_variable_diagnostic(
                                 &schematic.path,
+                                "Unresolved text variable".to_string(),
+                                property.at,
                                 format!(
-                                    "Unresolved text variable in sheet field '{}'",
-                                    property.key
+                                    "{}#{}#{}",
+                                    sheet.uuid.clone().unwrap_or_default(),
+                                    property.key,
+                                    schematic.path.display()
                                 ),
                             ));
                         }
@@ -2010,7 +2035,14 @@ pub fn check_unresolved_text_variables(project: &SchematicProject) -> Vec<Diagno
                             if shown.contains("${") {
                                 diagnostics.push(unresolved_variable_diagnostic(
                                     &schematic.path,
-                                    format!("Unresolved text variable in sheet pin '{}'", pin.name),
+                                    "Unresolved text variable".to_string(),
+                                    Some(pin.at),
+                                    format!(
+                                        "{}#{}#{}",
+                                        sheet.uuid.clone().unwrap_or_default(),
+                                        pin.name,
+                                        schematic.path.display()
+                                    ),
                                 ));
                             }
                         }
@@ -2022,7 +2054,14 @@ pub fn check_unresolved_text_variables(project: &SchematicProject) -> Vec<Diagno
                     if shown.contains("${") {
                         diagnostics.push(unresolved_variable_diagnostic(
                             &schematic.path,
-                            "Unresolved text variable in schematic text".to_string(),
+                            "Unresolved text variable".to_string(),
+                            Some([text.at[0], text.at[1]]),
+                            format!(
+                                "{}#{}#{}",
+                                text.uuid.clone().unwrap_or_default(),
+                                text.text,
+                                schematic.path.display()
+                            ),
                         ));
                     }
                 }
@@ -2032,7 +2071,14 @@ pub fn check_unresolved_text_variables(project: &SchematicProject) -> Vec<Diagno
                     if shown.contains("${") {
                         diagnostics.push(unresolved_variable_diagnostic(
                             &schematic.path,
-                            "Unresolved text variable in schematic text box".to_string(),
+                            "Unresolved text variable".to_string(),
+                            Some(text_box.at),
+                            format!(
+                                "{}#{}#{}",
+                                text_box.uuid.clone().unwrap_or_default(),
+                                text_box.text,
+                                schematic.path.display()
+                            ),
                         ));
                     }
                 }
@@ -2067,11 +2113,12 @@ pub fn check_unresolved_text_variables(project: &SchematicProject) -> Vec<Diagno
                         continue;
                     }
                     if shown.contains("${") {
-                        let mut diagnostic = unresolved_variable_diagnostic(
+                        let diagnostic = unresolved_variable_diagnostic(
                             &schematic.path,
                             "Unresolved text variable in drawing sheet".to_string(),
+                            Some(item.at),
+                            format!("drawing-sheet:{}:{}", item.at[0].to_bits(), item.at[1].to_bits()),
                         );
-                        diagnostic.marker_position_iu = Some(marker_iu(item.at));
                         diagnostics.push(diagnostic);
                     }
                 }
