@@ -8085,6 +8085,138 @@ fn erc_reports_hidden_unconnected_pins_in_issue6588_fixture() {
     );
 }
 
+// upstream: NETLIST_EXPORTER_XML::makeNets() reads the net record class
+//   from the first driver-bearing subgraph's driver item via
+//   SCH_ITEM::GetEffectiveNetClass() with no sheet argument, resolving
+//   Connection() on the current sheet (root during CLI export). A
+//   child-sheet driver therefore exports class "Default" even when the
+//   sweep assigned a class (pin NET_CLASS values still read the sweep
+//   class through their own sheet path); a root+child global net takes
+//   the root driver's effective class. Verified against kicad-cli
+//   10.0.0 netlist export (xml and kicadsexpr probes).
+#[test]
+fn netlist_export_class_falls_back_to_default_for_child_sheet_driver() {
+    let dir = env::temp_dir().join(format!(
+        "ki2_export_class_child_driver_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    let root_path = dir.join("root.kicad_sch");
+    let child_path = dir.join("child.kicad_sch");
+    let project_path = dir.join("root.kicad_pro");
+    let report_path = dir.join("root.xml");
+
+    let lib_symbols = r#"(lib_symbols (symbol "Device:R" (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1 1)))) (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1 1)))) (symbol "R_1_1" (pin passive line (at 0 0 180) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1))))) (pin passive line (at 10 0 0) (length 2.54) (name "2" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1))))))))"#;
+    let symbol = |at: i64, uuid: &str, reference: &str, path: &str| {
+        format!(
+            r#"(symbol (lib_id "Device:R") (at {at} 0 0) (uuid "{uuid}") (property "Reference" "{reference}" (at {at} -2 0) (effects (font (size 1 1)))) (property "Value" "${{NET_NAME(1)}}|${{NET_CLASS(1)}}" (at {at} 2 0) (effects (font (size 1 1)))) (instances (project "probe" (path "{path}" (reference "{reference}") (unit 1)))))"#
+        )
+    };
+    fs::write(
+        &child_path,
+        format!(
+            r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "71600000-0000-0000-0000-000000000333") (paper "A4")
+  {lib_symbols}
+  (wire (pts (xy 0 0) (xy 10 0)))
+  (directive_label "D" (shape dot) (at 5 0 0) (property "Netclass" "SLOW"))
+  (label "SIGC" (at 0 0 0))
+  (wire (pts (xy 20 0) (xy 30 0)))
+  (global_label "G1" (shape bidirectional) (at 20 0 0))
+  {}
+  {}
+)"##,
+            symbol(
+                10,
+                "71600000-0000-0000-0000-000000000005",
+                "U1",
+                "/71600000-0000-0000-0000-000000000332/71600000-0000-0000-0000-000000000005"
+            ),
+            symbol(
+                30,
+                "71600000-0000-0000-0000-000000000007",
+                "U2",
+                "/71600000-0000-0000-0000-000000000332/71600000-0000-0000-0000-000000000007"
+            ),
+        ),
+    )
+    .expect("write child");
+    fs::write(
+        &root_path,
+        format!(
+            r##"(kicad_sch (version 20260306) (generator "eeschema") (uuid "71600000-0000-0000-0000-000000000331") (paper "A4")
+  {lib_symbols}
+  (wire (pts (xy 0 0) (xy 5 0)))
+  (directive_label "D" (shape dot) (at 2 0 0) (property "Netclass" "FAST"))
+  (global_label "G1" (shape bidirectional) (at 0 0 0))
+  {}
+  (wire (pts (xy 20 0) (xy 30 0)))
+  (label "SIGR" (at 20 0 0))
+  (directive_label "D" (shape dot) (at 25 0 0) (property "Netclass" "FAST"))
+  {}
+  (sheet (at 0 10) (size 10 10) (uuid "71600000-0000-0000-0000-000000000332") (property "Sheetname" "A") (property "Sheetfile" "child.kicad_sch"))
+  (sheet_instances (path "" (page "1")) (path "/71600000-0000-0000-0000-000000000332" (page "2"))))"##,
+            symbol(
+                5,
+                "71600000-0000-0000-0000-000000000006",
+                "R1",
+                "/71600000-0000-0000-0000-000000000006"
+            ),
+            symbol(
+                30,
+                "71600000-0000-0000-0000-000000000008",
+                "R2",
+                "/71600000-0000-0000-0000-000000000008"
+            ),
+        ),
+    )
+    .expect("write root");
+    fs::write(&project_path, r##"{ "meta": { "filename": "root.kicad_pro", "version": 1 }, "net_settings": { "classes": [{ "name": "Default", "priority": 2147483647 }, { "name": "FAST", "priority": 10 }, { "name": "SLOW", "priority": 11 }], "meta": { "version": 3 }, "netclass_assignments": {}, "netclass_patterns": [] }, "sheets": [["71600000-0000-0000-0000-000000000331", "root"]] }"##).expect("write project");
+
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "xml",
+            "--output",
+            report_path.to_str().expect("path string"),
+            root_path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "netlist must succeed");
+    let xml = fs::read_to_string(&report_path).expect("read netlist");
+    // Root+child global net: the root subgraph's driver resolves on the
+    // current (root) sheet, so the record carries the sweep union from
+    // the root directive (the child G1 wire carries no directive).
+    assert!(
+        xml.contains(r#"name="G1" class="FAST,Default""#),
+        "{xml}"
+    );
+    assert!(xml.contains("<value>G1|FAST,Default</value>"), "{xml}");
+    // Root local net: driver on the root sheet, effective class applies.
+    assert!(
+        xml.contains(r#"name="/SIGR" class="FAST,Default""#),
+        "{xml}"
+    );
+    // Child local net: the first driver-bearing subgraph is on the
+    // child sheet, so the exporter class falls back to the default
+    // netclass alone even though the sweep assigned SLOW (the pin
+    // NET_CLASS value still reads SLOW,Default via its sheet path).
+    assert!(
+        xml.contains(r#"name="/A/SIGC" class="Default""#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains("<value>/A/SIGC|SLOW,Default</value>"),
+        "{xml}"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
 // upstream: CONNECTION_SUBGRAPH::driverName() during ResolveDrivers —
 //   a driver label whose text contains ${NET_CLASS} resolves the token
 //   against its just-Reset connection (cached Name() "<NO NET>"), so the

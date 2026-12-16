@@ -2655,13 +2655,16 @@ Netclass ownership in the live connection graph:
      the three intersheet-refs tests, whose merged "A,B,Default" keys match
      the native merged-net sweep classes; native probes verified per-wire
      local, hierarchical, second-child, and directive-field variants).
-     Remaining divergences: the XML/sexpr exporter net `class` attribute
-     for child-sheet-driver nets (upstream
-     `subgraph->GetDriver()->GetEffectiveNetClass()` resolves through the
-     current/root sheet and falls back to the default class, while ki2
-     exports the sweep class — probe-verified on a child directive-field
-     net: native `class="Default"` vs ki2 `class="FAST,Default"`, pin
-     NET_CLASS values identical); sweep-time field reads ported
+     RESOLVED 2026-12-16: the XML/sexpr exporter net `class` attribute
+     now follows upstream `makeNets` — the first driver-bearing
+     subgraph's driver item resolves `GetEffectiveNetClass()` through
+     the current/root sheet, so a child-sheet first driver exports only
+     the default class while root-first nets (incl. root+child globals)
+     keep the sweep union (regression
+     `netlist_export_class_falls_back_to_default_for_child_sheet_driver`,
+     native-verified incl. kicadsexpr; 31/31 corpus byte-identical in
+     both formats). Remaining divergence in this family: sweep-time
+     field reads ported
      2026-12-15 (patterns-only effective class against the final net name via
      resolved_label_text_property_values_with_net_class, plus the upstream
      effective-class cache effect: nets whose sweep fields resolved
@@ -2669,9 +2672,9 @@ Netclass ownership in the live connection graph:
      sweep_netclass_token_seen in the sweep pass and net-map collect;
      verified against kicad-cli on SIG* and /SIG* pattern probes); project-file
      label assignments for "<NO NET>" unloaded (existing NetSettings
-     divergence); the merged-net sweep-class union itself matches native
-     (pin NET_CLASS values "A,B,Default" on the reused-sheet probe) — only
-     the exporter `class` attribute divergence above remains on that probe)
+     divergence); the merged-net sweep-class union matches native
+     (pin NET_CLASS values "A,B,Default" on the reused-sheet probe) and
+     its exporter class now resolves through the same first-driver rule)
 
 Drawing-sheet text-vars:
 - blocker:

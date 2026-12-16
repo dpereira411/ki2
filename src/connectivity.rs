@@ -15333,6 +15333,27 @@ pub(crate) fn collect_reduced_project_net_map(
         })
         .map(|subgraph| reduced_project_effective_driver_connection(subgraph).name.clone())
         .collect();
+    // upstream: NETLIST_EXPORTER_XML::makeNets takes the class from the
+    //   first driver-bearing subgraph's driver item through
+    //   SCH_ITEM::GetEffectiveNetClass() with no sheet argument, which
+    //   resolves Connection() on the current sheet (the root during CLI
+    //   export). A first driver on a child sheet therefore misses and
+    //   the record keeps only the default netclass name, even though
+    //   the sweep assignments (and pin NET_CLASS reads resolved with
+    //   their own sheet path) carry the real classes. Verified against
+    //   kicad-cli on child directive-field and root+child global probes.
+    let mut first_driver_sheet_by_name: BTreeMap<String, String> = BTreeMap::new();
+    for subgraph in &graph.subgraphs {
+        if reduced_project_chosen_driver_index(subgraph).is_none() {
+            continue;
+        }
+        let name = reduced_project_effective_driver_connection(subgraph)
+            .name
+            .clone();
+        first_driver_sheet_by_name
+            .entry(name)
+            .or_insert_with(|| subgraph.sheet_instance_path.clone());
+    }
     for entry in &mut entries {
         // Implicit bus-member subgraphs have no driver item, so upstream leaves m_Class empty.
         if entry.name.is_empty() {
@@ -15340,7 +15361,12 @@ pub(crate) fn collect_reduced_project_net_map(
             continue;
         }
 
-        entry.class = if sweep_seen_names.contains(&entry.name) {
+        entry.class = if first_driver_sheet_by_name
+            .get(&entry.name)
+            .is_some_and(|sheet_path| !sheet_path.is_empty())
+        {
+            net_settings.default_netclass.name.clone()
+        } else if sweep_seen_names.contains(&entry.name) {
             net_settings
                 .get_effective_net_class(&entry.name, &BTreeMap::new())
                 .name()
