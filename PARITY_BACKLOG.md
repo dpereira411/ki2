@@ -2655,7 +2655,12 @@ those routes.
   companion-.kicad_pro project name (empty without one), and
   model-less symbols emitted as `Ref __Ref` placeholders;
   verified byte-identical on the same 15 fixtures (5 order-only)
-  plus complex_hierarchy. Next exporter: allegro.
+  plus complex_hierarchy. Allegro exporter ported 2026-12-16
+  (last CLI netlist format): main file + devices/*.txt
+  byte-identical across the qa corpus except the recorded
+  issue19646 net-naming residuals; lib-symbol user fields are
+  searched in draw-item fields (ki2 stores lib user properties
+  there, not in LibSymbol.properties).
 - Defer unrelated CLI/report schema work only when it would depend on unfinished graph ownership;
   independent parser, library, and formatting tasks remain available in parallel.
 - Do not defer discovery of upstream branches, identity semantics, or fixtures. Those are needed

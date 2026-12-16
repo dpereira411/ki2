@@ -5192,6 +5192,129 @@ fn cli_netlist_spice_format_matches_upstream_layout() {
 }
 
 #[test]
+fn cli_netlist_allegro_format_matches_upstream_layout() {
+    // upstream: NETLIST_EXPORTER_ALLEGRO (packages from value/
+    //   footprint device types, devices/*.txt per group, ROOM
+    //   properties, upper-cased formatted net names); verified
+    //   byte-identical modulo (Date:) against kicad-cli 10.0.0
+    //   on this fixture and the qa corpus
+    let path = temp_schematic(
+        "cli_netlist_allegro",
+        r#"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "40000000-0000-0000-0000-00000000091d")
+  (paper "A4")
+  (lib_symbols
+    (symbol "TEST:R"
+      (symbol "R_1_1"
+        (pin passive line (at 0 2.54 0) (length 2.54)
+          (name "1" (effects (font (size 1.27 1.27))))
+          (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 0 -2.54 0) (length 2.54)
+          (name "2" (effects (font (size 1.27 1.27))))
+          (number "2" (effects (font (size 1.27 1.27)))))))
+    (symbol "TEST:V"
+      (symbol "V_1_1"
+        (pin passive line (at 0 2.54 0) (length 2.54)
+          (name "+" (effects (font (size 1.27 1.27))))
+          (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 0 -2.54 0) (length 2.54)
+          (name "-" (effects (font (size 1.27 1.27))))
+          (number "2" (effects (font (size 1.27 1.27))))))))
+  (symbol
+    (lib_id "TEST:V")
+    (property "Reference" "V1")
+    (property "Value" "V1")
+    (property "Sim.Device" "V")
+    (property "Sim.Type" "PULSE")
+    (property "Sim.Params" "y2=1 tw=1u")
+    (at 50 50 0)
+    (uuid "40000000-0000-0000-0000-00000000092d")
+    (pin "1" (uuid "40000000-0000-0000-0000-00000000093d"))
+    (pin "2" (uuid "40000000-0000-0000-0000-00000000094d")))
+  (symbol
+    (lib_id "TEST:R")
+    (property "Reference" "R1")
+    (property "Value" "1k")
+    (property "Sim.Device" "R")
+    (at 80 50 0)
+    (uuid "40000000-0000-0000-0000-00000000192d")
+    (pin "1" (uuid "40000000-0000-0000-0000-00000000193d"))
+    (pin "2" (uuid "40000000-0000-0000-0000-00000000194d")))
+  (label "/in" (at 60 52.54 0) (fields_autoplaced) (effects (font (size 1.27 1.27)) (justify left bottom))
+    (uuid "40000000-0000-0000-0000-00000000095d")
+    (property "Intersheet References" "${INTERFACE}" (at 60 52.54 0)))
+  (label "GND" (at 60 47.46 0) (fields_autoplaced) (effects (font (size 1.27 1.27)) (justify left bottom))
+    (uuid "40000000-0000-0000-0000-00000000096d")
+    (property "Intersheet References" "${INTERFACE}" (at 60 47.46 0)))
+  (wire (pts (xy 50 52.54) (xy 80 52.54)) (stroke (width 0) (type default)) (uuid "40000000-0000-0000-0000-00000000097d"))
+  (wire (pts (xy 50 47.46) (xy 60 47.46)) (stroke (width 0) (type default)) (uuid "40000000-0000-0000-0000-00000000098d"))
+  (wire (pts (xy 50 47.46) (xy 80 47.46)) (stroke (width 0) (type default)) (uuid "40000000-0000-0000-0000-00000000099d"))
+)"#,
+    );
+    let output_path = Path::new(&path).with_extension("txt");
+    let output = Command::new(ki2_binary())
+        .args([
+            "netlist",
+            "--format",
+            "allegro",
+            "--output",
+            output_path.to_str().expect("path string"),
+            path.to_str().expect("path string"),
+        ])
+        .output()
+        .expect("run ki2 netlist");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report = fs::read_to_string(&output_path).expect("read netlist");
+    assert!(report.starts_with("(NETLIST)\n(Source: "), "{report}");
+    assert!(
+        report.contains("$PACKAGES\n! '1k' ! '1k' ; R1\n! 'v1' ! 'V1' ; V1\n"),
+        "{report}"
+    );
+    assert!(
+        report.contains("$A_PROPERTIES\n'ROOM' '/' ; R1,\n\tV1\n"),
+        "{report}"
+    );
+    assert!(
+        report.contains("$NETS\n/GND; R1.1,\n\tV1.1\n'/{SLASH}IN'; R1.2,\n\tV1.2\n$END\n"),
+        "{report}"
+    );
+    let device_r = fs::read_to_string(
+        output_path
+            .parent()
+            .expect("parent")
+            .join("devices")
+            .join("1k.txt"),
+    )
+    .expect("read device file");
+    assert_eq!(
+        device_r,
+        "PACKAGE '1k'\nCLASS IC\nPINCOUNT 2\nPINORDER MAIN ,\n\t1__1,\n\t2__2\nFUNCTION MAIN MAIN ,\n\t1,\n\t2\nPACKAGEPROP VALUE 1k\nEND\n"
+    );
+    let device_v = fs::read_to_string(
+        output_path
+            .parent()
+            .expect("parent")
+            .join("devices")
+            .join("v1.txt"),
+    )
+    .expect("read device file");
+    assert_eq!(
+        device_v,
+        "PACKAGE 'v1'\nCLASS IC\nPINCOUNT 2\nPINORDER MAIN ,\n\t+__1,\n\t-__2\nFUNCTION MAIN MAIN ,\n\t1,\n\t2\nPACKAGEPROP VALUE V1\nEND\n"
+    );
+    let _ = fs::remove_file(&path);
+    let _ = fs::remove_file(&output_path);
+    let _ = fs::remove_dir_all(
+        output_path
+            .parent()
+            .expect("parent")
+            .join("devices"),
+    );
+}
+
+#[test]
 fn erc_allows_bus_alias_member_entries() {
     let path = temp_schematic(
         "erc_bus_entry_alias_member",

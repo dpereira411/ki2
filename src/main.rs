@@ -51,6 +51,7 @@ enum NetlistOutputFormat {
     Orcadpcb2,
     Spice,
     SpiceModel,
+    Allegro,
 }
 
 #[derive(Debug)]
@@ -175,7 +176,7 @@ fn usage_text() -> String {
         "       ki2 erc <path> [--output <path>] [--format <report|json>] [--units <in|mm|mils>]\n",
         "               [--severity-all] [--severity-error] [--severity-warning] [--severity-exclusions]\n",
         "               [--exit-code-violations]\n",
-        "       ki2 netlist <path> [--output <path>] [--format <kicad|kicadsexpr|xml|kicadxml|cadstar|pads|orcadpcb2|spice|spicemodel>] [--variant <name>]\n",
+        "       ki2 netlist <path> [--output <path>] [--format <kicad|kicadsexpr|xml|kicadxml|cadstar|pads|orcadpcb2|spice|spicemodel|allegro>] [--variant <name>]\n",
         "       ki2 bom <path> [--output <path>] [--variant <name>]... [--preset <name>] [--format-preset <name>]\n",
         "               [--fields <list>] [--labels <list>] [--group-by <list>] [--sort-field <name>]\n",
         "               [--sort-field <name>] [--sort-asc] [--filter <text>] [--exclude-dnp]\n",
@@ -589,6 +590,7 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
                 "orcadpcb2" => NetlistOutputFormat::Orcadpcb2,
                 "spice" => NetlistOutputFormat::Spice,
                 "spicemodel" => NetlistOutputFormat::SpiceModel,
+                "allegro" => NetlistOutputFormat::Allegro,
                 _ => {
                     eprintln!("Invalid format");
                     return EXIT_ERR_ARGS;
@@ -620,6 +622,7 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
         NetlistOutputFormat::Spice | NetlistOutputFormat::SpiceModel => {
             path.with_extension("cir")
         }
+        NetlistOutputFormat::Allegro => path.with_extension("txt"),
     });
     let loaded = match load_schematic_tree(&path) {
         Ok(loaded) => loaded,
@@ -645,6 +648,45 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
         eprintln!("Warning: duplicate sheet names.");
     }
 
+    // upstream: NETLIST_EXPORTER_ALLEGRO::WriteNetlist creates the
+    //   devices/ directory beside the output file and writes one
+    //   device file per package group before the main netlist
+    if matches!(format, NetlistOutputFormat::Allegro) {
+        let export = ki2::netlist::render_reduced_allegro_netlist(&project);
+        if ensure_output_parent_dir(&output_path).is_err() {
+            eprintln!("Failed to create output directory");
+            return EXIT_ERR_INVALID_OUTPUT_CONFLICT;
+        }
+        let devices_dir = output_path
+            .parent()
+            .map(|parent| parent.join("devices"))
+            .unwrap_or_else(|| PathBuf::from("devices"));
+        if fs::create_dir(&devices_dir).is_err() && !devices_dir.is_dir() {
+            eprintln!("Failed to create directory 'devices' .");
+            return EXIT_ERR_UNKNOWN;
+        }
+        for (device_type, device_text) in &export.device_files {
+            let device_path = devices_dir.join(format!("{device_type}.txt"));
+            if let Err(err) = fs::write(&device_path, device_text) {
+                eprintln!(
+                    "Failed to create file '{}'.",
+                    device_path.display()
+                );
+                eprintln!("{err}");
+            }
+        }
+        if let Err(err) = fs::write(&output_path, &export.text) {
+            eprintln!(
+                "failed to write netlist '{}': {}",
+                output_path.display(),
+                err
+            );
+            return EXIT_ERR_UNKNOWN;
+        }
+        println!("wrote netlist {}", output_path.display());
+        return EXIT_SUCCESS;
+    }
+
     let content = match format {
         NetlistOutputFormat::Cadstar => render_reduced_cadstar_netlist(&project),
         NetlistOutputFormat::Pads => ki2::netlist::render_reduced_pads_netlist(&project),
@@ -655,6 +697,7 @@ fn run_netlist_command(args: Vec<String>) -> i32 {
         NetlistOutputFormat::SpiceModel => {
             ki2::netlist::render_reduced_spice_model_netlist(&project)
         }
+        NetlistOutputFormat::Allegro => unreachable!("handled above"),
         NetlistOutputFormat::Xml => render_reduced_xml_netlist(&project),
         NetlistOutputFormat::Kicad => match render_reduced_kicad_netlist(&project) {
             Ok(content) => content,

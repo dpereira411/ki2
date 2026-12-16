@@ -4404,6 +4404,561 @@ fn symbol_reference_text_for_cadstar(
     .unwrap_or_default()
 }
 
+// upstream: NETLIST_EXPORTER_ALLEGRO::formatText
+fn allegro_format_text(text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let mut processed = String::new();
+    for ch in text.chars() {
+        if ch == 'µ' || ch == 'μ' {
+            processed.push('u');
+            continue;
+        }
+        // upstream std::regex over std::string bytes: every byte
+        // outside [ -~] (and '!' / '\'') becomes one '?'
+        let mut buf = [0u8; 4];
+        for byte in ch.encode_utf8(&mut buf).as_bytes() {
+            if *byte == b'!' || *byte == b'\'' || !(0x20..=0x7e).contains(byte) {
+                processed.push('?');
+            } else {
+                processed.push(*byte as char);
+            }
+        }
+    }
+    if processed
+        .chars()
+        .any(|ch| !ch.is_ascii_alphanumeric() && ch != '_' && ch != '/')
+    {
+        format!("'{processed}'")
+    } else {
+        processed
+    }
+}
+
+// upstream: NETLIST_EXPORTER_ALLEGRO::formatDevice
+fn allegro_format_device(text: &str) -> String {
+    let lowered = text.to_lowercase();
+    let mut out = String::new();
+    for byte in lowered.as_bytes() {
+        // upstream std::regex over std::string bytes
+        if byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'_' || *byte == b'-' {
+            out.push(*byte as char);
+        } else {
+            out.push('_');
+        }
+    }
+    out
+}
+
+// upstream: NETLIST_EXPORTER_ALLEGRO::formatPin
+fn allegro_format_pin(name: &str, number: &str) -> String {
+    let combined = format!("{name}__{number}");
+    let mut out = String::new();
+    for byte in combined.as_bytes() {
+        if byte.is_ascii_alphanumeric()
+            || matches!(*byte, b'_' | b'+' | b'?' | b'/' | b'-')
+        {
+            out.push(*byte as char);
+        } else {
+            out.push('?');
+        }
+    }
+    out
+}
+
+fn allegro_remove_tail_digits(text: &str) -> &str {
+    let mut end = text.len();
+    while end > 0 {
+        let ch = text[..end].chars().last().unwrap();
+        if ch.is_ascii_digit() {
+            end -= ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    &text[..end]
+}
+
+fn allegro_extract_tail_number(text: &str) -> u64 {
+    let start = text.len()
+        - text
+            .chars()
+            .rev()
+            .take_while(|ch| ch.is_ascii_digit())
+            .map(|ch| ch.len_utf8())
+            .sum::<usize>();
+    text[start..].parse::<u64>().unwrap_or(0)
+}
+
+// upstream: NETLIST_EXPORTER_ALLEGRO::CompareSymbolRef
+fn allegro_compare_symbol_ref(a: &str, b: &str) -> std::cmp::Ordering {
+    if allegro_remove_tail_digits(a) == allegro_remove_tail_digits(b) {
+        allegro_extract_tail_number(a).cmp(&allegro_extract_tail_number(b))
+    } else {
+        a.cmp(b)
+    }
+}
+
+fn allegro_raw_field(symbol: &crate::model::Symbol, key: &str) -> String {
+    symbol
+        .properties
+        .iter()
+        .find(|property| property.key.eq_ignore_ascii_case(key))
+        .map(|property| property.value.clone())
+        .unwrap_or_default()
+}
+
+fn allegro_lib_pin_list(
+    lib_symbol: &crate::model::LibSymbol,
+) -> Vec<(String, String)> {
+    // upstream: LIB_SYMBOL::GetPins() (all units/body styles),
+    //   stable-sorted by shown number (StrNumCmp, ignore case),
+    //   then consecutive duplicate numbers erased
+    let mut pins: Vec<(String, String)> = lib_symbol
+        .units
+        .iter()
+        .flat_map(|unit| &unit.draw_items)
+        .filter(|item| item.kind == "pin")
+        .map(|item| {
+            (
+                item.number.clone().unwrap_or_default(),
+                item.name.clone().unwrap_or_default(),
+            )
+        })
+        .collect();
+    pins.sort_by(|a, b| str_num_cmp(&a.0, &b.0, true));
+    let mut deduped: Vec<(String, String)> = Vec::new();
+    for pin in pins {
+        if deduped.last().is_some_and(|(number, _)| *number == pin.0) {
+            continue;
+        }
+        deduped.push(pin);
+    }
+    deduped
+}
+
+// upstream: NETLIST_EXPORTER_ALLEGRO::getGroupField
+fn allegro_group_field(
+    project: &SchematicProject,
+    group: &[&AllegroQueueEntry],
+    field_names: &[&str],
+) -> String {
+    for entry in group {
+        for field_name in field_names {
+            if let Some(property) = entry
+                .symbol
+                .properties
+                .iter()
+                .find(|property| property.key.eq_ignore_ascii_case(field_name))
+            {
+                // upstream: an empty field text yields an empty shown
+                //   text here (no lib-default substitution, unlike the
+                //   resolved-state helper), so the search continues
+                if property.value.is_empty() {
+                    continue;
+                }
+                let shown =
+                    crate::loader::resolved_symbol_text_property_value_with_state(
+                        &project.schematics,
+                        &project.sheet_paths,
+                        entry.sheet_path,
+                        project.project.as_ref(),
+                        project.current_variant(),
+                        entry.symbol,
+                        &project.cached_resolved_symbol_text_state(
+                            entry.symbol,
+                            &entry.sheet_path.instance_path,
+                        ),
+                        &property.key,
+                        None,
+                    )
+                    .unwrap_or_default();
+                if !shown.is_empty() {
+                    return allegro_format_text(&shown);
+                }
+            }
+        }
+    }
+    for entry in group {
+        let Some(lib_symbol) = entry.symbol.lib_symbol.as_ref() else {
+            continue;
+        };
+        for field_name in field_names {
+            if let Some(property) = lib_symbol
+                .properties
+                .iter()
+                .find(|property| property.key.eq_ignore_ascii_case(field_name))
+            {
+                if !property.value.is_empty() {
+                    return allegro_format_text(&property.value);
+                }
+            }
+            // ki2 stores lib-symbol user properties as field draw
+            // items (upstream LIB_SYMBOL fields)
+            if let Some(field) = lib_symbol
+                .units
+                .iter()
+                .flat_map(|unit| &unit.draw_items)
+                .find(|item| {
+                    item.kind == "field"
+                        && item
+                            .name
+                            .as_deref()
+                            .is_some_and(|name| name.eq_ignore_ascii_case(field_name))
+                })
+            {
+                let text = field.text.as_deref().unwrap_or_default();
+                if !text.is_empty() {
+                    return allegro_format_text(text);
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+struct AllegroQueueEntry<'a> {
+    sheet_path: &'a crate::loader::LoadedSheetPath,
+    symbol: &'a crate::model::Symbol,
+    ref_text: String,
+    value_raw: String,
+    footprint_raw: String,
+}
+
+pub struct AllegroExport {
+    pub text: String,
+    pub device_files: Vec<(String, String)>,
+}
+
+// upstream: NETLIST_EXPORTER_ALLEGRO::WriteNetlist
+//   (extractComponentsInfo + toAllegroPackages +
+//    toAllegroPackageProperties + toAllegroNets)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: symbol queue comes from the shared reduced ordered
+//   symbol walk (per-sheet StrNumCmp primaries, smallest-uuid
+//   primary per reference) instead of live SCH_SYMBOL objects;
+//   board exclusion reads the carrier on_board flags; device
+//   files are returned for the CLI layer to write under
+//   <output-dir>/devices/ in group order (later groups overwrite
+//   earlier files with the same device type, as upstream)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub fn render_reduced_allegro_netlist(project: &SchematicProject) -> AllegroExport {
+    // --- extractComponentsInfo: ordered symbol queue ---
+    let mut queue: Vec<AllegroQueueEntry> = Vec::new();
+    let mut package_properties: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for ordered in collect_ordered_netlist_symbols(project, true, false) {
+        let symbol = ordered.symbol;
+        let Some(lib_symbol) = symbol.lib_symbol.as_ref() else {
+            continue;
+        };
+        if !lib_symbol
+            .units
+            .iter()
+            .flat_map(|unit| &unit.draw_items)
+            .any(|item| item.kind == "pin")
+        {
+            continue;
+        }
+        let ref_text = symbol_reference_text_for_cadstar(project, ordered.sheet_path, symbol);
+        let sheet_text = crate::loader::sheet_path_human_readable(
+            &project.schematics,
+            &project.sheet_paths,
+            ordered.sheet_path,
+            Some(ordered.sheet_path),
+            project.project.as_ref(),
+            project.current_variant(),
+            true,
+            false,
+            false,
+        );
+        package_properties
+            .entry(sheet_text)
+            .or_default()
+            .push(ref_text.clone());
+        queue.push(AllegroQueueEntry {
+            sheet_path: ordered.sheet_path,
+            symbol,
+            ref_text,
+            value_raw: allegro_raw_field(symbol, "Value"),
+            footprint_raw: allegro_raw_field(symbol, "Footprint"),
+        });
+    }
+
+    // --- toAllegroPackages: grouping by shown value/footprint and
+    //     reference prefix (removeTailDigits) ---
+    let mut device_files: Vec<(String, String)> = Vec::new();
+    let mut package_map: BTreeMap<String, (String, String, Vec<String>)> = BTreeMap::new();
+    let mut pending: Vec<AllegroQueueEntry> = queue;
+    while !pending.is_empty() {
+        let leader = pending.remove(0);
+        let mut group: Vec<AllegroQueueEntry> = vec![leader];
+        let leader_prefix = allegro_remove_tail_digits(&group[0].ref_text).to_string();
+        let mut index = 0;
+        while index < pending.len() {
+            let candidate = &pending[index];
+            if candidate.value_raw != group[0].value_raw
+                || candidate.footprint_raw != group[0].footprint_raw
+                || allegro_remove_tail_digits(&candidate.ref_text) != leader_prefix
+            {
+                index += 1;
+                continue;
+            }
+            group.push(pending.remove(index));
+        }
+
+        let leader_entry = &group[0];
+        let mut device_type_raw = format!(
+            "{}_{}",
+            leader_entry.value_raw, leader_entry.footprint_raw
+        );
+        while device_type_raw.ends_with('_') {
+            device_type_raw.pop();
+        }
+        let device_type = allegro_format_device(&device_type_raw);
+
+        let group_refs: Vec<&AllegroQueueEntry> = group.iter().collect();
+        let value =
+            allegro_group_field(project, &group_refs, &["Spice_Model", "VALUE"]);
+        let tolerance =
+            allegro_group_field(project, &group_refs, &["TOLERANCE", "TOL"]);
+
+        // device file body (written per group in group order)
+        let lib_symbol = leader_entry.symbol.lib_symbol.as_ref().unwrap();
+        let mut footprint_text = leader_entry
+            .footprint_raw
+            .rsplit(':')
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        let mut footprint_alt: Vec<String> = lib_symbol
+            .fp_filters
+            .iter()
+            .filter(|filter| !filter.contains('*') && !filter.contains('?'))
+            .map(|filter| {
+                filter
+                    .rsplit(':')
+                    .next()
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect();
+        if footprint_text.is_empty() {
+            if !footprint_alt.is_empty() {
+                footprint_text = footprint_alt.remove(0);
+            } else {
+                footprint_text = device_type.clone();
+            }
+        }
+        let pin_list = allegro_lib_pin_list(lib_symbol);
+        let mut device_text = format!(
+            "PACKAGE '{}'\nCLASS IC\nPINCOUNT {}\n",
+            allegro_format_device(&footprint_text),
+            pin_list.len()
+        );
+        if !pin_list.is_empty() {
+            device_text.push_str("PINORDER MAIN ");
+            for (number, name) in &pin_list {
+                device_text.push_str(&format!(",\n\t{}", allegro_format_pin(name, number)));
+            }
+            device_text.push_str("\nFUNCTION MAIN MAIN ");
+            for (number, _) in &pin_list {
+                device_text.push_str(&format!(",\n\t{number}"));
+            }
+            device_text.push('\n');
+        }
+        if !value.is_empty() {
+            device_text.push_str(&format!("PACKAGEPROP VALUE {value}\n"));
+        }
+        if !tolerance.is_empty() {
+            device_text.push_str(&format!("PACKAGEPROP TOL {tolerance}\n"));
+        }
+        if !footprint_alt.is_empty() {
+            device_text.push_str(&format!(
+                "PACKAGEPROP ALT_SYMBOLS '({})'\n",
+                footprint_alt.join(",")
+            ));
+        }
+        let part_number = allegro_group_field(
+            project,
+            &group_refs,
+            &["PART_NUMBER", "mpn", "mfr_pn"],
+        );
+        if !part_number.is_empty() {
+            device_text.push_str(&format!("PACKAGEPROP PART_NUMBER {part_number}\n"));
+        }
+        let height = allegro_group_field(project, &group_refs, &["HEIGHT"]);
+        if !height.is_empty() {
+            device_text.push_str(&format!("PACKAGEPROP HEIGHT {height}\n"));
+        }
+        device_text.push_str("END\n");
+        device_files.push((device_type.clone(), device_text));
+
+        // std::map insert: first group wins per device type
+        if !package_map.contains_key(&device_type) {
+            let mut sorted_refs: Vec<(String, String)> = group
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.ref_text.clone(),
+                        crate::loader::sheet_path_human_readable(
+                            &project.schematics,
+                            &project.sheet_paths,
+                            entry.sheet_path,
+                            Some(entry.sheet_path),
+                            project.project.as_ref(),
+                            project.current_variant(),
+                            true,
+                            false,
+                            false,
+                        ),
+                    )
+                })
+                .collect();
+            sorted_refs.sort_by(|a, b| {
+                allegro_compare_symbol_ref(&a.0, &b.0).then_with(|| a.1.cmp(&b.1))
+            });
+            package_map.insert(
+                device_type,
+                (
+                    value,
+                    tolerance,
+                    sorted_refs.into_iter().map(|(ref_text, _)| ref_text).collect(),
+                ),
+            );
+        }
+    }
+
+    // --- extractComponentsInfo: nets (GetNetMap order, then
+    //     per-net node sort/dedup) ---
+    let mut net_entries = collect_reduced_project_net_map(project, false);
+    net_entries.sort_by(|a, b| str_num_cmp(&a.name, &b.name, false));
+    let mut net_map: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    for entry in &net_entries {
+        let mut nodes: Vec<(String, String)> = Vec::new();
+        for base_pin in &entry.base_pins {
+            let Some(sheet_path) = project.sheet_path(&base_pin.key.sheet_instance_path)
+            else {
+                continue;
+            };
+            let Some(symbol_uuid) = base_pin.key.symbol_uuid.as_deref() else {
+                continue;
+            };
+            let Some(schematic) = project.schematic(&sheet_path.schematic_path) else {
+                continue;
+            };
+            let Some(symbol) = schematic.screen.items.iter().find_map(|item| {
+                let crate::model::SchItem::Symbol(symbol) = item else {
+                    return None;
+                };
+                (symbol.uuid.as_deref() == Some(symbol_uuid)).then_some(symbol)
+            }) else {
+                continue;
+            };
+            let on_board = symbol
+                .occurrence_base
+                .as_ref()
+                .map(|base| base.on_board)
+                .unwrap_or(symbol.on_board);
+            if !on_board {
+                continue;
+            }
+            let ref_text = symbol_reference_text_for_cadstar(project, sheet_path, symbol);
+            let shown = base_pin.number.clone().unwrap_or_default();
+            nodes.push((ref_text, shown));
+        }
+        nodes.sort();
+        nodes.dedup();
+        for (ref_text, shown) in nodes {
+            if ref_text.starts_with('#') {
+                continue;
+            }
+            net_map
+                .entry(entry.name.clone())
+                .or_default()
+                .push((ref_text, shown));
+        }
+    }
+
+    // --- assemble main file ---
+    let mut out = String::new();
+    out.push_str("(NETLIST)\n");
+    let source_path = std::fs::canonicalize(&project.root_path)
+        .unwrap_or_else(|_| project.root_path.clone());
+    out.push_str(&format!("(Source: {})\n", source_path.to_string_lossy()));
+    out.push_str(&format!("(Date: {})\n", current_iso8601_datetime()));
+
+    out.push_str("$PACKAGES\n");
+    for (device_type, (value, tolerance, refs)) in &package_map {
+        let mut value_text = value.clone();
+        if value_text.starts_with('\'') && value_text.ends_with('\'') && value_text.len() >= 2 {
+            value_text.remove(0);
+            value_text.pop();
+        }
+        if value_text.is_empty() && tolerance.is_empty() {
+            out.push_str(&format!("! '{device_type}' ; "));
+        } else if tolerance.is_empty() {
+            out.push_str(&format!("! '{device_type}' ! '{value_text}' ; "));
+        } else {
+            out.push_str(&format!(
+                "! '{device_type}' ! '{value_text}' ! {tolerance} ; "
+            ));
+        }
+        out.push_str(&refs.join(",\n\t"));
+        out.push('\n');
+    }
+
+    out.push_str("$A_PROPERTIES\n");
+    for (sheet_text, refs) in &mut package_properties {
+        let mut sorted_refs = refs.clone();
+        sorted_refs.sort_by(|a, b| allegro_compare_symbol_ref(a, b));
+        out.push_str(&format!(
+            "'ROOM' '{}' ; {}",
+            allegro_format_text(sheet_text),
+            sorted_refs.join(",\n\t")
+        ));
+        out.push('\n');
+        let _ = &sheet_text;
+    }
+
+    out.push_str("$NETS\n");
+    for (net_name, nodes) in &mut net_map {
+        let mut sorted_nodes = nodes.clone();
+        sorted_nodes.sort_by(|a, b| {
+            // upstream: NET_NODE::operator< (CompareSymbolRef, then
+            //   numeric shown number when both parse, else string)
+            allegro_compare_symbol_ref(&a.0, &b.0).then_with(|| {
+                match (
+                    a.1.parse::<u64>(),
+                    b.1.parse::<u64>(),
+                ) {
+                    (Ok(av), Ok(bv)) => av.cmp(&bv),
+                    _ => a.1.cmp(&b.1),
+                }
+            })
+        });
+        let node_texts: Vec<String> = sorted_nodes
+            .iter()
+            .map(|(ref_text, shown)| format!("{ref_text}.{shown}"))
+            .collect();
+        out.push_str(&format!(
+            "{}; {}",
+            allegro_format_text(net_name).to_uppercase(),
+            node_texts.join(",\n\t")
+        ));
+        out.push('\n');
+    }
+
+    out.push_str("$END\n");
+    AllegroExport {
+        text: out,
+        device_files,
+    }
+}
+
 // upstream: NETLIST_EXPORTER_XML::WriteNetlist( out, GNL_OPT_BOM, ... ) via
 //   EESCHEMA_JOBS_HANDLER::JobExportPythonBom()
 // parity_status: partial

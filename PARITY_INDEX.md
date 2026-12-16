@@ -399,7 +399,13 @@ Allowed `local_kind` values:
     .model lines for R_POT/SWITCH/TLINE and required NGSPICE
     overrides; byte-identical on 15 of 20 spice_netlists fixtures,
     remaining 5 order-only from R-tree rect fidelity); allegro
-    remains unported
+    ported 2026-12-16 (NETLIST_EXPORTER_ALLEGRO: per-sheet
+    StrNumCmp symbol queue via the shared ordered walk, grouping
+    by raw value/footprint + reference prefix, devices/*.txt per
+    group with formatDevice/formatPin, $PACKAGES/$A_PROPERTIES/
+    $NETS sections; byte-identical main file + device files on
+    the qa corpus except the recorded issue19646 residuals).
+    All CLI netlist formats are now ported.
   notes: top export boundaries are documented, but helper coverage is still uneven and should be
     tightened when touched
 
