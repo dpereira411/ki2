@@ -4768,7 +4768,7 @@ fn flattened_library_load_keeps_source_version_tilde_conversion() {
         r##"(kicad_symbol_lib
   (version 20231120)
   (generator "kicad_symbol_editor")
-  (symbol "TEST:PWR_FLAG"
+  (symbol "PWR_FLAG"
     (power)
     (property "Reference" "#FLG" (id 0) (at 0 0 0) (effects (font (size 1 1))))
     (property "Value" "PWR_FLAG" (id 1) (at 0 0 0) (effects (font (size 1 1))))
