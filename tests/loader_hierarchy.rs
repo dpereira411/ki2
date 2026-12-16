@@ -3185,8 +3185,12 @@ fn table_without_border_or_separators_keeps_constructor_defaults() {
     let _ = fs::remove_file(path);
 }
 
+// upstream: qa/tests/eeschema/test_sch_sheet_list.cpp::TestSheetListPageProperties
+//   — after CLI load all sheet page numbers are empty; assigning initial
+//   numbers (SCH_SHEET_LIST::SetInitialPageNumbers) is GUI-only via
+//   SCH_EDIT_FRAME::OpenProjectFiles and must not happen during load.
 #[test]
-fn initializes_sheet_pages_when_all_sheet_instance_pages_are_missing() {
+fn leaves_sheet_pages_empty_when_all_sheet_instance_pages_are_missing() {
     let dir = env::temp_dir().join(format!(
         "ki2_sheet_page_init_{}",
         SystemTime::now()
@@ -3224,17 +3228,17 @@ fn initializes_sheet_pages_when_all_sheet_instance_pages_are_missing() {
 
     let loaded = load_schematic_tree(&root_path).expect("load tree");
 
-    assert_eq!(
-        loaded.sheet_paths[0].instance_path,
-        "/70000000-0000-0000-0000-000000000021/70000000-0000-0000-0000-000000000022"
-    );
-    assert_eq!(loaded.sheet_paths[0].page.as_deref(), Some("1"));
+    assert_eq!(loaded.sheet_paths[0].instance_path, "");
+    assert_eq!(loaded.sheet_paths[0].page, None);
     assert_eq!(
         loaded.sheet_paths[1].instance_path,
+        "/70000000-0000-0000-0000-000000000021/70000000-0000-0000-0000-000000000022"
+    );
+    assert_eq!(loaded.sheet_paths[1].page, None);
+    assert_eq!(
+        loaded.sheet_paths[2].instance_path,
         "/70000000-0000-0000-0000-000000000021/70000000-0000-0000-0000-000000000023"
     );
-    assert_eq!(loaded.sheet_paths[1].page.as_deref(), Some("2"));
-    assert_eq!(loaded.sheet_paths[2].instance_path, "");
     assert_eq!(loaded.sheet_paths[2].page, None);
 
     let _ = fs::remove_file(root_path);

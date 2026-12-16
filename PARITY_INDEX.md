@@ -564,6 +564,10 @@ Allowed `local_kind` values:
   local_kind: mixed
   evidence:
     - key owning routines already carry parity comments
+    - `tests/bom_export.rs::bom_page_token_uses_sheet_instance_page_tokens`
+      (test_sch_sheet_list.cpp::TestSheetListPageProperties port: CLI load
+      leaves pages empty without sheet-instance page tokens; `${#}` resolves
+      to the token page, native-verified root `"1"` / child `"7"`)
   blocker: reduced `LoadedSheetPath` model still stands in for richer live sheet-path objects
   notes: core hierarchy ownership is comparatively well-documented; remaining drift is more about
     model richness than missing mapping comments

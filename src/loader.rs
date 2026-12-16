@@ -1943,7 +1943,11 @@ impl SchematicLoader {
                     .sheet_instances
                     .iter()
                     .find(|instance| {
-                        instance.path.is_empty() || instance.path == format!("/{root_uuid}")
+                        // upstream: parser maps the root instance path "/"
+                        //   to the empty KIID path (parseSheetInstanceData)
+                        instance.path.is_empty()
+                            || instance.path == "/"
+                            || instance.path == format!("/{root_uuid}")
                     })
                     .and_then(|instance| instance.page.clone())
             }),
@@ -2250,10 +2254,10 @@ impl SchematicLoader {
             }
         }
 
-        if all_sheet_page_numbers_empty(sheet_paths) {
-            set_initial_page_numbers(sheet_paths);
-        }
-
+        // upstream: CLI load (EESCHEMA_HELPERS::LoadSchematic) never calls
+        //   SCH_SHEET_LIST::SetInitialPageNumbers(); that assignment is
+        //   GUI-only (SCH_EDIT_FRAME::OpenProjectFiles). Page numbers stay
+        //   empty unless the file's sheet-instance data carries them.
         sort_loaded_sheet_paths(sheet_paths);
     }
 
@@ -8463,12 +8467,10 @@ pub(crate) fn resolve_drawing_sheet_text_var(
 
     match token {
         "#" => {
-            return Some(
-                loaded_path
-                    .page
-                    .clone()
-                    .unwrap_or_else(|| loaded_path.sheet_number.to_string()),
-            );
+            // upstream: SCH_SHEET_PATH::GetPageNumber() — the file's
+            //   sheet-instance page token, empty when unset (the
+            //   sequential sheet number is never substituted)
+            return Some(loaded_path.page.clone().unwrap_or_default());
         }
         "##" => {
             return Some(loaded_path.sheet_count.to_string());
@@ -8843,6 +8845,14 @@ fn sheet_path_instance_page(
     sheet_paths: &[LoadedSheetPath],
     loaded_path: &LoadedSheetPath,
 ) -> Option<String> {
+    // upstream: SCH_SHEET_PATH::GetPageNumber() reads the SCH_SHEET
+    //   instance page for the parent path, which load-time
+    //   UpdateSheetInstanceData populated from the file's sheet-instance
+    //   page tokens; LoadedSheetPath.page carries exactly that token
+    //   (no sequential fallback when the file has none).
+    if let Some(page) = &loaded_path.page {
+        return Some(page.clone());
+    }
     let sheet = find_sheet_for_loaded_path(schematics, sheet_paths, loaded_path)?;
     let parent_path = loaded_path
         .instance_path
@@ -8999,34 +9009,6 @@ fn shown_global_label_text_with_graph(
         },
         0,
     )
-}
-
-fn all_sheet_page_numbers_empty(sheet_paths: &[LoadedSheetPath]) -> bool {
-    sheet_paths.iter().all(|path| {
-        path.page
-            .as_deref()
-            .is_none_or(|page| page.trim().is_empty())
-    })
-}
-
-// upstream: SCH_SHEET_LIST::SetInitialPageNumbers
-// parity_status: same
-// local_kind: upstream-native
-// divergence: uses a slice instead of the live `SCH_SHEET_LIST`
-// local_only_reason: none
-// replaced_by: none
-// remove_when: the hierarchy exposes a live `SCH_SHEET_LIST`
-fn set_initial_page_numbers(sheet_paths: &mut [LoadedSheetPath]) {
-    let mut page_number = 1;
-
-    for sheet_path in sheet_paths.iter_mut() {
-        if sheet_path.instance_path.is_empty() {
-            continue;
-        }
-
-        sheet_path.page = Some(page_number.to_string());
-        page_number += 1;
-    }
 }
 
 #[cfg(test)]

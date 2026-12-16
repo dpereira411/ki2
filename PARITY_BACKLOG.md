@@ -49,10 +49,19 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
   (plus existing merge-path G5).
 - [ ] `erc/test_erc_four_way.cpp::ERCFourWayJunctions` — `issue17870` four-way junction count
   (4 locally vs upstream 6; shares point classification with `JUNCTION_HELPERS::AnalyzePoint`).
-- [ ] `test_lib_part.cpp::DefaultDrawings` — `LIB_SYMBOL` default fields vs draw items
-  (`LibSymbol::new` stores them as properties with 0 draw items).
-- [ ] `test_sch_sheet_list.cpp::TestSheetListPageProperties` — loader pre-assigns sheet pages
-  instead of leaving all pages empty for `SetInitialPageNumbers()`.
+- [ ] `test_lib_part.cpp::DefaultDrawings` — **Deferred (non-CLI internal API).**
+  Upstream's ctor stores the 5 default fields as `SCH_FIELD` draw items;
+  ki2's `LibSymbol::new` stores the same 5 defaults as properties. No Phase 1
+  CLI output distinguishes the carriers (native-vs-ki2 XML libparts + BOM
+  byte-identical on a fields-omitting fixture, 2026-12-16); the draw-item
+  count itself is unreachable from CLI observables. Revisit only if a CLI
+  consumer of `LIB_SYMBOL` draw items appears.
+- [x] `test_sch_sheet_list.cpp::TestSheetListPageProperties` — loader no longer
+  pre-assigns sheet pages: CLI load leaves pages empty unless file
+  sheet-instance tokens carry them (`SetInitialPageNumbers` is GUI-only),
+  and `${#}` resolves to the token page. Ported 2026-12-16; regression
+  `tests/bom_export.rs::bom_page_token_uses_sheet_instance_page_tokens`
+  (native-verified root `"1"` / child `"7"`, empty without tokens).
 
 ### Priority 2 — Connection-graph cutover & retiring `src/connectivity/reduced.rs`
 1. **Freeze `src/connectivity/reduced.rs` and `SchematicProject` caches** — add no new transitional

@@ -862,3 +862,153 @@ fn cli_bom_wildcard_merges_global_app_settings_template_fields() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// upstream: qa/tests/eeschema/test_sch_sheet_list.cpp::TestSheetListPageProperties
+//   + SCH_SHEET_PATH::GetPageNumber() via the SCHEMATIC::ResolveTextVar
+//   "${#}" token: CLI load leaves sheet page numbers empty unless the
+//   file's sheet-instance data carries page tokens (SetInitialPageNumbers
+//   is GUI-only via SCH_EDIT_FRAME::OpenProjectFiles). Native-verified:
+//   kicad-cli bom resolves ${#} to the token page ("1" root, "7" child),
+//   and to empty when the tokens are absent.
+#[test]
+fn bom_page_token_uses_sheet_instance_page_tokens() {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let dir = env::temp_dir().join(format!("ki2_bom_page_token_{nanos}"));
+    fs::create_dir_all(&dir).expect("mkdir");
+
+    let lib_symbols = r##"  (lib_symbols
+    (symbol "Device:R"
+      (property "Reference" "R" (id 0) (at 0 0 0) (effects (font (size 1.27 1.27))))
+      (property "Value" "R" (id 1) (at 0 0 0) (effects (font (size 1.27 1.27))))
+      (property "Footprint" "" (id 2) (at 0 0 0) (effects (font (size 1.27 1.27))))
+      (symbol "R_1_1"
+        (pin passive line (at 0 2.54 0) (length 2.54) (name "1" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+        (pin passive line (at 0 -2.54 0) (length 2.54) (name "2" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27))))))))"##;
+    let symbol = |reference: &str, footprint: &str, uuid: &str, pin1: &str, pin2: &str| {
+        format!(
+            r##"  (symbol (lib_id "Device:R") (at 20 20 0) (unit 1)
+    (uuid "{uuid}")
+    (property "Reference" "{reference}" (at 20 18 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "1k" (at 20 20 0) (effects (font (size 1.27 1.27))))
+    (property "Footprint" "{footprint}" (at 20 20 0) (effects (font (size 1.27 1.27))))
+    (pin "1" (uuid "{pin1}"))
+    (pin "2" (uuid "{pin2}"))
+  )"##
+        )
+    };
+    let sub_src = format!(
+        r##"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "73050000-0000-0000-0000-000000000200")
+  (paper "A4")
+{lib_symbols}
+{}
+  (sheet_instances
+    (path "/73050000-0000-0000-0000-000000000000/73050000-0000-0000-0000-000000000201" (page "2"))
+  )
+)"##,
+        symbol(
+            "U2",
+            "SUBFP${#}",
+            "73050000-0000-0000-0000-000000000102",
+            "73050000-0000-0000-0000-000000000121",
+            "73050000-0000-0000-0000-000000000122",
+        )
+    );
+    let root_with_tokens = format!(
+        r##"(kicad_sch
+  (version 20260306)
+  (generator "eeschema")
+  (uuid "73050000-0000-0000-0000-000000000000")
+  (paper "A4")
+{lib_symbols}
+{}
+  (sheet (at 60 20) (size 20 10)
+    (stroke (width 0.1524) (type default))
+    (uuid "73050000-0000-0000-0000-000000000201")
+    (property "Sheet name" "SUB" (id 0) (at 60 20 0) (effects (font (size 1.27 1.27))))
+    (property "Sheet file" "sub.kicad_sch" (id 1) (at 60 20 0) (effects (font (size 1.27 1.27))))
+    (pin "SIG" input (at 60 25 0) (effects (font (size 1.27 1.27))) (uuid "73050000-0000-0000-0000-000000000202"))
+  )
+  (sheet_instances
+    (path "/" (page "1"))
+    (path "/73050000-0000-0000-0000-000000000000/73050000-0000-0000-0000-000000000201" (page "7"))
+  )
+)"##,
+        symbol(
+            "U1",
+            "ROOTFP${#}",
+            "73050000-0000-0000-0000-000000000101",
+            "73050000-0000-0000-0000-000000000111",
+            "73050000-0000-0000-0000-000000000112",
+        )
+    );
+    let root_path = dir.join("root.kicad_sch");
+    fs::write(dir.join("sub.kicad_sch"), sub_src).expect("write sub schematic");
+    fs::write(
+        dir.join("root.kicad_pro"),
+        r#"{"meta": {"filename": "root.kicad_pro", "version": 1}, "sheets": [["73050000-0000-0000-0000-000000000000", "root"], ["73050000-0000-0000-0000-000000000200", "SUB"]]}"#,
+    )
+    .expect("write project");
+
+    let run_bom = |root_src: &str| -> String {
+        fs::write(&root_path, root_src).expect("write root schematic");
+        let output_path = dir.join("out.csv");
+        let output = Command::new(ki2_binary())
+            .args([
+                "bom",
+                "--output",
+                output_path.to_str().expect("path string"),
+                root_path.to_str().expect("path string"),
+            ])
+            .output()
+            .expect("run ki2 bom");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        fs::read_to_string(&output_path).expect("read bom")
+    };
+
+    // With sheet-instance page tokens: root "/" -> "1", child -> "7".
+    fs::write(&root_path, &root_with_tokens).expect("write root schematic");
+    let loaded = load_schematic_tree(&root_path).expect("load tree");
+    let pages: Vec<Option<String>> = loaded
+        .sheet_paths
+        .iter()
+        .map(|sheet_path| sheet_path.page.clone())
+        .collect();
+    assert_eq!(pages, vec![Some("1".to_string()), Some("7".to_string())]);
+    let report = run_bom(&root_with_tokens);
+    assert!(report.contains("\"U1\",\"1k\",\"ROOTFP1\""), "{report}");
+    assert!(report.contains("\"U2\",\"1k\",\"SUBFP7\""), "{report}");
+
+    // Without page tokens: pages stay empty (no sequential assignment).
+    let root_without_tokens = root_with_tokens
+        .replace("(page \"1\")", "")
+        .replace("(page \"7\")", "");
+    fs::write(&root_path, &root_without_tokens).expect("rewrite root schematic");
+    let loaded = load_schematic_tree(&root_path).expect("load tokenless tree");
+    assert!(
+        loaded
+            .sheet_paths
+            .iter()
+            .all(|sheet_path| sheet_path.page.is_none()),
+        "expected empty pages, got {:?}",
+        loaded
+            .sheet_paths
+            .iter()
+            .map(|sheet_path| sheet_path.page.clone())
+            .collect::<Vec<_>>()
+    );
+    let report = run_bom(&root_without_tokens);
+    assert!(report.contains("\"U1\",\"1k\",\"ROOTFP\",\"1\""), "{report}");
+    assert!(report.contains("\"U2\",\"1k\",\"SUBFP\",\"1\""), "{report}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
