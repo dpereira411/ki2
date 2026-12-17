@@ -2852,9 +2852,12 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             &net_map_symbol_cache,
             |source_component| {
                 // Cache-adopted components are named from the adapter's
-                // chosen driver (upstream driver-connection ownership);
-                // unresolved-variable names fall through to the shown-text
-                // resolver below.
+                // chosen driver (upstream driver-connection ownership).
+                // Since the adapter resolves shown text (upstream
+                // driverName), a remaining ${...} is a genuinely
+                // unresolvable variable whose name is byte-identical to the
+                // shown-text resolver's output (probed suite-wide), so the
+                // adapter name is used directly.
                 {
                     if let Some(sg) = adapter_sg_for_component(
                         &adapter_merged,
@@ -2862,7 +2865,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                         &source_component.members,
                     ) {
                         let short_name = &sg.driver_connection.short_name;
-                        if !short_name.is_empty() && !short_name.contains("${") {
+                        if !short_name.is_empty() {
                             let source = match sg.chosen_driver {
                                 Some(ConnectionItemIdentity::ScreenItem {
                                     screen_item_index,
