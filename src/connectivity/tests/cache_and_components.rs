@@ -562,7 +562,7 @@ fn cache_derived_components_match_dsu_oracle_partition() {
         let (dsu_components, split_bus_wires) =
             crate::connectivity::collect_reduced_graph_connection_components(sch, Some(sheet_path));
         assert!(!split_bus_wires, "fixture screen unexpectedly splits bus wires");
-        let (derived, _) = crate::connectivity::cache_derived_connection_components(
+        let (derived, _) = crate::connectivity::build_occurrence_connection_components(
             &occurrence,
             sch,
             sheet_path,
@@ -650,7 +650,7 @@ fn cache_derived_components_match_dsu_oracle_partition() {
         crate::connectivity::collect_reduced_graph_connection_components(sch, Some(sheet_path));
     assert!(!split_bus_wires, "fixture screen should not split bus wires");
     let dsu_components = crate::connectivity::collect_connection_components(sch);
-    let (derived, _) = crate::connectivity::cache_derived_connection_components(
+    let (derived, _) = crate::connectivity::build_occurrence_connection_components(
         &occurrence,
         sch,
         sheet_path,
@@ -3336,7 +3336,7 @@ fn layered_synthesis_links_bus_entry_across_bus_and_wire_layers() {
         "entry-to-bus link recorded"
     );
 
-    let (components, _) = crate::connectivity::cache_derived_connection_components(
+    let (components, _) = crate::connectivity::build_occurrence_connection_components(
         &occurrence,
         &schematic,
         &sheet_path,
@@ -3450,7 +3450,7 @@ fn layered_synthesis_keeps_interior_symbol_pin_out_of_bus_component() {
     let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
     let occurrence =
         crate::connectivity::update_item_connectivity(&inputs, &schematic, &sheet_path, &screen_index, None);
-    let (components, _) = crate::connectivity::cache_derived_connection_components(
+    let (components, _) = crate::connectivity::build_occurrence_connection_components(
         &occurrence,
         &schematic,
         &sheet_path,
@@ -3500,7 +3500,7 @@ fn layered_synthesis_keeps_bus_wire_layers_apart_on_bus_connection_fixture() {
         let screen_index = crate::screen_rtree::ScreenItemIndex::new(&sch.screen);
         let occurrence =
             crate::connectivity::update_item_connectivity(&inputs, sch, sheet_path, &screen_index, None);
-        let (components, _) = crate::connectivity::cache_derived_connection_components(
+        let (components, _) = crate::connectivity::build_occurrence_connection_components(
             &occurrence,
             sch,
             sheet_path,

@@ -127,7 +127,7 @@ pub(super) struct ReducedSchematicPointInputs {
 
 // Schematic-level line/label/rule-area facts shared by consumers that never
 // need cache-derived components. Building these without the
-// update_item_connectivity + cache_derived_connection_components round-trip
+// update_item_connectivity + build_occurrence_connection_components pipeline
 // retires the point-snapshot synthesis from the fact-only paths
 // (wire-label naming, netclass fields, rule-area exclusion, directive ERC).
 #[derive(Clone)]
@@ -399,7 +399,7 @@ pub(super) fn cached_point_inputs(
             &screen_index,
             Some(&snapshot),
         );
-        let components = cache_derived_connection_components(
+        let components = build_occurrence_connection_components(
             &occurrence,
             schematic,
             sheet_path_ref,
@@ -1486,58 +1486,6 @@ pub(super) fn connection_item_member_at(
     ))
 }
 
-// upstream: CONNECTION_GRAPH::buildItemSubGraphs() + processSubGraphs()
-//   (via merge_inputs_from_cache) as the component source for production
-//   subgraph construction
-// parity_status: partial
-// local_kind: upstream-native
-// divergence: layered components are synthesized from the occurrence
-//   snapshot members and cache edges (level C), split by bus/wire layer
-//   at shared points. The DSU oracle was removed from production
-//   (cache-derived components are the sole production path; the oracle
-//   lives on in src/connectivity/tests/dsu_oracle.rs for differential
-//   tests). Same-name absorption now happens on live subgraph merge
-//   output (merge_inputs_from_cache / processSubGraphs territory in
-//   connection_subgraph.rs), not on a downstream reduced pass.
-// local_only_reason: none
-// replaced_by: none
-// remove_when: none
-pub(super) fn cache_derived_connection_components(
-    occurrence: &ConnectedItemsForOccurrence,
-    schematic: &Schematic,
-    sheet_path: &crate::loader::LoadedSheetPath,
-    point_snapshot: Option<&BTreeMap<PointKey, ConnectionPointSnapshot>>,
-    segments: Option<(&[[[f64; 2]; 2]], &[[[f64; 2]; 2]])>,
-) -> (Vec<ConnectionComponent>, Vec<MergeSubgraph>) {
-    let is_driver = |item: &ConnectionItemIdentity| {
-        matches!(
-            item,
-            ConnectionItemIdentity::SymbolPin { .. } | ConnectionItemIdentity::SheetPin { .. }
-        ) || matches!(item, ConnectionItemIdentity::ScreenItem { screen_item_index }
-            if matches!(
-                schematic.screen.items.get(*screen_item_index),
-                Some(SchItem::Label(label)) if label.kind != crate::model::LabelKind::Directive
-            ))
-    };
-    let is_no_connect = |item: &ConnectionItemIdentity| {
-        matches!(item, ConnectionItemIdentity::ScreenItem { screen_item_index }
-            if matches!(schematic.screen.items.get(*screen_item_index), Some(SchItem::NoConnect(_))))
-    };
-    let built = build_item_subgraphs(occurrence, &is_driver, &is_no_connect);
-    let merged_adapter = merge_inputs_from_cache(occurrence, &built, schematic, sheet_path);
-    // Layered synthesis (Level C) and the survivor merge-back are owned by
-    // connection_subgraph.rs (upstream buildItemSubGraphs/processSubGraphs
-    // territory); see synthesize_layered_connection_components.
-    let components = synthesize_layered_connection_components(
-        occurrence,
-        schematic,
-        sheet_path,
-        point_snapshot,
-        segments,
-        &merged_adapter,
-    );
-    (components, merged_adapter)
-}
 
 // upstream: CONNECTION_GRAPH::updateItemConnectivity() and SCH_ITEM::ConnectedItems(sheet)
 // parity_status: partial
@@ -2764,7 +2712,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             .by_occurrence
             .get(&sheet_path.instance_path)
             .expect("occurrence just inserted for this sheet");
-        let (components, adapter_merged) = cache_derived_connection_components(
+        let (components, adapter_merged) = build_occurrence_connection_components(
             occurrence,
             schematic,
             sheet_path,

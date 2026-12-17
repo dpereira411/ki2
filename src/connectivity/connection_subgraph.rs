@@ -5856,7 +5856,7 @@ pub(super) fn reduced_sheet_path_depth(sheet_instance_path: &str) -> usize {
 // replaced_by: live CONNECTION_SUBGRAPH construction in buildConnectionGraph
 // remove_when: the project net graph builds LiveReducedSubgraph handles
 //   straight from merge_inputs_from_cache output
-pub(super) fn synthesize_layered_connection_components(
+fn synthesize_layered_connection_components(
     occurrence: &ConnectedItemsForOccurrence,
     schematic: &Schematic,
     sheet_path: &crate::loader::LoadedSheetPath,
@@ -6239,3 +6239,51 @@ pub(super) fn synthesize_layered_connection_components(
     layered.into_values().collect()
 }
 
+
+// upstream: CONNECTION_GRAPH::buildItemSubGraphs() + processSubGraphs() — the
+//   per-occurrence component source for production subgraph construction
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: layered components are synthesized from the occurrence
+//   snapshot members and cache edges (level C), split by bus/wire layer
+//   at shared points (see synthesize_layered_connection_components); the
+//   DSU oracle lives on in src/connectivity/tests/dsu_oracle.rs for
+//   differential tests. Same-name absorption happens on the live subgraph
+//   merge output (merge_inputs_from_cache above), not on a downstream
+//   reduced pass.
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(super) fn build_occurrence_connection_components(
+    occurrence: &ConnectedItemsForOccurrence,
+    schematic: &Schematic,
+    sheet_path: &crate::loader::LoadedSheetPath,
+    point_snapshot: Option<&BTreeMap<PointKey, ConnectionPointSnapshot>>,
+    segments: Option<(&[[[f64; 2]; 2]], &[[[f64; 2]; 2]])>,
+) -> (Vec<ConnectionComponent>, Vec<MergeSubgraph>) {
+    let is_driver = |item: &ConnectionItemIdentity| {
+        matches!(
+            item,
+            ConnectionItemIdentity::SymbolPin { .. } | ConnectionItemIdentity::SheetPin { .. }
+        ) || matches!(item, ConnectionItemIdentity::ScreenItem { screen_item_index }
+            if matches!(
+                schematic.screen.items.get(*screen_item_index),
+                Some(SchItem::Label(label)) if label.kind != crate::model::LabelKind::Directive
+            ))
+    };
+    let is_no_connect = |item: &ConnectionItemIdentity| {
+        matches!(item, ConnectionItemIdentity::ScreenItem { screen_item_index }
+            if matches!(schematic.screen.items.get(*screen_item_index), Some(SchItem::NoConnect(_))))
+    };
+    let built = build_item_subgraphs(occurrence, &is_driver, &is_no_connect);
+    let merged_adapter = merge_inputs_from_cache(occurrence, &built, schematic, sheet_path);
+    let components = synthesize_layered_connection_components(
+        occurrence,
+        schematic,
+        sheet_path,
+        point_snapshot,
+        segments,
+        &merged_adapter,
+    );
+    (components, merged_adapter)
+}

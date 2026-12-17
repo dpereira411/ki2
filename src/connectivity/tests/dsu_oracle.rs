@@ -1,5 +1,5 @@
 // Test-only DSU differential oracle for reduced connectivity components.
-// The production path is cache_derived_connection_components alone; this
+// The production path is build_occurrence_connection_components alone; this
 // module pins its semantics until the live per-item cache (Gate 1) becomes
 // the subgraph owner (see PARITY_BACKLOG.md Priority 2).
 // upstream: none (differential test oracle)
