@@ -128,36 +128,36 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
      point_snapshot/segments override parameters; production dropped the oracle-only
      `segment_source_items`/`junctions` fields, 2 of 10 line-cache tuple slots, and
      `cache_derived_connection_components` takes plain wire/bus slices. 6861 → 6115 lines.
-   - [x] 2026-12-16 M3 stage 1 (`ee5e514`): layered bus/wire synthesis (the Gate-1 prerequisite)
+   - [x] 2026-12-16 M3 stage 1 (`ee5e514`): layered bus/wire synthesis (Gate-1 prerequisite)
      moved into `connection_subgraph.rs::synthesize_layered_connection_components` (identity×layer
-     union-find over point snapshots, bus-neighbor gate, Absorb() survivor merge-back); the
-     bus-entry midpoint link now reads `connected_bus_items` (upstream `m_connected_bus_item`);
-     6115 → 5691 lines; Gate 1 unblock path consumed. Stage 2 (`6d76830`): with bus-entry
-     linking owned by `connected_bus_items` the `merged_on_variable_name` fallback provably
-     never fires (zero probes across the suite + 31/31 semantic corpus), so the downstream
-     reduced passes are dead: deleted the weak-rename/same-name-absorption passes, 10 helper
-     fns, both call sites, the fallback return leg, 23 pinning tests; 5691 → 5674, markers 213.
-   - [x] 2026-12-16 M3 stage 3a (`d069fa8`) + 3b-i (`13676fd`): deleted the
-     `PendingProjectSubgraph` carrier (drafts accumulate directly as `ReducedProjectSubgraphEntry`)
-     and `cache_derived_connection_components` from `reduced.rs` (per-occurrence pipeline now
-     owned by `connection_subgraph.rs::build_occurrence_connection_components`); 5674 → 5623.
+     union-find, bus-neighbor gate, Absorb() survivor merge-back; bus-entry midpoint link reads
+     `connected_bus_items`); 6115 → 5691. Stage 2 (`6d76830`): with bus-entry linking owned by
+     `connected_bus_items` the `merged_on_variable_name` fallback provably never fires (zero
+     probes), so the downstream weak-rename/same-name-absorption passes, 10 helper fns, both
+     call sites, the fallback return leg, and 23 pinning tests are dead — deleted; 5691 → 5674.
+     Stage 3a (`d069fa8`) + 3b-i (`13676fd`): deleted the `PendingProjectSubgraph` carrier and
+     `cache_derived_connection_components` (per-occurrence pipeline now owned by
+     `connection_subgraph.rs::build_occurrence_connection_components`); 5674 → 5623.
    - [ ] **Milestone 3 stage 3b-ii (direct `LiveReducedSubgraph` construction) — in progress.**
      - [x] 2026-12-17 3b-ii part 1: `collect_reduced_net_map` de-genericized (closure params
-       folded into internal closures keyed off `ReducedProjectGraphInputs`) and flattened to `Vec<ReducedNetSubgraph>` (`ReducedNetMapEntry` + its `pub(crate)`
-       re-export deleted from `mod.rs`; `ReducedNetSubgraph` gained the owned `name`).
-       5623 → 5616 lines; markers 213 (unchanged).
-     - [ ] Remaining: converting merge output → `ConnectionComponent` →
-       `collect_reduced_net_map` naming → `collect_reduced_strong_drivers` +
-       `build_pending_reduced_subgraph_driver_connection` → live handles. Those three are
-       upstream-shaped owners whose divergence is placement + reduced projections, not
-       existence; deletion requires the ~1,700-line per-occurrence build to name subgraphs
-       from `MergeSubgraph::driver_connection` (shown-text rollback for `${...}`, NC
-       placeholders, split-bus fallbacks), caller-by-caller.
+       folded into internal closures keyed off `ReducedProjectGraphInputs`) and flattened to
+       `Vec<ReducedNetSubgraph>`; `ReducedNetMapEntry` + re-export deleted from `mod.rs`;
+       `ReducedNetSubgraph` gained the owned `name`. 5623 -> 5616 lines; markers 213.
+     - [x] 2026-12-17 3b-ii part 2 (`76a96f8`): adapter driver names resolve shown text
+       (upstream `CONNECTION_SUBGRAPH::driverName`): `derived_name` uses
+       `shown_label_text_without_connectivity` / `reduced_shown_sheet_pin_text`; bus-vector
+       members parse the shown driver name (`ConfigureFromLabel` over `GetNameForDriver`).
+       Probed: naming-fallback `${...}` mechanism shrank 142 -> 21 hits suite-wide; those 21
+       (`REF${#}`, `${param}`, `${UNKNOWN_PIN}`) resolve identically in both paths.
+     - [ ] Remaining fallback mechanisms (probed suite-wide): empty adapter short names
+       (~290 hits; unconnected-pin `unconnected-(REF-Pad)` defaults + placeholder pins) and
+       hierarchical parent-side promotion (~251 hits; graph-level `propagateToNeighbors`
+       ownership). Deleting `collect_reduced_net_map` / `collect_reduced_strong_drivers` /
+       `build_pending_reduced_subgraph_driver_connection` needs those two ported into the
+       live owner first (upstream-shaped owners; divergence is placement).
    - [ ] **`update_item_connectivity` graduation to `connection_graph.rs` — condition not met.**
-     It still consumes 12 `reduced.rs` production helpers (`collect_connection_points_for_sheet`,
-     `line_item_hit_test_*`, `segment_hit_test_ius`, `connection_item_member_at`,
-     `member_kind_for_line`, projected-pin naming, …) shared with the M3 stage-3 path; moving
-     the fn alone would be a file-only shuffle. Graduates with the stage-3 cutover.
+     It still consumes 12 `reduced.rs` production helpers shared with the M3 stage-3 path;
+     moving the fn alone would be a file-only shuffle. Graduates with the 3b-ii cutover.
 
 ### Priority 3 — CLI-reachable blocked upstream clusters
 Filter against `tools/phase1_reachability.py` to skip GUI/editor/save-as/SPICE-only cases:
