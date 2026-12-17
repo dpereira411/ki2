@@ -2015,7 +2015,18 @@ pub(super) type ReducedNetMapSymbolCache = std::cell::RefCell<
     >,
 >;
 
-fn collect_reduced_net_map(
+// upstream: CONNECTION_GRAPH::GetNetMap() subgraph pin enumeration
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: enumerates projected symbol pins per non-absorbed
+//   MergeSubgraph (1-to-1 layered member views) and returns per-net
+//   (subgraph index, nodes, base pins) buckets in first-seen net-name
+//   order; anchor/has_no_connect/points are derived from the same
+//   components by the caller instead of a second carrier
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+fn collect_reduced_named_sg_data(
     inputs: &ReducedProjectGraphInputs<'_>,
     subgraphs: &[&MergeSubgraph],
     components: &[ConnectionComponent],
@@ -2025,7 +2036,10 @@ fn collect_reduced_net_map(
     for_board: bool,
     symbol_pin_cache: &ReducedNetMapSymbolCache,
     mut resolve_net_name: impl FnMut(&MergeSubgraph, &ConnectionComponent) -> Option<String>,
-) -> Vec<ReducedNetSubgraph> {
+) -> (
+    Vec<String>,
+    BTreeMap<String, Vec<(usize, Vec<ReducedNetNode>, Vec<ReducedProjectBasePin>)>>,
+) {
     let allow_symbol = |symbol: &Symbol| !for_board || symbol.on_board;
     let symbol_reference = |symbol: &Symbol| -> Option<String> {
         let loaded_path = sheet_path?;
@@ -2052,7 +2066,8 @@ fn collect_reduced_net_map(
         )
     };
     let project = inputs.project;
-    let mut net_map = BTreeMap::<String, Vec<ReducedNetSubgraph>>::new();
+    let mut named_by_net =
+        BTreeMap::<String, Vec<(usize, Vec<ReducedNetNode>, Vec<ReducedProjectBasePin>)>>::new();
     let mut net_name_order = Vec::<String>::new();
     // Per-symbol shown reference/value + occurrence-projected pins come
     // from the caller-owned cache shared across occurrences of this
@@ -2075,7 +2090,7 @@ fn collect_reduced_net_map(
         else {
             continue;
         };
-        if !net_map.contains_key(&net_name) {
+        if !named_by_net.contains_key(&net_name) {
             net_name_order.push(net_name.clone());
         }
 
@@ -2241,39 +2256,17 @@ fn collect_reduced_net_map(
                 }
         }
 
-        net_map
-            .entry(net_name.clone())
-            .or_default()
-            .push(ReducedNetSubgraph {
-                name: net_name.clone(),
-                component_index,
-                anchor: component.anchor,
-                has_no_connect: component
-                    .members
-                    .iter()
-                    .any(|member| member.kind == ConnectionMemberKind::NoConnectMarker),
-                points: {
-                    let mut points: Vec<PointKey> = component
-                        .members
-                        .iter()
-                        .map(|member| point_key(member.at))
-                        .collect();
-                    points.sort_unstable();
-                    points.dedup();
-                    points
-                },
-                nodes: nodes
-                    .into_values()
-                    .flat_map(|by_pin| by_pin.into_values())
-                    .collect(),
-                base_pins,
-            });
+        named_by_net.entry(net_name.clone()).or_default().push((
+            component_index,
+            nodes
+                .into_values()
+                .flat_map(|by_pin| by_pin.into_values())
+                .collect(),
+            base_pins,
+        ));
     }
 
-    net_name_order
-        .into_iter()
-        .flat_map(|name| net_map.remove(&name).unwrap_or_default())
-        .collect()
+    (net_name_order, named_by_net)
 }
 
 // Upstream parity: reduced local analogue for the project-wide `CONNECTION_GRAPH` owner behind
@@ -2839,7 +2832,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         };
         let mut mapped_components = BTreeSet::new();
 
-        for subgraph in collect_reduced_net_map(
+        let (net_name_order, mut named_by_net) = collect_reduced_named_sg_data(
             &inputs,
             &non_absorbed,
             &components,
@@ -2983,23 +2976,48 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 }
                 resolved
             },
-        ) {
-            let ReducedNetSubgraph {
-                name: entry_name,
-                component_index,
-                has_no_connect,
-                points,
-                nodes,
-                mut base_pins,
-                ..
-            } = subgraph;
+        );
+        // First-seen net-name order (upstream GetNetMap iteration over
+        // m_net_name_to_subgraphs_map is hash-order; the deterministic
+        // first-seen order is the recorded local oracle), then subgraph
+        // order within each net.
+        let named_flat: Vec<(String, usize, Vec<ReducedNetNode>, Vec<ReducedProjectBasePin>)> =
+            net_name_order
+                .into_iter()
+                .flat_map(|net_name| {
+                    named_by_net
+                        .remove(&net_name)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(
+                            move |(component_index, nodes, base_pins)| {
+                                (net_name.clone(), component_index, nodes, base_pins)
+                            },
+                        )
+                })
+                .collect();
+        for (entry_name, component_index, nodes, mut base_pins) in named_flat {
+            let connected_component = &components[component_index];
+            let has_no_connect = connected_component
+                .members
+                .iter()
+                .any(|member| member.kind == ConnectionMemberKind::NoConnectMarker);
+            let points = {
+                let mut points: Vec<PointKey> = connected_component
+                    .members
+                    .iter()
+                    .map(|member| point_key(member.at))
+                    .collect();
+                points.sort_unstable();
+                points.dedup();
+                points
+            };
             // upstream: no per-subgraph class snapshot exists; the
             //   effective class is assigned by the Recalculate sweep
             //   after pending conversion (refresh pass).
             let class = String::new();
 
             mapped_components.insert(component_index);
-            let connected_component = &components[component_index];
 
             let mut strong_drivers = collect_reduced_strong_drivers(
                 schematic,

@@ -191,17 +191,6 @@ pub(crate) struct ReducedProjectBasePin {
     pub(crate) preserve_local_name_on_refresh: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ReducedNetSubgraph {
-    pub(in crate::connectivity) component_index: usize,
-    pub(crate) name: String,
-    pub(crate) anchor: [f64; 2],
-    pub(crate) has_no_connect: bool,
-    pub(crate) points: Vec<PointKey>,
-    pub(crate) nodes: Vec<ReducedNetNode>,
-    pub(crate) base_pins: Vec<ReducedProjectBasePin>,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReducedProjectNetEntry {
     pub(crate) code: usize,
