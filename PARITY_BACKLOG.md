@@ -100,12 +100,11 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
 3. **Complete live `CONNECTION_SUBGRAPH` / `SCH_CONNECTION` ownership** (Gates 1–3): move
    remaining `connection_graph.rs` and `connection_subgraph.rs` consumers off reduced projections
    in `reduced.rs`, including `SCH_SYMBOL`/`SCH_PIN` live ownership and `SCH_SHEET_PATH` live chain.
-   - [x] 2026-12-16 cutover units A–C (see `PARITY_INDEX.md` connection-graph entry for the exact
-     list): net-code assignment + subgraph snapshot helpers → `connection_subgraph.rs`;
-     SCH_CONNECTION naming helpers → `sch_connection.rs`; `PointKey` helpers +
-     `ReducedProjectConnectionType` predicates → `mod.rs`; `reduced_subgraph_driver_connection`
-     inlined away. `src/connectivity/reduced.rs`: 7064 → 6839 lines,
-     `local-only-transitional` markers 29 → 27; full suite green, 31/31 semantic netlist corpus.
+   - [x] 2026-12-16 cutover units A–C (see `PARITY_INDEX.md` connection-graph entry): net-code
+     assignment + subgraph snapshot helpers → `connection_subgraph.rs`; SCH_CONNECTION naming
+     helpers → `sch_connection.rs`; `PointKey`/`ReducedProjectConnectionType` predicates → `mod.rs`;
+     `reduced_subgraph_driver_connection` inlined away. 7064 → 6839 lines, markers 29 → 27;
+     suite + 31/31 semantic corpus green.
    - [x] 2026-12-16 retirement milestone 1 (`d2a7f22`): deleted the provably dead `None =>`
      branch in `collect_reduced_project_net_graph_from_inputs` component synthesis (occurrence
      inserted before the match; no intervening continue), dropped the always-`Some` adapter
@@ -115,13 +114,9 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
      weak-rename/same-name-absorption passes were LIVE and stayed (until M3 stage 2).
      6839 → 6815 lines, markers 217 → 216.
    - [x] 2026-12-16 retirement milestone 2 (`2bd8bbd`): split schematic facts from component
-     synthesis — new `ReducedSchematicFacts` + `cached_schematic_facts()` built WITHOUT
-     `update_item_connectivity`/`cache_derived_connection_components`; four fact-only production
-     consumers rewired onto it (wire-label full names, netclass sweep, directive rule areas,
-     excluded-rule-area check); component synthesis now serves only loader at-point resolvers.
-     `schematic_content_fingerprint`, `resolve_reduced_driver_name_candidate_on_component`,
-     `resolve_reduced_netclass_on_component`, `connection_component_at_for_sheet` are
-     load-bearing and retained. 6815 → 6861 lines (facts split added; M3/M4 must compensate).
+     synthesis — `ReducedSchematicFacts` + `cached_schematic_facts()` built WITHOUT the
+     component pipeline; four fact-only production consumers rewired onto it; component
+     synthesis serves only loader at-point resolvers. 6815 → 6861 lines (M3/M4 compensate).
    - [x] 2026-12-16 retirement milestone 4 (`37cfa29`): test-only DSU oracle moved out of
      `reduced.rs` into `src/connectivity/tests/dsu_oracle.rs` (with two test-only
      source-item-kind helpers from `sch_connection.rs`); the oracle lost its dead
@@ -148,13 +143,18 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
        over `GetNameForDriver`). Probed: fallback `${...}` mechanism 142 -> 21 hits, all
        byte-identical. Part 3 (`f157c75`): the closure's `${...}` fall-through is provably
        dead and deleted; hier/sheet-pin promotion remains.
-     - [ ] Remaining fallback mechanisms (probed): empty adapter short names (~290) and
-       hierarchical parent-side promotion (~251) — both verified naming-PLACEMENT
-       divergences: `SCH_CONNECTION::IsDriver()` (sch_connection.cpp:320) also requires pin
-       annotation; `unconnected-(REF-Pad)` names are exporter-side
-       `GetDefaultNetName(forceNoConnect)` upstream vs net-map-side here; hier promotion is
-       graph-level `propagateToNeighbors`. Deleting the three owners needs the pin-name +
-       hier-propagation owners.
+     - [x] 2026-12-17 3b-ii part 4 (`2b6a819`): ported `driverName()` forceNoConnect —
+       `MergeSubgraph.has_no_connect` (from `BuiltItemSubgraph` marker state, OR-merged in
+       `absorb()`), applied in the `SymbolPin` branch after the power branch via
+       `projected_pin_default_net_name(..., true)`; thread-safe pin projection via the
+       existing `pin_projection_cache`. Probed suite-wide: 196 markered subgraphs, zero
+       naming divergences (all force-flagged pin nets start with `unconnected-(`).
+     - [ ] Remaining fallback mechanisms (probed): empty adapter short names (Path B hits
+       550 suite-wide, incl. legit hier/sheet-pin promotion) and hierarchical parent-side
+       promotion (~251) — both verified naming-PLACEMENT divergences:
+       `SCH_CONNECTION::IsDriver()` (sch_connection.cpp:320) also requires pin annotation;
+       hier promotion is graph-level `propagateToNeighbors`. Deleting the three owners
+       needs the pin-name + hier-propagation owners.
    - [ ] **`update_item_connectivity` graduation to `connection_graph.rs` — condition not met.**
      It still consumes 12 `reduced.rs` production helpers shared with the M3 stage-3 path;
      moving the fn alone would be a file-only shuffle. Graduates with the 3b-ii cutover.

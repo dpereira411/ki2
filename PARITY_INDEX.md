@@ -100,8 +100,11 @@ Allowed `local_kind` values:
       (5623 → 5621); adapter driver names (`merge_inputs_from_cache::
       derived_name`) resolve shown text per upstream `driverName` (`76a96f8`);
       the net-map closure's `${...}` fall-through deleted as provably dead
-      (`f157c75`). Remaining: M3 stage 3b-ii direct `LiveReducedSubgraph`
-      construction (see `PARITY_BACKLOG.md`).
+      (`f157c75`); part 4 (`2b6a819`) ported `driverName()` forceNoConnect —
+      `MergeSubgraph.has_no_connect` (OR-merged in `absorb()`) applied in the
+      SymbolPin branch after the power branch (probe: 196 markered subgraphs,
+      zero naming divergences). Remaining: M3 stage 3b-ii direct
+      `LiveReducedSubgraph` construction (see `PARITY_BACKLOG.md`).
   blocker: fuller live `SCH_CONNECTION` / `CONNECTION_SUBGRAPH` analogue still missing
   notes: treat reduced snapshot helpers as scaffolding, not destination architecture
 
