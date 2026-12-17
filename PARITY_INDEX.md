@@ -84,16 +84,19 @@ Allowed `local_kind` values:
       and `cache_derived_connection_components` takes plain wire/bus slices
       (`collect_reduced_wire_bus_segments`). Net: 7064 → 6115 lines in
       `reduced.rs` (−949).
-    - 2026-12-16 M3 stages 1–2 (commits `ee5e514`, `6d76830`): layered
-      bus/wire synthesis moved to
+    - 2026-12-16 M3 stages 1–3b-i (commits `ee5e514`, `6d76830`, `d069fa8`,
+      `13676fd`): layered bus/wire synthesis moved to
       `connection_subgraph.rs::synthesize_layered_connection_components`
       (bus-entry midpoint link reads `connected_bus_items`); with the
       fallback provably dead, deleted the weak-rename/same-name-absorption
       passes + 10 helper fns from `mod.rs` (−425), their 2 production call
-      sites, the fallback return leg, and 23 pinning tests. Net: 6115 →
-      5674 lines in `reduced.rs`; `local-only-transitional` markers
-      216 → 213. Remaining: M3 stage 3 direct `LiveReducedSubgraph`
-      construction (see `PARITY_BACKLOG.md`).
+      sites, the fallback return leg, and 23 pinning tests; deleted the
+      `PendingProjectSubgraph` carrier (drafts are entries from birth) and
+      the `cache_derived_connection_components` wrapper (pipeline owned by
+      `build_occurrence_connection_components`). Net: 6115 → 5623 lines in
+      `reduced.rs`; `local-only-transitional` markers 216 → 213. Remaining:
+      M3 stage 3b-ii direct `LiveReducedSubgraph` construction
+      (see `PARITY_BACKLOG.md`).
   blocker: fuller live `SCH_CONNECTION` / `CONNECTION_SUBGRAPH` analogue still missing
   notes: treat reduced snapshot helpers as scaffolding, not destination architecture
 

@@ -142,14 +142,17 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
    - [x] 2026-12-16 M3 stage 3a (`d069fa8`): deleted the `PendingProjectSubgraph` carrier;
      drafts accumulate directly as `ReducedProjectSubgraphEntry` (upstream `processSubGraphs`
      constructs `CONNECTION_SUBGRAPH` objects immediately); pending→entry hop gone (±0 LOC).
-   - [ ] **Milestone 3 stage 3b (direct `LiveReducedSubgraph` construction) — remaining.**
+   - [x] 2026-12-16 M3 stage 3b-i (`13676fd`): deleted `cache_derived_connection_components`
+     from `reduced.rs`; the per-occurrence pipeline is owned by
+     `connection_subgraph.rs::build_occurrence_connection_components` beside its stages.
+     5675 → 5623 lines.
+   - [ ] **Milestone 3 stage 3b-ii (direct `LiveReducedSubgraph` construction) — remaining.**
      Still converting merge output → `ConnectionComponent` → `collect_reduced_net_map` naming →
      `collect_reduced_strong_drivers` + `build_pending_reduced_subgraph_driver_connection` →
-     entry → live handles. The remaining deletions require the
-     ~1,700-line per-occurrence build in `collect_reduced_project_net_graph_from_inputs` to name
-     subgraphs from `MergeSubgraph::driver_connection` (shown-text rollback for unresolved
-     `${...}`, NC placeholders, split-bus fallbacks) and construct live handles directly.
-     Unblock path: rewrite the naming source caller-by-caller, then retire the four targets.
+     entry → live handles. Those three are upstream-shaped owners whose divergence is placement
+     + reduced projections, not existence; deletion requires the ~1,700-line per-occurrence
+     build to name subgraphs from `MergeSubgraph::driver_connection` (shown-text rollback for
+     `${...}`, NC placeholders, split-bus fallbacks), caller-by-caller.
    - [ ] **`update_item_connectivity` graduation to `connection_graph.rs` — condition not met.**
      It still consumes 12 `reduced.rs` production helpers (`collect_connection_points_for_sheet`,
      `line_item_hit_test_*`, `segment_hit_test_ius`, `connection_item_member_at`,
