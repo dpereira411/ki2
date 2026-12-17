@@ -2538,28 +2538,12 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         .iter()
         .flat_map(|schematic| schematic.screen.bus_aliases.iter().cloned())
         .collect::<Vec<_>>();
-    struct PendingProjectSubgraph {
-        driver_connection: ReducedProjectConnection,
-        chosen_driver_index: Option<usize>,
-        drivers: Vec<ReducedProjectStrongDriver>,
-        class: String,
-        has_no_connect: bool,
-        sheet_instance_path: String,
-        anchor: PointKey,
-        points: Vec<PointKey>,
-        source_items: BTreeMap<usize, BTreeSet<ConnectionMemberKind>>,
-        nodes: Vec<ReducedNetNode>,
-        base_pins: Vec<ReducedProjectBasePin>,
-        label_links: Vec<ReducedLabelLink>,
-        no_connect_points: Vec<ReducedNoConnectPoint>,
-        hier_sheet_pins: Vec<ReducedHierSheetPinLink>,
-        hier_ports: Vec<ReducedHierPortLink>,
-        bus_members: Vec<ReducedBusMember>,
-        bus_items: Vec<ReducedSubgraphWireItem>,
-        wire_items: Vec<ReducedSubgraphWireItem>,
-    }
-
-    let mut pending_subgraphs = Vec::<PendingProjectSubgraph>::new();
+    // Subgraph drafts are accumulated directly as graph entries
+    // (upstream processSubGraphs constructs CONNECTION_SUBGRAPH objects
+    // immediately); net code, class, and the resolved driver name are
+    // assigned by the Recalculate-style sweep below, so those fields are
+    // zero placeholders until that sweep runs.
+    let mut pending_subgraphs = Vec::<ReducedProjectSubgraphEntry>::new();
     // Nested by sheet instance path, reference, then pin number
     // (same lexicographic order as the former tuple key), so
     // candidate lookups borrow &str keys instead of cloning a
@@ -3304,11 +3288,24 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     adapter_seed_index.or_else(|| (!strong_drivers.is_empty()).then_some(0));
                 let pending_name = driver_connection.name.clone();
 
-                pending_subgraphs.push(PendingProjectSubgraph {
+                pending_subgraphs.push(ReducedProjectSubgraphEntry {
+                    subgraph_code: 0,
+                    code: 0,
+                    name: String::new(),
+                    resolved_connection: ReducedProjectConnection {
+                        net_code: 0,
+                        connection_type: ReducedProjectConnectionType::None,
+                        name: String::new(),
+                        local_name: String::new(),
+                        full_local_name: String::new(),
+                        sheet_instance_path: String::new(),
+                        members: Vec::new(),
+                    },
                     driver_connection,
                     chosen_driver_index,
                     drivers: strong_drivers,
                     class: class.clone(),
+                    netclasses: Default::default(),
                     has_no_connect,
                     sheet_instance_path: sheet_path.instance_path.clone(),
                     anchor: point_key(connected_component.anchor),
@@ -3323,6 +3320,11 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     bus_members,
                     bus_items,
                     wire_items,
+                    bus_neighbor_links: Vec::new(),
+                    bus_parent_links: Vec::new(),
+                    bus_parent_indexes: Vec::new(),
+                    hier_parent_index: None,
+                    hier_child_indexes: Vec::new(),
                 });
 
                 nets.entry(pending_name.clone())
@@ -3490,11 +3492,24 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 &hier_ports,
             );
 
-            pending_subgraphs.push(PendingProjectSubgraph {
+            pending_subgraphs.push(ReducedProjectSubgraphEntry {
+                subgraph_code: 0,
+                code: 0,
+                name: String::new(),
+                resolved_connection: ReducedProjectConnection {
+                    net_code: 0,
+                    connection_type: ReducedProjectConnectionType::None,
+                    name: String::new(),
+                    local_name: String::new(),
+                    full_local_name: String::new(),
+                    sheet_instance_path: String::new(),
+                    members: Vec::new(),
+                },
                 driver_connection,
                 chosen_driver_index: None,
                 drivers: Vec::new(),
                 class: String::new(),
+                netclasses: Default::default(),
                 has_no_connect: true,
                 sheet_instance_path: sheet_path.instance_path.clone(),
                 anchor: point_key(connected_component.anchor),
@@ -3509,6 +3524,11 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 bus_members: Vec::new(),
                 bus_items,
                 wire_items,
+                bus_neighbor_links: Vec::new(),
+                bus_parent_links: Vec::new(),
+                bus_parent_indexes: Vec::new(),
+                hier_parent_index: None,
+                hier_child_indexes: Vec::new(),
             });
         }
     }
@@ -3577,7 +3597,19 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     sheet_instance_path: subgraph.sheet_instance_path.clone(),
                     members: Vec::new(),
                 };
-                implicit_members.push(PendingProjectSubgraph {
+                implicit_members.push(ReducedProjectSubgraphEntry {
+                    subgraph_code: 0,
+                    code: 0,
+                    name: String::new(),
+                    resolved_connection: ReducedProjectConnection {
+                        net_code: 0,
+                        connection_type: ReducedProjectConnectionType::None,
+                        name: String::new(),
+                        local_name: String::new(),
+                        full_local_name: String::new(),
+                        sheet_instance_path: String::new(),
+                        members: Vec::new(),
+                    },
                     driver_connection: connection.clone(),
                     chosen_driver_index: Some(0),
                     drivers: vec![ReducedProjectStrongDriver {
@@ -3587,6 +3619,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                         identity: None,
                     }],
                     class: String::new(),
+                    netclasses: Default::default(),
                     has_no_connect: false,
                     sheet_instance_path: subgraph.sheet_instance_path.clone(),
                     anchor: label.at,
@@ -3601,6 +3634,11 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     bus_members: Vec::new(),
                     bus_items: Vec::new(),
                     wire_items: Vec::new(),
+                    bus_neighbor_links: Vec::new(),
+                    bus_parent_links: Vec::new(),
+                    bus_parent_indexes: Vec::new(),
+                    hier_parent_index: None,
+                    hier_child_indexes: Vec::new(),
                 });
             }
         }
@@ -3648,8 +3686,8 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     > = BTreeMap::new();
     let mut net_identities_by_name = BTreeMap::<String, ReducedProjectNetIdentity>::new();
 
-    for (subgraph_index, pending) in pending_subgraphs.into_iter().enumerate() {
-        let pending_name = pending.driver_connection.name.clone();
+    for (subgraph_index, mut subgraph) in pending_subgraphs.into_iter().enumerate() {
+        let pending_name = subgraph.driver_connection.name.clone();
         if !pending_name.is_empty() && !net_identities_by_name.contains_key(&pending_name) {
             let (class, has_no_connect) =
                 nets.get(&pending_name).cloned().unwrap_or_default();
@@ -3668,50 +3706,13 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         let resolved_name = net_identity
             .map(|net| net.name.clone())
             .unwrap_or_else(|| pending_name.clone());
-        let mut subgraph = ReducedProjectSubgraphEntry {
-            subgraph_code: subgraph_index + 1,
-            code: net_identity.map(|net| net.code).unwrap_or_default(),
-            name: String::new(),
-            resolved_connection: ReducedProjectConnection {
-                net_code: 0,
-                connection_type: ReducedProjectConnectionType::None,
-                name: String::new(),
-                local_name: String::new(),
-                full_local_name: String::new(),
-                sheet_instance_path: String::new(),
-                members: Vec::new(),
-            },
-            driver_connection: pending.driver_connection,
-            chosen_driver_index: pending.chosen_driver_index,
-            drivers: pending.drivers,
-            class: if pending.class.is_empty() {
-                net_identity
-                    .map(|net| net.class.clone())
-                    .unwrap_or_default()
-            } else {
-                pending.class
-            },
-            netclasses: Default::default(),
-            source_items: pending.source_items,
-            has_no_connect: pending.has_no_connect,
-            sheet_instance_path: pending.sheet_instance_path,
-            anchor: pending.anchor,
-            points: pending.points,
-            nodes: pending.nodes,
-            base_pins: pending.base_pins,
-            label_links: pending.label_links,
-            no_connect_points: pending.no_connect_points,
-            hier_sheet_pins: pending.hier_sheet_pins,
-            hier_ports: pending.hier_ports,
-            bus_members: pending.bus_members,
-            bus_items: pending.bus_items,
-            wire_items: pending.wire_items,
-            bus_neighbor_links: Vec::new(),
-            bus_parent_links: Vec::new(),
-            bus_parent_indexes: Vec::new(),
-            hier_parent_index: None,
-            hier_child_indexes: Vec::new(),
-        };
+        subgraph.subgraph_code = subgraph_index + 1;
+        subgraph.code = net_identity.map(|net| net.code).unwrap_or_default();
+        if subgraph.class.is_empty() {
+            subgraph.class = net_identity
+                .map(|net| net.class.clone())
+                .unwrap_or_default();
+        }
         reduced_project_effective_driver_connection_mut(&mut subgraph).name = resolved_name;
         subgraph.driver_connection = reduced_project_effective_driver_connection(&subgraph).clone();
         subgraph.sync_boundary_state_from_driver_owner();
