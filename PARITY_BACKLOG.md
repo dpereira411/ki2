@@ -111,48 +111,48 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
      inserted before the match; no intervening continue), dropped the always-`Some` adapter
      round-trip, inlined `build_adapter_item_index`. Premise correction recorded: the
      variable-name fallback in `cache_derived_connection_components` fires on real inputs
-     (probe: `intersheet_refs_group_global_labels_by_rule_area_net_class`), so
-     `reduced_project_rename_weak_conflict_subgraphs` / `reduced_project_absorb_primary_same_name_subgraphs`
-     are LIVE and were not deleted. 6839 → 6815 lines, markers 217 → 216.
+     (probe: `intersheet_refs_group_global_labels_by_rule_area_net_class`), so the
+     weak-rename/same-name-absorption passes were LIVE and stayed (until M3 stage 2).
+     6839 → 6815 lines, markers 217 → 216.
    - [x] 2026-12-16 retirement milestone 2 (`2bd8bbd`): split schematic facts from component
      synthesis — new `ReducedSchematicFacts` + `cached_schematic_facts()` built WITHOUT
      `update_item_connectivity`/`cache_derived_connection_components`; four fact-only production
      consumers rewired onto it (wire-label full names, netclass sweep, directive rule areas,
-     excluded-rule-area check). Component synthesis now serves only loader at-point resolvers.
-     Audit conclusion: `schematic_content_fingerprint`, `resolve_reduced_driver_name_candidate_on_component`,
-     `resolve_reduced_netclass_on_component`, `connection_component_at_for_sheet` are all
+     excluded-rule-area check); component synthesis now serves only loader at-point resolvers.
+     `schematic_content_fingerprint`, `resolve_reduced_driver_name_candidate_on_component`,
+     `resolve_reduced_netclass_on_component`, `connection_component_at_for_sheet` are
      load-bearing and retained. 6815 → 6861 lines (facts split added; M3/M4 must compensate).
    - [x] 2026-12-16 retirement milestone 4 (`37cfa29`): test-only DSU oracle moved out of
-     `reduced.rs` into `src/connectivity/tests/dsu_oracle.rs` (with the two test-only
+     `reduced.rs` into `src/connectivity/tests/dsu_oracle.rs` (with two test-only
      source-item-kind helpers from `sch_connection.rs`); the oracle lost its dead
-     point_snapshot/segments override parameters (all callers passed None); production dropped
-     the oracle-only `segment_source_items`/`junctions` fields on the segment view, 2 of 10
-     line-cache tuple slots, and `cache_derived_connection_components` now takes plain wire/bus
-     slices via new `collect_reduced_wire_bus_segments`. 6861 → 6115 lines.
+     point_snapshot/segments override parameters; production dropped the oracle-only
+     `segment_source_items`/`junctions` fields, 2 of 10 line-cache tuple slots, and
+     `cache_derived_connection_components` takes plain wire/bus slices. 6861 → 6115 lines.
    - [x] 2026-12-16 M3 stage 1 (`ee5e514`): layered bus/wire synthesis (the Gate-1 prerequisite)
      moved into `connection_subgraph.rs::synthesize_layered_connection_components` (identity×layer
      union-find over point snapshots, bus-neighbor gate, Absorb() survivor merge-back); the
-     bus-entry midpoint link now reads `connected_bus_items` (upstream `m_connected_bus_item`).
-     6115 → 5691 lines. Gate 1 unblock path consumed.
-   - [x] 2026-12-16 M3 stage 2 (`6d76830`): with bus-entry linking owned by `connected_bus_items`
-     the `merged_on_variable_name` fallback provably never fires (zero probes across the suite
-     + 31/31 semantic corpus), so the downstream reduced passes are dead: deleted the
-     weak-rename/same-name-absorption passes, 10 helper fns, both call sites, the fallback
-     return leg, and 23 pinning tests. 5691 → 5674 lines; markers 216 → 213.
-   - [x] 2026-12-16 M3 stage 3a (`d069fa8`): deleted the `PendingProjectSubgraph` carrier;
-     drafts accumulate directly as `ReducedProjectSubgraphEntry` (upstream `processSubGraphs`
-     constructs `CONNECTION_SUBGRAPH` objects immediately); pending→entry hop gone (±0 LOC).
-   - [x] 2026-12-16 M3 stage 3b-i (`13676fd`): deleted `cache_derived_connection_components`
-     from `reduced.rs`; the per-occurrence pipeline is owned by
-     `connection_subgraph.rs::build_occurrence_connection_components` beside its stages.
-     5675 → 5623 lines.
-   - [ ] **Milestone 3 stage 3b-ii (direct `LiveReducedSubgraph` construction) — remaining.**
-     Still converting merge output → `ConnectionComponent` → `collect_reduced_net_map` naming →
-     `collect_reduced_strong_drivers` + `build_pending_reduced_subgraph_driver_connection` →
-     entry → live handles. Those three are upstream-shaped owners whose divergence is placement
-     + reduced projections, not existence; deletion requires the ~1,700-line per-occurrence
-     build to name subgraphs from `MergeSubgraph::driver_connection` (shown-text rollback for
-     `${...}`, NC placeholders, split-bus fallbacks), caller-by-caller.
+     bus-entry midpoint link now reads `connected_bus_items` (upstream `m_connected_bus_item`);
+     6115 → 5691 lines; Gate 1 unblock path consumed. Stage 2 (`6d76830`): with bus-entry
+     linking owned by `connected_bus_items` the `merged_on_variable_name` fallback provably
+     never fires (zero probes across the suite + 31/31 semantic corpus), so the downstream
+     reduced passes are dead: deleted the weak-rename/same-name-absorption passes, 10 helper
+     fns, both call sites, the fallback return leg, 23 pinning tests; 5691 → 5674, markers 213.
+   - [x] 2026-12-16 M3 stage 3a (`d069fa8`) + 3b-i (`13676fd`): deleted the
+     `PendingProjectSubgraph` carrier (drafts accumulate directly as `ReducedProjectSubgraphEntry`)
+     and `cache_derived_connection_components` from `reduced.rs` (per-occurrence pipeline now
+     owned by `connection_subgraph.rs::build_occurrence_connection_components`); 5674 → 5623.
+   - [ ] **Milestone 3 stage 3b-ii (direct `LiveReducedSubgraph` construction) — in progress.**
+     - [x] 2026-12-17 3b-ii part 1: `collect_reduced_net_map` de-genericized (closure params
+       folded into internal closures keyed off `ReducedProjectGraphInputs`) and flattened to `Vec<ReducedNetSubgraph>` (`ReducedNetMapEntry` + its `pub(crate)`
+       re-export deleted from `mod.rs`; `ReducedNetSubgraph` gained the owned `name`).
+       5623 → 5616 lines; markers 213 (unchanged).
+     - [ ] Remaining: converting merge output → `ConnectionComponent` →
+       `collect_reduced_net_map` naming → `collect_reduced_strong_drivers` +
+       `build_pending_reduced_subgraph_driver_connection` → live handles. Those three are
+       upstream-shaped owners whose divergence is placement + reduced projections, not
+       existence; deletion requires the ~1,700-line per-occurrence build to name subgraphs
+       from `MergeSubgraph::driver_connection` (shown-text rollback for `${...}`, NC
+       placeholders, split-bus fallbacks), caller-by-caller.
    - [ ] **`update_item_connectivity` graduation to `connection_graph.rs` — condition not met.**
      It still consumes 12 `reduced.rs` production helpers (`collect_connection_points_for_sheet`,
      `line_item_hit_test_*`, `segment_hit_test_ius`, `connection_item_member_at`,

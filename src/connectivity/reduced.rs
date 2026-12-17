@@ -2012,24 +2012,42 @@ pub(super) type ReducedNetMapSymbolCache = std::cell::RefCell<
     >,
 >;
 
-pub(crate) fn collect_reduced_net_map<FName, FAllow, FReference, FValue>(
-    schematic: &Schematic,
+fn collect_reduced_net_map(
+    inputs: &ReducedProjectGraphInputs<'_>,
     components: &[ConnectionComponent],
+    schematic: &Schematic,
     sheet_path: Option<&LoadedSheetPath>,
     sheet_instance_path: &str,
-    project: Option<&crate::loader::LoadedProjectSettings>,
+    for_board: bool,
     symbol_pin_cache: &ReducedNetMapSymbolCache,
-    mut resolve_net_name: FName,
-    mut allow_symbol: FAllow,
-    mut symbol_reference: FReference,
-    mut symbol_value: FValue,
-) -> Vec<ReducedNetMapEntry>
-where
-    FName: FnMut(&ConnectionComponent) -> Option<String>,
-    FAllow: FnMut(&Symbol) -> bool,
-    FReference: FnMut(&Symbol) -> Option<String>,
-    FValue: FnMut(&Symbol) -> Option<String>,
-{
+    mut resolve_net_name: impl FnMut(&ConnectionComponent) -> Option<String>,
+) -> Vec<ReducedNetSubgraph> {
+    let allow_symbol = |symbol: &Symbol| !for_board || symbol.on_board;
+    let symbol_reference = |symbol: &Symbol| -> Option<String> {
+        let loaded_path = sheet_path?;
+        resolved_symbol_text_property_value(
+            inputs.schematics,
+            inputs.sheet_paths,
+            loaded_path,
+            inputs.project,
+            inputs.current_variant,
+            symbol,
+            "Reference",
+        )
+    };
+    let symbol_value = |symbol: &Symbol| -> Option<String> {
+        let loaded_path = sheet_path?;
+        resolved_symbol_text_property_value(
+            inputs.schematics,
+            inputs.sheet_paths,
+            loaded_path,
+            inputs.project,
+            inputs.current_variant,
+            symbol,
+            "Value",
+        )
+    };
+    let project = inputs.project;
     let mut net_map = BTreeMap::<String, Vec<ReducedNetSubgraph>>::new();
     let mut net_name_order = Vec::<String>::new();
     // Per-symbol shown reference/value + occurrence-projected pins come
@@ -2208,9 +2226,10 @@ where
         }
 
         net_map
-            .entry(net_name)
+            .entry(net_name.clone())
             .or_default()
             .push(ReducedNetSubgraph {
+                name: net_name.clone(),
                 component_index,
                 anchor: component.anchor,
                 has_no_connect: component
@@ -2237,11 +2256,7 @@ where
 
     net_name_order
         .into_iter()
-        .filter_map(|name| {
-            net_map
-                .remove(&name)
-                .map(|subgraphs| ReducedNetMapEntry { name, subgraphs })
-        })
+        .flat_map(|name| net_map.remove(&name).unwrap_or_default())
         .collect()
 }
 
@@ -2825,12 +2840,13 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         };
         let mut mapped_components = BTreeSet::new();
 
-        for entry in collect_reduced_net_map(
-            schematic,
+        for subgraph in collect_reduced_net_map(
+            &inputs,
             &components,
+            schematic,
             Some(sheet_path),
             &sheet_path.instance_path,
-            inputs.project,
+            for_board,
             &net_map_symbol_cache,
             |source_component| {
                 // Cache-adopted components are named from the adapter's
@@ -2971,354 +2987,331 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                         ));
                     }
                 }
-                resolved            },
-            |symbol| !for_board || symbol.on_board,
-            |symbol| {
-                resolved_symbol_text_property_value(
-                    inputs.schematics,
-                    inputs.sheet_paths,
-                    sheet_path,
-                    inputs.project,
-                    inputs.current_variant,
-                    symbol,
-                    "Reference",
-                )
-            },
-            |symbol| {
-                resolved_symbol_text_property_value(
-                    inputs.schematics,
-                    inputs.sheet_paths,
-                    sheet_path,
-                    inputs.project,
-                    inputs.current_variant,
-                    symbol,
-                    "Value",
-                )
+                resolved
             },
         ) {
-            for subgraph in entry.subgraphs {
-                let ReducedNetSubgraph {
-                    component_index,
-                    has_no_connect,
-                    points,
-                    nodes,
-                    mut base_pins,
-                    ..
-                } = subgraph;
-                // upstream: no per-subgraph class snapshot exists; the
-                //   effective class is assigned by the Recalculate sweep
-                //   after pending conversion (refresh pass).
-                let class = String::new();
+            let ReducedNetSubgraph {
+                name: entry_name,
+                component_index,
+                has_no_connect,
+                points,
+                nodes,
+                mut base_pins,
+                ..
+            } = subgraph;
+            // upstream: no per-subgraph class snapshot exists; the
+            //   effective class is assigned by the Recalculate sweep
+            //   after pending conversion (refresh pass).
+            let class = String::new();
 
-                mapped_components.insert(component_index);
-                let connected_component = &components[component_index];
+            mapped_components.insert(component_index);
+            let connected_component = &components[component_index];
 
-                let mut strong_drivers = collect_reduced_strong_drivers(
-                    schematic,
-                    &bus_aliases,
-                    &sheet_path.schematic_path,
-                    &sheet_path.instance_path,
-                    Some(sheet_path),
-                    &strong_driver_symbol_cache,
-                    &connected_component,
-                    &sheet_path_prefix,
-                    |label| {
-                        shown_label_text_without_connectivity(
-                            inputs.schematics,
-                            inputs.sheet_paths,
-                            sheet_path,
-                            inputs.project,
-                            inputs.current_variant,
-                            label,
-                        )
-                    },
-                    |sheet, pin| {
-                        let Some(child_sheet_path) = child_sheet_path_cached(
-                            &child_sheet_path_cache,
-                            inputs.sheet_paths,
-                            sheet_path,
-                            sheet,
-                        )
-                        else {
-                            return pin.name.clone();
-                        };
+            let mut strong_drivers = collect_reduced_strong_drivers(
+                schematic,
+                &bus_aliases,
+                &sheet_path.schematic_path,
+                &sheet_path.instance_path,
+                Some(sheet_path),
+                &strong_driver_symbol_cache,
+                &connected_component,
+                &sheet_path_prefix,
+                |label| {
+                    shown_label_text_without_connectivity(
+                        inputs.schematics,
+                        inputs.sheet_paths,
+                        sheet_path,
+                        inputs.project,
+                        inputs.current_variant,
+                        label,
+                    )
+                },
+                |sheet, pin| {
+                    let Some(child_sheet_path) = child_sheet_path_cached(
+                        &child_sheet_path_cache,
+                        inputs.sheet_paths,
+                        sheet_path,
+                        sheet,
+                    )
+                    else {
+                        return pin.name.clone();
+                    };
 
-                        shown_sheet_pin_text(
-                            inputs.schematics,
-                            inputs.sheet_paths,
-                            sheet_path,
-                            child_sheet_path,
-                            inputs.project,
-                            inputs.current_variant,
-                            None,
-                            pin,
-                        )
-                    },
-                    |symbol| !for_board || symbol.on_board,
-                    |name| {
-                        resolve_text_variables(
-                            name,
-                            &|token| {
-                                resolve_sheet_text_var(
+                    shown_sheet_pin_text(
+                        inputs.schematics,
+                        inputs.sheet_paths,
+                        sheet_path,
+                        child_sheet_path,
+                        inputs.project,
+                        inputs.current_variant,
+                        None,
+                        pin,
+                    )
+                },
+                |symbol| !for_board || symbol.on_board,
+                |name| {
+                    resolve_text_variables(
+                        name,
+                        &|token| {
+                            resolve_sheet_text_var(
+                                inputs.schematics,
+                                inputs.sheet_paths,
+                                sheet_path,
+                                inputs.project,
+                                inputs.current_variant,
+                                token,
+                                0,
+                            )
+                            .or_else(|| {
+                                resolve_schematic_text_var(
                                     inputs.schematics,
-                                    inputs.sheet_paths,
                                     sheet_path,
                                     inputs.project,
                                     inputs.current_variant,
                                     token,
-                                    0,
                                 )
-                                .or_else(|| {
-                                    resolve_schematic_text_var(
-                                        inputs.schematics,
-                                        sheet_path,
-                                        inputs.project,
-                                        inputs.current_variant,
-                                        token,
-                                    )
-                                })
-                            },
-                            0,
-                        )
-                    },
-                    |symbol| {
-                        resolved_symbol_text_property_value(
-                            inputs.schematics,
-                            inputs.sheet_paths,
-                            sheet_path,
-                            inputs.project,
-                            inputs.current_variant,
-                            symbol,
-                            "Reference",
-                        )
-                    },
-                    inputs.project,
-                );
-                // Adapter-driven chosen-driver seed (identity only;
-                // downstream name derivation for that driver is unchanged).
-                let adapter_seed_index = adapter_seed_index_for(
-                    &adapter_merged,
-                    &adapter_item_index,
-                    connected_component,
-                    &strong_drivers,
-                    schematic,
-                    sheet_path,
-                    &pin_projection_cache,
-                );
-                // Seed the pin owner with the occurrence-specific connection before
-                // the live graph binds the corresponding strong driver to it.
-                for driver in strong_drivers.iter().filter(|driver| {
-                    driver.kind == ReducedProjectDriverKind::PowerPin
-                        || (has_no_connect && driver.kind == ReducedProjectDriverKind::Pin)
-                }) {
-                    seed_project_pin_driver(&mut base_pins, driver);
-                }
-                let (label_links, no_connect_points, bus_items, wire_items) =
-                    collect_reduced_subgraph_local_membership(
-                    &bus_aliases,
-                    inputs.schematics,
-                    inputs.sheet_paths,
-                    sheet_path,
-                    schematic,
-                    inputs.project,
-                    inputs.current_variant,
-                    connected_component,
-                    split_bus_wires,
-                    &line_candidates,
-                    &wire_segments,
-                    &line_overlap_segments,
-                    &sheet_path_prefix,
-                );
-                let (hier_sheet_pins, hier_ports) = collect_reduced_subgraph_hierarchy_membership(
-                    &bus_aliases,
-                    inputs.schematics,
-                    inputs.sheet_paths,
-                    sheet_path,
-                    schematic,
-                    inputs.project,
-                    inputs.current_variant,
-                    connected_component,
-                    &sheet_path_prefix,
-                );
-                let mut bus_members = label_links
+                            })
+                        },
+                        0,
+                    )
+                },
+                |symbol| {
+                    resolved_symbol_text_property_value(
+                        inputs.schematics,
+                        inputs.sheet_paths,
+                        sheet_path,
+                        inputs.project,
+                        inputs.current_variant,
+                        symbol,
+                        "Reference",
+                    )
+                },
+                inputs.project,
+            );
+            // Adapter-driven chosen-driver seed (identity only;
+            // downstream name derivation for that driver is unchanged).
+            let adapter_seed_index = adapter_seed_index_for(
+                &adapter_merged,
+                &adapter_item_index,
+                connected_component,
+                &strong_drivers,
+                schematic,
+                sheet_path,
+                &pin_projection_cache,
+            );
+            // Seed the pin owner with the occurrence-specific connection before
+            // the live graph binds the corresponding strong driver to it.
+            for driver in strong_drivers.iter().filter(|driver| {
+                driver.kind == ReducedProjectDriverKind::PowerPin
+                    || (has_no_connect && driver.kind == ReducedProjectDriverKind::Pin)
+            }) {
+                seed_project_pin_driver(&mut base_pins, driver);
+            }
+            let (label_links, no_connect_points, bus_items, wire_items) =
+                collect_reduced_subgraph_local_membership(
+                &bus_aliases,
+                inputs.schematics,
+                inputs.sheet_paths,
+                sheet_path,
+                schematic,
+                inputs.project,
+                inputs.current_variant,
+                connected_component,
+                split_bus_wires,
+                &line_candidates,
+                &wire_segments,
+                &line_overlap_segments,
+                &sheet_path_prefix,
+            );
+            let (hier_sheet_pins, hier_ports) = collect_reduced_subgraph_hierarchy_membership(
+                &bus_aliases,
+                inputs.schematics,
+                inputs.sheet_paths,
+                sheet_path,
+                schematic,
+                inputs.project,
+                inputs.current_variant,
+                connected_component,
+                &sheet_path_prefix,
+            );
+            let mut bus_members = label_links
+                .iter()
+                .filter(|link| {
+                    matches!(
+                        link.connection.connection_type,
+                        ReducedProjectConnectionType::Bus
+                            | ReducedProjectConnectionType::BusGroup
+                    )
+                })
+                .flat_map(|link| link.connection.members.clone())
+                .collect::<Vec<_>>();
+            bus_members.extend(
+                hier_sheet_pins
                     .iter()
-                    .filter(|link| {
+                    .filter(|pin| {
                         matches!(
-                            link.connection.connection_type,
+                            pin.connection.connection_type,
                             ReducedProjectConnectionType::Bus
                                 | ReducedProjectConnectionType::BusGroup
                         )
                     })
-                    .flat_map(|link| link.connection.members.clone())
-                    .collect::<Vec<_>>();
-                bus_members.extend(
-                    hier_sheet_pins
-                        .iter()
-                        .filter(|pin| {
-                            matches!(
-                                pin.connection.connection_type,
-                                ReducedProjectConnectionType::Bus
-                                    | ReducedProjectConnectionType::BusGroup
-                            )
-                        })
-                        .flat_map(|pin| pin.connection.members.clone()),
-                );
-                bus_members.extend(
-                    hier_ports
-                        .iter()
-                        .filter(|port| {
-                            matches!(
-                                port.connection.connection_type,
-                                ReducedProjectConnectionType::Bus
-                                    | ReducedProjectConnectionType::BusGroup
-                            )
-                        })
-                        .flat_map(|port| port.connection.members.clone()),
-                );
-                bus_members.sort();
-                bus_members.dedup();
-                let mut driver_connection = build_pending_reduced_subgraph_driver_connection(
-                    schematic,
-                    &sheet_path.instance_path,
-                    &entry.name,
-                    adapter_seed_index
-                        .and_then(|i| strong_drivers.get(i))
-                        .or_else(|| strong_drivers.first()),
-                    &bus_members,
-                    &label_links,
-                    &hier_sheet_pins,
-                    &hier_ports,
-                );
-                // Adapter weak-rename adoption (PIN drivers only): when
-                // the adapter merge suffixed this group's short name for
-                // a same-occurrence weak collision, adopt the renamed
-                // entry name on the pending driver connection and on the
-                // chosen strong driver snapshot, mirroring downstream
-                // weak-rename suffix application to name/local/full.
-                if entry.name.contains("${") == false {
-                    let seed_index = adapter_seed_index
-                        .or_else(|| (!strong_drivers.is_empty()).then_some(0));
-                    if let Some(seed) = seed_index {
-                        let is_pin_driver = strong_drivers
-                            .get(seed)
-                            .is_some_and(|d| d.kind == ReducedProjectDriverKind::Pin);
-                        if is_pin_driver {
-                            if let Some(sg) = adapter_sg_for_component(
-                                &adapter_merged,
-                                &adapter_item_index,
-                                &connected_component.members,
-                            ) {
-                                let adapter_short = sg.driver_connection.short_name.clone();
-                                let local = strong_drivers[seed].connection.local_name.clone();
-                                let renamed = adapter_short.strip_prefix(&local).is_some_and(|suffix| {
-                                    suffix.len() > 1
-                                        && suffix.starts_with('_')
-                                        && suffix[1..].bytes().all(|b| b.is_ascii_digit())
-                                });
-                                if renamed && entry.name == adapter_short {
-                                    driver_connection.name = entry.name.clone();
-                                    driver_connection.full_local_name = entry.name.clone();
-                                    strong_drivers[seed].connection.name = entry.name.clone();
-                                    strong_drivers[seed].connection.full_local_name =
-                                        entry.name.clone();
-                                    strong_drivers[seed].connection.local_name =
-                                        adapter_short.clone();
-                                    // Mirror downstream weak rename: reseed the
-                                    // base pin from the suffixed driver snapshot.
-                                    let seeded_driver = strong_drivers[seed].clone();
-                                    seed_project_pin_driver(&mut base_pins, &seeded_driver);
-                                }
+                    .flat_map(|pin| pin.connection.members.clone()),
+            );
+            bus_members.extend(
+                hier_ports
+                    .iter()
+                    .filter(|port| {
+                        matches!(
+                            port.connection.connection_type,
+                            ReducedProjectConnectionType::Bus
+                                | ReducedProjectConnectionType::BusGroup
+                        )
+                    })
+                    .flat_map(|port| port.connection.members.clone()),
+            );
+            bus_members.sort();
+            bus_members.dedup();
+            let mut driver_connection = build_pending_reduced_subgraph_driver_connection(
+                schematic,
+                &sheet_path.instance_path,
+                &entry_name,
+                adapter_seed_index
+                    .and_then(|i| strong_drivers.get(i))
+                    .or_else(|| strong_drivers.first()),
+                &bus_members,
+                &label_links,
+                &hier_sheet_pins,
+                &hier_ports,
+            );
+            // Adapter weak-rename adoption (PIN drivers only): when
+            // the adapter merge suffixed this group's short name for
+            // a same-occurrence weak collision, adopt the renamed
+            // entry name on the pending driver connection and on the
+            // chosen strong driver snapshot, mirroring downstream
+            // weak-rename suffix application to name/local/full.
+            if entry_name.contains("${") == false {
+                let seed_index = adapter_seed_index
+                    .or_else(|| (!strong_drivers.is_empty()).then_some(0));
+                if let Some(seed) = seed_index {
+                    let is_pin_driver = strong_drivers
+                        .get(seed)
+                        .is_some_and(|d| d.kind == ReducedProjectDriverKind::Pin);
+                    if is_pin_driver {
+                        if let Some(sg) = adapter_sg_for_component(
+                            &adapter_merged,
+                            &adapter_item_index,
+                            &connected_component.members,
+                        ) {
+                            let adapter_short = sg.driver_connection.short_name.clone();
+                            let local = strong_drivers[seed].connection.local_name.clone();
+                            let renamed = adapter_short.strip_prefix(&local).is_some_and(|suffix| {
+                                suffix.len() > 1
+                                    && suffix.starts_with('_')
+                                    && suffix[1..].bytes().all(|b| b.is_ascii_digit())
+                            });
+                            if renamed && entry_name == adapter_short {
+                                driver_connection.name = entry_name.clone();
+                                driver_connection.full_local_name = entry_name.clone();
+                                strong_drivers[seed].connection.name = entry_name.clone();
+                                strong_drivers[seed].connection.full_local_name =
+                                    entry_name.clone();
+                                strong_drivers[seed].connection.local_name =
+                                    adapter_short.clone();
+                                // Mirror downstream weak rename: reseed the
+                                // base pin from the suffixed driver snapshot.
+                                let seeded_driver = strong_drivers[seed].clone();
+                                seed_project_pin_driver(&mut base_pins, &seeded_driver);
                             }
                         }
                     }
                 }
-                let chosen_driver_index =
-                    adapter_seed_index.or_else(|| (!strong_drivers.is_empty()).then_some(0));
-                let pending_name = driver_connection.name.clone();
+            }
+            let chosen_driver_index =
+                adapter_seed_index.or_else(|| (!strong_drivers.is_empty()).then_some(0));
+            let pending_name = driver_connection.name.clone();
 
-                pending_subgraphs.push(ReducedProjectSubgraphEntry {
-                    subgraph_code: 0,
-                    code: 0,
+            pending_subgraphs.push(ReducedProjectSubgraphEntry {
+                subgraph_code: 0,
+                code: 0,
+                name: String::new(),
+                resolved_connection: ReducedProjectConnection {
+                    net_code: 0,
+                    connection_type: ReducedProjectConnectionType::None,
                     name: String::new(),
-                    resolved_connection: ReducedProjectConnection {
-                        net_code: 0,
-                        connection_type: ReducedProjectConnectionType::None,
-                        name: String::new(),
-                        local_name: String::new(),
-                        full_local_name: String::new(),
-                        sheet_instance_path: String::new(),
-                        members: Vec::new(),
-                    },
-                    driver_connection,
-                    chosen_driver_index,
-                    drivers: strong_drivers,
-                    class: class.clone(),
-                    netclasses: Default::default(),
+                    local_name: String::new(),
+                    full_local_name: String::new(),
+                    sheet_instance_path: String::new(),
+                    members: Vec::new(),
+                },
+                driver_connection,
+                chosen_driver_index,
+                drivers: strong_drivers,
+                class: class.clone(),
+                netclasses: Default::default(),
+                has_no_connect,
+                sheet_instance_path: sheet_path.instance_path.clone(),
+                anchor: point_key(connected_component.anchor),
+                points,
+                source_items: connected_component.source_items.clone(),
+                nodes: nodes.clone(),
+                base_pins,
+                label_links,
+                no_connect_points,
+                hier_sheet_pins,
+                hier_ports,
+                bus_members,
+                bus_items,
+                wire_items,
+                bus_neighbor_links: Vec::new(),
+                bus_parent_links: Vec::new(),
+                bus_parent_indexes: Vec::new(),
+                hier_parent_index: None,
+                hier_child_indexes: Vec::new(),
+            });
+
+            nets.entry(pending_name.clone())
+                .or_insert_with(|| (class.clone(), has_no_connect));
+
+            let pushed_base_pins = &pending_subgraphs
+                .last()
+                .expect("pending subgraph just pushed")
+                .base_pins;
+            for node in nodes {
+                // The former per-node base-pin-key find fed only
+                // the write-only nets cluster removed in ddccf84;
+                // its fallback panicked iff no pushed pin existed,
+                // which this assertion preserves exactly.
+                assert!(
+                    !pushed_base_pins.is_empty(),
+                    "shared reduced net map must keep base pin identity"
+                );
+
+                let candidate = (
+                    pending_name.clone(),
+                    class.clone(),
                     has_no_connect,
-                    sheet_instance_path: sheet_path.instance_path.clone(),
-                    anchor: point_key(connected_component.anchor),
-                    points,
-                    source_items: connected_component.source_items.clone(),
-                    nodes: nodes.clone(),
-                    base_pins,
-                    label_links,
-                    no_connect_points,
-                    hier_sheet_pins,
-                    hier_ports,
-                    bus_members,
-                    bus_items,
-                    wire_items,
-                    bus_neighbor_links: Vec::new(),
-                    bus_parent_links: Vec::new(),
-                    bus_parent_indexes: Vec::new(),
-                    hier_parent_index: None,
-                    hier_child_indexes: Vec::new(),
-                });
+                );
 
-                nets.entry(pending_name.clone())
-                    .or_insert_with(|| (class.clone(), has_no_connect));
-
-                let pushed_base_pins = &pending_subgraphs
-                    .last()
-                    .expect("pending subgraph just pushed")
-                    .base_pins;
-                for node in nodes {
-                    // The former per-node base-pin-key find fed only
-                    // the write-only nets cluster removed in ddccf84;
-                    // its fallback panicked iff no pushed pin existed,
-                    // which this assertion preserves exactly.
-                    assert!(
-                        !pushed_base_pins.is_empty(),
-                        "shared reduced net map must keep base pin identity"
-                    );
-
-                    let candidate = (
-                        pending_name.clone(),
-                        class.clone(),
-                        has_no_connect,
-                    );
-
-                    let (existing_present, existing_auto_generated) = candidates
-                        .get(sheet_path.instance_path.as_str())
-                        .and_then(|by_reference| {
-                            by_reference.get(node.reference.as_str())
-                        })
-                        .and_then(|by_pin| by_pin.get(node.pin.as_str()))
-                        .map(|existing| {
-                            (true, is_auto_generated_net_name(&existing.0))
-                        })
-                        .unwrap_or((false, false));
-                    if !existing_present
-                        || (existing_auto_generated
-                            && !is_auto_generated_net_name(&candidate.0))
-                    {
-                        candidates
-                            .entry(sheet_path.instance_path.clone())
-                            .or_default()
-                            .entry(node.reference.clone())
-                            .or_default()
-                            .insert(node.pin.clone(), candidate);
-                    }
+                let (existing_present, existing_auto_generated) = candidates
+                    .get(sheet_path.instance_path.as_str())
+                    .and_then(|by_reference| {
+                        by_reference.get(node.reference.as_str())
+                    })
+                    .and_then(|by_pin| by_pin.get(node.pin.as_str()))
+                    .map(|existing| {
+                        (true, is_auto_generated_net_name(&existing.0))
+                    })
+                    .unwrap_or((false, false));
+                if !existing_present
+                    || (existing_auto_generated
+                        && !is_auto_generated_net_name(&candidate.0))
+                {
+                    candidates
+                        .entry(sheet_path.instance_path.clone())
+                        .or_default()
+                        .entry(node.reference.clone())
+                        .or_default()
+                        .insert(node.pin.clone(), candidate);
                 }
             }
         }
