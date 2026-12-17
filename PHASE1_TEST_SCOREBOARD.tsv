@@ -20,7 +20,7 @@ erc/test_erc_no_connect.cpp	ERCNoConnect	covered	erc	SCHEMATIC
 erc/test_erc_rule_area.cpp	ERCRuleAreaItemDeletion	out-of-scope	out-of-scope: marked in TEST_PARITY.md	SCHEMATIC,SCH_ITEM,SCH_SCREEN,SCH_SYMBOL
 erc/test_erc_shared_pin_multiunit.cpp	Issue1768_SharedPinDifferentNets	covered	erc	SCHEMATIC
 erc/test_erc_shared_pin_multiunit.cpp	Issue1768_NetlistPreferUserNet	covered	erc	SCHEMATIC
-erc/test_erc_shared_pin_multiunit.cpp	Issue1768_NetlistPreferUserNet_ReverseOrder	partial	erc	SCHEMATIC
+erc/test_erc_shared_pin_multiunit.cpp	Issue1768_NetlistPreferUserNet_ReverseOrder	covered	erc	SCHEMATIC
 erc/test_erc_signal_pin_to_pin.cpp	ERCSignalPinToPin	out-of-scope	out-of-scope: marked in TEST_PARITY.md	CONNECTION_GRAPH,SCHEMATIC,SCH_ITEM,SCH_PIN
 erc/test_erc_signal_pin_to_pin.cpp	ERCSignalPowerInputDrivenAcrossSignal	out-of-scope	out-of-scope: marked in TEST_PARITY.md	CONNECTION_GRAPH,SCHEMATIC,SCH_ITEM,SCH_PIN
 erc/test_erc_stacking_pins.cpp	ERCStackingPins	covered	erc	SCHEMATIC

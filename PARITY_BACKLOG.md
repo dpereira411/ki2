@@ -58,22 +58,6 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
   `src/junction_helpers.rs` with unit tests mirroring `test_junction_helpers.cpp`.
   Regressions: `tests/erc.rs::erc_four_way_junctions_issue17870_reports_six`,
   `junction_helpers::tests::*`. Verified native-vs-ki2 on bus/wire fixtures.
-- [x] ERC `erc/` QA-battery scoreboard closure (2026-12-16): all 27 previously unmapped
-  `erc/` upstream cases are mapped in `TEST_PARITY.md` — 23 equivalent, 3 out of scope
-  (the two `test_erc_signal_pin_to_pin.cpp` cases are orphaned upstream: unregistered in
-  `qa/tests/eeschema/CMakeLists.txt`, referencing a `GetPotentialSignals()` API and
-  fixtures that do not exist in the tree; `ERCRuleAreaItemDeletion` is an editor
-  delete-then-rerun pointer-lifetime regression unreachable from batch `JobSchErc`),
-  and 1 partial (`Issue1768_NetlistPreferUserNet_ReverseOrder`: missing ordering-flip +
-  `unconnected-(` duplicate unit for the private `create_base_pin_list` dedupe).
-  New `tests/erc_upstream_fixture_parity.rs` replays 14 previously unused bundled QA
-  fixtures through the full `erc::run` battery with upstream severity configs
-  (ground-pin matrix + rule toggle, 7-fixture no-connect table, single-global counts
-  issue13212→3 / erc_label_test→7, issue9367→13, issue16897 similar triplet,
-  label-not-connected table, erc_wire_endpoints→4, erc_multiple_pin_to_pin→2,
-  hierarchical totals 3/0/2, issue19646→5). No missing owning routine found: every
-  `ERC_TESTER::Test*` / `CONNECTION_GRAPH::ercCheck*` branch these cases exercise was
-  already ported; ki2 == kicad-cli 10.0.0 code-for-code on issue16897.
 - [ ] `test_lib_part.cpp::DefaultDrawings` — **Deferred (non-CLI internal API).**
   Upstream's ctor stores the 5 default fields as `SCH_FIELD` draw items;
   ki2's `LibSymbol::new` stores the same 5 defaults as properties. No Phase 1
@@ -219,13 +203,18 @@ Filter against `tools/phase1_reachability.py` to skip GUI/editor/save-as/SPICE-o
    - Standalone `bus_pci`: `pin_not_connected` (22 deterministic vs native 18–21 run-variant from
      `CompareMarkers` UB) and run-variant stub-marker wire order (ASLR pointer order). Classified
      non-deterministic in `determinism.md` — do not fit.
-   - `ERCE_UNRESOLVED_VARIABLE` marker position for text/text-box children *inside* symbols:
-     upstream (erc.cpp:300/321) places the marker at the transformed text bounding-box centre
-     (`transform(bbox.Centre()) + symbol pos`); ki2 (erc.rs:2025-2040) uses the transformed
-     symbol anchor (`project_symbol_pin_at`). Diverges only for rotated/mirrored symbols or
-     text whose box centre ≠ anchor. Found in the test_sch_symbol/label-bounding-box audit
-     (2026-12-17); unblock path: port the `GetBoundingBox()`-centre branch in the
-     unresolved-variable marker pass with a focused rotated-symbol regression.
+  - `ERCE_UNRESOLVED_VARIABLE` marker position for text/text-box children *inside* symbols:
+    **parked — not CLI-observable** (verified 2026-12-17 against kicad-cli 10.0.0 = local tree
+    `0feeca2a80`). Native ERC JSON/text-report positions come from the *linked item*
+    (`RC_ITEM::GetJsonViolation` -> `mainItem->GetPosition()`, rc_item.cpp:201), not the marker;
+    ki2's JSON/report lanes also omit positions. Source-level divergence remains (upstream
+    erc.cpp:300/321 marker = `transform(text bbox).Centre() + symbol pos`; ki2 erc.rs uses
+    `project_symbol_pin_at` on the text anchor) but has no CLI-observable surface.
+    Native multi-symbol lib-text fixtures additionally lose markers in an order/transform-
+    dependent way (fixture positions include same-length-class pairs, e.g. TS2 box (100,50)
+    and TS5 box (50,100), both x²+y²=12500) — the `determinism.md` §3 `CompareMarkers`
+    squared-length drop mechanism; do not emulate. Revisit only if a live-owner marker pass
+    makes marker positions CLI-observable.
 
 ## Sign-Off Criteria (Phase 1)
 

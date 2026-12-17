@@ -2223,7 +2223,17 @@ fn build_pin_net_names(
     pin_net_names
 }
 
-fn create_base_pin_list(
+// upstream: NETLIST_EXPORTER_BASE::createPinList/findAllUnitsOfSymbol +
+//   eraseDuplicatePins (netlist_exporter_base.cpp:215)
+// parity_status: same
+// local_kind: upstream-native
+// divergence: none for the exercised duplicate-pin preference branch; the
+//   unit walk uses the cached symbol iteration order instead of the EE_RTREE
+//   traversal order (file order on fresh loads)
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(crate) fn create_base_pin_list(
     project: &SchematicProject,
     pin_net_names: &BTreeMap<(String, String, String), String>,
     symbol: &crate::model::Symbol,
@@ -6246,5 +6256,143 @@ mod netname_unescape_tests {
             "${slash}~{space}^{slash}_{colon}"
         );
         assert_eq!(unescape_string_netname("A{unfinished"), "A{unfinished");
+    }
+}
+
+// upstream: qa erc/test_erc_shared_pin_multiunit.cpp
+//   Issue1768_NetlistPreferUserNet / _ReverseOrder — eraseDuplicatePins
+//   keeps the user-assigned net over "unconnected-(" / "Net-(" regardless
+//   of which duplicate the unit walk visits first.
+#[cfg(test)]
+mod create_base_pin_list_tests {
+    use crate::core::SchematicProject;
+    use crate::loader::load_schematic_tree;
+
+    fn project_for(generator: &str, unit_order: &str) -> SchematicProject {
+        let path = std::env::temp_dir().join(format!(
+            "ki2_base_pin_list_{}_{}.kicad_sch",
+            generator,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let unit_first = r#"(symbol
+    (lib_id "Device:DUP")
+    (at 0 0 0)
+    (unit 1)
+    (uuid "33333333-3333-3333-3333-333333333331")
+    (property "Reference" "U1" (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "DUP" (at 0 0 0) (effects (font (size 1 1))))
+    (instances (project "p" (path "/11111111-1111-1111-1111-111111111111" (reference "U1") (unit 1)))))
+  (symbol
+    (lib_id "Device:DUP")
+    (at 0 10 0)
+    (unit 2)
+    (uuid "33333333-3333-3333-3333-333333333332")
+    (property "Reference" "U1" (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "DUP" (at 0 0 0) (effects (font (size 1 1))))
+    (instances (project "p" (path "/11111111-1111-1111-1111-111111111111" (reference "U1") (unit 2)))))"#;
+        let unit_second = r#"(symbol
+    (lib_id "Device:DUP")
+    (at 0 10 0)
+    (unit 2)
+    (uuid "33333333-3333-3333-3333-333333333332")
+    (property "Reference" "U1" (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "DUP" (at 0 0 0) (effects (font (size 1 1))))
+    (instances (project "p" (path "/11111111-1111-1111-1111-111111111111" (reference "U1") (unit 2)))))
+  (symbol
+    (lib_id "Device:DUP")
+    (at 0 0 0)
+    (unit 1)
+    (uuid "33333333-3333-3333-3333-333333333331")
+    (property "Reference" "U1" (at 0 0 0) (effects (font (size 1 1))))
+    (property "Value" "DUP" (at 0 0 0) (effects (font (size 1 1))))
+    (instances (project "p" (path "/11111111-1111-1111-1111-111111111111" (reference "U1") (unit 1)))))"#;
+        let units = if unit_order == "auto_first" {
+            unit_first
+        } else {
+            unit_second
+        };
+        std::fs::write(
+            &path,
+            format!(
+                r#"(kicad_sch
+  (version 20260306)
+  (generator "{generator}")
+  (paper "A4")
+  (uuid "11111111-1111-1111-1111-111111111111")
+  (lib_symbols
+    (symbol "Device:DUP"
+      (property "Reference" "U" (id 0) (at 0 0 0) (effects (font (size 1 1))))
+      (property "Value" "DUP" (id 1) (at 0 0 0) (effects (font (size 1 1))))
+      (symbol "DUP_1_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "A" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1))))))
+      (symbol "DUP_2_1"
+        (pin passive line (at 0 0 180) (length 2.54)
+          (name "A" (effects (font (size 1 1))))
+          (number "1" (effects (font (size 1 1))))))))
+  {units}
+  (sheet_instances (path "" (page "1"))))"#
+            ),
+        )
+        .expect("write schematic");
+        let loaded = load_schematic_tree(&path).expect("load tree");
+        let _ = std::fs::remove_file(&path);
+        SchematicProject::from_load_result(loaded)
+    }
+
+    fn run(order: &str, auto_prefix: &str) -> Vec<(String, String)> {
+        let project = project_for("ki2", order);
+        let sheet_path = &project.sheet_paths[0];
+        let symbol = project.schematics[0]
+            .screen
+            .items
+            .iter()
+            .find_map(|item| match item {
+                crate::model::SchItem::Symbol(symbol)
+                    if symbol.instances.iter().any(|instance| {
+                        instance.unit == Some(1) || instance.unit == Some(2)
+                    }) =>
+                {
+                    Some(symbol.clone())
+                }
+                _ => None,
+            })
+            .expect("placed symbol");
+        let mut pin_net_names = std::collections::BTreeMap::new();
+        pin_net_names.insert(
+            (
+                sheet_path.instance_path.clone(),
+                "33333333-3333-3333-3333-333333333331".to_string(),
+                "1".to_string(),
+            ),
+            format!("{}(U1-Pad1)", auto_prefix),
+        );
+        pin_net_names.insert(
+            (
+                sheet_path.instance_path.clone(),
+                "33333333-3333-3333-3333-333333333332".to_string(),
+                "1".to_string(),
+            ),
+            "USER_NET".to_string(),
+        );
+        super::create_base_pin_list(&project, &pin_net_names, &symbol, sheet_path)
+    }
+
+    #[test]
+    fn prefers_user_net_whether_visited_first_or_last() {
+        for order in ["auto_first", "user_first"] {
+            for auto_prefix in ["unconnected-", "Net-"] {
+                let pins = run(order, auto_prefix);
+                assert_eq!(
+                    pins,
+                    vec![("1".to_string(), "USER_NET".to_string())],
+                    "order {order}, prefix {auto_prefix}"
+                );
+            }
+        }
     }
 }
