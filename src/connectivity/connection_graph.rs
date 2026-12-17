@@ -8920,10 +8920,24 @@ pub(super) fn reduced_symbol_pin_default_net_name_for_unit(
     let pin_number = pin.number.as_deref()?;
     let effective_pad_number = reduced_effective_pad_number(pin_number);
 
+    // upstream: SCH_PIN::GetDefaultNetName() assigns the "unconnected-("
+    // prefix (aForceNoConnect || PT_NC) before every naming branch,
+    // including the unannotated-symbol one.
+    let unconnected = force_no_connect || pin.electrical_type.as_deref() == Some("no_connect");
+    let prefix = if unconnected {
+        "unconnected-("
+    } else {
+        "Net-("
+    };
+
     if reference.ends_with('?') {
         let symbol_uuid = symbol.uuid.as_deref()?;
+        // upstream: SCH_PIN::GetDefaultNetName() assigns the
+        // "unconnected-(" prefix (aForceNoConnect || PT_NC) BEFORE the
+        // unannotated-symbol branch, so an unannotated NC pin is named
+        // "unconnected-(<uuid>-Pad<N>)", not "Net-(...)".
         return Some(escape_netname(format!(
-            "Net-({symbol_uuid}-Pad{effective_pad_number})"
+            "{prefix}{symbol_uuid}-Pad{effective_pad_number})"
         )));
     }
 
@@ -8935,7 +8949,6 @@ pub(super) fn reduced_symbol_pin_default_net_name_for_unit(
         .base_name
         .as_deref()
         .filter(|name| !name.is_empty() && *name != pin_number && *name != "~");
-    let unconnected = force_no_connect || pin.electrical_type.as_deref() == Some("no_connect");
     let name_is_duplicated = pin.name.as_deref().is_some_and(|shown_name| {
         unit_pins.iter().any(|other| {
             other.number.as_deref() != Some(pin_number)
@@ -8943,12 +8956,6 @@ pub(super) fn reduced_symbol_pin_default_net_name_for_unit(
                 && unconnected == (other.electrical_type.as_deref() == Some("no_connect"))
         })
     });
-
-    let prefix = if unconnected {
-        "unconnected-("
-    } else {
-        "Net-("
-    };
 
     if let Some(pin_name) = pin_name {
         let mut name = format!("{prefix}{reference}");
@@ -9026,3 +9033,69 @@ pub(super) fn label_uses_connectivity_dependent_text(label: &Label) -> bool {
     false
 }
 
+
+// upstream: SCH_PIN::GetDefaultNetName() prefix ordering
+// parity_status: same
+// local_kind: upstream-native
+#[cfg(test)]
+mod default_net_name_tests {
+    use super::*;
+
+    fn nc_pin() -> ProjectedSymbolPin {
+        ProjectedSymbolPin {
+            pin_index: 0,
+            at: [0.0, 0.0],
+            base_name: Some("NC".to_string()),
+            name: Some("NC".to_string()),
+            number: Some("1".to_string()),
+            electrical_type: Some("no_connect".to_string()),
+            visible: true,
+        }
+    }
+
+    fn unannotated_symbol(uuid: &str) -> Symbol {
+        let mut symbol = Symbol::new();
+        symbol.uuid = Some(uuid.to_string());
+        symbol
+    }
+
+    // upstream: GetDefaultNetName() assigns the "unconnected-(" prefix
+    // (aForceNoConnect || PT_NC) BEFORE the unannotated-symbol branch,
+    // so an unannotated NC pin is "unconnected-(<uuid>-Pad<N>)".
+    #[test]
+    fn unannotated_nc_pin_uses_unconnected_prefix() {
+        let symbol = unannotated_symbol("00000000-0000-0000-0000-000000000001");
+        let pin = nc_pin();
+        let name = reduced_symbol_pin_default_net_name_for_unit(
+            &symbol,
+            &pin,
+            std::slice::from_ref(&pin),
+            false,
+            Some("?"),
+            None,
+        )
+        .expect("unannotated uuid name");
+        assert_eq!(name, "unconnected-(00000000-0000-0000-0000-000000000001-Pad1)");
+    }
+
+    // Same prefix ordering for aForceNoConnect on an unannotated
+    // normal (non-NC) pin.
+    #[test]
+    fn unannotated_forced_no_connect_pin_uses_unconnected_prefix() {
+        let symbol = unannotated_symbol("00000000-0000-0000-0000-000000000002");
+        let mut pin = nc_pin();
+        pin.electrical_type = Some("passive".to_string());
+        pin.base_name = Some("IN".to_string());
+        pin.name = Some("IN".to_string());
+        let name = reduced_symbol_pin_default_net_name_for_unit(
+            &symbol,
+            &pin,
+            std::slice::from_ref(&pin),
+            true,
+            Some("?"),
+            None,
+        )
+        .expect("unannotated uuid name");
+        assert_eq!(name, "unconnected-(00000000-0000-0000-0000-000000000002-Pad1)");
+    }
+}
