@@ -2121,6 +2121,15 @@ pub(super) struct ReducedSubgraphLineCandidates<'a> {
     pub(super) bus_entries: Vec<(usize, [f64; 2], [f64; 2])>,
 }
 
+// upstream: CONNECTION_SUBGRAPH local membership + ConfigureFromLabel bus branch
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: label enumeration still starts from connected-component members
+//   and snapshot points, while the alias bus context now reads the merge
+//   subgraph's owned bus items (upstream m_items) instead of a member scan
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
 pub(super) fn collect_reduced_subgraph_local_membership(
     bus_aliases: &[crate::model::BusAlias],
     schematics: &[Schematic],
@@ -2130,6 +2139,7 @@ pub(super) fn collect_reduced_subgraph_local_membership(
     project: Option<&LoadedProjectSettings>,
     current_variant: Option<&str>,
     connected_component: &ConnectionComponent,
+    merge_subgraph: &MergeSubgraph,
     split_bus_wires: bool,
     line_candidates: &ReducedSubgraphLineCandidates,
     wire_segments: &[[[f64; 2]; 2]],
@@ -2159,6 +2169,20 @@ pub(super) fn collect_reduced_subgraph_local_membership(
     label_members.sort_by_key(|(_, index)| *index);
     label_members.dedup_by_key(|(_, index)| *index);
 
+    // upstream: ConfigureFromLabel alias branch requires a bus item among
+    //   the subgraph's m_items, not a connected-component member scan
+    let subgraph_has_bus = merge_subgraph.items.iter().any(|identity| {
+        matches!(
+            identity,
+            ConnectionItemIdentity::ScreenItem {
+                screen_item_index,
+            } if matches!(
+                schematic.screen.items.get(*screen_item_index),
+                Some(SchItem::Bus(_))
+            )
+        )
+    });
+
     let mut label_links = Vec::new();
     for (member, source_item_index) in label_members {
         let Some(SchItem::Label(label)) = schematic.screen.items.get(source_item_index) else {
@@ -2186,8 +2210,13 @@ pub(super) fn collect_reduced_subgraph_local_membership(
         let full_name = reduced_driver_full_name(&shown, source, sheet_path_prefix);
         // KiCad unescapes before ConfigureFromLabel decides if text is a bus.
         let bus_text = crate::string_utils::unescape_string_netname(&shown);
-        let text_is_bus =
-            reduced_text_is_bus_in_connected_component(schematic, connected_component, &bus_text);
+        let text_is_bus = reduced_text_has_bus_syntax(&bus_text)
+            || (schematic
+                .screen
+                .bus_aliases
+                .iter()
+                .any(|alias| alias.name.eq_ignore_ascii_case(&bus_text))
+                && subgraph_has_bus);
         let members = if text_is_bus {
             let member_sheet_prefix = if label.kind == LabelKind::Global {
                 ""

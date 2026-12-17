@@ -3478,7 +3478,14 @@ fn reduced_resolve_drivers_skips_ordinary_pin_when_lib_reference_is_private() {
         "",
         None,
         &std::cell::RefCell::new(std::collections::BTreeMap::new()),
-        &component,
+        &crate::connectivity::MergeSubgraph {
+            drivers: vec![crate::connectivity::ConnectionItemIdentity::SymbolPin {
+                screen_item_index: 0,
+                pin_index: 0,
+            }],
+            has_no_connect: false,
+            ..Default::default()
+        },
         "",
         |label| label.text.clone(),
         |_sheet, pin| pin.name.clone(),
@@ -3663,7 +3670,6 @@ fn collect_reduced_strong_drivers_prefers_global_then_local_power_over_regular_p
     .expect("write schematic");
 
     let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
-    let component = crate::connectivity::connection_component_at(&schematic, [0.0, 0.0]).expect("component");
     let drivers = crate::connectivity::collect_reduced_strong_drivers(
         &schematic,
         &schematic.screen.bus_aliases,
@@ -3671,7 +3677,24 @@ fn collect_reduced_strong_drivers_prefers_global_then_local_power_over_regular_p
         "",
         None,
         &std::cell::RefCell::new(std::collections::BTreeMap::new()),
-        &component,
+        &crate::connectivity::MergeSubgraph {
+            drivers: vec![
+                crate::connectivity::ConnectionItemIdentity::SymbolPin {
+                    screen_item_index: 0,
+                    pin_index: 0,
+                },
+                crate::connectivity::ConnectionItemIdentity::SymbolPin {
+                    screen_item_index: 1,
+                    pin_index: 0,
+                },
+                crate::connectivity::ConnectionItemIdentity::SymbolPin {
+                    screen_item_index: 2,
+                    pin_index: 0,
+                },
+            ],
+            has_no_connect: false,
+            ..Default::default()
+        },
         "",
         |label| label.text.clone(),
         |_sheet, pin| pin.name.clone(),
@@ -3760,7 +3783,6 @@ fn collect_reduced_strong_drivers_keeps_in_netlist_off_board_pin_driver() {
             });
         }
     }
-    let component = crate::connectivity::connection_component_at(&schematic, [0.0, 0.0]).expect("component");
     let drivers = crate::connectivity::collect_reduced_strong_drivers(
         &schematic,
         &schematic.screen.bus_aliases,
@@ -3768,7 +3790,14 @@ fn collect_reduced_strong_drivers_keeps_in_netlist_off_board_pin_driver() {
         "",
         None,
         &std::cell::RefCell::new(std::collections::BTreeMap::new()),
-        &component,
+        &crate::connectivity::MergeSubgraph {
+            drivers: vec![crate::connectivity::ConnectionItemIdentity::SymbolPin {
+                screen_item_index: 0,
+                pin_index: 0,
+            }],
+            has_no_connect: false,
+            ..Default::default()
+        },
         "",
         |label| label.text.clone(),
         |_sheet, pin| pin.name.clone(),
@@ -7875,6 +7904,22 @@ fn resolve_drivers_power_symbol_pin_precedence() {
             |symbol| crate::connectivity::symbol_reference_text(symbol),
             None,
         );
+        let mut subgraph_drivers = vec![crate::connectivity::ConnectionItemIdentity::SymbolPin {
+            screen_item_index: 0,
+            pin_index: 0,
+        }];
+        if include_local {
+            subgraph_drivers.push(crate::connectivity::ConnectionItemIdentity::SymbolPin {
+                screen_item_index: 1,
+                pin_index: 0,
+            });
+        }
+        if include_global {
+            subgraph_drivers.push(crate::connectivity::ConnectionItemIdentity::SymbolPin {
+                screen_item_index: if include_local { 2 } else { 1 },
+                pin_index: 0,
+            });
+        }
         let drivers = crate::connectivity::collect_reduced_strong_drivers(
             &schematic,
             &schematic.screen.bus_aliases,
@@ -7882,7 +7927,11 @@ fn resolve_drivers_power_symbol_pin_precedence() {
             "/root",
             None,
             &std::cell::RefCell::new(std::collections::BTreeMap::new()),
-            &component,
+            &crate::connectivity::MergeSubgraph {
+                drivers: subgraph_drivers,
+                has_no_connect: false,
+                ..Default::default()
+            },
             "/",
             |label| label.text.clone(),
             |_sheet, pin| pin.name.clone(),
@@ -8024,7 +8073,20 @@ fn resolve_drivers_sheet_pin_output_bias() {
         "/root",
         None,
         &std::cell::RefCell::new(std::collections::BTreeMap::new()),
-        &component,
+        &crate::connectivity::MergeSubgraph {
+            drivers: vec![
+                crate::connectivity::ConnectionItemIdentity::SheetPin {
+                    screen_item_index: 1,
+                    pin_index: 0,
+                },
+                crate::connectivity::ConnectionItemIdentity::SheetPin {
+                    screen_item_index: 1,
+                    pin_index: 1,
+                },
+            ],
+            has_no_connect: false,
+            ..Default::default()
+        },
         "/",
         |label| label.text.clone(),
         |_sheet, pin| pin.name.clone(),

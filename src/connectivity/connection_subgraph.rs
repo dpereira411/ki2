@@ -85,6 +85,8 @@ pub(crate) fn build_item_subgraphs(
         while index < memberlist.len() {
             let connected_item = memberlist[index];
             index += 1;
+            // upstream: buildItemSubGraphs() memberlist branch marks
+            //   m_no_connect when a reached item is SCH_NO_CONNECT_T.
             if is_no_connect_item(&connected_item) {
                 subgraph.has_no_connect = true;
             }
@@ -102,6 +104,21 @@ pub(crate) fn build_item_subgraphs(
                     }
                 }
             }
+        }
+
+        // upstream: CONNECTION_GRAPH::resolveAllDrivers() update_lambda
+        //   special-processing re-checks every subgraph m_items entry for
+        //   SCH_NO_CONNECT_T after the buildItemSubGraphs() memberlist
+        //   walk, so a no-connect marker that SEEDS its own subgraph
+        //   (markers sit early in SCH_SCREEN item order) still sets
+        //   m_no_connect. The walk above only covers items reached as
+        //   neighbors; the seed and any marker reached via a path that
+        //   predates the flag check are caught here. The PT_NC pin branch
+        //   of the same upstream loop is covered downstream by
+        //   reduced_symbol_pin_default_net_name_for_unit()'s
+        //   electrical-type OR, so only the marker branch is mirrored.
+        if !subgraph.has_no_connect {
+            subgraph.has_no_connect = subgraph.items.iter().any(is_no_connect_item);
         }
 
         subgraphs.push(subgraph);
@@ -131,7 +148,7 @@ pub(crate) struct MergeConnection {
     pub(crate) members: Vec<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct MergeSubgraph {
     pub(crate) code: i32,
     pub(crate) sheet: String,
