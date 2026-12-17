@@ -149,12 +149,12 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
        `projected_pin_default_net_name(..., true)`; thread-safe pin projection via the
        existing `pin_projection_cache`. Probed suite-wide: 196 markered subgraphs, zero
        naming divergences (all force-flagged pin nets start with `unconnected-(`).
-     - [ ] Remaining fallback mechanisms (probed): empty adapter short names (Path B hits
-       550 suite-wide, incl. legit hier/sheet-pin promotion) and hierarchical parent-side
-       promotion (~251) — both verified naming-PLACEMENT divergences (upstream IsDriver
-       also needs pin annotation; hier promotion is graph-level `propagateToNeighbors`).
-       The `Net-(NC-...)` placeholder is live (2 suite-wide hits, internal-only) and is
-       replaced by the live pin-name owner (`unconnected-(REF-PadN)`).
+     - [x] 2026-12-17 3b-ii part 5 (`94c0e58`): hier-label drivers in the net-map closure
+       resolve adapter-side (probe: 248 skip-class flows, 235 byte-identical, every divergence
+       a SheetPin); only SheetPin defers to the resolver. Path B hits 550 → 348 suite-wide.
+     - [ ] Remaining fallbacks (probed): empty adapter short names + sheet-pin parent-side
+       promotion (~50) — naming-PLACEMENT divergences (promotion is graph-level
+       `propagateToNeighbors`); the `Net-(NC-...)` placeholder is live (2 hits, internal-only).
    - [ ] **`update_item_connectivity` graduation to `connection_graph.rs` — condition not met.**
      It still consumes 12 `reduced.rs` production helpers shared with the M3 stage-3 path;
      moving the fn alone would be a file-only shuffle. Graduates with the 3b-ii cutover.
