@@ -5863,23 +5863,7 @@ pub(super) fn synthesize_layered_connection_components(
     point_snapshot: Option<&BTreeMap<PointKey, ConnectionPointSnapshot>>,
     segments: Option<(&[[[f64; 2]; 2]], &[[[f64; 2]; 2]])>,
     merged_adapter: &[MergeSubgraph],
-) -> (Vec<ConnectionComponent>, bool) {
-    let merged_on_variable_name = {
-    let by_code: BTreeMap<i32, &MergeSubgraph> =
-            merged_adapter.iter().map(|sg| (sg.code, sg)).collect();
-    merged_adapter.iter().any(|sg| {
-            sg.absorbed
-                && sg.absorbed_by.is_some_and(|absorber_code| {
-                    let absorber = by_code[&absorber_code];
-                    sg.driver_connection.short_name.contains("${")
-                        || absorber
-                            .secondary_connections
-                            .iter()
-                            .any(|(_, c)| c.short_name.contains("${"))
-                })
-    })
-    };
-
+) -> Vec<ConnectionComponent> {
     let universe: BTreeSet<usize> = occurrence
     .item_order
     .iter()
@@ -6132,141 +6116,126 @@ pub(super) fn synthesize_layered_connection_components(
     // absorption actually occurred. Bus-neighbor-linked (non-
     // absorbed) groups stay layered. Gate then compares against
     // the adapter survivor parent partition instead of DSU splits.
-    let (survivor_by_identity, absorbed_survivors): (
-            BTreeMap<ConnectionItemIdentity, i32>,
-            BTreeSet<i32>,
-    ) = if merged_on_variable_name {
-            (BTreeMap::new(), BTreeSet::new())
-    } else {
-            let absorbed_by_code: BTreeMap<i32, i32> = merged_adapter
-                .iter()
-                .filter_map(|sg| sg.absorbed_by.map(|root| (sg.code, root)))
-                .collect();
-            let resolve_root = |mut code: i32| {
-                while let Some(parent) = absorbed_by_code.get(&code).copied() {
-                    code = parent;
-                }
-                code
-            };
-            (
-                merged_adapter
-                    .iter()
-                    .flat_map(|sg| {
-                        let root = resolve_root(sg.code);
-                        sg.items.iter().map(move |item| (*item, root))
-                    })
-                    .collect(),
-                merged_adapter
-                    .iter()
-                    .filter(|sg| sg.absorbed)
-                    .map(|sg| resolve_root(sg.code))
-                    .collect(),
-            )
+    let absorbed_by_code: BTreeMap<i32, i32> = merged_adapter
+        .iter()
+        .filter_map(|sg| sg.absorbed_by.map(|root| (sg.code, root)))
+        .collect();
+    let resolve_root = |mut code: i32| {
+        while let Some(parent) = absorbed_by_code.get(&code).copied() {
+            code = parent;
+        }
+        code
     };
+    let (survivor_by_identity, absorbed_survivors): (
+        BTreeMap<ConnectionItemIdentity, i32>,
+        BTreeSet<i32>,
+    ) = (
+        merged_adapter
+            .iter()
+            .flat_map(|sg| {
+                let root = resolve_root(sg.code);
+                sg.items.iter().map(move |item| (*item, root))
+            })
+            .collect(),
+        merged_adapter
+            .iter()
+            .filter(|sg| sg.absorbed)
+            .map(|sg| resolve_root(sg.code))
+            .collect(),
+    );
     let layered: BTreeMap<(ConnectionItemIdentity, usize), ConnectionComponent> =
-            if merged_on_variable_name {
-                layered
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, ((identity, _layer), component))| {
-                        ((identity, index), component)
+        if absorbed_survivors.is_empty() {
+            layered
+                .into_iter()
+                .enumerate()
+                .map(|(index, ((identity, _layer), component))| {
+                    ((identity, index), component)
+                })
+                .collect()
+        } else {
+            let mut merged_layered: BTreeMap<
+                (i32, usize),
+                ConnectionComponent,
+            > = BTreeMap::new();
+            let mut survivor_component_counts: BTreeMap<i32, usize> =
+                BTreeMap::new();
+            let mut fallback_index = 0usize;
+            for (root_node, component) in layered {
+                // Bus-layer components carry bus-entry copies
+                // from many survivor groups; determine the
+                // survivor from substantive members first.
+                let survivor = component
+                    .members
+                    .iter()
+                    .filter(|m| {
+                        !matches!(
+                            m.kind,
+                            ConnectionMemberKind::BusEntry
+                                | ConnectionMemberKind::Junction
+                        )
                     })
-                    .collect()
-            } else {
-                if absorbed_survivors.is_empty() {
-                    layered
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, ((identity, _layer), component))| {
-                            ((identity, index), component)
+                    .find_map(|m| survivor_by_identity.get(&m.source_item).copied())
+                    .or_else(|| {
+                        component.members.iter().find_map(|m| {
+                            survivor_by_identity.get(&m.source_item).copied()
                         })
-                        .collect()
-                } else {
-                    let mut merged_layered: BTreeMap<
-                        (i32, usize),
-                        ConnectionComponent,
-                    > = BTreeMap::new();
-                    let mut survivor_component_counts: BTreeMap<i32, usize> =
-                        BTreeMap::new();
-                    let mut fallback_index = 0usize;
-                    for (root_node, component) in layered {
-                        // Bus-layer components carry bus-entry copies
-                        // from many survivor groups; determine the
-                        // survivor from substantive members first.
-                        let survivor = component
-                            .members
-                            .iter()
-                            .filter(|m| {
-                                !matches!(
-                                    m.kind,
-                                    ConnectionMemberKind::BusEntry
-                                        | ConnectionMemberKind::Junction
-                                )
-                            })
-                            .find_map(|m| survivor_by_identity.get(&m.source_item).copied())
-                            .or_else(|| {
-                                component.members.iter().find_map(|m| {
-                                    survivor_by_identity.get(&m.source_item).copied()
-                                })
-                            });
-                        let key = match survivor {
-                            Some(code) if absorbed_survivors.contains(&code) => {
-                                *survivor_component_counts.entry(code).or_insert(0) += 1;
-                                (code, 0usize)
-                            }
-                            _ => {
-                                fallback_index += 1;
-                                (
-                                    i32::MIN + root_node.0.screen_item_index() as i32,
-                                    fallback_index,
-                                )
-                            }
-                        };
-                        let entry =
-                            merged_layered.entry(key).or_insert_with(|| ConnectionComponent {
-                                anchor: component.anchor,
-                                members: Vec::new(),
-                                source_items: BTreeMap::new(),
-                            });
-                        for (parent, kinds) in &component.source_items {
-                            entry
-                                .source_items
-                                .entry(*parent)
-                                .or_default()
-                                .extend(kinds.iter().copied());
-                        }
-                        for member in component.members {
-                            if !entry.members.iter().any(|existing| {
-                                existing.source_item == member.source_item
-                                    && existing.kind == member.kind
-                                    && points_equal(existing.at, member.at)
-                            }) {
-                                entry.members.push(member);
-                            }
-                        }
+                    });
+                let key = match survivor {
+                    Some(code) if absorbed_survivors.contains(&code) => {
+                        *survivor_component_counts.entry(code).or_insert(0) += 1;
+                        (code, 0usize)
                     }
-                    merged_layered
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, (_, component))| {
-                            (
-                                (
-                                    component
-                                        .members
-                                        .first()
-                                        .map(|m| m.source_item)
-                                        .unwrap_or(ConnectionItemIdentity::ScreenItem {
-                                            screen_item_index: 0,
-                                        }),
-                                    index,
-                                ),
-                                component,
-                            )
-                        })
-                        .collect()
+                    _ => {
+                        fallback_index += 1;
+                        (
+                            i32::MIN + root_node.0.screen_item_index() as i32,
+                            fallback_index,
+                        )
+                    }
+                };
+                let entry =
+                    merged_layered.entry(key).or_insert_with(|| ConnectionComponent {
+                        anchor: component.anchor,
+                        members: Vec::new(),
+                        source_items: BTreeMap::new(),
+                    });
+                for (parent, kinds) in &component.source_items {
+                    entry
+                        .source_items
+                        .entry(*parent)
+                        .or_default()
+                        .extend(kinds.iter().copied());
                 }
+                for member in component.members {
+                    if !entry.members.iter().any(|existing| {
+                        existing.source_item == member.source_item
+                            && existing.kind == member.kind
+                            && points_equal(existing.at, member.at)
+                    }) {
+                        entry.members.push(member);
+                    }
+                }
+            }
+            merged_layered
+                .into_iter()
+                .enumerate()
+                .map(|(index, (_, component))| {
+                    (
+                        (
+                            component
+                                .members
+                                .first()
+                                .map(|m| m.source_item)
+                                .unwrap_or(ConnectionItemIdentity::ScreenItem {
+                                    screen_item_index: 0,
+                                }),
+                            index,
+                        ),
+                        component,
+                    )
+                })
+                .collect()
             };
-    let synthesized: Vec<ConnectionComponent> = layered.into_values().collect();
-    (synthesized, merged_on_variable_name)
+    layered.into_values().collect()
 }
 

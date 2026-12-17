@@ -1496,8 +1496,9 @@ pub(super) fn connection_item_member_at(
 //   at shared points. The DSU oracle was removed from production
 //   (cache-derived components are the sole production path; the oracle
 //   lives on in src/connectivity/tests/dsu_oracle.rs for differential
-//   tests). Downstream
-//   pending-subgraph absorption by name remains the naming authority.
+//   tests). Same-name absorption now happens on live subgraph merge
+//   output (merge_inputs_from_cache / processSubGraphs territory in
+//   connection_subgraph.rs), not on a downstream reduced pass.
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -1507,7 +1508,7 @@ pub(super) fn cache_derived_connection_components(
     sheet_path: &crate::loader::LoadedSheetPath,
     point_snapshot: Option<&BTreeMap<PointKey, ConnectionPointSnapshot>>,
     segments: Option<(&[[[f64; 2]; 2]], &[[[f64; 2]; 2]])>,
-) -> (Vec<ConnectionComponent>, Vec<MergeSubgraph>, bool) {
+) -> (Vec<ConnectionComponent>, Vec<MergeSubgraph>) {
     let is_driver = |item: &ConnectionItemIdentity| {
         matches!(
             item,
@@ -1527,7 +1528,7 @@ pub(super) fn cache_derived_connection_components(
     // Layered synthesis (Level C) and the survivor merge-back are owned by
     // connection_subgraph.rs (upstream buildItemSubGraphs/processSubGraphs
     // territory); see synthesize_layered_connection_components.
-    let (components, merged_on_variable_name) = synthesize_layered_connection_components(
+    let components = synthesize_layered_connection_components(
         occurrence,
         schematic,
         sheet_path,
@@ -1535,7 +1536,7 @@ pub(super) fn cache_derived_connection_components(
         segments,
         &merged_adapter,
     );
-    (components, merged_adapter, merged_on_variable_name)
+    (components, merged_adapter)
 }
 
 // upstream: CONNECTION_GRAPH::updateItemConnectivity() and SCH_ITEM::ConnectedItems(sheet)
@@ -2575,10 +2576,6 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         BTreeMap::new();
     let mut nc_pin_connected_points: BTreeMap<String, BTreeSet<PointKey>> = BTreeMap::new();
     let mut connected_items = ConnectedItemsCache::default();
-    // Sheet occurrences whose components came from the adapter's
-    // post-merge partition (without the variable-name fallback):
-    // downstream same-name absorption is skipped for them.
-    let mut cache_adopted_sheets: BTreeSet<String> = BTreeSet::new();
     let mut screen_indexes = BTreeMap::new();
     let net_map_symbol_cache = ReducedNetMapSymbolCache::default();
     let strong_driver_symbol_cache = ReducedStrongDriverSymbolCache::default();
@@ -2783,17 +2780,13 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             .by_occurrence
             .get(&sheet_path.instance_path)
             .expect("occurrence just inserted for this sheet");
-        let (components, adapter_merged, variable_name_fallback) =
-            cache_derived_connection_components(
-                occurrence,
-                schematic,
-                sheet_path,
-                Some(&point_snapshot),
-                Some((wire_segments, bus_segments_cached)),
-            );
-        if !variable_name_fallback {
-            cache_adopted_sheets.insert(sheet_path.instance_path.clone());
-        }
+        let (components, adapter_merged) = cache_derived_connection_components(
+            occurrence,
+            schematic,
+            sheet_path,
+            Some(&point_snapshot),
+            Some((wire_segments, bus_segments_cached)),
+        );
         let adapter_item_index = build_adapter_item_index(&adapter_merged);
         // upstream: CONNECTION_GRAPH::ercCheckDirectiveLabels gates on
         // SCH_DIRECTIVE_LABEL::IsDangling() (dangling state, no connected
@@ -3804,16 +3797,6 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         reduced_subgraphs.push(subgraph);
     }
 
-    reduced_project_rename_weak_conflict_subgraphs(
-        &mut reduced_subgraphs,
-        &mut subgraphs_by_name,
-        &mut subgraphs_by_sheet_and_name,
-        &cache_adopted_sheets,
-    );
-    reduced_project_absorb_primary_same_name_subgraphs(
-        &mut reduced_subgraphs,
-        &cache_adopted_sheets,
-    );
     assign_reduced_connected_bus_subgraph_indexes(&mut reduced_subgraphs);
     subgraphs_by_sheet_and_name =
         reduced_project_rebuild_process_name_indexes(&reduced_subgraphs).1;
