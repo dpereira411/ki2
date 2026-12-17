@@ -1797,7 +1797,6 @@ pub(super) fn projected_symbol_pins(
                 pin_index: pin.pin_index,
             },
             at: pin.at,
-            symbol_uuid: symbol.uuid.clone(),
             pin_number: pin.number,
             electrical_type: pin.electrical_type,
             is_bus_label: false,
@@ -1817,7 +1816,6 @@ pub(super) fn screen_item_connection_member(
     kind: ConnectionMemberKind,
     at: [f64; 2],
     screen_item_index: usize,
-    symbol_uuid: Option<String>,
     visible: bool,
     is_bus_label: bool,
 ) -> ConnectionMember {
@@ -1825,7 +1823,6 @@ pub(super) fn screen_item_connection_member(
         kind,
         source_item: ConnectionItemIdentity::ScreenItem { screen_item_index },
         at,
-        symbol_uuid,
         pin_number: None,
         electrical_type: None,
         is_bus_label,
@@ -1880,17 +1877,6 @@ pub(super) fn push_connection_member(
 }
 
 
-#[cfg(test)]
-pub(super) fn connection_member_matches_projected_symbol_pin(
-    member: &ConnectionMember,
-    symbol: &Symbol,
-    pin: &ProjectedSymbolPin,
-) -> bool {
-    member.kind == ConnectionMemberKind::SymbolPin
-        && member.symbol_uuid == symbol.uuid
-        && member.pin_number == pin.number
-        && points_equal(member.at, pin.at)
-}
 
 
 pub(super) fn is_auto_generated_net_name(net_name: &str) -> bool {

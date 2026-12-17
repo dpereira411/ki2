@@ -2124,7 +2124,7 @@ pub(super) struct ReducedSubgraphLineCandidates<'a> {
 
 // upstream: CONNECTION_SUBGRAPH local membership + ConfigureFromLabel bus branch
 // parity_status: partial
-// local_kind: upstream-native
+// local_kind: local-only-transitional
 // divergence: label links and wire/bus membership still ride reduced snapshots
 //   (line-candidate scans and identity-filtered snapshot points) instead of
 //   live SCH_ITEM*/SCH_CONNECTION owners on CONNECTION_SUBGRAPH

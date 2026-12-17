@@ -17,14 +17,35 @@ use crate::connectivity::reduced::{
     point_key, point_on_kicad_segment,
 };
 use crate::connectivity::sch_connection::{
-    connection_member_matches_projected_symbol_pin, projected_symbol_pin_info,
-    projected_symbol_pin_info_for_sheet, projected_symbol_pin_info_all_units,
+    projected_symbol_pin_info, projected_symbol_pin_info_for_sheet,
+    projected_symbol_pin_info_all_units,
 };
 use crate::connectivity::{
-    ConnectionComponent, ConnectionMember, ConnectionMemberKind, ConnectionPointSnapshot, PointKey,
+    ConnectionComponent, ConnectionItemIdentity, ConnectionMember, ConnectionMemberKind,
+    ConnectionPointSnapshot, PointKey,
 };
-use crate::loader::LoadedSheetPath;
+use crate::loader::{LoadedSheetPath, points_equal};
 use crate::model::{SchItem, Schematic};
+
+// Symbol-pin members carry their owning symbol by identity; derive the
+// uuid from the schematic item (the former ConnectionMember.symbol_uuid
+// field stored exactly this value).
+fn member_symbol_uuid(schematic: &Schematic, member: &ConnectionMember) -> Option<String> {
+    match &member.source_item {
+        ConnectionItemIdentity::SymbolPin {
+            screen_item_index,
+            ..
+        } => schematic
+            .screen
+            .items
+            .get(*screen_item_index)
+            .and_then(|item| match item {
+                SchItem::Symbol(symbol) => symbol.uuid.clone(),
+                _ => None,
+            }),
+        _ => None,
+    }
+}
 
 // Test-only segment view over the oracle's gathered geometry: wire/bus
 // segments, their source-item indexes, junction points, and the
@@ -462,11 +483,12 @@ pub(crate) fn collect_connection_components_with_options(
     for (point_index, (point, _)) in layered_points.iter().enumerate() {
         for member in &point.members {
             if member.kind == ConnectionMemberKind::SymbolPin {
-                if !symbol_pin_points.contains_key(&member.symbol_uuid) {
-                    symbol_pin_points.insert(member.symbol_uuid.clone(), BTreeMap::new());
+                let member_uuid = member_symbol_uuid(schematic, member);
+                if !symbol_pin_points.contains_key(&member_uuid) {
+                    symbol_pin_points.insert(member_uuid.clone(), BTreeMap::new());
                 }
                 let by_number = symbol_pin_points
-                    .get_mut(&member.symbol_uuid)
+                    .get_mut(&member_uuid)
                     .expect("symbol-pin-points uuid bucket just ensured");
                 if !by_number.contains_key(&member.pin_number) {
                     by_number.insert(member.pin_number.clone(), BTreeMap::new());
@@ -517,9 +539,10 @@ pub(crate) fn collect_connection_components_with_options(
                                 .members
                                 .iter()
                                 .any(|member| {
-                                    connection_member_matches_projected_symbol_pin(
-                                        member, symbol, pin,
-                                    )
+                                    member.kind == ConnectionMemberKind::SymbolPin
+                                        && member_symbol_uuid(schematic, member) == symbol.uuid
+                                        && member.pin_number == pin.number
+                                        && points_equal(member.at, pin.at)
                                 })
                         })
                         .collect::<Vec<_>>()
@@ -577,11 +600,11 @@ pub(crate) fn collect_connection_components_with_options(
                                         .members
                                         .iter()
                                         .any(|member| {
-                                            connection_member_matches_projected_symbol_pin(
-                                                member,
-                                                symbol,
-                                                target_pin,
-                                            )
+                                            member.kind == ConnectionMemberKind::SymbolPin
+                                                && member_symbol_uuid(schematic, member)
+                                                    == symbol.uuid
+                                                && member.pin_number == target_pin.number
+                                                && points_equal(member.at, target_pin.at)
                                         })
                                 })
                                 .collect::<Vec<_>>()
@@ -634,7 +657,6 @@ pub(crate) fn collect_connection_components_with_options(
     for (index, (point, _)) in layered_points.into_iter().enumerate() {
         let root = dsu.find(index);
         let entry = groups.entry(root).or_insert_with(|| ConnectionComponent {
-            anchor: point.at,
             members: Vec::new(),
             source_items: BTreeMap::new(),
         });
@@ -683,7 +705,8 @@ pub(crate) fn collect_connection_components_with_options(
         }
         let jumper_linked_nc = |members: &[ConnectionMember], index: usize| -> bool {
             let member = &members[index];
-            let (Some(uuid), Some(number)) = (&member.symbol_uuid, &member.pin_number) else {
+            let member_uuid = member_symbol_uuid(schematic, member);
+            let (Some(uuid), Some(number)) = (&member_uuid, &member.pin_number) else {
                 return false;
             };
             let Some(symbol_index) = symbol_index_by_uuid.get(uuid) else {
@@ -697,7 +720,7 @@ pub(crate) fn collect_connection_components_with_options(
             };
             members.iter().enumerate().any(|(other_index, other)| {
                 other_index != index
-                    && other.symbol_uuid.as_ref() == Some(uuid)
+                    && member_symbol_uuid(schematic, other).as_ref() == Some(uuid)
                     && match &other.pin_number {
                         Some(other_number) => {
                             (lib.duplicate_pin_numbers_are_jumpers && other_number == number)
@@ -738,11 +761,12 @@ pub(crate) fn collect_connection_components_with_options(
         // cloning an Option<String> per drained member.
         let kept_symbol_uuids: BTreeSet<String> = kept
             .iter()
-            .filter_map(|m| m.symbol_uuid.clone())
+            .filter_map(|m| member_symbol_uuid(schematic, m))
             .collect();
         group.members = kept;
         for member in drained {
-            if let Some(uuid) = &member.symbol_uuid {
+            let member_uuid = member_symbol_uuid(schematic, &member);
+            if let Some(uuid) = &member_uuid {
                 if !kept_symbol_uuids.contains(uuid.as_str()) {
                     if let Some(symbol_index) = symbol_index_by_uuid.get(uuid) {
                         if let Some(kinds) = group.source_items.get_mut(symbol_index) {
@@ -760,7 +784,7 @@ pub(crate) fn collect_connection_components_with_options(
             }
             let mut source_items: BTreeMap<usize, BTreeSet<ConnectionMemberKind>> =
                 BTreeMap::new();
-            if let Some(uuid) = &member.symbol_uuid {
+            if let Some(uuid) = &member_uuid {
                 if let Some(symbol_index) = symbol_index_by_uuid.get(uuid) {
                     source_items
                         .entry(*symbol_index)
@@ -769,7 +793,6 @@ pub(crate) fn collect_connection_components_with_options(
                 }
             }
             singletons.push(ConnectionComponent {
-                anchor: member.at,
                 members: vec![member],
                 source_items,
             });

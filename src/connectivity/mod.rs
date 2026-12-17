@@ -116,8 +116,6 @@ pub(crate) struct ConnectionMember {
     // Distinguishes child SCH_PIN/SCH_SHEET_PIN owners from their parent screen item.
     pub(in crate::connectivity) source_item: ConnectionItemIdentity,
     pub(crate) at: [f64; 2],
-    #[allow(dead_code)]
-    pub(crate) symbol_uuid: Option<String>,
     pub(crate) pin_number: Option<String>,
     pub(crate) electrical_type: Option<String>,
     pub(in crate::connectivity) is_bus_label: bool,
@@ -134,8 +132,6 @@ pub(crate) struct ConnectionPointSnapshot {
 #[derive(Clone, Debug)]
 #[cfg(test)]
 pub(crate) struct ConnectionComponent {
-    #[allow(dead_code)]
-    pub(crate) anchor: [f64; 2],
     pub(crate) members: Vec<ConnectionMember>,
     pub(crate) source_items: BTreeMap<usize, BTreeSet<ConnectionMemberKind>>,
 }
