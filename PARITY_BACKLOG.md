@@ -151,10 +151,10 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
        naming divergences (all force-flagged pin nets start with `unconnected-(`).
      - [ ] Remaining fallback mechanisms (probed): empty adapter short names (Path B hits
        550 suite-wide, incl. legit hier/sheet-pin promotion) and hierarchical parent-side
-       promotion (~251) — both verified naming-PLACEMENT divergences:
-       `SCH_CONNECTION::IsDriver()` (sch_connection.cpp:320) also requires pin annotation;
-       hier promotion is graph-level `propagateToNeighbors`. Deleting the three owners
-       needs the pin-name + hier-propagation owners.
+       promotion (~251) — both verified naming-PLACEMENT divergences (upstream IsDriver
+       also needs pin annotation; hier promotion is graph-level `propagateToNeighbors`).
+       The `Net-(NC-...)` placeholder is live (2 suite-wide hits, internal-only) and is
+       replaced by the live pin-name owner (`unconnected-(REF-PadN)`).
    - [ ] **`update_item_connectivity` graduation to `connection_graph.rs` — condition not met.**
      It still consumes 12 `reduced.rs` production helpers shared with the M3 stage-3 path;
      moving the fn alone would be a file-only shuffle. Graduates with the 3b-ii cutover.
