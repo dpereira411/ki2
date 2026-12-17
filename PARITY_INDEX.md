@@ -94,13 +94,14 @@ Allowed `local_kind` values:
       `PendingProjectSubgraph` carrier (drafts are entries from birth) and
       the `cache_derived_connection_components` wrapper (pipeline owned by
       `build_occurrence_connection_components`). Net: 6115 → 5623 lines in
-      `reduced.rs`; `local-only-transitional` markers 216 → 213. 3b-ii parts 1–2
+      `reduced.rs`; `local-only-transitional` markers 216 → 213. 3b-ii parts 1–3
       (2026-12-17): `collect_reduced_net_map` de-genericized + flattened to
       `Vec<ReducedNetSubgraph>`; `ReducedNetMapEntry` deleted from `mod.rs`
-      (5623 → 5616); adapter driver names (`merge_inputs_from_cache::
-      derived_name`) resolve shown text per upstream `driverName` (`76a96f8`).
-      Remaining: M3 stage 3b-ii direct `LiveReducedSubgraph` construction
-      (see `PARITY_BACKLOG.md`).
+      (5623 → 5621); adapter driver names (`merge_inputs_from_cache::
+      derived_name`) resolve shown text per upstream `driverName` (`76a96f8`);
+      the net-map closure's `${...}` fall-through deleted as provably dead
+      (`f157c75`). Remaining: M3 stage 3b-ii direct `LiveReducedSubgraph`
+      construction (see `PARITY_BACKLOG.md`).
   blocker: fuller live `SCH_CONNECTION` / `CONNECTION_SUBGRAPH` analogue still missing
   notes: treat reduced snapshot helpers as scaffolding, not destination architecture
 

@@ -143,18 +143,18 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
        `Vec<ReducedNetSubgraph>`; `ReducedNetMapEntry` + re-export deleted from `mod.rs`;
        `ReducedNetSubgraph` gained the owned `name`. 5623 -> 5616 lines; markers 213.
      - [x] 2026-12-17 3b-ii part 2 (`76a96f8`): adapter driver names resolve shown text
-       (upstream `CONNECTION_SUBGRAPH::driverName`): `derived_name` uses
-       `shown_label_text_without_connectivity` / `reduced_shown_sheet_pin_text`; bus-vector
-       members parse the shown driver name (`ConfigureFromLabel` over `GetNameForDriver`).
-       Probed: naming-fallback `${...}` mechanism shrank 142 -> 21 hits suite-wide; those 21
-       (`REF${#}`, `${param}`, `${UNKNOWN_PIN}`) resolve identically in both paths.
+       (upstream `CONNECTION_SUBGRAPH::driverName`): `derived_name` uses shown-text
+       resolvers and bus-vector members parse the shown driver name (`ConfigureFromLabel`
+       over `GetNameForDriver`). Probed: fallback `${...}` mechanism 142 -> 21 hits, all
+       byte-identical. Part 3 (`f157c75`): the closure's `${...}` fall-through is provably
+       dead and deleted; hier/sheet-pin promotion remains.
      - [ ] Remaining fallback mechanisms (probed): empty adapter short names (~290) and
-       hierarchical parent-side promotion (~251). Verified against upstream: both are
-       naming-PLACEMENT divergences — `SCH_CONNECTION::IsDriver()` (sch_connection.cpp:320)
-       also requires pin annotation; `unconnected-(REF-Pad)` names are exporter-side
+       hierarchical parent-side promotion (~251) — both verified naming-PLACEMENT
+       divergences: `SCH_CONNECTION::IsDriver()` (sch_connection.cpp:320) also requires pin
+       annotation; `unconnected-(REF-Pad)` names are exporter-side
        `GetDefaultNetName(forceNoConnect)` upstream vs net-map-side here; hier promotion is
-       graph-level `propagateToNeighbors`. Deleting the three net-map/strong-driver owners
-       needs the pin-name + hier-propagation owners.
+       graph-level `propagateToNeighbors`. Deleting the three owners needs the pin-name +
+       hier-propagation owners.
    - [ ] **`update_item_connectivity` graduation to `connection_graph.rs` — condition not met.**
      It still consumes 12 `reduced.rs` production helpers shared with the M3 stage-3 path;
      moving the fn alone would be a file-only shuffle. Graduates with the 3b-ii cutover.
