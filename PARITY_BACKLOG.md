@@ -129,21 +129,35 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
      the oracle-only `segment_source_items`/`junctions` fields on the segment view, 2 of 10
      line-cache tuple slots, and `cache_derived_connection_components` now takes plain wire/bus
      slices via new `collect_reduced_wire_bus_segments`. 6861 → 6115 lines.
-   - [ ] **Milestone 3 (round-trip elimination) — blocked (Gate 1–3 prerequisite).** Cutting
-     `build_item_subgraphs`+`merge_inputs_from_cache` over to feed `LiveReducedSubgraph` without
-     the `ConnectionComponent`/`PendingSubgraph` round-trip requires porting the layered
-     bus/wire split + shown-text-rollback semantics (currently re-derived in
-     `cache_derived_connection_components`: identity×layer union-find over point snapshots,
-     bus-neighbor code linking, variable-name fallback) into the live subgraph owner first.
-     The pipeline is behavior-pinned by ~200 connectivity tests + 31/31 semantic corpus; the
-     layered split semantics in the adapter's `MergeSubgraph` partition are the missing piece.
-     Unblock path: port layered split into the live `CONNECTION_SUBGRAPH` owner (Gate 1), then
-     retire `collect_reduced_net_map` and the `PendingSubgraph` builder as callers migrate.
+   - [x] 2026-12-16 M3 stage 1 (`ee5e514`): layered bus/wire synthesis (the Gate-1 prerequisite)
+     moved out of `cache_derived_connection_components` into
+     `connection_subgraph.rs::synthesize_layered_connection_components` (identity×layer
+     union-find over point snapshots, bus-neighbor gate, Absorb() survivor merge-back);
+     the bus-entry midpoint link now reads `connected_bus_items` (upstream
+     `m_connected_bus_item`) instead of a geometric bus-segment rescan.
+     6115 → 5691 lines. Gate 1 unblock path consumed.
+   - [x] 2026-12-16 M3 stage 2 (`6d76830`): with bus-entry linking owned by
+     `connected_bus_items`, the `merged_on_variable_name` fallback provably never fires
+     (zero probes across 1351 tests + 31/31 semantic corpus) and cache adoption is
+     unconditional, so the downstream reduced passes are dead: deleted
+     `reduced_project_rename_weak_conflict_subgraphs`,
+     `reduced_project_absorb_primary_same_name_subgraphs`, 8 helper fns,
+     `push_unique`/`append_unique`, both production call sites, the fallback return leg,
+     and the 23 tests pinning the loops. 5691 → 5674 lines; `local-only-transitional`
+     markers 216 → 213 (mod.rs 10 → 6).
+   - [ ] **Milestone 3 stage 3 (direct `LiveReducedSubgraph` construction) — remaining.**
+     Still converting merge output → `ConnectionComponent` → `collect_reduced_net_map` naming →
+     `collect_reduced_strong_drivers` + `build_pending_reduced_subgraph_driver_connection` →
+     `PendingProjectSubgraph` → entry → live handles. The remaining deletions require the
+     ~1,700-line per-occurrence build in `collect_reduced_project_net_graph_from_inputs` to name
+     subgraphs from `MergeSubgraph::driver_connection` (shown-text rollback for unresolved
+     `${...}`, NC placeholders, split-bus fallbacks) and construct live handles directly.
+     Unblock path: rewrite the naming source caller-by-caller, then retire the four targets.
    - [ ] **`update_item_connectivity` graduation to `connection_graph.rs` — condition not met.**
-     It still consumes reduced-snapshot production owners (`collect_connection_points_for_sheet`,
-     `member_kind_for_line`, `point_on_kicad_segment`, `collect_connection_points_for_sheet`
-     snapshots) shared with the M3-blocked `cache_derived_connection_components` path; moving
-     the fn alone would be a file-only shuffle. Graduates with the Gate 1–3 cutover.
+     It still consumes 12 `reduced.rs` production helpers (`collect_connection_points_for_sheet`,
+     `line_item_hit_test_*`, `segment_hit_test_ius`, `connection_item_member_at`,
+     `member_kind_for_line`, projected-pin naming, …) shared with the M3 stage-3 path; moving
+     the fn alone would be a file-only shuffle. Graduates with the stage-3 cutover.
 
 ### Priority 3 — CLI-reachable blocked upstream clusters
 Filter against `tools/phase1_reachability.py` to skip GUI/editor/save-as/SPICE-only cases:
@@ -183,10 +197,12 @@ Filter against `tools/phase1_reachability.py` to skip GUI/editor/save-as/SPICE-o
    - **Unblock path:** ~~Move DSU to `#[cfg(test)]`~~ (done 2026-12-16) →
      ~~move the test-only DSU oracle out of `reduced.rs`~~ (done 2026-12-16,
      `37cfa29`: oracle + segment views now live in `src/connectivity/tests/dsu_oracle.rs`;
-     production line cache and segment views shrank with it) → port layered bus/wire
-     split into the live `CONNECTION_SUBGRAPH` owner (Gate 1) → cut over
-     `build_item_subgraphs` / `Absorb()` / driver resolution onto live cache-backed
-     subgraphs → delete superseded helpers in `reduced.rs` (M3 round-trip elimination).
+     production line cache and segment views shrank with it) →
+     ~~port layered bus/wire split into the live `CONNECTION_SUBGRAPH` owner~~ (done 2026-12-16,
+     `ee5e514`: `synthesize_layered_connection_components` in `connection_subgraph.rs`;
+     bus-entry link reads `connected_bus_items`) → delete dead weak-rename/absorption passes
+     (done 2026-12-16, `6d76830`) → direct `LiveReducedSubgraph` construction from merge output
+     (M3 stage 3 above) → graduate `update_item_connectivity`.
 
 2. **Full library plugin/cache ownership (`src/symbol_library.rs`)**
    - **Blocker:** Global/project tables and `LIB_DATA` status caching exist, but full KiCad
