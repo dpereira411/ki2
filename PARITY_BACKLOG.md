@@ -130,25 +130,22 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
      line-cache tuple slots, and `cache_derived_connection_components` now takes plain wire/bus
      slices via new `collect_reduced_wire_bus_segments`. 6861 → 6115 lines.
    - [x] 2026-12-16 M3 stage 1 (`ee5e514`): layered bus/wire synthesis (the Gate-1 prerequisite)
-     moved out of `cache_derived_connection_components` into
-     `connection_subgraph.rs::synthesize_layered_connection_components` (identity×layer
-     union-find over point snapshots, bus-neighbor gate, Absorb() survivor merge-back);
-     the bus-entry midpoint link now reads `connected_bus_items` (upstream
-     `m_connected_bus_item`) instead of a geometric bus-segment rescan.
+     moved into `connection_subgraph.rs::synthesize_layered_connection_components` (identity×layer
+     union-find over point snapshots, bus-neighbor gate, Absorb() survivor merge-back); the
+     bus-entry midpoint link now reads `connected_bus_items` (upstream `m_connected_bus_item`).
      6115 → 5691 lines. Gate 1 unblock path consumed.
-   - [x] 2026-12-16 M3 stage 2 (`6d76830`): with bus-entry linking owned by
-     `connected_bus_items`, the `merged_on_variable_name` fallback provably never fires
-     (zero probes across 1351 tests + 31/31 semantic corpus) and cache adoption is
-     unconditional, so the downstream reduced passes are dead: deleted
-     `reduced_project_rename_weak_conflict_subgraphs`,
-     `reduced_project_absorb_primary_same_name_subgraphs`, 8 helper fns,
-     `push_unique`/`append_unique`, both production call sites, the fallback return leg,
-     and the 23 tests pinning the loops. 5691 → 5674 lines; `local-only-transitional`
-     markers 216 → 213 (mod.rs 10 → 6).
-   - [ ] **Milestone 3 stage 3 (direct `LiveReducedSubgraph` construction) — remaining.**
+   - [x] 2026-12-16 M3 stage 2 (`6d76830`): with bus-entry linking owned by `connected_bus_items`
+     the `merged_on_variable_name` fallback provably never fires (zero probes across the suite
+     + 31/31 semantic corpus), so the downstream reduced passes are dead: deleted the
+     weak-rename/same-name-absorption passes, 10 helper fns, both call sites, the fallback
+     return leg, and 23 pinning tests. 5691 → 5674 lines; markers 216 → 213.
+   - [x] 2026-12-16 M3 stage 3a (`d069fa8`): deleted the `PendingProjectSubgraph` carrier;
+     drafts accumulate directly as `ReducedProjectSubgraphEntry` (upstream `processSubGraphs`
+     constructs `CONNECTION_SUBGRAPH` objects immediately); pending→entry hop gone (±0 LOC).
+   - [ ] **Milestone 3 stage 3b (direct `LiveReducedSubgraph` construction) — remaining.**
      Still converting merge output → `ConnectionComponent` → `collect_reduced_net_map` naming →
      `collect_reduced_strong_drivers` + `build_pending_reduced_subgraph_driver_connection` →
-     `PendingProjectSubgraph` → entry → live handles. The remaining deletions require the
+     entry → live handles. The remaining deletions require the
      ~1,700-line per-occurrence build in `collect_reduced_project_net_graph_from_inputs` to name
      subgraphs from `MergeSubgraph::driver_connection` (shown-text rollback for unresolved
      `${...}`, NC placeholders, split-bus fallbacks) and construct live handles directly.
