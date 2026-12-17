@@ -2913,3 +2913,25 @@ Fuller pin-to-pin exactness:
   2. widen the remaining exercised KiCad ERC settings surface only where that ranking needs it
   3. continue replacing reduced carriers with the fuller live pin / `SCH_CONNECTION` /
      `CONNECTION_SUBGRAPH` owner where reduced pin context still limits strict parity
+
+## Archived `Milestone 3 stage 3b-ii` part details (through 2026-12-17, pre-part-7)
+
+- 2026-12-17 3b-ii part 1: `collect_reduced_net_map` de-genericized (closure params
+  folded into internal closures keyed off `ReducedProjectGraphInputs`) and flattened to
+  `Vec<ReducedNetSubgraph>`; `ReducedNetMapEntry` + re-export deleted from `mod.rs`;
+  `ReducedNetSubgraph` gained the owned `name`. 5623 -> 5616 lines; markers 213.
+- 2026-12-17 3b-ii part 2 (`76a96f8`): adapter driver names resolve shown text
+  (upstream `CONNECTION_SUBGRAPH::driverName`): `derived_name` uses shown-text
+  resolvers and bus-vector members parse the shown driver name (`ConfigureFromLabel`
+  over `GetNameForDriver`). Probed: fallback `${...}` mechanism 142 -> 21 hits, all
+  byte-identical. Part 3 (`f157c75`): the closure's `${...}` fall-through is provably
+  dead and deleted; hier/sheet-pin promotion remains.
+- 2026-12-17 3b-ii part 4 (`2b6a819`): ported `driverName()` forceNoConnect —
+  `MergeSubgraph.has_no_connect` (from `BuiltItemSubgraph` marker state, OR-merged in
+  `absorb()`), applied in the `SymbolPin` branch after the power branch via
+  `projected_pin_default_net_name(..., true)`; thread-safe pin projection via the
+  existing `pin_projection_cache`. Probed suite-wide: 196 markered subgraphs, zero
+  naming divergences (all force-flagged pin nets start with `unconnected-(`).
+- 2026-12-17 3b-ii parts 5+6 (`94c0e58`, `5dcefd4`): hier-label and sheet-pin drivers
+  in the net-map closure resolve adapter-side (probe: only 11 of 248 skip-class flows
+  diverged, all absorbed by the graph-level sweep). Path B hits 550 → 297 suite-wide.

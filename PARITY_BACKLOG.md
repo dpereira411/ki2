@@ -133,25 +133,24 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
      `cache_derived_connection_components` (per-occurrence pipeline now owned by
      `connection_subgraph.rs::build_occurrence_connection_components`); 5674 → 5623.
    - [ ] **Milestone 3 stage 3b-ii (direct `LiveReducedSubgraph` construction) — in progress.**
-     - [x] 2026-12-17 3b-ii part 1: `collect_reduced_net_map` de-genericized (closure params
-       folded into internal closures keyed off `ReducedProjectGraphInputs`) and flattened to
-       `Vec<ReducedNetSubgraph>`; `ReducedNetMapEntry` + re-export deleted from `mod.rs`;
-       `ReducedNetSubgraph` gained the owned `name`. 5623 -> 5616 lines; markers 213.
-     - [x] 2026-12-17 3b-ii part 2 (`76a96f8`): adapter driver names resolve shown text
-       (upstream `CONNECTION_SUBGRAPH::driverName`): `derived_name` uses shown-text
-       resolvers and bus-vector members parse the shown driver name (`ConfigureFromLabel`
-       over `GetNameForDriver`). Probed: fallback `${...}` mechanism 142 -> 21 hits, all
-       byte-identical. Part 3 (`f157c75`): the closure's `${...}` fall-through is provably
-       dead and deleted; hier/sheet-pin promotion remains.
-     - [x] 2026-12-17 3b-ii part 4 (`2b6a819`): ported `driverName()` forceNoConnect —
-       `MergeSubgraph.has_no_connect` (from `BuiltItemSubgraph` marker state, OR-merged in
-       `absorb()`), applied in the `SymbolPin` branch after the power branch via
-       `projected_pin_default_net_name(..., true)`; thread-safe pin projection via the
-       existing `pin_projection_cache`. Probed suite-wide: 196 markered subgraphs, zero
-       naming divergences (all force-flagged pin nets start with `unconnected-(`).
-     - [x] 2026-12-17 3b-ii parts 5+6 (`94c0e58`, `5dcefd4`): hier-label and sheet-pin drivers
-       in the net-map closure resolve adapter-side (probe: only 11 of 248 skip-class flows
-       diverged, all absorbed by the graph-level sweep). Path B hits 550 → 297 suite-wide.
+     - [x] 2026-12-17 3b-ii parts 1–6 (details in `PARITY_BACKLOG_ARCHIVE.md`): net-map
+       de-genericization + owned names; adapter driver names resolve shown text
+       (`driverName()` incl. forceNoConnect and hier-label/sheet-pin drivers).
+     - [x] 2026-12-17 3b-ii part 7 (outer-loop cutover): `collect_reduced_net_map` and the
+       driverless pass iterate the non-absorbed `MergeSubgraph` list from
+       `merge_inputs_from_cache` as their outer loop; `synthesize_layered_connection_components`
+       now builds one layered component per non-absorbed subgraph (1-to-1 driver, items, bus
+       links, `driverName()`), deleting the bus-linked DSU group merge, the Absorb() survivor
+       merge-back (absorbed items already ride in the survivor's item set), and the
+       `adapter_sg_for_component`/`adapter_seed_index_for`/`build_adapter_item_index`
+       component→subgraph bridges (chosen-driver seed joins via
+       `adapter_seed_index_for_subgraph` on the owning subgraph directly). The bus-entry
+       1-to-N component↔subgraph mismatch is gone: a bus entry joins its wire-side subgraph;
+       the bus link stays in the occurrence's `connected_bus_items` map
+       (`m_connected_bus_item`). Tests updated to the per-subgraph invariant
+       (`layered_synthesis_entry_joins_wire_subgraph_not_bus`, bus_connection fixture wire
+       share). Suite + clippy `-D warnings` + `just ci` + `compare_netlists.py --semantic`
+       31/31 green.
      - [ ] Remaining fallbacks (probed): 297 Path B hits are all no-short-name components
        (256 no-adapter-driver NC/label-only singletons, 29 empty-short screen-chosen, NC
        placeholder 2 hits) — the live pin-name owner replaces them.

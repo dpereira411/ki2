@@ -3260,7 +3260,7 @@ fn live_label_name_caches_use_shown_text_names() {
 //   processSubGraphs() m_connected_bus_item bus linking (Stage 1 owner:
 //   connection_subgraph.rs::synthesize_layered_connection_components)
 #[test]
-fn layered_synthesis_links_bus_entry_across_bus_and_wire_layers() {
+fn layered_synthesis_entry_joins_wire_subgraph_not_bus() {
     // Bus along y=0 (item 0), bus entry at the bus midpoint (item 1,
     // wire side hanging down to y=-2.54), wire along y=-2.54 (item 2).
     let schematic = Schematic {
@@ -3363,18 +3363,20 @@ fn layered_synthesis_links_bus_entry_across_bus_and_wire_layers() {
                 && component.source_items.get(&b).is_some_and(|kinds| kinds.contains(&kb))
         })
     };
-    // Bus entry joins the bus on the bus layer (midpoint m_connected_bus_item
-    // linking) and the wire on the wire layer, but bus and wire never share
-    // a component: the layered split keeps them apart.
-    assert!(
-        has_pair(1, crate::connectivity::ConnectionMemberKind::BusEntry,
-                 0, crate::connectivity::ConnectionMemberKind::Bus),
-        "bus entry must share a component with the bus: {components:#?}"
-    );
+    // M3 stage 3b-ii: one component per non-absorbed MergeSubgraph. The
+    // entry item joins the wire-side subgraph through its ConnectedItems
+    // edge; the bus-side link is the occurrence's connected_bus_items
+    // midpoint map (m_connected_bus_item), not subgraph membership, so
+    // the bus stays its own component.
     assert!(
         has_pair(1, crate::connectivity::ConnectionMemberKind::BusEntry,
                  2, crate::connectivity::ConnectionMemberKind::Wire),
         "bus entry must share a component with the wire: {components:#?}"
+    );
+    assert!(
+        !has_pair(1, crate::connectivity::ConnectionMemberKind::BusEntry,
+                  0, crate::connectivity::ConnectionMemberKind::Bus),
+        "bus entry must not join the bus component: {components:#?}"
     );
     assert!(
         !has_pair(0, crate::connectivity::ConnectionMemberKind::Bus,
@@ -3550,6 +3552,9 @@ fn layered_synthesis_keeps_bus_wire_layers_apart_on_bus_connection_fixture() {
                 matches!(item, SchItem::BusEntry(_)).then_some(index)
             })
             .collect();
+        // M3 stage 3b-ii: each bus entry belongs to its own (wire-side)
+        // subgraph; the bus link is the occurrence's connected_bus_items
+        // midpoint map (m_connected_bus_item), not subgraph membership.
         for entry_index in entry_indexes {
             assert!(
                 components.iter().any(|component| {
@@ -3559,21 +3564,16 @@ fn layered_synthesis_keeps_bus_wire_layers_apart_on_bus_connection_fixture() {
                         .is_some_and(|kinds| {
                             kinds.contains(&crate::connectivity::ConnectionMemberKind::BusEntry)
                         })
-                        && component
-                            .source_items
-                            .iter()
-                            .any(|(other, kinds)| {
-                                *other != entry_index
-                                    && sch
-                                        .screen
-                                        .items
-                                        .get(*other)
-                                        .is_some_and(|item| matches!(item, SchItem::Bus(_)))
-                                    && kinds
-                                        .contains(&crate::connectivity::ConnectionMemberKind::Bus)
-                            })
+                        && component.source_items.iter().any(|(other, _)| {
+                            *other != entry_index
+                                && sch
+                                    .screen
+                                    .items
+                                    .get(*other)
+                                    .is_some_and(|item| matches!(item, SchItem::Wire(_)))
+                        })
                 }),
-                "bus entry {entry_index} must share a component with its bus on {}: {components:#?}",
+                "bus entry {entry_index} must share a component with a wire on {}: {components:#?}",
                 sch.path.display()
             );
         }

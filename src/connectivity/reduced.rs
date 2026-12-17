@@ -2017,13 +2017,14 @@ pub(super) type ReducedNetMapSymbolCache = std::cell::RefCell<
 
 fn collect_reduced_net_map(
     inputs: &ReducedProjectGraphInputs<'_>,
+    subgraphs: &[&MergeSubgraph],
     components: &[ConnectionComponent],
     schematic: &Schematic,
     sheet_path: Option<&LoadedSheetPath>,
     sheet_instance_path: &str,
     for_board: bool,
     symbol_pin_cache: &ReducedNetMapSymbolCache,
-    mut resolve_net_name: impl FnMut(&ConnectionComponent) -> Option<String>,
+    mut resolve_net_name: impl FnMut(&MergeSubgraph, &ConnectionComponent) -> Option<String>,
 ) -> Vec<ReducedNetSubgraph> {
     let allow_symbol = |symbol: &Symbol| !for_board || symbol.on_board;
     let symbol_reference = |symbol: &Symbol| -> Option<String> {
@@ -2058,8 +2059,20 @@ fn collect_reduced_net_map(
     // graph build (upstream GetPins(&sheet) results are stable per
     // sheet path) instead of per component/per occurrence recompute.
 
-    for (component_index, component) in components.iter().enumerate() {
-        let Some(net_name) = resolve_net_name(component).filter(|name| !name.is_empty()) else {
+    // M3 stage 3b-ii: the outer loop iterates the occurrence's non-absorbed
+    // MergeSubgraphs (upstream processSubGraphs' CONNECTION_SUBGRAPH list);
+    // each subgraph owns its driver, items, bus links, and driverName(), and
+    // components are the 1-to-1 layered member views built from those same
+    // item sets (see synthesize_layered_connection_components).
+    for (component_index, (subgraph, component)) in
+        subgraphs.iter().zip(components.iter()).enumerate()
+    {
+        if component.members.is_empty() {
+            continue;
+        }
+        let Some(net_name) =
+            resolve_net_name(subgraph, component).filter(|name| !name.is_empty())
+        else {
             continue;
         };
         if !net_map.contains_key(&net_name) {
@@ -2431,57 +2444,33 @@ pub(super) fn strong_driver_matches_target(
     }
 }
 
-pub(super) fn build_adapter_item_index(
-    adapter_sgs: &[MergeSubgraph],
-) -> BTreeMap<ConnectionItemIdentity, Vec<usize>> {
-    let mut index: BTreeMap<ConnectionItemIdentity, Vec<usize>> = BTreeMap::new();
-    for (sg_index, sg) in adapter_sgs.iter().enumerate() {
-        for item in &sg.items {
-            index.entry(item.clone()).or_default().push(sg_index);
-        }
-    }
-    index
-}
-
-// First unabsorbed adapter subgraph (in slice order) containing any of
-// the component's member items; the indexed form of the former
-// per-component scan over adapter_sgs.
-pub(super) fn adapter_sg_for_component<'a>(
-    adapter_sgs: &'a [MergeSubgraph],
-    adapter_item_index: &BTreeMap<ConnectionItemIdentity, Vec<usize>>,
-    members: &[ConnectionMember],
-) -> Option<&'a MergeSubgraph> {
-    members
-        .iter()
-        .flat_map(|member| {
-            adapter_item_index
-                .get(&member.source_item)
-                .into_iter()
-                .flatten()
-        })
-        .copied()
-        .filter(|sg_index| !adapter_sgs[*sg_index].absorbed)
-        .min()
-        .map(|sg_index| &adapter_sgs[sg_index])
-}
-
-pub(super) fn adapter_seed_index_for(
-    adapter_sgs: &[MergeSubgraph],
-    adapter_item_index: &BTreeMap<ConnectionItemIdentity, Vec<usize>>,
-    component: &ConnectionComponent,
+// upstream: CONNECTION_SUBGRAPH::ResolveDrivers() chosen-driver seed join
+//   between the adapter's MergeSubgraph driver and the reduced strong-driver
+//   snapshots ( GetNameForDriver() identity join)
+// parity_status: partial
+// local_kind: upstream-native
+// divergence: matches by symbol UUID + pin point/number (or label/sheet-pin
+//   point) instead of live item pointer identity; exact-point match is
+//   tried first, falling back to UUID + pin number. Takes the owning
+//   MergeSubgraph directly (M3 stage 3b-ii: the net-map outer loop iterates
+//   non-absorbed subgraphs, so no component reverse-lookup is needed).
+// local_only_reason: none
+// replaced_by: none
+// remove_when: none
+pub(super) fn adapter_seed_index_for_subgraph(
+    subgraph: &MergeSubgraph,
     strong_drivers: &[ReducedProjectStrongDriver],
     schematic: &Schematic,
     sheet_path: &crate::loader::LoadedSheetPath,
     pin_projection_cache: &ReducedSymbolPinProjectionCache,
 ) -> Option<usize> {
-    let sg = adapter_sg_for_component(adapter_sgs, adapter_item_index, &component.members)?;
     // Adapter names are raw short names without shown-text resolution; when
     // the chosen name still contains an unresolved variable, downstream
     // ranking (shown names) stays authoritative.
-    if sg.driver_connection.short_name.contains("${") {
+    if subgraph.driver_connection.short_name.contains("${") {
         return None;
     }
-    let chosen = sg.chosen_driver?;
+    let chosen = subgraph.chosen_driver?;
     let target =
         strong_driver_target_for_identity(chosen, schematic, sheet_path, pin_projection_cache)?;
     strong_drivers
@@ -2738,7 +2727,13 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             Some((wire_segments, bus_segments_cached)),
             &inputs,
         );
-        let adapter_item_index = build_adapter_item_index(&adapter_merged);
+        // M3 stage 3b-ii: the net-map outer loop runs on the non-absorbed
+        // MergeSubgraphs (1-to-1 with the layered components returned
+        // beside them), so no component→subgraph reverse lookup exists.
+        let non_absorbed: Vec<&MergeSubgraph> = adapter_merged
+            .iter()
+            .filter(|sg| !sg.absorbed)
+            .collect();
         // upstream: CONNECTION_GRAPH::ercCheckDirectiveLabels gates on
         // SCH_DIRECTIVE_LABEL::IsDangling() (dangling state, no connected
         // rule area) over every component of this occurrence, including
@@ -2846,13 +2841,14 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
 
         for subgraph in collect_reduced_net_map(
             &inputs,
+            &non_absorbed,
             &components,
             schematic,
             Some(sheet_path),
             &sheet_path.instance_path,
             for_board,
             &net_map_symbol_cache,
-            |source_component| {
+            |sg: &MergeSubgraph, source_component: &ConnectionComponent| {
                 // Cache-adopted components are named from the adapter's
                 // chosen driver (upstream driver-connection ownership).
                 // Since the adapter resolves shown text (upstream
@@ -2861,73 +2857,67 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 // shown-text resolver's output (probed suite-wide), so the
                 // adapter name is used directly.
                 {
-                    if let Some(sg) = adapter_sg_for_component(
-                        &adapter_merged,
-                        &adapter_item_index,
-                        &source_component.members,
-                    ) {
-                        let short_name = &sg.driver_connection.short_name;
-                        if !short_name.is_empty() {
-                            let source = match sg.chosen_driver {
-                                Some(ConnectionItemIdentity::ScreenItem {
-                                    screen_item_index,
-                                }) => match schematic.screen.items.get(screen_item_index) {
-                                    Some(SchItem::Label(label)) => match label.kind {
-                                        crate::model::LabelKind::Global => {
-                                            ReducedNetNameSource::GlobalLabel
-                                        }
-                                        crate::model::LabelKind::Local => {
-                                            ReducedNetNameSource::LocalLabel
-                                        }
-                                        crate::model::LabelKind::Hierarchical => {
-                                            ReducedNetNameSource::HierarchicalLabel
-                                        }
-                                        crate::model::LabelKind::Directive => {
-                                            ReducedNetNameSource::SymbolPinDefault
-                                        }
-                                    },
-                                    _ => ReducedNetNameSource::SymbolPinDefault,
+                    let short_name = &sg.driver_connection.short_name;
+                    if !short_name.is_empty() {
+                        let source = match sg.chosen_driver {
+                            Some(ConnectionItemIdentity::ScreenItem {
+                                screen_item_index,
+                            }) => match schematic.screen.items.get(screen_item_index) {
+                                Some(SchItem::Label(label)) => match label.kind {
+                                    crate::model::LabelKind::Global => {
+                                        ReducedNetNameSource::GlobalLabel
+                                    }
+                                    crate::model::LabelKind::Local => {
+                                        ReducedNetNameSource::LocalLabel
+                                    }
+                                    crate::model::LabelKind::Hierarchical => {
+                                        ReducedNetNameSource::HierarchicalLabel
+                                    }
+                                    crate::model::LabelKind::Directive => {
+                                        ReducedNetNameSource::SymbolPinDefault
+                                    }
                                 },
-                                Some(ConnectionItemIdentity::SheetPin { .. }) => {
-                                    ReducedNetNameSource::SheetPin
-                                }
-                                Some(chosen @ ConnectionItemIdentity::SymbolPin { .. }) => {
-                                    let occurrence = connected_items
-                                        .by_occurrence
-                                        .get(&sheet_path.instance_path);
-                                    if occurrence.map_or(false, |occ| {
-                                        occ.global_power_pins.contains(&chosen)
-                                    }) {
-                                        ReducedNetNameSource::GlobalPowerPin
-                                    } else {
-                                        match schematic
-                                            .screen
-                                            .items
-                                            .get(chosen.screen_item_index())
+                                _ => ReducedNetNameSource::SymbolPinDefault,
+                            },
+                            Some(ConnectionItemIdentity::SheetPin { .. }) => {
+                                ReducedNetNameSource::SheetPin
+                            }
+                            Some(chosen @ ConnectionItemIdentity::SymbolPin { .. }) => {
+                                let occurrence = connected_items
+                                    .by_occurrence
+                                    .get(&sheet_path.instance_path);
+                                if occurrence.map_or(false, |occ| {
+                                    occ.global_power_pins.contains(&chosen)
+                                }) {
+                                    ReducedNetNameSource::GlobalPowerPin
+                                } else {
+                                    match schematic
+                                        .screen
+                                        .items
+                                        .get(chosen.screen_item_index())
+                                    {
+                                        Some(SchItem::Symbol(symbol))
+                                            if symbol.lib_symbol.as_ref().is_some_and(|lib| {
+                                                lib.local_power
+                                            }) =>
                                         {
-                                            Some(SchItem::Symbol(symbol))
-                                                if symbol.lib_symbol.as_ref().is_some_and(|lib| {
-                                                    lib.local_power
-                                                }) =>
-                                            {
-                                                ReducedNetNameSource::LocalPowerPin
-                                            }
-                                            _ => ReducedNetNameSource::SymbolPinDefault,
+                                            ReducedNetNameSource::LocalPowerPin
                                         }
+                                        _ => ReducedNetNameSource::SymbolPinDefault,
                                     }
                                 }
-                                None => ReducedNetNameSource::SymbolPinDefault,
-                            };
-                            // upstream: CONNECTION_SUBGRAPH::driverName()
-                            // names every driver from its own shown text;
-                            // sheet-pin parent-side promotion is graph-level
-                            // propagateToNeighbors (PARITY_BACKLOG.md).
-                            return Some(reduced_driver_full_name(
-                                short_name,
-                                source,
-                                &sheet_path_prefix,
-                            ));
-                        }
+                            }
+                            None => ReducedNetNameSource::SymbolPinDefault,
+                        };
+                        // upstream: CONNECTION_SUBGRAPH::driverName()
+                        // names every driver from its own shown text;
+                        // sheet-pin parent-side promotion is graph-level
+                        // propagateToNeighbors (PARITY_BACKLOG.md).
+                        return Some(reduced_driver_full_name(
+                            short_name,
+                            source,
+                            &sheet_path_prefix,
+                        ));
                     }
                 }
                 let component = name_components
@@ -3094,10 +3084,9 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             );
             // Adapter-driven chosen-driver seed (identity only;
             // downstream name derivation for that driver is unchanged).
-            let adapter_seed_index = adapter_seed_index_for(
-                &adapter_merged,
-                &adapter_item_index,
-                connected_component,
+            let connected_subgraph = non_absorbed[component_index];
+            let adapter_seed_index = adapter_seed_index_for_subgraph(
+                connected_subgraph,
                 &strong_drivers,
                 schematic,
                 sheet_path,
@@ -3201,31 +3190,26 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                         .get(seed)
                         .is_some_and(|d| d.kind == ReducedProjectDriverKind::Pin);
                     if is_pin_driver {
-                        if let Some(sg) = adapter_sg_for_component(
-                            &adapter_merged,
-                            &adapter_item_index,
-                            &connected_component.members,
-                        ) {
-                            let adapter_short = sg.driver_connection.short_name.clone();
-                            let local = strong_drivers[seed].connection.local_name.clone();
-                            let renamed = adapter_short.strip_prefix(&local).is_some_and(|suffix| {
-                                suffix.len() > 1
-                                    && suffix.starts_with('_')
-                                    && suffix[1..].bytes().all(|b| b.is_ascii_digit())
-                            });
-                            if renamed && entry_name == adapter_short {
-                                driver_connection.name = entry_name.clone();
-                                driver_connection.full_local_name = entry_name.clone();
-                                strong_drivers[seed].connection.name = entry_name.clone();
-                                strong_drivers[seed].connection.full_local_name =
-                                    entry_name.clone();
-                                strong_drivers[seed].connection.local_name =
-                                    adapter_short.clone();
-                                // Mirror downstream weak rename: reseed the
-                                // base pin from the suffixed driver snapshot.
-                                let seeded_driver = strong_drivers[seed].clone();
-                                seed_project_pin_driver(&mut base_pins, &seeded_driver);
-                            }
+                        let sg = connected_subgraph;
+                        let adapter_short = sg.driver_connection.short_name.clone();
+                        let local = strong_drivers[seed].connection.local_name.clone();
+                        let renamed = adapter_short.strip_prefix(&local).is_some_and(|suffix| {
+                            suffix.len() > 1
+                                && suffix.starts_with('_')
+                                && suffix[1..].bytes().all(|b| b.is_ascii_digit())
+                        });
+                        if renamed && entry_name == adapter_short {
+                            driver_connection.name = entry_name.clone();
+                            driver_connection.full_local_name = entry_name.clone();
+                            strong_drivers[seed].connection.name = entry_name.clone();
+                            strong_drivers[seed].connection.full_local_name =
+                                entry_name.clone();
+                            strong_drivers[seed].connection.local_name =
+                                adapter_short.clone();
+                            // Mirror downstream weak rename: reseed the
+                            // base pin from the suffixed driver snapshot.
+                            let seeded_driver = strong_drivers[seed].clone();
+                            seed_project_pin_driver(&mut base_pins, &seeded_driver);
                         }
                     }
                 }
@@ -3320,7 +3304,12 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             }
         }
 
-        for (component_index, connected_component) in components.into_iter().enumerate() {
+        // Driverless carriers also run on the non-absorbed MergeSubgraph
+        // list (M3 stage 3b-ii): components are the 1-to-1 layered member
+        // views of those same subgraphs.
+        for (component_index, (_subgraph, connected_component)) in
+            non_absorbed.iter().zip(components.iter()).enumerate()
+        {
             if mapped_components.contains(&component_index) {
                 continue;
             }

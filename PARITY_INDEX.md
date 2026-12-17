@@ -106,7 +106,14 @@ Allowed `local_kind` values:
       zero naming divergences); part 5 (`94c0e58`) resolved hierarchical-label
       drivers in the net-map closure adapter-side (probes: 248 skip-class
       flows, only 11 SheetPin divergences, all absorbed by the graph-level
-      sweep; Path B hits 550 → 297). Remaining: M3 stage 3b-ii direct
+      sweep; Path B hits 550 → 297). Part 7 (2026-12-17, outer-loop cutover): the
+      net-map and driverless passes iterate the non-absorbed `MergeSubgraph`
+      list from `merge_inputs_from_cache` directly; layered components are one
+      per non-absorbed subgraph (bus-linked DSU group merge and Absorb()
+      survivor merge-back deleted); the component→subgraph bridges
+      (`adapter_sg_for_component`/`adapter_seed_index_for`/
+      `build_adapter_item_index`) are deleted in favor of the direct
+      `adapter_seed_index_for_subgraph` join. Remaining: M3 stage 3b-ii direct
       `LiveReducedSubgraph` construction (see `PARITY_BACKLOG.md`).
   blocker: fuller live `SCH_CONNECTION` / `CONNECTION_SUBGRAPH` analogue still missing
   notes: treat reduced snapshot helpers as scaffolding, not destination architecture
