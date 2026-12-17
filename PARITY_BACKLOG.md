@@ -125,9 +125,8 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
    - [x] 2026-12-16 retirement milestone 4 (`37cfa29`): test-only DSU oracle moved out of
      `reduced.rs` into `src/connectivity/tests/dsu_oracle.rs` (with two test-only
      source-item-kind helpers from `sch_connection.rs`); the oracle lost its dead
-     point_snapshot/segments override parameters; production dropped the oracle-only
-     `segment_source_items`/`junctions` fields, 2 of 10 line-cache tuple slots, and
-     `cache_derived_connection_components` takes plain wire/bus slices. 6861 → 6115 lines.
+     override parameters; production dropped the oracle-only `segment_source_items`/
+     `junctions` fields, 2 line-cache tuple slots. 6861 → 6115 lines.
    - [x] 2026-12-16 M3 stage 1 (`ee5e514`): layered bus/wire synthesis (Gate-1 prerequisite)
      moved into `connection_subgraph.rs::synthesize_layered_connection_components` (identity×layer
      union-find, bus-neighbor gate, Absorb() survivor merge-back; bus-entry midpoint link reads
@@ -149,12 +148,13 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
        members parse the shown driver name (`ConfigureFromLabel` over `GetNameForDriver`).
        Probed: naming-fallback `${...}` mechanism shrank 142 -> 21 hits suite-wide; those 21
        (`REF${#}`, `${param}`, `${UNKNOWN_PIN}`) resolve identically in both paths.
-     - [ ] Remaining fallback mechanisms (probed suite-wide): empty adapter short names
-       (~290 hits; unconnected-pin `unconnected-(REF-Pad)` defaults + placeholder pins) and
-       hierarchical parent-side promotion (~251 hits; graph-level `propagateToNeighbors`
-       ownership). Deleting `collect_reduced_net_map` / `collect_reduced_strong_drivers` /
-       `build_pending_reduced_subgraph_driver_connection` needs those two ported into the
-       live owner first (upstream-shaped owners; divergence is placement).
+     - [ ] Remaining fallback mechanisms (probed): empty adapter short names (~290) and
+       hierarchical parent-side promotion (~251). Verified against upstream: both are
+       naming-PLACEMENT divergences — `SCH_CONNECTION::IsDriver()` (sch_connection.cpp:320)
+       also requires pin annotation; `unconnected-(REF-Pad)` names are exporter-side
+       `GetDefaultNetName(forceNoConnect)` upstream vs net-map-side here; hier promotion is
+       graph-level `propagateToNeighbors`. Deleting the three net-map/strong-driver owners
+       needs the pin-name + hier-propagation owners.
    - [ ] **`update_item_connectivity` graduation to `connection_graph.rs` — condition not met.**
      It still consumes 12 `reduced.rs` production helpers shared with the M3 stage-3 path;
      moving the fn alone would be a file-only shuffle. Graduates with the 3b-ii cutover.
