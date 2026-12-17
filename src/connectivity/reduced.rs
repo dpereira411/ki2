@@ -97,13 +97,8 @@ pub(crate) fn bus_entry_end_point(entry: &crate::model::BusEntry) -> [f64; 2] {
     ]
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-pub(super) fn connection_component_at(schematic: &Schematic, at: [f64; 2]) -> Option<ConnectionComponent> {
-    connection_component_at_for_sheet(schematic, at, None)
-}
-
-// Process-local cache-derived component cache for at-point lookups
-// (connection_component_at_for_sheet / _for_symbol_pin). Upstream owns
+// Process-local cache-derived subgraph cache for at-point lookups
+// (merge_subgraph_at_for_sheet / _for_symbol_pin). Upstream owns
 // this cache on the CONNECTION_GRAPH; the loader at-point fallbacks
 // have no graph instance to own it, so it is keyed by
 // (schematic path, sheet instance path, content fingerprint) and
@@ -120,14 +115,15 @@ thread_local! {
 
 #[derive(Clone)]
 pub(super) struct ReducedSchematicPointInputs {
-    pub(super) components: Vec<ConnectionComponent>,
-    pub(super) component_by_point: BTreeMap<PointKey, usize>,
+    pub(super) subgraphs: Vec<MergeSubgraph>,
+    pub(super) subgraph_by_point: BTreeMap<PointKey, usize>,
+    pub(super) point_snapshot: BTreeMap<PointKey, ConnectionPointSnapshot>,
     pub(super) facts: std::rc::Rc<ReducedSchematicFacts>,
 }
 
 // Schematic-level line/label/rule-area facts shared by consumers that never
 // need cache-derived components. Building these without the
-// update_item_connectivity + build_occurrence_connection_components pipeline
+// update_item_connectivity + build_occurrence_merge_subgraphs pipeline
 // retires the point-snapshot synthesis from the fact-only paths
 // (wire-label naming, netclass fields, rule-area exclusion, directive ERC).
 #[derive(Clone)]
@@ -399,24 +395,31 @@ pub(super) fn cached_point_inputs(
             &screen_index,
             Some(&snapshot),
         );
-        let components = build_occurrence_connection_components(
-            &occurrence,
-            schematic,
-            sheet_path_ref,
-            Some(&snapshot),
-            None,
-            &inputs,
-        )
-        .0;
-        let mut component_by_point: BTreeMap<PointKey, usize> = BTreeMap::new();
-        for (index, component) in components.iter().enumerate() {
-            for member in &component.members {
-                component_by_point.entry(point_key(member.at)).or_insert(index);
+        let adapter_merged =
+            build_occurrence_merge_subgraphs(&occurrence, schematic, sheet_path_ref, &inputs);
+        let subgraphs: Vec<MergeSubgraph> = adapter_merged
+            .into_iter()
+            .filter(|sg| !sg.absorbed)
+            .collect();
+        // upstream: GetSubgraphForItem point ownership from the merge
+        //   layer's m_items sets (first owning subgraph per point)
+        let mut subgraph_by_point: BTreeMap<PointKey, usize> = BTreeMap::new();
+        for point in snapshot.values() {
+            for (index, subgraph) in subgraphs.iter().enumerate() {
+                if point
+                    .members
+                    .iter()
+                    .any(|member| subgraph.items.contains(&member.source_item))
+                {
+                    subgraph_by_point.entry(point_key(point.at)).or_insert(index);
+                    break;
+                }
             }
         }
         let inputs = std::rc::Rc::new(ReducedSchematicPointInputs {
-            components,
-            component_by_point,
+            subgraphs,
+            subgraph_by_point,
+            point_snapshot: snapshot,
             facts,
         });
         let mut cache = cache.borrow_mut();
@@ -428,56 +431,67 @@ pub(super) fn cached_point_inputs(
     })
 }
 
-// Borrow-scoped cache access for pure component lookups: clones only
-// the matching component instead of the whole cached component vec.
+// Borrow-scoped cache access for pure subgraph lookups: clones only
+// the matching subgraph instead of the whole cached subgraph vec.
 // The closure must be pure (no re-entrant cache access).
-pub(super) fn with_cached_components<R>(
+pub(super) fn with_cached_subgraphs<R>(
     schematic: &Schematic,
     sheet_path: Option<&LoadedSheetPath>,
-    f: impl FnOnce(&[ConnectionComponent]) -> R,
+    f: impl FnOnce(&[MergeSubgraph]) -> R,
 ) -> R {
     let inputs = cached_point_inputs(schematic, sheet_path);
-    f(&inputs.components)
+    f(&inputs.subgraphs)
 }
 
-pub(super) fn connection_component_at_for_sheet(
+pub(super) fn merge_subgraph_at_for_sheet(
     schematic: &Schematic,
     at: [f64; 2],
     sheet_path: Option<&LoadedSheetPath>,
-) -> Option<ConnectionComponent> {
-    with_cached_components(schematic, sheet_path, |components| {
-        components
-            .iter()
-            .find(|component| {
-                component
-                    .members
-                    .iter()
-                    .any(|member| points_equal(member.at, at))
-            })
-            .cloned()
-    })
+) -> Option<MergeSubgraph> {
+    let inputs = cached_point_inputs(schematic, sheet_path);
+    merge_subgraph_in_inputs(&inputs, at).cloned()
 }
 
-pub(super) fn connection_component_for_symbol_pin(
+pub(super) fn merge_subgraph_for_symbol_pin(
     schematic: &Schematic,
     symbol: &Symbol,
     at: [f64; 2],
     pin_number: Option<&str>,
     sheet_path: Option<&LoadedSheetPath>,
-) -> Option<ConnectionComponent> {
+) -> Option<MergeSubgraph> {
     // Upstream parity: reduced local analogue for the symbol-pin item lookup KiCad performs
-    // through live `SCH_PIN*` identity. The Rust tree still resolves against reduced connection
-    // members instead of real pin items, but the fallback owner path now includes projected pin
-    // number so stacked pins do not alias one another just because they share `(symbol UUID, at)`.
-    with_cached_components(schematic, sheet_path, |components| {
-        components
+    // through live `SCH_PIN*` identity. The Rust tree still resolves against merge-owned
+    // item identities instead of real pin items, but the fallback owner path now includes
+    // projected pin number so stacked pins do not alias one another just because they share
+    // `(symbol UUID, at)`.
+    with_cached_subgraphs(schematic, sheet_path, |subgraphs| {
+        subgraphs
             .iter()
-            .find(|component| {
-                component.members.iter().any(|member| {
-                    member.kind == ConnectionMemberKind::SymbolPin
-                        && member.symbol_uuid == symbol.uuid
-                        && points_equal(member.at, at)
-                        && (pin_number.is_none() || member.pin_number.as_deref() == pin_number)
+            .find(|subgraph| {
+                subgraph.items.iter().any(|identity| {
+                    let ConnectionItemIdentity::SymbolPin {
+                        screen_item_index,
+                        pin_index,
+                    } = identity
+                    else {
+                        return false;
+                    };
+                    let Some(SchItem::Symbol(item_symbol)) =
+                        schematic.screen.items.get(*screen_item_index)
+                    else {
+                        return false;
+                    };
+                    if item_symbol.uuid != symbol.uuid {
+                        return false;
+                    }
+                    let unit_pins = sheet_path.map_or_else(
+                        || projected_symbol_pin_info(symbol),
+                        |path| projected_symbol_pin_info_for_sheet(symbol, path),
+                    );
+                    projected_pin_by_index(&unit_pins, *pin_index).is_some_and(|pin| {
+                        points_equal(pin.at, at)
+                            && (pin_number.is_none() || pin.number.as_deref() == pin_number)
+                    })
                 })
             })
             .cloned()
@@ -679,47 +693,6 @@ pub(super) fn build_reduced_project_connection(
     }
 }
 
-pub(super) fn build_reduced_project_driver_connection(
-    schematic: &Schematic,
-    bus_aliases: &[crate::model::BusAlias],
-    sheet_instance_path: impl Into<String>,
-    local_name: impl Into<String>,
-    full_name: impl Into<String>,
-    member_sheet_prefix: &str,
-) -> ReducedProjectConnection {
-    let local_name = local_name.into();
-    let mut full_name = full_name.into();
-    // upstream: SCH_CONNECTION::recacheName caches "<NO NET>" for an
-    //   empty connection name (e.g. a child-sheet ${NET_CLASS} global
-    //   driver resolving empty); the path prefix already carried by
-    //   full_name stays in front of it
-    if local_name.is_empty() {
-        full_name.push_str("<NO NET>");
-    }
-    let bus_text = crate::string_utils::unescape_string_netname(&local_name);
-    let text_is_bus = reduced_text_is_bus(schematic, &bus_text);
-    let members = if text_is_bus {
-        collect_reduced_bus_member_objects_with_aliases(
-            bus_aliases,
-            &bus_text,
-            "",
-            member_sheet_prefix,
-            &mut BTreeSet::new(),
-        )
-    } else {
-        Vec::new()
-    };
-
-    build_reduced_project_connection(
-        schematic,
-        sheet_instance_path,
-        full_name.clone(),
-        local_name,
-        full_name,
-        members,
-    )
-}
-
 // upstream: SCH_CONNECTION::recacheName() + ConfigureFromLabel() bus branch
 // parity_status: partial
 // local_kind: upstream-native
@@ -729,7 +702,7 @@ pub(super) fn build_reduced_project_driver_connection(
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
-pub(super) fn build_reduced_project_driver_connection_in_connected_component(
+pub(super) fn build_reduced_project_driver_connection(
     schematic: &Schematic,
     bus_aliases: &[crate::model::BusAlias],
     merge_subgraph: &MergeSubgraph,
@@ -1927,344 +1900,38 @@ pub(super) fn member_kind_for_line(item: &SchItem) -> ConnectionMemberKind {
         _ => unreachable!("line member identity requires a wire or bus item"),
     }
 }
-// Junction members of a final graph-builder component, deduped by point
-// (consumers are existence queries for wire-endpoint ownership).
+// Junction items of a final graph-builder MergeSubgraph, deduped by
+// point (consumers are existence queries for wire-endpoint ownership).
 pub(super) fn collect_reduced_subgraph_junction_endpoints(
     schematic: &Schematic,
-    connected_component: &ConnectionComponent,
+    merge_subgraph: &MergeSubgraph,
 ) -> Vec<ReducedJunctionEndpoint> {
     let mut seen = std::collections::BTreeSet::new();
-    connected_component
-        .members
+    merge_subgraph
+        .items
         .iter()
-        .filter(|member| member.kind == ConnectionMemberKind::Junction)
-        .filter_map(|member| {
-            let at = point_key(member.at);
-            seen.insert(at).then_some(ReducedJunctionEndpoint {
-                schematic_path: schematic.path.clone(),
-                at,
-            })
+        .filter_map(|identity| match identity {
+            ConnectionItemIdentity::ScreenItem {
+                screen_item_index,
+            } => match schematic.screen.items.get(*screen_item_index) {
+                Some(SchItem::Junction(junction)) => {
+                    let at = point_key(junction.at);
+                    seen.insert(at).then_some(ReducedJunctionEndpoint {
+                        schematic_path: schematic.path.clone(),
+                        at,
+                    })
+                }
+                _ => None,
+            },
+            _ => None,
         })
         .collect()
 }
 
 
-// upstream: CONNECTION_GRAPH::updateItemConnectivity() line-segment gathering
-// parity_status: partial
-// local_kind: upstream-native
-// divergence: gathers projected wire/bus segment geometry without native
-//   SCH_LINE objects; degenerate zero-length segments are skipped
-// local_only_reason: none
-// replaced_by: none
-// remove_when: none
-pub(super) fn collect_reduced_wire_bus_segments(
-    schematic: &Schematic,
-) -> (Vec<[[f64; 2]; 2]>, Vec<[[f64; 2]; 2]>) {
-    let bus_segments = schematic
-        .screen
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            SchItem::Bus(line) => Some(
-                line.points
-                    .windows(2)
-                    .filter_map(|pair| {
-                        (!points_equal(pair[0], pair[1])).then_some([pair[0], pair[1]])
-                    })
-                    .collect::<Vec<_>>(),
-            ),
-            _ => None,
-        })
-        .flatten()
-        .collect();
-    (collect_wire_segments(schematic), bus_segments)
-}
 
 
-// upstream: CONNECTION_GRAPH::GetNetMap() shared consumer boundary
-// parity_status: partial
-// local_kind: local-only-transitional
-// divergence: groups reduced components and pin snapshots instead of CONNECTION_SUBGRAPH objects;
-// it has no live item connection state, graph-owned netcodes, driver item identities, or full
-// Recalculate() lifecycle
-// local_only_reason: keeps one shared net-map owner while ERC/export callers migrate off independent
-// scans
-// replaced_by: full CONNECTION_GRAPH::buildItemSubGraphs(), ResolveDrivers(), GetNetMap()
-// remove_when: graph consumers read the authoritative live subgraph/net-map owner
-// Nested by instance path, then schematic path, then screen
-// item index, so lookups borrow both path keys instead of
-// cloning them into a tuple key per pin.
-pub(super) type ReducedNetMapSymbolCache = std::cell::RefCell<
-    BTreeMap<
-        String,
-        BTreeMap<
-            std::path::PathBuf,
-            BTreeMap<
-                usize,
-                (
-                    Option<String>,
-                    Option<String>,
-                    Option<String>,
-                    Vec<ProjectedSymbolPin>,
-                ),
-            >,
-        >,
-    >,
->;
 
-// upstream: CONNECTION_GRAPH::GetNetMap() subgraph pin enumeration
-// parity_status: partial
-// local_kind: upstream-native
-// divergence: enumerates projected symbol pins per non-absorbed
-//   MergeSubgraph (1-to-1 layered member views) and returns per-net
-//   (subgraph index, nodes, base pins) buckets in first-seen net-name
-//   order; anchor/has_no_connect/points are derived from the same
-//   components by the caller instead of a second carrier
-// local_only_reason: none
-// replaced_by: none
-// remove_when: none
-fn collect_reduced_named_sg_data(
-    inputs: &ReducedProjectGraphInputs<'_>,
-    subgraphs: &[&MergeSubgraph],
-    components: &[ConnectionComponent],
-    schematic: &Schematic,
-    sheet_path: Option<&LoadedSheetPath>,
-    sheet_instance_path: &str,
-    for_board: bool,
-    symbol_pin_cache: &ReducedNetMapSymbolCache,
-    mut resolve_net_name: impl FnMut(&MergeSubgraph, &ConnectionComponent) -> Option<String>,
-) -> (
-    Vec<String>,
-    BTreeMap<String, Vec<(usize, Vec<ReducedNetNode>, Vec<ReducedProjectBasePin>)>>,
-) {
-    let allow_symbol = |symbol: &Symbol| !for_board || symbol.on_board;
-    let symbol_reference = |symbol: &Symbol| -> Option<String> {
-        let loaded_path = sheet_path?;
-        resolved_symbol_text_property_value(
-            inputs.schematics,
-            inputs.sheet_paths,
-            loaded_path,
-            inputs.project,
-            inputs.current_variant,
-            symbol,
-            "Reference",
-        )
-    };
-    let symbol_value = |symbol: &Symbol| -> Option<String> {
-        let loaded_path = sheet_path?;
-        resolved_symbol_text_property_value(
-            inputs.schematics,
-            inputs.sheet_paths,
-            loaded_path,
-            inputs.project,
-            inputs.current_variant,
-            symbol,
-            "Value",
-        )
-    };
-    let project = inputs.project;
-    let mut named_by_net =
-        BTreeMap::<String, Vec<(usize, Vec<ReducedNetNode>, Vec<ReducedProjectBasePin>)>>::new();
-    let mut net_name_order = Vec::<String>::new();
-    // Per-symbol shown reference/value + occurrence-projected pins come
-    // from the caller-owned cache shared across occurrences of this
-    // graph build (upstream GetPins(&sheet) results are stable per
-    // sheet path) instead of per component/per occurrence recompute.
-
-    // M3 stage 3b-ii: the outer loop iterates the occurrence's non-absorbed
-    // MergeSubgraphs (upstream processSubGraphs' CONNECTION_SUBGRAPH list);
-    // each subgraph owns its driver, items, bus links, and driverName(), and
-    // components are the 1-to-1 layered member views built from those same
-    // item sets (see synthesize_layered_connection_components).
-    for (component_index, (subgraph, component)) in
-        subgraphs.iter().zip(components.iter()).enumerate()
-    {
-        if component.members.is_empty() {
-            continue;
-        }
-        let Some(net_name) =
-            resolve_net_name(subgraph, component).filter(|name| !name.is_empty())
-        else {
-            continue;
-        };
-        if !named_by_net.contains_key(&net_name) {
-            net_name_order.push(net_name.clone());
-        }
-
-        // Nested by reference, then pin number: same lexicographic
-        // (reference, pin) iteration order as the former tuple key,
-        // with borrowed lookups instead of per-pin key clones.
-        let mut nodes =
-            BTreeMap::<String, BTreeMap<String, ReducedNetNode>>::new();
-        let mut base_pins = Vec::new();
-
-        // upstream: subgraph pin enumeration from the component's own
-        // SCH_PIN members (screen order, then pin order), not a
-        // per-component screen scan matched back against members.
-        let mut pin_members: Vec<(&ConnectionMember, usize, usize)> = component
-            .members
-            .iter()
-            .filter_map(|member| match member.source_item {
-                ConnectionItemIdentity::SymbolPin {
-                    screen_item_index,
-                    pin_index,
-                } => Some((member, screen_item_index, pin_index)),
-                _ => None,
-            })
-            .collect();
-        pin_members.sort_by_key(|(_, index, pin_index)| (*index, *pin_index));
-        pin_members.dedup_by_key(|(_, index, pin_index)| (*index, *pin_index));
-
-        for (member, symbol_index, pin_index) in pin_members {
-            let Some(SchItem::Symbol(symbol)) = schematic.screen.items.get(symbol_index) else {
-                continue;
-            };
-
-            if !allow_symbol(symbol) {
-                continue;
-            }
-
-            let entry_owned = {
-                let cache = symbol_pin_cache.borrow();
-                cache
-                    .get(sheet_instance_path)
-                    .and_then(|by_path| by_path.get(schematic.path.as_path()))
-                    .and_then(|by_index| by_index.get(&symbol_index))
-                    .cloned()
-            };
-            let entry_owned = match entry_owned {
-                Some(entry) => entry,
-                None => {
-                    let shown_reference = symbol_reference(symbol);
-                    let shown_value = symbol_value(symbol);
-                    let reference =
-                        symbol.in_netlist.then(|| shown_reference.clone()).flatten();
-                    // upstream: SCH_SYMBOL::GetPins( &sheet ) per occurrence.
-                    let unit_pins = sheet_path.map_or_else(
-                        || projected_symbol_pin_info(symbol),
-                        |sheet_path| projected_symbol_pin_info_for_sheet(symbol, sheet_path),
-                    );
-                    let entry = (shown_reference, shown_value, reference, unit_pins);
-                    symbol_pin_cache
-                        .borrow_mut()
-                        .entry(sheet_instance_path.to_string())
-                        .or_default()
-                        .entry(schematic.path.clone())
-                        .or_default()
-                        .insert(symbol_index, entry.clone());
-                    entry
-                }
-            };
-            let (shown_reference, shown_value, reference, unit_pins) = &entry_owned;
-
-            let Some(pin) = projected_pin_by_index(&unit_pins, pin_index) else {
-                continue;
-            };
-            let Some(base_pin_number) = pin.number.clone() else {
-                continue;
-            };
-
-            if !connection_member_matches_projected_symbol_pin(member, symbol, pin) {
-                continue;
-            }
-
-                let pinfunction_base = pin.name.clone().and_then(|name| {
-                    let trimmed = name.trim();
-                    (!trimmed.is_empty()).then_some(name)
-                });
-                let base_pin = ReducedProjectBasePin {
-                    schematic_path: schematic.path.clone(),
-                    key: ReducedNetBasePinKey {
-                        sheet_instance_path: sheet_instance_path.to_string(),
-                        symbol_uuid: symbol.uuid.clone(),
-                        at: point_key(pin.at),
-                        name: pin.name.clone(),
-                        number: pin.number.clone(),
-                    },
-                    reference: shown_reference.clone(),
-                    number: pin.number.clone(),
-                    electrical_type: pin.electrical_type.clone(),
-                    visible: pin.visible,
-                    is_power_symbol: symbol
-                        .lib_symbol
-                        .as_ref()
-                        .is_some_and(|lib_symbol| lib_symbol.power),
-                    connection: reduced_initialized_symbol_pin_connection(
-                        symbol,
-                        pin,
-                        sheet_instance_path,
-                        shown_value.as_deref(),
-                    ),
-                    driver_connection: reduced_seeded_symbol_pin_connection(
-                        symbol,
-                        pin,
-                        &unit_pins,
-                        sheet_instance_path,
-                        shown_reference.as_deref(),
-                        project,
-                    ),
-                    preserve_local_name_on_refresh: reduced_power_pin_driver_priority(symbol, pin)
-                        .is_some()
-                        && reduced_power_pin_driver_text(symbol, pin).is_some(),
-                };
-                base_pins.push(base_pin);
-
-                let Some(reference) = reference.as_ref() else {
-                    continue;
-                };
-
-                // Short-circuited like the former expanded-length
-                // check; nth(1) stops after the second value
-                // instead of materializing every expanded string.
-                let emits_expanded_pinfunction = pinfunction_base.is_some()
-                    || crate::string_utils::stacked_pin_notation_values(&base_pin_number)
-                        .nth(1)
-                        .is_some();
-
-                for pin_number in crate::string_utils::stacked_pin_notation_values(&base_pin_number)
-                {
-                    let pin_number = pin_number.into_owned();
-                    let pinfunction = if emits_expanded_pinfunction {
-                        match pinfunction_base.as_ref() {
-                            Some(base_name) => Some(format!("{base_name}_{pin_number}")),
-                            None => Some(pin_number.clone()),
-                        }
-                    } else {
-                        None
-                    };
-
-                    let node_exists = nodes
-                        .get(reference.as_str())
-                        .is_some_and(|by_pin| by_pin.contains_key(pin_number.as_str()));
-                    if !node_exists {
-                        nodes
-                            .entry(reference.clone())
-                            .or_default()
-                            .insert(
-                                pin_number.clone(),
-                                ReducedNetNode {
-                                    reference: reference.clone(),
-                                    pin: pin_number,
-                                    pinfunction,
-                                    pintype: pin.electrical_type.clone().unwrap_or_default(),
-                                },
-                            );
-                    }
-                }
-        }
-
-        named_by_net.entry(net_name.clone()).or_default().push((
-            component_index,
-            nodes
-                .into_values()
-                .flat_map(|by_pin| by_pin.into_values())
-                .collect(),
-            base_pins,
-        ));
-    }
-
-    (net_name_order, named_by_net)
-}
 
 // Upstream parity: reduced local analogue for the project-wide `CONNECTION_GRAPH` owner behind
 // `Recalculate()`, `GetNetMap()`, and `GetSubgraphForItem()`. This is not a 1:1 graph owner
@@ -2506,7 +2173,26 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
     let mut nc_pin_connected_points: BTreeMap<String, BTreeSet<PointKey>> = BTreeMap::new();
     let mut connected_items = ConnectedItemsCache::default();
     let mut screen_indexes = BTreeMap::new();
-    let net_map_symbol_cache = ReducedNetMapSymbolCache::default();
+    // Nested by instance path, then schematic path, then screen item
+    // index, so lookups borrow both path keys instead of cloning them
+    // into a tuple key per pin.
+    let net_map_symbol_cache: std::cell::RefCell<
+        BTreeMap<
+            String,
+            BTreeMap<
+                std::path::PathBuf,
+                BTreeMap<
+                    usize,
+                    (
+                        Option<String>,
+                        Option<String>,
+                        Option<String>,
+                        Vec<ProjectedSymbolPin>,
+                    ),
+                >,
+            >,
+        >,
+    > = Default::default();
     let strong_driver_symbol_cache = ReducedStrongDriverSymbolCache::default();
     let candidate_symbol_cache = ReducedStrongDriverSymbolCache::default();
     // Nested by parent instance path, then child sheet uuid, so
@@ -2709,24 +2395,18 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             .by_occurrence
             .get(&sheet_path.instance_path)
             .expect("occurrence just inserted for this sheet");
-        let (components, adapter_merged) = build_occurrence_connection_components(
-            occurrence,
-            schematic,
-            sheet_path,
-            Some(&point_snapshot),
-            Some((wire_segments, bus_segments_cached)),
-            &inputs,
-        );
-        // M3 stage 3b-ii: the net-map outer loop runs on the non-absorbed
-        // MergeSubgraphs (1-to-1 with the layered components returned
-        // beside them), so no component→subgraph reverse lookup exists.
+        let adapter_merged =
+            build_occurrence_merge_subgraphs(occurrence, schematic, sheet_path, &inputs);
+        // M3: the net-map outer loop runs directly on the non-absorbed
+        // MergeSubgraphs (upstream processSubGraphs' CONNECTION_SUBGRAPH
+        // list), so no component→subgraph reverse lookup exists.
         let non_absorbed: Vec<&MergeSubgraph> = adapter_merged
             .iter()
             .filter(|sg| !sg.absorbed)
             .collect();
         // upstream: CONNECTION_GRAPH::ercCheckDirectiveLabels gates on
         // SCH_DIRECTIVE_LABEL::IsDangling() (dangling state, no connected
-        // rule area) over every component of this occurrence, including
+        // rule area) over every subgraph of this occurrence, including
         // label-only components the net-map pass never visits.
         // TestNoConnectPins qualification groups by point across the
         // occurrence (NC pins are drained into their own components, so
@@ -2735,26 +2415,30 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         let directive_rule_area_cache = std::rc::Rc::clone(
             &cached_schematic_facts(schematic, Some(sheet_path)).rule_area_cache,
         );
-        for component in &components {
+        for subgraph in &non_absorbed {
             dangling_directive_label_links
                 .extend(collect_reduced_subgraph_directive_label_links(
                     schematic,
-                    component,
+                    subgraph,
+                    &point_snapshot,
                     &wire_segments,
                     &line_overlap_segments,
                     &directive_rule_area_cache,
                 ));
             for junction_endpoint in
-                collect_reduced_subgraph_junction_endpoints(schematic, component)
+                collect_reduced_subgraph_junction_endpoints(schematic, subgraph)
             {
                 junction_endpoints
                     .entry(junction_endpoint.schematic_path)
                     .or_default()
                     .insert(junction_endpoint.at);
             }
-            // upstream: TestNoConnectPins point qualification — NC pin
-            // plus any other non-NC, non-marker member at the point.
-            for member in &component.members {
+        }
+        // upstream: TestNoConnectPins point qualification over the
+        // occurrence snapshot — NC pin plus any other non-NC,
+        // non-marker member at the point.
+        for point in point_snapshot.values() {
+            for member in &point.members {
                 let entry = nc_by_point.entry(point_key(member.at)).or_default();
                 if member.kind == ConnectionMemberKind::SymbolPin
                     && member.electrical_type.as_deref() == Some("no_connect")
@@ -2773,14 +2457,6 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     .insert(at);
             }
         }
-        // Naming fallback component lookup runs over this occurrence's
-        // final components (projected pins), not an unprojected
-        // recompute; split-bus screens keep the source component.
-        let name_components: Vec<&ConnectionComponent> = if split_bus_wires {
-            Vec::new()
-        } else {
-            components.iter().collect()
-        };
         // Bus-entry wire-side snapshot is the shared occurrence snapshot
         // computed above (projected pins).
         let bus_entry_wire_sides = schematic
@@ -2829,16 +2505,9 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         };
         let mut mapped_components = BTreeSet::new();
 
-        let (net_name_order, mut named_by_net) = collect_reduced_named_sg_data(
-            &inputs,
-            &non_absorbed,
-            &components,
-            schematic,
-            Some(sheet_path),
-            &sheet_path.instance_path,
-            for_board,
-            &net_map_symbol_cache,
-            |sg: &MergeSubgraph, source_component: &ConnectionComponent| {
+        // upstream: CONNECTION_GRAPH::GetNetMap() subgraph pin enumeration
+        //   over each MergeSubgraph's own m_items SymbolPin identities
+        let resolve_named_sg = |sg: &MergeSubgraph| {
                 // Cache-adopted components are named from the adapter's
                 // chosen driver (upstream driver-connection ownership).
                 // Since the adapter resolves shown text (upstream
@@ -2910,19 +2579,9 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                         ));
                     }
                 }
-                let component = name_components
-                    .iter()
-                    .find(|component| {
-                        component
-                            .members
-                            .iter()
-                            .any(|member| points_equal(member.at, source_component.anchor))
-                    })
-                    .copied()
-                    .unwrap_or(source_component);
-                let resolved = resolve_reduced_net_name_on_component(
+                let resolved = resolve_reduced_net_name_on_subgraph(
                     schematic,
-                    component,
+                    sg,
                     Some(sheet_path),
                     &candidate_symbol_cache,
                     Some(&sheet_path_prefix),
@@ -2959,21 +2618,213 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 // collect path builds base pins. Net-map export still
                 // excludes them via driver eligibility.
                 if resolved.is_none() {
-                    if let Some(member) = source_component.members.iter().find(|member| {
-                        member.kind == ConnectionMemberKind::SymbolPin
-                            && member.electrical_type.as_deref() == Some("no_connect")
-                    }) {
-                        return Some(format!(
-                            "Net-(NC-{}-{}-{:?})",
-                            sheet_path.instance_path,
-                            member.pin_number.as_deref().unwrap_or(""),
-                            member.at
-                        ));
+                    for identity in &sg.items {
+                        let ConnectionItemIdentity::SymbolPin {
+                            screen_item_index,
+                            pin_index,
+                        } = identity
+                        else {
+                            continue;
+                        };
+                        let Some(SchItem::Symbol(symbol)) =
+                            schematic.screen.items.get(*screen_item_index)
+                        else {
+                            continue;
+                        };
+                        let unit_pins =
+                            projected_symbol_pin_info_for_sheet(symbol, sheet_path);
+                        let Some(pin) = projected_pin_by_index(&unit_pins, *pin_index) else {
+                            continue;
+                        };
+                        if pin.electrical_type.as_deref() == Some("no_connect") {
+                            return Some(format!(
+                                "Net-(NC-{}-{}-{:?})",
+                                sheet_path.instance_path,
+                                pin.number.as_deref().unwrap_or(""),
+                                pin.at
+                            ));
+                        }
                     }
                 }
                 resolved
-            },
-        );
+            };
+        let mut named_by_net =
+            BTreeMap::<String, Vec<(usize, Vec<ReducedNetNode>, Vec<ReducedProjectBasePin>)>>::new();
+        let mut net_name_order = Vec::<String>::new();
+        for (component_index, subgraph) in non_absorbed.iter().enumerate() {
+            if subgraph.items.is_empty() {
+                continue;
+            }
+            let Some(net_name) =
+                resolve_named_sg(subgraph).filter(|name| !name.is_empty())
+            else {
+                continue;
+            };
+            if !named_by_net.contains_key(&net_name) {
+                net_name_order.push(net_name.clone());
+            }
+            let mut nodes = BTreeMap::<String, BTreeMap<String, ReducedNetNode>>::new();
+            let mut base_pins = Vec::new();
+            // upstream: subgraph pin enumeration from the MergeSubgraph's
+            //   own m_items SymbolPin identities (screen order, then pin
+            //   order), not component members matched back by point.
+            let mut pin_identities: Vec<(usize, usize)> = subgraph
+                .items
+                .iter()
+                .filter_map(|identity| match identity {
+                    ConnectionItemIdentity::SymbolPin {
+                        screen_item_index,
+                        pin_index,
+                    } => Some((*screen_item_index, *pin_index)),
+                    _ => None,
+                })
+                .collect();
+            pin_identities.sort_unstable();
+            pin_identities.dedup();
+            for (symbol_index, pin_index) in pin_identities {
+                let Some(SchItem::Symbol(symbol)) = schematic.screen.items.get(symbol_index)
+                else {
+                    continue;
+                };
+                if for_board && !symbol.on_board {
+                    continue;
+                }
+                let entry_owned = {
+                    let cache = net_map_symbol_cache.borrow();
+                    cache
+                        .get(sheet_path.instance_path.as_str())
+                        .and_then(|by_path| by_path.get(schematic.path.as_path()))
+                        .and_then(|by_index| by_index.get(&symbol_index))
+                        .cloned()
+                };
+                let entry_owned = match entry_owned {
+                    Some(entry) => entry,
+                    None => {
+                        let shown_reference = resolved_symbol_text_property_value(
+                            inputs.schematics,
+                            inputs.sheet_paths,
+                            sheet_path,
+                            inputs.project,
+                            inputs.current_variant,
+                            symbol,
+                            "Reference",
+                        );
+                        let shown_value = resolved_symbol_text_property_value(
+                            inputs.schematics,
+                            inputs.sheet_paths,
+                            sheet_path,
+                            inputs.project,
+                            inputs.current_variant,
+                            symbol,
+                            "Value",
+                        );
+                        let reference =
+                            symbol.in_netlist.then(|| shown_reference.clone()).flatten();
+                        // upstream: SCH_SYMBOL::GetPins( &sheet ) per occurrence.
+                        let unit_pins =
+                            projected_symbol_pin_info_for_sheet(symbol, sheet_path);
+                        let entry = (shown_reference, shown_value, reference, unit_pins);
+                        net_map_symbol_cache
+                            .borrow_mut()
+                            .entry(sheet_path.instance_path.clone())
+                            .or_default()
+                            .entry(schematic.path.clone())
+                            .or_default()
+                            .insert(symbol_index, entry.clone());
+                        entry
+                    }
+                };
+                let (shown_reference, shown_value, reference, unit_pins) = &entry_owned;
+                let Some(pin) = projected_pin_by_index(&unit_pins, pin_index) else {
+                    continue;
+                };
+                let Some(base_pin_number) = pin.number.clone() else {
+                    continue;
+                };
+                let pinfunction_base = pin.name.clone().and_then(|name| {
+                    let trimmed = name.trim();
+                    (!trimmed.is_empty()).then_some(name)
+                });
+                let base_pin = ReducedProjectBasePin {
+                    schematic_path: schematic.path.clone(),
+                    key: ReducedNetBasePinKey {
+                        sheet_instance_path: sheet_path.instance_path.clone(),
+                        symbol_uuid: symbol.uuid.clone(),
+                        at: point_key(pin.at),
+                        name: pin.name.clone(),
+                        number: pin.number.clone(),
+                    },
+                    reference: shown_reference.clone(),
+                    number: pin.number.clone(),
+                    electrical_type: pin.electrical_type.clone(),
+                    visible: pin.visible,
+                    is_power_symbol: symbol
+                        .lib_symbol
+                        .as_ref()
+                        .is_some_and(|lib_symbol| lib_symbol.power),
+                    connection: reduced_initialized_symbol_pin_connection(
+                        symbol,
+                        pin,
+                        &sheet_path.instance_path,
+                        shown_value.as_deref(),
+                    ),
+                    driver_connection: reduced_seeded_symbol_pin_connection(
+                        symbol,
+                        pin,
+                        &unit_pins,
+                        &sheet_path.instance_path,
+                        shown_reference.as_deref(),
+                        inputs.project,
+                    ),
+                    preserve_local_name_on_refresh: reduced_power_pin_driver_priority(symbol, pin)
+                        .is_some()
+                        && reduced_power_pin_driver_text(symbol, pin).is_some(),
+                };
+                base_pins.push(base_pin);
+                let Some(reference) = reference.as_ref() else {
+                    continue;
+                };
+                // Short-circuited like the former expanded-length
+                // check; nth(1) stops after the second value
+                // instead of materializing every expanded string.
+                let emits_expanded_pinfunction = pinfunction_base.is_some()
+                    || crate::string_utils::stacked_pin_notation_values(&base_pin_number)
+                        .nth(1)
+                        .is_some();
+                for pin_number in
+                    crate::string_utils::stacked_pin_notation_values(&base_pin_number)
+                {
+                    let pin_number = pin_number.into_owned();
+                    let pinfunction = if emits_expanded_pinfunction {
+                        match pinfunction_base.as_ref() {
+                            Some(base_name) => Some(format!("{base_name}_{pin_number}")),
+                            None => Some(pin_number.clone()),
+                        }
+                    } else {
+                        None
+                    };
+                    let node_exists = nodes
+                        .get(reference.as_str())
+                        .is_some_and(|by_pin| by_pin.contains_key(pin_number.as_str()));
+                    if !node_exists {
+                        nodes.entry(reference.clone()).or_default().insert(
+                            pin_number.clone(),
+                            ReducedNetNode {
+                                reference: reference.clone(),
+                                pin: pin_number,
+                                pinfunction,
+                                pintype: pin.electrical_type.clone().unwrap_or_default(),
+                            },
+                        );
+                    }
+                }
+            }
+            named_by_net.entry(net_name.clone()).or_default().push((
+                component_index,
+                nodes.into_values().flat_map(|by_pin| by_pin.into_values()).collect(),
+                base_pins,
+            ));
+        }
         // First-seen net-name order (upstream GetNetMap iteration over
         // m_net_name_to_subgraphs_map is hash-order; the deterministic
         // first-seen order is the recorded local oracle), then subgraph
@@ -2994,20 +2845,56 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 })
                 .collect();
         for (entry_name, component_index, nodes, mut base_pins) in named_flat {
-            let connected_component = &components[component_index];
-            let has_no_connect = connected_component
-                .members
-                .iter()
-                .any(|member| member.kind == ConnectionMemberKind::NoConnectMarker);
-            let points = {
-                let mut points: Vec<PointKey> = connected_component
-                    .members
-                    .iter()
-                    .map(|member| point_key(member.at))
-                    .collect();
-                points.sort_unstable();
-                points.dedup();
-                points
+            let connected_subgraph = non_absorbed[component_index];
+            // upstream: CONNECTION_SUBGRAPH::m_no_connect (merge-owned,
+            //   OR-merged by Absorb) instead of a member scan
+            let has_no_connect = connected_subgraph.has_no_connect;
+            // upstream: subgraph points/anchor from the occurrence snapshot
+            //   points owned by this subgraph's m_items identities
+            let points: Vec<PointKey> = point_snapshot
+                .values()
+                .filter(|point| {
+                    point
+                        .members
+                        .iter()
+                        .any(|member| connected_subgraph.items.contains(&member.source_item))
+                })
+                .map(|point| point_key(point.at))
+                .collect();
+            let anchor = points.first().copied().unwrap_or_else(|| point_key([0.0, 0.0]));
+            let source_items: BTreeMap<usize, BTreeSet<ConnectionMemberKind>> = {
+                let mut kinds_by_item: BTreeMap<usize, BTreeSet<ConnectionMemberKind>> =
+                    BTreeMap::new();
+                for identity in &connected_subgraph.items {
+                    let (item_index, kind) = match identity {
+                        ConnectionItemIdentity::SymbolPin {
+                            screen_item_index,
+                            ..
+                        } => (*screen_item_index, ConnectionMemberKind::SymbolPin),
+                        ConnectionItemIdentity::SheetPin {
+                            screen_item_index,
+                            ..
+                        } => (*screen_item_index, ConnectionMemberKind::SheetPin),
+                        ConnectionItemIdentity::ScreenItem {
+                            screen_item_index,
+                        } => {
+                            let kind = match schematic.screen.items.get(*screen_item_index) {
+                                Some(SchItem::Wire(_)) => ConnectionMemberKind::Wire,
+                                Some(SchItem::Bus(_)) => ConnectionMemberKind::Bus,
+                                Some(SchItem::BusEntry(_)) => ConnectionMemberKind::BusEntry,
+                                Some(SchItem::Label(_)) => ConnectionMemberKind::Label,
+                                Some(SchItem::Junction(_)) => ConnectionMemberKind::Junction,
+                                Some(SchItem::NoConnect(_)) => {
+                                    ConnectionMemberKind::NoConnectMarker
+                                }
+                                _ => continue,
+                            };
+                            (*screen_item_index, kind)
+                        }
+                    };
+                    kinds_by_item.entry(item_index).or_default().insert(kind);
+                }
+                kinds_by_item
             };
             // upstream: no per-subgraph class snapshot exists; the
             //   effective class is assigned by the Recalculate sweep
@@ -3015,8 +2902,6 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             let class = String::new();
 
             mapped_components.insert(component_index);
-
-            let connected_subgraph = non_absorbed[component_index];
             let mut strong_drivers = collect_reduced_strong_drivers(
                 schematic,
                 &bus_aliases,
@@ -3124,7 +3009,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 schematic,
                 inputs.project,
                 inputs.current_variant,
-                connected_component,
+                &point_snapshot,
                 connected_subgraph,
                 split_bus_wires,
                 &line_candidates,
@@ -3140,7 +3025,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 schematic,
                 inputs.project,
                 inputs.current_variant,
-                connected_component,
+                connected_subgraph,
                 &sheet_path_prefix,
             );
             let mut bus_members = label_links
@@ -3254,9 +3139,9 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 netclasses: Default::default(),
                 has_no_connect,
                 sheet_instance_path: sheet_path.instance_path.clone(),
-                anchor: point_key(connected_component.anchor),
+                anchor,
                 points,
-                source_items: connected_component.source_items.clone(),
+                source_items,
                 nodes: nodes.clone(),
                 base_pins,
                 label_links,
@@ -3321,27 +3206,24 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
         }
 
         // Driverless carriers also run on the non-absorbed MergeSubgraph
-        // list (M3 stage 3b-ii): components are the 1-to-1 layered member
-        // views of those same subgraphs.
-        for (component_index, (merge_subgraph, connected_component)) in
-            non_absorbed.iter().zip(components.iter()).enumerate()
-        {
+        // list (M3): the same CONNECTION_SUBGRAPH owners as the main loop.
+        for (component_index, merge_subgraph) in non_absorbed.iter().enumerate() {
             if mapped_components.contains(&component_index) {
                 continue;
             }
-            let component_points = {
-                let mut points: Vec<PointKey> = connected_component
-                    .members
-                    .iter()
-                    .map(|member| point_key(member.at))
-                    .collect();
-                points.sort_unstable();
-                points.dedup();
-                points
-            };
-            let net_name = resolve_reduced_net_name_on_component(
+            let component_points: Vec<PointKey> = point_snapshot
+                .values()
+                .filter(|point| {
+                    point
+                        .members
+                        .iter()
+                        .any(|member| merge_subgraph.items.contains(&member.source_item))
+                })
+                .map(|point| point_key(point.at))
+                .collect();
+            let net_name = resolve_reduced_net_name_on_subgraph(
                 schematic,
-                &connected_component,
+                merge_subgraph,
                 Some(sheet_path),
                 &candidate_symbol_cache,
                 Some(&sheet_path_prefix),
@@ -3389,13 +3271,20 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             // driverless bus-only components. Retaining those here is required for
             // bus-entry attachment and dangling-endpoint ownership even when the bus
             // has no label, alias, or symbol pin.
-            let keeps_local_subgraph = connected_component.members.iter().any(|member| {
+            let keeps_local_subgraph = merge_subgraph.items.iter().any(|identity| {
                 matches!(
-                    member.kind,
-                    ConnectionMemberKind::Wire
-                        | ConnectionMemberKind::Bus
-                        | ConnectionMemberKind::BusEntry
-                        | ConnectionMemberKind::NoConnectMarker
+                    identity,
+                    ConnectionItemIdentity::ScreenItem {
+                        screen_item_index,
+                    } if matches!(
+                        schematic.screen.items.get(*screen_item_index),
+                        Some(
+                            SchItem::Wire(_)
+                                | SchItem::Bus(_)
+                                | SchItem::BusEntry(_)
+                                | SchItem::NoConnect(_)
+                        )
+                    )
                 )
             });
 
@@ -3412,7 +3301,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                     schematic,
                     inputs.project,
                     inputs.current_variant,
-                    &connected_component,
+                    &point_snapshot,
                     merge_subgraph,
                     split_bus_wires,
                     &line_candidates,
@@ -3428,7 +3317,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 schematic,
                 inputs.project,
                 inputs.current_variant,
-                &connected_component,
+                merge_subgraph,
                 &sheet_path_prefix,
             );
 
@@ -3442,6 +3331,41 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 &hier_sheet_pins,
                 &hier_ports,
             );
+            let anchor = component_points.first().copied().unwrap_or_else(|| point_key([0.0, 0.0]));
+            let source_items: BTreeMap<usize, BTreeSet<ConnectionMemberKind>> = {
+                let mut kinds_by_item: BTreeMap<usize, BTreeSet<ConnectionMemberKind>> =
+                    BTreeMap::new();
+                for identity in &merge_subgraph.items {
+                    let (item_index, kind) = match identity {
+                        ConnectionItemIdentity::SymbolPin {
+                            screen_item_index,
+                            ..
+                        } => (*screen_item_index, ConnectionMemberKind::SymbolPin),
+                        ConnectionItemIdentity::SheetPin {
+                            screen_item_index,
+                            ..
+                        } => (*screen_item_index, ConnectionMemberKind::SheetPin),
+                        ConnectionItemIdentity::ScreenItem {
+                            screen_item_index,
+                        } => {
+                            let kind = match schematic.screen.items.get(*screen_item_index) {
+                                Some(SchItem::Wire(_)) => ConnectionMemberKind::Wire,
+                                Some(SchItem::Bus(_)) => ConnectionMemberKind::Bus,
+                                Some(SchItem::BusEntry(_)) => ConnectionMemberKind::BusEntry,
+                                Some(SchItem::Label(_)) => ConnectionMemberKind::Label,
+                                Some(SchItem::Junction(_)) => ConnectionMemberKind::Junction,
+                                Some(SchItem::NoConnect(_)) => {
+                                    ConnectionMemberKind::NoConnectMarker
+                                }
+                                _ => continue,
+                            };
+                            (*screen_item_index, kind)
+                        }
+                    };
+                    kinds_by_item.entry(item_index).or_default().insert(kind);
+                }
+                kinds_by_item
+            };
 
             pending_subgraphs.push(ReducedProjectSubgraphEntry {
                 subgraph_code: 0,
@@ -3463,9 +3387,9 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                 netclasses: Default::default(),
                 has_no_connect: true,
                 sheet_instance_path: sheet_path.instance_path.clone(),
-                anchor: point_key(connected_component.anchor),
+                anchor,
                 points: component_points,
-                source_items: connected_component.source_items.clone(),
+                source_items,
                 nodes: Vec::new(),
                 base_pins: Vec::new(),
                 label_links,
@@ -4521,7 +4445,7 @@ where
                     ReducedProjectStrongDriver {
                         kind: ReducedProjectDriverKind::Label,
                         priority: reduced_label_driver_priority(label),
-                        connection: build_reduced_project_driver_connection_in_connected_component(
+                        connection: build_reduced_project_driver_connection(
                             schematic,
                             bus_aliases,
                             merge_subgraph,
@@ -4567,6 +4491,7 @@ where
                         connection: build_reduced_project_driver_connection(
                             schematic,
                             bus_aliases,
+                            merge_subgraph,
                             sheet_instance_path,
                             shown.clone(),
                             full_name,
@@ -4637,6 +4562,7 @@ where
                                 connection: build_reduced_project_driver_connection(
                                     schematic,
                                     bus_aliases,
+                                    merge_subgraph,
                                     sheet_instance_path,
                                     text.clone(),
                                     full_name,
@@ -4680,6 +4606,7 @@ where
                                 connection: build_reduced_project_driver_connection(
                                     schematic,
                                     bus_aliases,
+                                    merge_subgraph,
                                     sheet_instance_path,
                                     text.clone(),
                                     text,
@@ -4763,9 +4690,9 @@ where
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
-pub(super) fn resolve_reduced_driver_name_candidate_on_component<FLabel, FSheet>(
+pub(super) fn resolve_reduced_driver_name_candidate_on_subgraph<FLabel, FSheet>(
     schematic: &Schematic,
-    connected_component: &ConnectionComponent,
+    merge_subgraph: &MergeSubgraph,
     sheet_path: Option<&LoadedSheetPath>,
     symbol_cache: &ReducedStrongDriverSymbolCache,
     mut shown_label_text: FLabel,
@@ -4778,46 +4705,41 @@ where
     FSheet: FnMut(&crate::model::Sheet, &crate::model::SheetPin) -> String,
 {
     let mut candidates = Vec::new();
-    let force_no_connect = connected_component
-        .members
-        .iter()
-        .any(|member| member.kind == ConnectionMemberKind::NoConnectMarker);
+    // upstream: CONNECTION_SUBGRAPH::m_no_connect drives the pin
+    //   driverName() force branch (merge-owned, OR-merged by Absorb)
+    let force_no_connect = merge_subgraph.has_no_connect;
 
-    // upstream: driver-name candidates derive from the component's own
-    // label / sheet-pin / symbol-pin members in screen/pin order, not a
-    // per-component screen scan matched back by point.
-    let mut candidate_members: Vec<(&ConnectionMember, usize, usize)> = connected_component
-        .members
+    // upstream: driver-name candidates derive from the subgraph's own
+    // m_items label / sheet-pin / symbol-pin identities in screen/pin
+    // order, not a member scan matched back by point.
+    let mut candidate_identities: Vec<(&ConnectionItemIdentity, usize, usize)> = merge_subgraph
+        .items
         .iter()
-        .filter_map(|member| match member.source_item {
+        .map(|identity| match identity {
             ConnectionItemIdentity::ScreenItem {
                 screen_item_index,
-            } if member.kind == ConnectionMemberKind::Label => {
-                Some((member, screen_item_index, 0))
-            }
+            } => (identity, *screen_item_index, 0),
             ConnectionItemIdentity::SheetPin {
                 screen_item_index,
                 pin_index,
-            } => Some((member, screen_item_index, pin_index)),
-            ConnectionItemIdentity::SymbolPin {
+            }
+            | ConnectionItemIdentity::SymbolPin {
                 screen_item_index,
                 pin_index,
-            } => Some((member, screen_item_index, pin_index)),
-            _ => None,
+            } => (identity, *screen_item_index, *pin_index),
         })
         .collect();
-    candidate_members.sort_by_key(|(_, index, pin_index)| (*index, *pin_index));
-    candidate_members.dedup_by_key(|(_, index, pin_index)| (*index, *pin_index));
+    candidate_identities.sort_by_key(|(_, index, pin_index)| (*index, *pin_index));
+    candidate_identities.dedup_by_key(|(_, index, pin_index)| (*index, *pin_index));
 
-    for (member, item_index, pin_index) in candidate_members {
-        match member.kind {
-            ConnectionMemberKind::Label => {
+    for (identity, item_index, pin_index) in candidate_identities {
+        match identity {
+            ConnectionItemIdentity::ScreenItem { .. } => {
                 let Some(SchItem::Label(label)) = schematic.screen.items.get(item_index) else {
                     continue;
                 };
                 if label.kind == LabelKind::Directive
                     || label_uses_connectivity_dependent_text(label)
-                    || !points_equal(member.at, label.at)
                 {
                     continue;
                 }
@@ -4839,16 +4761,13 @@ where
                     }),
                 });
             }
-            ConnectionMemberKind::SheetPin => {
+            ConnectionItemIdentity::SheetPin { .. } => {
                 let Some(SchItem::Sheet(sheet)) = schematic.screen.items.get(item_index) else {
                     continue;
                 };
                 let Some(pin) = sheet.pins.get(pin_index) else {
                     continue;
                 };
-                if !points_equal(member.at, pin.at) {
-                    continue;
-                }
                 candidates.push(ReducedDriverNameCandidate {
                     priority: reduced_sheet_pin_driver_priority(),
                     sheet_pin_rank: reduced_sheet_pin_driver_rank(pin.shape),
@@ -4859,7 +4778,7 @@ where
                     }),
                 });
             }
-            ConnectionMemberKind::SymbolPin => {
+            ConnectionItemIdentity::SymbolPin { .. } => {
                 let Some(SchItem::Symbol(symbol)) = schematic.screen.items.get(item_index) else {
                     continue;
                 };
@@ -4891,9 +4810,6 @@ where
                 let Some(pin) = projected_pin_by_index(&unit_pins, pin_index) else {
                     continue;
                 };
-                if !connection_member_matches_projected_symbol_pin(member, symbol, pin) {
-                    continue;
-                }
                 let candidate = reduced_power_pin_driver_priority(symbol, pin)
                     .and_then(|priority| {
                         reduced_power_pin_driver_text(symbol, pin).map(|text| {
@@ -4952,7 +4868,6 @@ where
                     candidates.push(candidate);
                 }
             }
-            _ => {}
         }
     }
 
@@ -4996,9 +4911,9 @@ where
 // sheet-pin names, but it now routes the reduced driver choice through the same shared owner used
 // by the project graph instead of re-deriving the first visible label locally. Remaining
 // divergence is fuller sheet-pin shown-text context plus the still-missing live connection object.
-pub(super) fn resolve_reduced_net_name_on_component<FLabel, FSheet>(
+pub(super) fn resolve_reduced_net_name_on_subgraph<FLabel, FSheet>(
     schematic: &Schematic,
-    connected_component: &ConnectionComponent,
+    merge_subgraph: &MergeSubgraph,
     sheet_path: Option<&LoadedSheetPath>,
     symbol_cache: &ReducedStrongDriverSymbolCache,
     sheet_path_prefix: Option<&str>,
@@ -5010,9 +4925,9 @@ where
     FLabel: FnMut(&Label) -> String,
     FSheet: FnMut(&crate::model::Sheet, &crate::model::SheetPin) -> String,
 {
-    resolve_reduced_driver_name_candidate_on_component(
+    resolve_reduced_driver_name_candidate_on_subgraph(
         schematic,
-        connected_component,
+        merge_subgraph,
         sheet_path,
         symbol_cache,
         shown_label_text,
@@ -5048,10 +4963,10 @@ where
     FLabel: FnMut(&Label) -> String,
     FSheet: FnMut(&crate::model::Sheet, &crate::model::SheetPin) -> String,
 {
-    let connected_component = connection_component_at_for_sheet(schematic, at, sheet_path)?;
-    resolve_reduced_net_name_on_component(
+    let merge_subgraph = merge_subgraph_at_for_sheet(schematic, at, sheet_path)?;
+    resolve_reduced_net_name_on_subgraph(
         schematic,
-        &connected_component,
+        &merge_subgraph,
         sheet_path,
         &ReducedStrongDriverSymbolCache::default(),
         sheet_path_prefix,
@@ -5081,11 +4996,11 @@ where
     FLabel: FnMut(&Label) -> String,
     FSheet: FnMut(&crate::model::Sheet, &crate::model::SheetPin) -> String,
 {
-    let connected_component =
-        connection_component_for_symbol_pin(schematic, symbol, at, pin_number, sheet_path)?;
-    resolve_reduced_net_name_on_component(
+    let merge_subgraph =
+        merge_subgraph_for_symbol_pin(schematic, symbol, at, pin_number, sheet_path)?;
+    resolve_reduced_net_name_on_subgraph(
         schematic,
-        &connected_component,
+        &merge_subgraph,
         sheet_path,
         &ReducedStrongDriverSymbolCache::default(),
         sheet_path_prefix,
@@ -5184,26 +5099,32 @@ pub(super) fn collect_reduced_rule_area_indices(schematic: &Schematic) -> Vec<us
         .collect()
 }
 
-pub(super) fn connection_component_in<'a>(
-    components: &'a [ConnectionComponent],
-    at: [f64; 2],
-) -> Option<&'a ConnectionComponent> {
-    components
-        .iter()
-        .find(|component| component.members.iter().any(|member| points_equal(member.at, at)))
-}
-
-// Exact snapped-key hit in the cached index first (first component
-// per point, as built); epsilon-only matches fall back to the scan.
-pub(super) fn connection_component_in_inputs<'a>(
+pub(super) fn merge_subgraph_in<'a>(
     inputs: &'a ReducedSchematicPointInputs,
     at: [f64; 2],
-) -> Option<&'a ConnectionComponent> {
+) -> Option<&'a MergeSubgraph> {
+    inputs.subgraphs.iter().find(|subgraph| {
+        inputs.point_snapshot.values().any(|point| {
+            points_equal(point.at, at)
+                && point
+                    .members
+                    .iter()
+                    .any(|member| subgraph.items.contains(&member.source_item))
+        })
+    })
+}
+
+// Exact snapped-key hit in the cached index first (first subgraph
+// per point, as built); epsilon-only matches fall back to the scan.
+pub(super) fn merge_subgraph_in_inputs<'a>(
+    inputs: &'a ReducedSchematicPointInputs,
+    at: [f64; 2],
+) -> Option<&'a MergeSubgraph> {
     inputs
-        .component_by_point
+        .subgraph_by_point
         .get(&point_key(at))
-        .map(|index| &inputs.components[*index])
-        .or_else(|| connection_component_in(&inputs.components, at))
+        .map(|index| &inputs.subgraphs[*index])
+        .or_else(|| merge_subgraph_in(inputs, at))
 }
 
 // upstream: CONNECTION_SUBGRAPH::GetNetclassesForDriver( item ) unioned over
@@ -5284,11 +5205,11 @@ where
     H: FnMut(&Label) -> Vec<String>,
 {
     let inputs = cached_point_inputs(schematic, sheet_path);
-    let connected_component = connection_component_in_inputs(&inputs, at);
+    let merge_subgraph = merge_subgraph_in_inputs(&inputs, at);
     resolve_reduced_netclass_on_component(
         schematic,
         sheet_path,
-        connected_component,
+        merge_subgraph,
         &inputs.facts.rule_area_cache,
         &inputs.facts.directive_label_indices,
         &inputs.facts.rule_area_indices,
@@ -5302,7 +5223,7 @@ where
 pub(super) fn resolve_reduced_netclass_on_component<F, G, H>(
     schematic: &Schematic,
     sheet_path: Option<&LoadedSheetPath>,
-    connected_component: Option<&ConnectionComponent>,
+    merge_subgraph: Option<&MergeSubgraph>,
     rule_area_cache: &crate::rule_area::ScreenRuleAreaCache,
     directive_label_indices: &[usize],
     rule_area_indices: &[usize],
@@ -5319,10 +5240,10 @@ where
     if !has_netclass_fields {
         return None;
     }
-    let component_net_name = connected_component.and_then(|component| {
-        resolve_reduced_net_name_on_component(
+    let component_net_name = merge_subgraph.and_then(|subgraph| {
+        resolve_reduced_net_name_on_subgraph(
             schematic,
-            component,
+            subgraph,
             sheet_path,
             &ReducedStrongDriverSymbolCache::default(),
             None,
@@ -5331,25 +5252,30 @@ where
             |_sheet, pin| pin.name.clone(),
         )
     });
-    let member_item_indexes: BTreeSet<usize> = connected_component
-        .map(|component| {
-            component
-                .members
+    let member_item_indexes: BTreeSet<usize> = merge_subgraph
+        .map(|subgraph| {
+            subgraph
+                .items
                 .iter()
-                .map(|member| member.source_item.screen_item_index())
+                .map(|identity| identity.screen_item_index())
                 .collect()
         })
         .unwrap_or_default();
-    let member_label_indexes: BTreeSet<usize> = connected_component
-        .map(|component| {
-            component
-                .members
+    let member_label_indexes: BTreeSet<usize> = merge_subgraph
+        .map(|subgraph| {
+            subgraph
+                .items
                 .iter()
-                .filter(|member| member.kind == ConnectionMemberKind::Label)
-                .filter_map(|member| match member.source_item {
+                .filter_map(|identity| match identity {
                     ConnectionItemIdentity::ScreenItem {
                         screen_item_index,
-                    } => Some(screen_item_index),
+                    } if matches!(
+                        schematic.screen.items.get(*screen_item_index),
+                        Some(SchItem::Label(_))
+                    ) =>
+                    {
+                        Some(*screen_item_index)
+                    }
                     _ => None,
                 })
                 .collect()
@@ -5389,26 +5315,21 @@ where
                 })
         })
         .or_else(|| {
-            let connected_component = connected_component?;
-            // Member-driven: component label members by source identity
-            // instead of a screen scan matched back by point.
-            let mut labels = connected_component
-                .members
+            let merge_subgraph = merge_subgraph?;
+            // Identity-driven: subgraph m_items label identities instead
+            // of a screen scan matched back by point.
+            let mut labels = merge_subgraph
+                .items
                 .iter()
-                .filter_map(|member| match member.source_item {
+                .filter_map(|identity| match identity {
                     ConnectionItemIdentity::ScreenItem {
                         screen_item_index,
-                    } if member.kind == ConnectionMemberKind::Label => {
-                        match schematic.screen.items.get(screen_item_index) {
-                            Some(SchItem::Label(label))
-                                if label.kind != LabelKind::Directive
-                                    && points_equal(member.at, label.at) =>
-                            {
-                                Some(label)
-                            }
-                            _ => None,
+                    } => match schematic.screen.items.get(*screen_item_index) {
+                        Some(SchItem::Label(label)) if label.kind != LabelKind::Directive => {
+                            Some(label)
                         }
-                    }
+                        _ => None,
+                    },
                     _ => None,
                 })
                 .collect::<Vec<_>>();

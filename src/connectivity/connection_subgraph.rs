@@ -5941,174 +5941,26 @@ pub(super) fn reduced_sheet_path_depth(sheet_instance_path: &str) -> usize {
     }
 }
 
-// upstream: CONNECTION_GRAPH::buildConnectionGraph() layered subgraph
-//   synthesis (updateItemConnectivity layered point copies + buildItemSubGraphs
-//   grouping); M3 stage 3b-ii groups members per non-absorbed MergeSubgraph
-//   (one component per live CONNECTION_SUBGRAPH, absorbed items riding in the
-//   survivor's items set via Absorb())
-// parity_status: partial
-// local_kind: local-only-transitional
-// divergence: synthesizes layered ConnectionComponents from the occurrence
-//   point snapshot instead of live CONNECTION_SUBGRAPH objects; membership is
-//   grouped per non-absorbed MergeSubgraph item set, but members still come
-//   from the reduced point snapshot (identity x bus/wire layer copies) rather
-//   than live item state
-// local_only_reason: layered component synthesis remains the reduced carrier
-//   until the LiveReducedSubgraph owner consumes the merge output directly
-// replaced_by: live CONNECTION_SUBGRAPH construction in buildConnectionGraph
-// remove_when: the project net graph builds LiveReducedSubgraph handles
-//   straight from merge_inputs_from_cache output
-fn synthesize_layered_connection_components(
-    occurrence: &ConnectedItemsForOccurrence,
-    schematic: &Schematic,
-    sheet_path: &crate::loader::LoadedSheetPath,
-    point_snapshot: Option<&BTreeMap<PointKey, ConnectionPointSnapshot>>,
-    segments: Option<(&[[[f64; 2]; 2]], &[[[f64; 2]; 2]])>,
-    merged_adapter: &[MergeSubgraph],
-) -> Vec<ConnectionComponent> {
-    let universe: BTreeSet<usize> = occurrence
-    .item_order
-    .iter()
-    .map(|id| id.screen_item_index())
-    .collect();
-    // One component per non-absorbed MergeSubgraph (upstream builds one
-    // CONNECTION_SUBGRAPH per item island and Absorb() moves absorbed
-    // items into the survivor's item set, so the non-absorbed item sets
-    // are disjoint and already own their absorbed members).
-    let mut identity_owner: BTreeMap<ConnectionItemIdentity, usize> = BTreeMap::new();
-    for (sg_index, sg) in merged_adapter.iter().filter(|sg| !sg.absorbed).enumerate() {
-        for item in &sg.items {
-            if universe.contains(&item.screen_item_index()) {
-                identity_owner.insert(*item, sg_index);
-            }
-        }
-    }
-    // Level C: layered synthesis from the occurrence snapshot.
-    // Downstream bus derivation expects layered (split) components,
-    // so split each subgraph's members by bus/wire layer at shared
-    // points exactly as the DSU split does.
-    let owned_snapshot;
-    let snapshot = match point_snapshot {
-            Some(snapshot) => snapshot,
-            None => {
-                owned_snapshot =
-                    collect_connection_points_for_sheet(schematic, Some(sheet_path));
-                &owned_snapshot
-            }
-    };
-    let owned_segments;
-    let (wire_segments, bus_segments) = match segments {
-            Some((wire_segments, bus_segments)) => (wire_segments, bus_segments),
-            None => {
-                owned_segments = collect_reduced_wire_bus_segments(schematic);
-                (&owned_segments.0[..], &owned_segments.1[..])
-            }
-    };
-    let mut node_members: BTreeMap<(ConnectionItemIdentity, bool), Vec<ConnectionMember>> =
-            BTreeMap::new();
-    let mut node_anchor: BTreeMap<(ConnectionItemIdentity, bool), [f64; 2]> = BTreeMap::new();
-    for point in snapshot.values() {
-            let hits_wire = wire_segments
-                .iter()
-                .any(|s| point_on_kicad_segment(point.at, s[0], s[1]));
-            let hits_bus = bus_segments
-                .iter()
-                .any(|s| point_on_kicad_segment(point.at, s[0], s[1]));
-            let mut copies: Vec<(bool, Vec<ConnectionMember>)> = Vec::new();
-            if hits_wire && hits_bus {
-                let mut bus_copy: Vec<ConnectionMember> = Vec::new();
-                let mut wire_copy: Vec<ConnectionMember> = Vec::new();
-                for member in &point.members {
-                    match member.kind {
-                        ConnectionMemberKind::Bus | ConnectionMemberKind::BusEntry => {
-                            bus_copy.push(member.clone());
-                        }
-                        ConnectionMemberKind::Junction => {
-                            bus_copy.push(member.clone());
-                            wire_copy.push(member.clone());
-                        }
-                        _ => wire_copy.push(member.clone()),
-                    }
-                }
-                if !wire_copy.is_empty() {
-                    copies.push((false, wire_copy));
-                }
-                if !bus_copy.is_empty() {
-                    copies.push((true, bus_copy));
-                }
-            } else {
-                copies.push((hits_bus && !hits_wire, point.members.clone()));
-            }
-            for (is_bus_layer, members) in copies {
-                for member in &members {
-                    if !identity_owner.contains_key(&member.source_item) {
-                        continue;
-                    }
-                    let node = (member.source_item, is_bus_layer);
-                    node_anchor.entry(node).or_insert(point.at);
-                    node_members.entry(node).or_default().push(member.clone());
-                }
-            }
-    }
-    // Group layered member copies per non-absorbed subgraph, in
-    // (identity, layer) BTreeMap order (upstream m_items identity order
-    // within the subgraph).
-    let mut by_subgraph: BTreeMap<usize, ConnectionComponent> = BTreeMap::new();
-    for (node, members) in &node_members {
-            let Some(owner) = identity_owner.get(&node.0) else {
-                continue;
-            };
-            let entry =
-                by_subgraph.entry(*owner).or_insert_with(|| ConnectionComponent {
-                    anchor: node_anchor[node],
-                    members: Vec::new(),
-                    source_items: BTreeMap::new(),
-                });
-            for member in members {
-                entry
-                    .source_items
-                    .entry(member.source_item.screen_item_index())
-                    .or_default()
-                    .insert(member.kind);
-                entry.members.push(member.clone());
-            }
-    }
-    // Keep one component slot per non-absorbed subgraph so callers index
-    // components positionally against the non-absorbed MergeSubgraph list.
-    (0..merged_adapter.iter().filter(|sg| !sg.absorbed).count())
-        .map(|sg_index| {
-            by_subgraph.remove(&sg_index).unwrap_or(ConnectionComponent {
-                anchor: [0.0, 0.0],
-                members: Vec::new(),
-                source_items: BTreeMap::new(),
-            })
-        })
-        .collect()
-}
 
 
 // upstream: CONNECTION_GRAPH::buildItemSubGraphs() + processSubGraphs() — the
-//   per-occurrence component source for production subgraph construction
+//   per-occurrence MergeSubgraph source for production subgraph construction
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: layered components are synthesized from the occurrence
-//   snapshot members (level C), split by bus/wire layer at shared points
-//   (see synthesize_layered_connection_components), and grouped one-to-one
-//   against the non-absorbed merge output (merge_inputs_from_cache above),
-//   so each component has a 1-to-1 MergeSubgraph driver/items/driverName
-//   owner (M3 stage 3b-ii). The DSU oracle lives on in
-//   src/connectivity/tests/dsu_oracle.rs for differential tests.
+// divergence: built over the projected ConnectedItems cache (Gate 1
+//   identity/order still reduced) feeding merge_inputs_from_cache, which
+//   owns drivers/driverName/bus links per non-absorbed subgraph. The DSU
+//   oracle lives on in src/connectivity/tests/dsu_oracle.rs for
+//   differential tests.
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
-pub(super) fn build_occurrence_connection_components(
+pub(super) fn build_occurrence_merge_subgraphs(
     occurrence: &ConnectedItemsForOccurrence,
     schematic: &Schematic,
     sheet_path: &crate::loader::LoadedSheetPath,
-    point_snapshot: Option<&BTreeMap<PointKey, ConnectionPointSnapshot>>,
-    segments: Option<(&[[[f64; 2]; 2]], &[[[f64; 2]; 2]])>,
     graph_inputs: &ReducedProjectGraphInputs<'_>,
-) -> (Vec<ConnectionComponent>, Vec<MergeSubgraph>) {
+) -> Vec<MergeSubgraph> {
     let is_driver = |item: &ConnectionItemIdentity| {
         matches!(
             item,
@@ -6124,15 +5976,5 @@ pub(super) fn build_occurrence_connection_components(
             if matches!(schematic.screen.items.get(*screen_item_index), Some(SchItem::NoConnect(_))))
     };
     let built = build_item_subgraphs(occurrence, &is_driver, &is_no_connect);
-    let merged_adapter =
-        merge_inputs_from_cache(occurrence, &built, schematic, sheet_path, graph_inputs);
-    let components = synthesize_layered_connection_components(
-        occurrence,
-        schematic,
-        sheet_path,
-        point_snapshot,
-        segments,
-        &merged_adapter,
-    );
-    (components, merged_adapter)
+    merge_inputs_from_cache(occurrence, &built, schematic, sheet_path, graph_inputs)
 }

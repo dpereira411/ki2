@@ -1880,6 +1880,7 @@ pub(super) fn push_connection_member(
 }
 
 
+#[cfg(test)]
 pub(super) fn connection_member_matches_projected_symbol_pin(
     member: &ConnectionMember,
     symbol: &Symbol,

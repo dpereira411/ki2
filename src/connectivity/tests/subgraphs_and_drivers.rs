@@ -3383,13 +3383,27 @@ fn reduced_driver_name_candidate_ranks_connected_symbol_pins_individually() {
             _ => None,
         })
         .expect("symbol");
-    let component =
-        crate::connectivity::connection_component_for_symbol_pin(schematic, symbol, [10.0, 0.0], Some("2"), None)
-            .expect("component");
-
-    let candidate = crate::connectivity::resolve_reduced_driver_name_candidate_on_component(
+    let candidate = crate::connectivity::resolve_reduced_driver_name_candidate_on_subgraph(
         schematic,
-        &component,
+        &crate::connectivity::MergeSubgraph {
+            items: [
+                crate::connectivity::ConnectionItemIdentity::ScreenItem {
+                    screen_item_index: 1,
+                },
+                crate::connectivity::ConnectionItemIdentity::SymbolPin {
+                    screen_item_index: 0,
+                    pin_index: 0,
+                },
+                crate::connectivity::ConnectionItemIdentity::SymbolPin {
+                    screen_item_index: 0,
+                    pin_index: 1,
+                },
+            ]
+            .into_iter()
+            .collect(),
+            has_no_connect: false,
+            ..Default::default()
+        },
         None,
         &std::cell::RefCell::new(std::collections::BTreeMap::new()),
         |label| label.text.clone(),
@@ -3448,7 +3462,7 @@ fn reduced_resolve_drivers_skips_ordinary_pin_when_lib_reference_is_private() {
     .expect("write schematic");
 
     let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
-    let symbol = schematic
+    let _symbol = schematic
         .screen
         .items
         .iter()
@@ -3457,13 +3471,23 @@ fn reduced_resolve_drivers_skips_ordinary_pin_when_lib_reference_is_private() {
             _ => None,
         })
         .expect("symbol");
-    let component =
-        crate::connectivity::connection_component_for_symbol_pin(&schematic, symbol, [0.0, 0.0], Some("1"), None)
-            .expect("component");
-
-    let candidate = crate::connectivity::resolve_reduced_driver_name_candidate_on_component(
+    let candidate = crate::connectivity::resolve_reduced_driver_name_candidate_on_subgraph(
         &schematic,
-        &component,
+        &crate::connectivity::MergeSubgraph {
+            items: [
+                crate::connectivity::ConnectionItemIdentity::ScreenItem {
+                    screen_item_index: 1,
+                },
+                crate::connectivity::ConnectionItemIdentity::SymbolPin {
+                    screen_item_index: 0,
+                    pin_index: 0,
+                },
+            ]
+            .into_iter()
+            .collect(),
+            has_no_connect: false,
+            ..Default::default()
+        },
         None,
         &std::cell::RefCell::new(std::collections::BTreeMap::new()),
         |label| label.text.clone(),
@@ -3537,7 +3561,7 @@ fn reduced_driver_name_candidate_skips_ordinary_pin_outside_netlist() {
     .expect("write schematic");
 
     let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
-    let symbol = schematic
+    let _symbol = schematic
         .screen
         .items
         .iter()
@@ -3546,13 +3570,23 @@ fn reduced_driver_name_candidate_skips_ordinary_pin_outside_netlist() {
             _ => None,
         })
         .expect("symbol");
-    let component =
-        crate::connectivity::connection_component_for_symbol_pin(&schematic, symbol, [0.0, 0.0], Some("1"), None)
-            .expect("component");
-
-    let candidate = crate::connectivity::resolve_reduced_driver_name_candidate_on_component(
+    let candidate = crate::connectivity::resolve_reduced_driver_name_candidate_on_subgraph(
         &schematic,
-        &component,
+        &crate::connectivity::MergeSubgraph {
+            items: [
+                crate::connectivity::ConnectionItemIdentity::ScreenItem {
+                    screen_item_index: 1,
+                },
+                crate::connectivity::ConnectionItemIdentity::SymbolPin {
+                    screen_item_index: 0,
+                    pin_index: 0,
+                },
+            ]
+            .into_iter()
+            .collect(),
+            has_no_connect: false,
+            ..Default::default()
+        },
         None,
         &std::cell::RefCell::new(std::collections::BTreeMap::new()),
         |label| label.text.clone(),
@@ -7892,11 +7926,38 @@ fn resolve_drivers_power_symbol_pin_precedence() {
                 });
             }
         }
-        let component =
-            crate::connectivity::connection_component_at(&schematic, [0.0, 0.0]).expect("component");
-        let candidate = crate::connectivity::resolve_reduced_driver_name_candidate_on_component(
+        let mut subgraph_items: std::collections::BTreeSet<
+            crate::connectivity::ConnectionItemIdentity,
+        > = [
+            crate::connectivity::ConnectionItemIdentity::SymbolPin {
+                screen_item_index: 0,
+                pin_index: 0,
+            },
+        ]
+        .into_iter()
+        .collect();
+        if include_local {
+            subgraph_items.insert(crate::connectivity::ConnectionItemIdentity::SymbolPin {
+                screen_item_index: 1,
+                pin_index: 0,
+            });
+        }
+        if include_global {
+            subgraph_items.insert(crate::connectivity::ConnectionItemIdentity::SymbolPin {
+                screen_item_index: if include_local { 2 } else { 1 },
+                pin_index: 0,
+            });
+        }
+        subgraph_items.insert(crate::connectivity::ConnectionItemIdentity::ScreenItem {
+            screen_item_index: 1 + include_local as usize + include_global as usize,
+        });
+        let candidate = crate::connectivity::resolve_reduced_driver_name_candidate_on_subgraph(
             &schematic,
-            &component,
+            &crate::connectivity::MergeSubgraph {
+                items: subgraph_items,
+                has_no_connect: false,
+                ..Default::default()
+            },
             None,
             &std::cell::RefCell::new(std::collections::BTreeMap::new()),
             |label| label.text.clone(),
@@ -8042,12 +8103,28 @@ fn resolve_drivers_sheet_pin_output_bias() {
     .expect("write schematic");
 
     let schematic = crate::parser::parse_schematic_file(&path).expect("parse schematic");
-    let component =
-        crate::connectivity::connection_component_at(&schematic, [620.0, 110.0]).expect("component");
 
-    let candidate = crate::connectivity::resolve_reduced_driver_name_candidate_on_component(
+    let candidate = crate::connectivity::resolve_reduced_driver_name_candidate_on_subgraph(
         &schematic,
-        &component,
+        &crate::connectivity::MergeSubgraph {
+            items: [
+                crate::connectivity::ConnectionItemIdentity::ScreenItem {
+                    screen_item_index: 0,
+                },
+                crate::connectivity::ConnectionItemIdentity::SheetPin {
+                    screen_item_index: 1,
+                    pin_index: 0,
+                },
+                crate::connectivity::ConnectionItemIdentity::SheetPin {
+                    screen_item_index: 1,
+                    pin_index: 1,
+                },
+            ]
+            .into_iter()
+            .collect(),
+            has_no_connect: false,
+            ..Default::default()
+        },
         None,
         &std::cell::RefCell::new(std::collections::BTreeMap::new()),
         |label| label.text.clone(),

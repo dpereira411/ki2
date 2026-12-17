@@ -1,5 +1,5 @@
 // Test-only DSU differential oracle for reduced connectivity components.
-// The production path is build_occurrence_connection_components alone; this
+// The production path is build_occurrence_merge_subgraphs alone; this
 // module pins its semantics until the live per-item cache (Gate 1) becomes
 // the subgraph owner (see PARITY_BACKLOG.md Priority 2).
 // upstream: none (differential test oracle)
@@ -28,8 +28,7 @@ use crate::model::{SchItem, Schematic};
 
 // Test-only segment view over the oracle's gathered geometry: wire/bus
 // segments, their source-item indexes, junction points, and the
-// bus-entry flag. Production code gathers only wire/bus segments via
-// collect_reduced_wire_bus_segments.
+// bus-entry flag.
 struct ReducedSchematicSegments<'a> {
     wire_segments: &'a [[[f64; 2]; 2]],
     bus_segments: &'a [[[f64; 2]; 2]],

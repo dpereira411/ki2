@@ -2102,9 +2102,10 @@ pub(super) fn reduced_label_kind_sort_key(kind: LabelKind) -> u8 {
 
 // Upstream parity: local helper for the reduced per-subgraph item membership KiCad keeps directly
 // on `CONNECTION_SUBGRAPH`. This is not a 1:1 upstream routine because the Rust tree still starts
-// from cloned connected-component members plus a schematic item scan, but it exists so project-
-// graph ERC paths can share one reduced local label/sheet-pin/no-connect/wire-item membership
-// snapshot instead of rebuilding those facts differently per rule.
+// from the merge subgraph's item identities plus schematic/line-candidate scans, but it exists so
+// project-graph ERC paths can share one reduced local
+// label/sheet-pin/no-connect/wire-item membership snapshot instead of rebuilding those facts
+// differently per rule.
 // Upstream parity: reduced local helper for the label/no-connect/wire membership KiCad keeps on
 // `CONNECTION_SUBGRAPH`. This is not a 1:1 item-owner cache because the Rust tree still stores
 // reduced snapshots instead of live `SCH_ITEM*`, but it now attaches reduced connection ownership
@@ -2124,9 +2125,9 @@ pub(super) struct ReducedSubgraphLineCandidates<'a> {
 // upstream: CONNECTION_SUBGRAPH local membership + ConfigureFromLabel bus branch
 // parity_status: partial
 // local_kind: upstream-native
-// divergence: label enumeration still starts from connected-component members
-//   and snapshot points, while the alias bus context now reads the merge
-//   subgraph's owned bus items (upstream m_items) instead of a member scan
+// divergence: label links and wire/bus membership still ride reduced snapshots
+//   (line-candidate scans and identity-filtered snapshot points) instead of
+//   live SCH_ITEM*/SCH_CONNECTION owners on CONNECTION_SUBGRAPH
 // local_only_reason: none
 // replaced_by: none
 // remove_when: none
@@ -2138,7 +2139,7 @@ pub(super) fn collect_reduced_subgraph_local_membership(
     schematic: &Schematic,
     project: Option<&LoadedProjectSettings>,
     current_variant: Option<&str>,
-    connected_component: &ConnectionComponent,
+    point_snapshot: &BTreeMap<PointKey, ConnectionPointSnapshot>,
     merge_subgraph: &MergeSubgraph,
     split_bus_wires: bool,
     line_candidates: &ReducedSubgraphLineCandidates,
@@ -2151,23 +2152,26 @@ pub(super) fn collect_reduced_subgraph_local_membership(
     Vec<ReducedSubgraphWireItem>,
     Vec<ReducedSubgraphWireItem>,
 ) {
-    // upstream: subgraph label links derive from the component's own
-    // label members by item identity, not a per-member screen scan
-    // matched back by point with a consumed set.
-    let mut label_members: Vec<(&ConnectionMember, usize)> = connected_component
-        .members
+    // upstream: subgraph label links derive from the subgraph's own
+    // m_items label identities, not a member scan matched back by point.
+    let mut label_indexes: Vec<usize> = merge_subgraph
+        .items
         .iter()
-        .filter_map(|member| match member.source_item {
+        .filter_map(|identity| match identity {
             ConnectionItemIdentity::ScreenItem {
                 screen_item_index,
-            } if member.kind == ConnectionMemberKind::Label => {
-                Some((member, screen_item_index))
+            } if matches!(
+                schematic.screen.items.get(*screen_item_index),
+                Some(SchItem::Label(_))
+            ) =>
+            {
+                Some(*screen_item_index)
             }
             _ => None,
         })
         .collect();
-    label_members.sort_by_key(|(_, index)| *index);
-    label_members.dedup_by_key(|(_, index)| *index);
+    label_indexes.sort_unstable();
+    label_indexes.dedup();
 
     // upstream: ConfigureFromLabel alias branch requires a bus item among
     //   the subgraph's m_items, not a connected-component member scan
@@ -2184,13 +2188,10 @@ pub(super) fn collect_reduced_subgraph_local_membership(
     });
 
     let mut label_links = Vec::new();
-    for (member, source_item_index) in label_members {
+    for source_item_index in label_indexes {
         let Some(SchItem::Label(label)) = schematic.screen.items.get(source_item_index) else {
             continue;
         };
-        if !points_equal(label.at, member.at) {
-            continue;
-        }
         let shown = crate::string_utils::escape_string_netname(
             &shown_label_text_without_connectivity(
                 schematics,
@@ -2234,18 +2235,46 @@ pub(super) fn collect_reduced_subgraph_local_membership(
             Vec::new()
         };
 
+        // upstream: SCH_TEXT dangling state from the subgraph's own items
+        //   at the label point (snapshot members owned by this subgraph)
+        let snapshot_members = point_snapshot.get(&point_key(label.at));
+        let overlapping_label_count_exceeds_one = snapshot_members.is_some_and(|point| {
+            point
+                .members
+                .iter()
+                .filter(|member| {
+                    member.kind == ConnectionMemberKind::Label
+                        && merge_subgraph.items.contains(&member.source_item)
+                })
+                .nth(1)
+                .is_some()
+        });
+        let has_pin_or_marker_at_label = snapshot_members.is_some_and(|point| {
+            point.members.iter().any(|member| {
+                merge_subgraph.items.contains(&member.source_item)
+                    && matches!(
+                        member.kind,
+                        ConnectionMemberKind::SymbolPin
+                            | ConnectionMemberKind::SheetPin
+                            | ConnectionMemberKind::NoConnectMarker
+                    )
+            })
+        });
+        let dangling = !(has_pin_or_marker_at_label || overlapping_label_count_exceeds_one)
+            && !wire_segments
+                .iter()
+                .any(|segment| point_on_kicad_segment(label.at, segment[0], segment[1]))
+            && !line_overlap_segments
+                .iter()
+                .any(|segment| point_on_kicad_segment(label.at, segment[0], segment[1]));
+
         label_links.push(ReducedLabelLink {
             schematic_path: schematic.path.clone(),
             source_item_index,
             label_uuid: label.uuid.clone(),
             at: point_key(label.at),
             kind: label.kind,
-            dangling: label_is_dangling_on_component(
-                connected_component,
-                label.at,
-                wire_segments,
-                line_overlap_segments,
-            ),
+            dangling,
             non_endpoint_wire_segment_count: label_non_endpoint_wire_segment_count(
                 &wire_segments,
                 label.at,
@@ -2267,18 +2296,23 @@ pub(super) fn collect_reduced_subgraph_local_membership(
     label_links.dedup();
 
     let mut no_connect_points_with_index: Vec<(usize, ReducedNoConnectPoint)> =
-        connected_component
-            .members
+        merge_subgraph
+            .items
             .iter()
-            .filter(|member| member.kind == ConnectionMemberKind::NoConnectMarker)
-            .map(|member| {
-                (
-                    member.source_item.screen_item_index(),
-                    ReducedNoConnectPoint {
-                        schematic_path: schematic.path.clone(),
-                        at: point_key(member.at),
-                    },
-                )
+            .filter_map(|identity| match identity {
+                ConnectionItemIdentity::ScreenItem {
+                    screen_item_index,
+                } => match schematic.screen.items.get(*screen_item_index) {
+                    Some(SchItem::NoConnect(no_connect)) => Some((
+                        *screen_item_index,
+                        ReducedNoConnectPoint {
+                            schematic_path: schematic.path.clone(),
+                            at: point_key(no_connect.at),
+                        },
+                    )),
+                    _ => None,
+                },
+                _ => None,
             })
             .collect::<Vec<_>>();
     // upstream: pointer-ordered m_items set iteration (allocation order =
@@ -2291,17 +2325,25 @@ pub(super) fn collect_reduced_subgraph_local_membership(
         .filter(|point| seen_no_connect_points.insert((point.schematic_path.clone(), point.at)))
         .collect();
 
-    let component_points = connected_component
-        .members
-        .iter()
-        .map(|member| point_key(member.at))
-        .collect::<BTreeSet<_>>();
-    let owns_endpoint = |kind: ConnectionMemberKind, at| {
-        if split_bus_wires {
-            connected_component
+    // upstream: subgraph point ownership from m_items members in the
+    //   occurrence point snapshot (identity-owned snapshot points)
+    let component_points: BTreeSet<PointKey> = point_snapshot
+        .values()
+        .filter(|point| {
+            point
                 .members
                 .iter()
-                .any(|member| member.kind == kind && points_equal(member.at, at))
+                .any(|member| merge_subgraph.items.contains(&member.source_item))
+        })
+        .map(|point| point_key(point.at))
+        .collect();
+    let owns_endpoint = |kind: ConnectionMemberKind, at| {
+        if split_bus_wires {
+            point_snapshot.get(&point_key(at)).is_some_and(|point| {
+                point.members.iter().any(|member| {
+                    member.kind == kind && merge_subgraph.items.contains(&member.source_item)
+                })
+            })
         } else {
             point_key_set_contains(&component_points, at)
         }
@@ -2450,40 +2492,37 @@ pub(super) fn collect_reduced_subgraph_hierarchy_membership(
     schematic: &Schematic,
     project: Option<&LoadedProjectSettings>,
     current_variant: Option<&str>,
-    connected_component: &ConnectionComponent,
+    merge_subgraph: &MergeSubgraph,
     sheet_path_prefix: &str,
 ) -> (Vec<ReducedHierSheetPinLink>, Vec<ReducedHierPortLink>) {
     let mut hier_sheet_pins = Vec::<ReducedHierSheetPinLink>::new();
     let mut hier_ports = Vec::<ReducedHierPortLink>::new();
 
-    // upstream: subgraph hierarchy links derive from the component's own
-    // sheet-pin / hierarchical-label members, not a screen scan matched
-    // back by point. Member order = screen order, then pin order.
-    let mut sheet_pin_members: Vec<(&ConnectionMember, usize, usize)> = connected_component
-        .members
+    // upstream: subgraph hierarchy links derive from the subgraph's own
+    // m_items sheet-pin / hierarchical-label identities, not a member
+    // scan matched back by point. Order = screen order, then pin order.
+    let mut sheet_pin_identities: Vec<(usize, usize)> = merge_subgraph
+        .items
         .iter()
-        .filter_map(|member| match member.source_item {
+        .filter_map(|identity| match identity {
             ConnectionItemIdentity::SheetPin {
                 screen_item_index,
                 pin_index,
-            } => Some((member, screen_item_index, pin_index)),
+            } => Some((*screen_item_index, *pin_index)),
             _ => None,
         })
         .collect();
-    sheet_pin_members.sort_by_key(|(_, index, pin_index)| (*index, *pin_index));
-    sheet_pin_members.dedup_by_key(|(_, index, pin_index)| (*index, *pin_index));
+    sheet_pin_identities.sort_unstable();
+    sheet_pin_identities.dedup();
 
     let mut child_sheet_path_cache: BTreeMap<usize, Option<usize>> = BTreeMap::new();
-    for (member, sheet_index, pin_index) in sheet_pin_members {
+    for (sheet_index, pin_index) in sheet_pin_identities {
         let Some(SchItem::Sheet(sheet)) = schematic.screen.items.get(sheet_index) else {
             continue;
         };
         let Some(pin) = sheet.pins.get(pin_index) else {
             continue;
         };
-        if !points_equal(member.at, pin.at) {
-            continue;
-        }
         let child_sheet_path = {
             // Position-indexed cache (as in child_sheet_path_cached):
             // the found LoadedSheetPath's index, resolved with get()
@@ -2539,26 +2578,30 @@ pub(super) fn collect_reduced_subgraph_hierarchy_membership(
                     });
     }
 
-    let mut hier_label_members: Vec<(&ConnectionMember, usize)> = connected_component
-        .members
+    let mut hier_label_indexes: Vec<usize> = merge_subgraph
+        .items
         .iter()
-        .filter_map(|member| match member.source_item {
+        .filter_map(|identity| match identity {
             ConnectionItemIdentity::ScreenItem {
                 screen_item_index,
-            } if member.kind == ConnectionMemberKind::Label => {
-                Some((member, screen_item_index))
+            } if matches!(
+                schematic.screen.items.get(*screen_item_index),
+                Some(SchItem::Label(_))
+            ) =>
+            {
+                Some(*screen_item_index)
             }
             _ => None,
         })
         .collect();
-    hier_label_members.sort_by_key(|(_, index)| *index);
-    hier_label_members.dedup_by_key(|(_, index)| *index);
+    hier_label_indexes.sort_unstable();
+    hier_label_indexes.dedup();
 
-    for (member, label_index) in hier_label_members {
+    for label_index in hier_label_indexes {
         let Some(SchItem::Label(label)) = schematic.screen.items.get(label_index) else {
             continue;
         };
-        if label.kind != LabelKind::Hierarchical || !points_equal(member.at, label.at) {
+        if label.kind != LabelKind::Hierarchical {
             continue;
         }
         let shown = shown_label_text_without_connectivity(
@@ -8330,52 +8373,6 @@ pub(super) fn collect_line_overlap_segments(schematic: &Schematic) -> Vec<[[f64;
     segments
 }
 
-pub(super) fn label_is_dangling_on_component(
-    connected_component: &ConnectionComponent,
-    at: [f64; 2],
-    wire_segments: &[[[f64; 2]; 2]],
-    line_overlap_segments: &[[[f64; 2]; 2]],
-) -> bool {
-    let overlapping_label_count_exceeds_one = connected_component
-        .members
-        .iter()
-        .filter(|member| points_equal(member.at, at) && member.kind == ConnectionMemberKind::Label)
-        .nth(1)
-        .is_some();
-
-    if connected_component.members.iter().any(|member| {
-        points_equal(member.at, at)
-            && matches!(
-                member.kind,
-                ConnectionMemberKind::SymbolPin
-                    | ConnectionMemberKind::SheetPin
-                    | ConnectionMemberKind::NoConnectMarker
-            )
-    }) || overlapping_label_count_exceeds_one
-    {
-        return false;
-    }
-
-    // upstream: SCH_TEXT dangling state via overlap with any connected item;
-    //   bus lines count as connections just like wire lines
-    // (segments precomputed once per schematic by callers).
-    if wire_segments
-        .iter()
-        .any(|segment| point_on_kicad_segment(at, segment[0], segment[1]))
-    {
-        return false;
-    }
-
-    if line_overlap_segments
-        .iter()
-        .any(|segment| point_on_kicad_segment(at, segment[0], segment[1]))
-    {
-        return false;
-    }
-
-    true
-}
-
 // Upstream parity: ERC_TESTER::TestLabelMultipleWires exercised wire-touch count branch.
 // upstream: ERC_TESTER::TestLabelMultipleWires exercised wire-touch count branch
 // parity_status: partial
@@ -8397,54 +8394,87 @@ pub(super) fn label_non_endpoint_wire_segment_count(wire_segments: &[[[f64; 2]; 
         .count()
 }
 
-// Upstream parity: per-component directive-label membership for
+// Upstream parity: per-subgraph directive-label membership for
 // `CONNECTION_GRAPH::ercCheckDirectiveLabels()` (SCH_DIRECTIVE_LABEL::
 // IsDangling() = dangling state and no connected rule area). Computed
-// over the graph builder's final per-occurrence components instead of a
-// separate per-schematic snapshot scan.
+// over the graph builder's final per-occurrence MergeSubgraphs instead
+// of a separate per-schematic snapshot scan.
 pub(super) fn collect_reduced_subgraph_directive_label_links(
     schematic: &Schematic,
-    connected_component: &ConnectionComponent,
+    merge_subgraph: &MergeSubgraph,
+    point_snapshot: &BTreeMap<PointKey, ConnectionPointSnapshot>,
     wire_segments: &[[[f64; 2]; 2]],
     line_overlap_segments: &[[[f64; 2]; 2]],
     rule_area_cache: &crate::rule_area::ScreenRuleAreaCache,
 ) -> Vec<ReducedDirectiveLabelLink> {
-    // Member-driven (component label members by source identity); the
+    // Identity-driven (subgraph m_items label identities); the
     // connected-rule-area half of IsDangling() reads the upstream cache
     // (border CollideEdge attachment only — interior directives are NOT
     // attached and stay dangling).
-    let mut label_members: Vec<(&ConnectionMember, usize)> = connected_component
-        .members
+    let mut label_indexes: Vec<usize> = merge_subgraph
+        .items
         .iter()
-        .filter_map(|member| match member.source_item {
+        .filter_map(|identity| match identity {
             ConnectionItemIdentity::ScreenItem {
                 screen_item_index,
-            } if member.kind == ConnectionMemberKind::Label => {
-                Some((member, screen_item_index))
+            } if matches!(
+                schematic.screen.items.get(*screen_item_index),
+                Some(SchItem::Label(_))
+            ) =>
+            {
+                Some(*screen_item_index)
             }
             _ => None,
         })
         .collect();
-    label_members.sort_by_key(|(_, index)| *index);
-    label_members.dedup_by_key(|(_, index)| *index);
+    label_indexes.sort_unstable();
+    label_indexes.dedup();
 
-    label_members
+    label_indexes
         .into_iter()
-        .filter_map(|(member, label_index)| {
+        .filter_map(|label_index| {
             let label = match schematic.screen.items.get(label_index) {
                 Some(SchItem::Label(label)) => label,
                 _ => return None,
             };
-            (label.kind == LabelKind::Directive
-                && points_equal(member.at, label.at)
-                && label_is_dangling_on_component(
-                    connected_component,
-                    label.at,
-                    wire_segments,
-                    line_overlap_segments,
-                )
-                && !rule_area_cache.is_directive_attached(label_index))
-            .then_some(ReducedDirectiveLabelLink {
+            if label.kind != LabelKind::Directive
+                || rule_area_cache.is_directive_attached(label_index)
+            {
+                return None;
+            }
+            // upstream: SCH_TEXT dangling state from the subgraph's own
+            //   items at the label point (snapshot members owned here)
+            let snapshot_members = point_snapshot.get(&point_key(label.at));
+            let overlapping_label_count_exceeds_one = snapshot_members.is_some_and(|point| {
+                point
+                    .members
+                    .iter()
+                    .filter(|member| {
+                        member.kind == ConnectionMemberKind::Label
+                            && merge_subgraph.items.contains(&member.source_item)
+                    })
+                    .nth(1)
+                    .is_some()
+            });
+            let has_pin_or_marker_at_label = snapshot_members.is_some_and(|point| {
+                point.members.iter().any(|member| {
+                    merge_subgraph.items.contains(&member.source_item)
+                        && matches!(
+                            member.kind,
+                            ConnectionMemberKind::SymbolPin
+                                | ConnectionMemberKind::SheetPin
+                                | ConnectionMemberKind::NoConnectMarker
+                        )
+                })
+            });
+            let dangling = !(has_pin_or_marker_at_label || overlapping_label_count_exceeds_one)
+                && !wire_segments
+                    .iter()
+                    .any(|segment| point_on_kicad_segment(label.at, segment[0], segment[1]))
+                && !line_overlap_segments
+                    .iter()
+                    .any(|segment| point_on_kicad_segment(label.at, segment[0], segment[1]));
+            dangling.then_some(ReducedDirectiveLabelLink {
                 schematic_path: schematic.path.clone(),
                 at: point_key(label.at),
             })

@@ -568,12 +568,10 @@ fn cache_derived_components_match_dsu_oracle_partition() {
         let (dsu_components, split_bus_wires) =
             crate::connectivity::collect_reduced_graph_connection_components(sch, Some(sheet_path));
         assert!(!split_bus_wires, "fixture screen unexpectedly splits bus wires");
-        let (derived, _) = crate::connectivity::build_occurrence_connection_components(
+        let derived = crate::connectivity::build_occurrence_merge_subgraphs(
             &occurrence,
             sch,
             sheet_path,
-            None,
-            None,
             &inputs,
         );
         let universe: std::collections::BTreeSet<usize> = occurrence
@@ -597,7 +595,19 @@ fn cache_derived_components_match_dsu_oracle_partition() {
         // Differential: every derived group is an exact union of whole
         // DSU oracle groups (adapter absorption merges only), and the
         // two partitions cover the same universe.
-        let derived_partition = partition(&derived);
+        let derived_partition: std::collections::BTreeSet<std::collections::BTreeSet<usize>> =
+            derived
+                .iter()
+                .filter(|sg| !sg.absorbed)
+                .map(|sg| {
+                    sg.items
+                        .iter()
+                        .map(|id| id.screen_item_index())
+                        .filter(|parent| universe.contains(parent))
+                        .collect::<std::collections::BTreeSet<usize>>()
+                })
+                .filter(|g: &std::collections::BTreeSet<usize>| !g.is_empty())
+                .collect();
         let dsu_partition = partition(&dsu_components);
         let derived_union: std::collections::BTreeSet<usize> =
             derived_partition.iter().flatten().copied().collect();
@@ -657,12 +667,10 @@ fn cache_derived_components_match_dsu_oracle_partition() {
         crate::connectivity::collect_reduced_graph_connection_components(sch, Some(sheet_path));
     assert!(!split_bus_wires, "fixture screen should not split bus wires");
     let dsu_components = crate::connectivity::collect_connection_components(sch);
-    let (derived, _) = crate::connectivity::build_occurrence_connection_components(
+    let derived = crate::connectivity::build_occurrence_merge_subgraphs(
         &occurrence,
         sch,
         sheet_path,
-        None,
-        None,
         &inputs,
     );
     let universe: std::collections::BTreeSet<usize> = occurrence
@@ -681,12 +689,12 @@ fn cache_derived_components_match_dsu_oracle_partition() {
                     .collect()
             })
             .collect();
-    for component in &derived {
+    for component in derived.iter().filter(|sg| !sg.absorbed) {
         let identities: std::collections::BTreeSet<crate::connectivity::ConnectionItemIdentity> =
             component
-                .members
+                .items
                 .iter()
-                .map(|m| m.source_item)
+                .copied()
                 .filter(|id| universe.contains(&id.screen_item_index()))
                 .collect();
         if identities.is_empty() {
@@ -1727,7 +1735,7 @@ fn update_pins_alt_map_keeps_last_nonempty_alternate_and_body_style_gate() {
 }
 
 #[test]
-fn connection_component_for_symbol_pin_uses_stacked_pin_number_identity() {
+fn merge_subgraph_for_symbol_pin_uses_stacked_pin_number_identity() {
     let path = env::temp_dir().join(format!(
         "ki2_connectivity_stacked_pin_component_identity_{}.kicad_sch",
         SystemTime::now()
@@ -1777,11 +1785,11 @@ fn connection_component_for_symbol_pin_uses_stacked_pin_number_identity() {
         .expect("symbol");
 
     assert!(
-        crate::connectivity::connection_component_for_symbol_pin(&schematic, symbol, [0.0, 0.0], Some("2"), None)
+        crate::connectivity::merge_subgraph_for_symbol_pin(&schematic, symbol, [0.0, 0.0], Some("2"), None)
             .is_some()
     );
     assert!(
-        crate::connectivity::connection_component_for_symbol_pin(&schematic, symbol, [0.0, 0.0], Some("3"), None)
+        crate::connectivity::merge_subgraph_for_symbol_pin(&schematic, symbol, [0.0, 0.0], Some("3"), None)
             .is_none()
     );
 
@@ -3256,9 +3264,9 @@ fn live_label_name_caches_use_shown_text_names() {
 }
 
 
-// upstream: CONNECTION_GRAPH::updateItemConnectivity() layered point copies +
+// upstream: CONNECTION_GRAPH::updateItemConnectivity() bus-entry linking +
 //   processSubGraphs() m_connected_bus_item bus linking (Stage 1 owner:
-//   connection_subgraph.rs::synthesize_layered_connection_components)
+//   build_occurrence_merge_subgraphs over the ConnectedItems cache)
 #[test]
 fn layered_synthesis_entry_joins_wire_subgraph_not_bus() {
     // Bus along y=0 (item 0), bus entry at the bus midpoint (item 1,
@@ -3347,41 +3355,49 @@ fn layered_synthesis_entry_joins_wire_subgraph_not_bus() {
         "entry-to-bus link recorded"
     );
 
-    let (components, _) = crate::connectivity::build_occurrence_connection_components(
+    let derived = crate::connectivity::build_occurrence_merge_subgraphs(
         &occurrence,
         &schematic,
         &sheet_path,
-        None,
-        None,
         &inputs,
     );
 
+    let kind_of = |index: usize| match schematic.screen.items.get(index) {
+        Some(SchItem::Bus(_)) => Some(crate::connectivity::ConnectionMemberKind::Bus),
+        Some(SchItem::Wire(_)) => Some(crate::connectivity::ConnectionMemberKind::Wire),
+        Some(SchItem::BusEntry(_)) => Some(crate::connectivity::ConnectionMemberKind::BusEntry),
+        _ => None,
+    };
     let has_pair = |a: usize, ka: crate::connectivity::ConnectionMemberKind,
                     b: usize, kb: crate::connectivity::ConnectionMemberKind| {
-        components.iter().any(|component| {
-            component.source_items.get(&a).is_some_and(|kinds| kinds.contains(&ka))
-                && component.source_items.get(&b).is_some_and(|kinds| kinds.contains(&kb))
+        derived.iter().filter(|sg| !sg.absorbed).any(|sg| {
+            sg.items.contains(&crate::connectivity::ConnectionItemIdentity::ScreenItem {
+                screen_item_index: a,
+            }) && kind_of(a) == Some(ka)
+                && sg.items.contains(&crate::connectivity::ConnectionItemIdentity::ScreenItem {
+                    screen_item_index: b,
+                }) && kind_of(b) == Some(kb)
         })
     };
-    // M3 stage 3b-ii: one component per non-absorbed MergeSubgraph. The
+    // M3: one MergeSubgraph per non-absorbed subgraph. The
     // entry item joins the wire-side subgraph through its ConnectedItems
     // edge; the bus-side link is the occurrence's connected_bus_items
     // midpoint map (m_connected_bus_item), not subgraph membership, so
-    // the bus stays its own component.
+    // the bus stays its own subgraph.
     assert!(
         has_pair(1, crate::connectivity::ConnectionMemberKind::BusEntry,
                  2, crate::connectivity::ConnectionMemberKind::Wire),
-        "bus entry must share a component with the wire: {components:#?}"
+        "bus entry must share a subgraph with the wire: {derived:#?}"
     );
     assert!(
         !has_pair(1, crate::connectivity::ConnectionMemberKind::BusEntry,
                   0, crate::connectivity::ConnectionMemberKind::Bus),
-        "bus entry must not join the bus component: {components:#?}"
+        "bus entry must not join the bus subgraph: {derived:#?}"
     );
     assert!(
         !has_pair(0, crate::connectivity::ConnectionMemberKind::Bus,
                   2, crate::connectivity::ConnectionMemberKind::Wire),
-        "bus and wire sides must stay in separate layered components: {components:#?}"
+        "bus and wire sides must stay in separate subgraphs: {derived:#?}"
     );
 }
 
@@ -3389,7 +3405,7 @@ fn layered_synthesis_entry_joins_wire_subgraph_not_bus() {
 //   interior point propagates to nothing (the bus item has no member there and
 //   SCH_PIN pins do not pair with bus segments), so it stays its own component
 #[test]
-fn layered_synthesis_keeps_interior_symbol_pin_out_of_bus_component() {
+fn merge_subgraphs_keep_interior_symbol_pin_out_of_bus_subgraph() {
     let mut symbol = crate::model::Symbol::new();
     symbol.at = [7.0, 0.0];
     let mut lib_symbol = crate::model::LibSymbol::new("Test:Part".to_string());
@@ -3464,37 +3480,41 @@ fn layered_synthesis_keeps_interior_symbol_pin_out_of_bus_component() {
     let screen_index = crate::screen_rtree::ScreenItemIndex::new(&schematic.screen);
     let occurrence =
         crate::connectivity::update_item_connectivity(&inputs, &schematic, &sheet_path, &screen_index, None);
-    let (components, _) = crate::connectivity::build_occurrence_connection_components(
+    let derived = crate::connectivity::build_occurrence_merge_subgraphs(
         &occurrence,
         &schematic,
         &sheet_path,
-        None,
-        None,
         &inputs,
     );
 
     // The pin lands on the bus interior (7.0, 0.0); the bus item only has
-    // members at its endpoints, so the pin must not join the bus component.
-    let pin_component = components.iter().find(|component| {
-        component
-            .members
-            .iter()
-            .any(|member| member.kind == crate::connectivity::ConnectionMemberKind::SymbolPin)
+    // ConnectedItems edges at its endpoints, so the pin must not join the
+    // bus subgraph.
+    let pin_subgraph = derived.iter().filter(|sg| !sg.absorbed).find(|sg| {
+        sg.items.iter().any(|identity| {
+            matches!(
+                identity,
+                crate::connectivity::ConnectionItemIdentity::SymbolPin { .. }
+            )
+        })
     });
-    let pin_component = pin_component.expect("pin member present in synthesis");
+    let pin_subgraph = pin_subgraph.expect("pin identity present in merge output");
     assert!(
-        !pin_component
-            .source_items
-            .contains_key(&0),
-        "interior pin must not join the bus component: {components:#?}"
+        !pin_subgraph.items.contains(
+            &crate::connectivity::ConnectionItemIdentity::ScreenItem {
+                screen_item_index: 0,
+            }
+        ),
+        "interior pin must not join the bus subgraph: {derived:#?}"
     );
 }
 
-// upstream: bus_connection fixture — layered synthesis must keep bus and wire
-//   members at shared points in separate layered components (bus_connection
-//   plus bus_entries coverage over a real upstream screen)
+// upstream: bus_connection fixture — each bus entry belongs to its
+//   wire-side MergeSubgraph; the bus link is the connected_bus_items
+//   midpoint map, not subgraph membership (bus_connection plus
+//   bus_entries coverage over a real upstream screen)
 #[test]
-fn layered_synthesis_keeps_bus_wire_layers_apart_on_bus_connection_fixture() {
+fn merge_subgraphs_keep_bus_entries_with_wire_on_bus_connection_fixture() {
     let path = std::path::Path::new(
         "tests/upstream/kicad/qa/data/eeschema/netlists/bus_connection/bus_connection.kicad_sch",
     );
@@ -3515,34 +3535,14 @@ fn layered_synthesis_keeps_bus_wire_layers_apart_on_bus_connection_fixture() {
         let screen_index = crate::screen_rtree::ScreenItemIndex::new(&sch.screen);
         let occurrence =
             crate::connectivity::update_item_connectivity(&inputs, sch, sheet_path, &screen_index, None);
-        let (components, _) = crate::connectivity::build_occurrence_connection_components(
+        let derived = crate::connectivity::build_occurrence_merge_subgraphs(
             &occurrence,
             sch,
             sheet_path,
-            None,
-            None,
             &inputs,
         );
-        // Layering invariant: no component holds a Bus member and a Wire
-        // member at the same point (they must be split into layer copies).
-        for component in &components {
-            for left in &component.members {
-                for right in &component.members {
-                    if left.kind == crate::connectivity::ConnectionMemberKind::Bus
-                        && right.kind == crate::connectivity::ConnectionMemberKind::Wire
-                        && crate::connectivity::point_key(left.at)
-                            == crate::connectivity::point_key(right.at)
-                    {
-                        panic!(
-                            "bus and wire members share a layered component at {:?}: {component:#?}",
-                            left.at
-                        );
-                    }
-                }
-            }
-        }
         // Bus entries ride their bus via the connected_bus_items midpoint
-        // link: each entry shares a component with a bus item.
+        // link: each entry shares a subgraph with a wire item.
         let entry_indexes: Vec<usize> = sch
             .screen
             .items
@@ -3557,23 +3557,24 @@ fn layered_synthesis_keeps_bus_wire_layers_apart_on_bus_connection_fixture() {
         // midpoint map (m_connected_bus_item), not subgraph membership.
         for entry_index in entry_indexes {
             assert!(
-                components.iter().any(|component| {
-                    component
-                        .source_items
-                        .get(&entry_index)
-                        .is_some_and(|kinds| {
-                            kinds.contains(&crate::connectivity::ConnectionMemberKind::BusEntry)
-                        })
-                        && component.source_items.iter().any(|(other, _)| {
-                            *other != entry_index
-                                && sch
-                                    .screen
-                                    .items
-                                    .get(*other)
-                                    .is_some_and(|item| matches!(item, SchItem::Wire(_)))
-                        })
+                derived.iter().filter(|sg| !sg.absorbed).any(|sg| {
+                    sg.items.contains(
+                        &crate::connectivity::ConnectionItemIdentity::ScreenItem {
+                            screen_item_index: entry_index,
+                        },
+                    ) && sg.items.iter().any(|identity| {
+                        *identity
+                            != crate::connectivity::ConnectionItemIdentity::ScreenItem {
+                                screen_item_index: entry_index,
+                            } && matches!(
+                            identity,
+                            crate::connectivity::ConnectionItemIdentity::ScreenItem {
+                                screen_item_index: other,
+                            } if sch.screen.items.get(*other).is_some_and(|item| matches!(item, SchItem::Wire(_)))
+                        )
+                    })
                 }),
-                "bus entry {entry_index} must share a component with a wire on {}: {components:#?}",
+                "bus entry {entry_index} must share a subgraph with a wire on {}: {derived:#?}",
                 sch.path.display()
             );
         }

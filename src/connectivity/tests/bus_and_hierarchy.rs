@@ -4085,10 +4085,27 @@ fn reduced_driver_name_candidate_ranks_connected_sheet_pins_individually() {
         .iter()
         .find(|schematic| schematic.path == sheet_path.schematic_path)
         .expect("root schematic");
-    let component = crate::connectivity::connection_component_at(schematic, [20.0, 5.0]).expect("component");
-    let candidate = crate::connectivity::resolve_reduced_driver_name_candidate_on_component(
+    let candidate = crate::connectivity::resolve_reduced_driver_name_candidate_on_subgraph(
         schematic,
-        &component,
+        &crate::connectivity::MergeSubgraph {
+            items: [
+                crate::connectivity::ConnectionItemIdentity::ScreenItem {
+                    screen_item_index: 0,
+                },
+                crate::connectivity::ConnectionItemIdentity::SheetPin {
+                    screen_item_index: 1,
+                    pin_index: 0,
+                },
+                crate::connectivity::ConnectionItemIdentity::SheetPin {
+                    screen_item_index: 1,
+                    pin_index: 1,
+                },
+            ]
+            .into_iter()
+            .collect(),
+            has_no_connect: false,
+            ..Default::default()
+        },
         None,
         &std::cell::RefCell::new(std::collections::BTreeMap::new()),
         |label| label.text.clone(),
