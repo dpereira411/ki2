@@ -149,12 +149,12 @@ Port each case from `tests/upstream/kicad/` when fixing its owning routine (note
        `projected_pin_default_net_name(..., true)`; thread-safe pin projection via the
        existing `pin_projection_cache`. Probed suite-wide: 196 markered subgraphs, zero
        naming divergences (all force-flagged pin nets start with `unconnected-(`).
-     - [x] 2026-12-17 3b-ii part 5 (`94c0e58`): hier-label drivers in the net-map closure
-       resolve adapter-side (probe: 248 skip-class flows, 235 byte-identical, every divergence
-       a SheetPin); only SheetPin defers to the resolver. Path B hits 550 → 348 suite-wide.
-     - [ ] Remaining fallbacks (probed): empty adapter short names + sheet-pin parent-side
-       promotion (~50) — naming-PLACEMENT divergences (promotion is graph-level
-       `propagateToNeighbors`); the `Net-(NC-...)` placeholder is live (2 hits, internal-only).
+     - [x] 2026-12-17 3b-ii parts 5+6 (`94c0e58`, `5dcefd4`): hier-label and sheet-pin drivers
+       in the net-map closure resolve adapter-side (probe: only 11 of 248 skip-class flows
+       diverged, all absorbed by the graph-level sweep). Path B hits 550 → 297 suite-wide.
+     - [ ] Remaining fallbacks (probed): 297 Path B hits are all no-short-name components
+       (256 no-adapter-driver NC/label-only singletons, 29 empty-short screen-chosen, NC
+       placeholder 2 hits) — the live pin-name owner replaces them.
    - [ ] **`update_item_connectivity` graduation to `connection_graph.rs` — condition not met.**
      It still consumes 12 `reduced.rs` production helpers shared with the M3 stage-3 path;
      moving the fn alone would be a file-only shuffle. Graduates with the 3b-ii cutover.
