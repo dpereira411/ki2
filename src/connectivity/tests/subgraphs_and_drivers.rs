@@ -1012,6 +1012,7 @@ fn merge_subgraphs_absorbs_same_name_and_secondary_drivers() {
             absorbed_codes: BTreeSet::new(),
             bus_neighbors: BTreeMap::new(),
             bus_parents: BTreeMap::new(),
+            has_no_connect: false,
         }
     }
     let is_driver = |_: &crate::connectivity::ConnectionItemIdentity| true;

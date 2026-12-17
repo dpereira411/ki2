@@ -1632,7 +1632,7 @@ fn hidden_legacy_power_pin_default_uses_base_name_not_selected_alternate() {
     };
 
     assert_eq!(
-        crate::connectivity::projected_pin_default_net_name(&inputs, &sheet_path, &symbol, &pin, &unit_pins,)
+        crate::connectivity::projected_pin_default_net_name(&inputs, &sheet_path, &symbol, &pin, &unit_pins, false)
             .as_deref(),
         Some("BASE_PWR")
     );
@@ -2144,6 +2144,7 @@ fn collect_connection_points_keeps_stacked_symbol_pins_distinct() {
             &occurrence_symbol,
             unit_two_pin,
             &right_pins,
+            false,
         )
         .as_deref(),
         Some("Net-(U1B-UNIT2)")
@@ -2171,6 +2172,7 @@ fn collect_connection_points_keeps_stacked_symbol_pins_distinct() {
             &occurrence_symbol,
             unit_two_pin,
             &right_pins,
+            false,
         )
         .as_deref(),
         Some("Net-(U1-2-UNIT2)")
@@ -2229,6 +2231,7 @@ fn collect_connection_points_keeps_stacked_symbol_pins_distinct() {
             &alternate_symbol,
             alternate_pin,
             &alternate_pins,
+            false,
         )
         .as_deref(),
         Some("unconnected-(U1A-A-Pad1)")

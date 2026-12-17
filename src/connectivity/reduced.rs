@@ -1214,6 +1214,7 @@ pub(super) fn projected_pin_default_net_name(
     symbol: &Symbol,
     pin: &ProjectedSymbolPin,
     unit_pins: &[ProjectedSymbolPin],
+    force_no_connect: bool,
 ) -> Option<String> {
     let is_power_pin = pin.electrical_type.as_deref() == Some("power_in");
     let lib_symbol = symbol.lib_symbol.as_ref();
@@ -1259,7 +1260,7 @@ pub(super) fn projected_pin_default_net_name(
         symbol,
         pin,
         unit_pins,
-        false,
+        force_no_connect,
         reference.as_deref(),
         Some(schematic_subreference(inputs.project, unit_number)),
     )
@@ -1573,6 +1574,7 @@ pub(super) fn update_item_connectivity(
                         symbol,
                         projected_pin,
                         &unit_pins,
+                        false,
                     );
                     cache
                         .default_net_names
