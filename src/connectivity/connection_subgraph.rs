@@ -392,6 +392,7 @@ pub(crate) fn merge_inputs_from_cache(
     built: &[BuiltItemSubgraph],
     schematic: &Schematic,
     sheet_path: &crate::loader::LoadedSheetPath,
+    graph_inputs: &ReducedProjectGraphInputs<'_>,
 ) -> Vec<MergeSubgraph> {
     let sheet_instance_path = &sheet_path.instance_path;
     let pin_projection_cache: std::cell::RefCell<
@@ -409,6 +410,7 @@ pub(crate) fn merge_inputs_from_cache(
         occurrence: &ConnectedItemsForOccurrence,
         schematic: &Schematic,
         sheet_path: &crate::loader::LoadedSheetPath,
+        graph_inputs: &ReducedProjectGraphInputs<'_>,
         pin_cache: &std::cell::RefCell<
             BTreeMap<usize, std::rc::Rc<Vec<ProjectedSymbolPin>>>,
         >,
@@ -418,7 +420,18 @@ pub(crate) fn merge_inputs_from_cache(
             ConnectionItemIdentity::ScreenItem {
                 screen_item_index,
             } => match schematic.screen.items.get(screen_item_index) {
-                Some(SchItem::Label(label)) => label.text.clone(),
+                // upstream: CONNECTION_SUBGRAPH::driverName() escapes
+                // label->GetShownText(&m_sheet, false) — the shown,
+                // text-variable-resolved label text, not the raw stored
+                // text — so ${...} variables resolve at driver-name time.
+                Some(SchItem::Label(label)) => shown_label_text_without_connectivity(
+                    graph_inputs.schematics,
+                    graph_inputs.sheet_paths,
+                    sheet_path,
+                    graph_inputs.project,
+                    graph_inputs.current_variant,
+                    label,
+                ),
                 _ => String::new(),
             },
             ConnectionItemIdentity::SymbolPin {
@@ -476,11 +489,25 @@ pub(crate) fn merge_inputs_from_cache(
                 screen_item_index,
                 pin_index,
             } => match schematic.screen.items.get(screen_item_index) {
-                Some(SchItem::Sheet(sheet)) => sheet
-                    .pins
-                    .get(pin_index)
-                    .map(|pin| pin.name.clone())
-                    .unwrap_or_default(),
+                // upstream: sheet-pin driver names resolve shown text on
+                // the pin's parent sheet path (driverName() pushes the
+                // parent before resolving).
+                Some(SchItem::Sheet(sheet)) => {
+                    let pin = sheet.pins.get(pin_index);
+                    match pin {
+                        Some(pin) => reduced_shown_sheet_pin_text(
+                            graph_inputs.schematics,
+                            graph_inputs.sheet_paths,
+                            sheet_path,
+                            sheet,
+                            graph_inputs.project,
+                            graph_inputs.current_variant,
+                            None,
+                            pin,
+                        ),
+                        None => String::new(),
+                    }
+                }
                 _ => String::new(),
             },
         }
@@ -489,6 +516,7 @@ pub(crate) fn merge_inputs_from_cache(
         occurrence: &ConnectedItemsForOccurrence,
         schematic: &Schematic,
         sheet_path: &crate::loader::LoadedSheetPath,
+        graph_inputs: &ReducedProjectGraphInputs<'_>,
         pin_cache: &std::cell::RefCell<
             BTreeMap<usize, std::rc::Rc<Vec<ProjectedSymbolPin>>>,
         >,
@@ -499,7 +527,8 @@ pub(crate) fn merge_inputs_from_cache(
             .get(&item)
             .copied()
             .unwrap_or(ReducedProjectConnectionType::None);
-        let short_name = derived_name(occurrence, schematic, sheet_path, pin_cache, item);
+        let short_name =
+            derived_name(occurrence, schematic, sheet_path, graph_inputs, pin_cache, item);
         // upstream: SCH_CONNECTION::ConfigureFromLabel() derives the
         // connection type (and bus members) from the driver name at
         // ResolveDrivers() time; items whose cache type is unset
@@ -517,14 +546,11 @@ pub(crate) fn merge_inputs_from_cache(
             ty
         };
         let members = match item {
-            ConnectionItemIdentity::ScreenItem {
-                screen_item_index,
-            } => match schematic.screen.items.get(screen_item_index) {
-                Some(SchItem::Label(label)) => {
-                    reduced_bus_vector_members(&label.text).unwrap_or_default()
-                }
-                _ => Vec::new(),
-            },
+            ConnectionItemIdentity::ScreenItem { .. } => {
+                // upstream: ConfigureFromLabel() parses bus vectors from
+                // the shown driver name (GetNameForDriver output).
+                reduced_bus_vector_members(&short_name).unwrap_or_default()
+            }
             ConnectionItemIdentity::SheetPin { .. } => {
                 reduced_bus_vector_members(&short_name).unwrap_or_default()
             }
@@ -747,6 +773,7 @@ pub(crate) fn merge_inputs_from_cache(
                                     occurrence,
                                     schematic,
                                     sheet_path,
+                                    graph_inputs,
                                     &pin_projection_cache,
                                     item,
                                 ),
@@ -849,21 +876,21 @@ pub(crate) fn merge_inputs_from_cache(
                     type_code: 0,
                     members: Vec::new(),
                 },
-                |d| connection_for(occurrence, schematic, sheet_path, &pin_projection_cache, d),
+                |d| connection_for(occurrence, schematic, sheet_path, graph_inputs, &pin_projection_cache, d),
             );
             let secondary_connections = drivers
                 .iter()
                 .copied()
                 .filter(|item| Some(*item) != chosen_driver)
                 .filter_map(|item| {
-                    let conn = connection_for(occurrence, schematic, sheet_path, &pin_projection_cache, item);
+                    let conn = connection_for(occurrence, schematic, sheet_path, graph_inputs, &pin_projection_cache, item);
                     (!conn.short_name.is_empty()).then_some((item, conn))
                 })
                 .collect();
             let driver_names = drivers
                 .iter()
                 .filter_map(|d| {
-                    let name = derived_name(occurrence, schematic, sheet_path, &pin_projection_cache, *d);
+                    let name = derived_name(occurrence, schematic, sheet_path, graph_inputs, &pin_projection_cache, *d);
                     (!name.is_empty()).then_some((*d, name))
                 })
                 .collect();
@@ -875,7 +902,7 @@ pub(crate) fn merge_inputs_from_cache(
                 if let Some(bus_item) = occurrence.connected_bus_items.get(item) {
                     if let Some(bus_code) = code_of.get(bus_item) {
                         bus_neighbors
-                            .entry(derived_name(occurrence, schematic, sheet_path, &pin_projection_cache, *item))
+                            .entry(derived_name(occurrence, schematic, sheet_path, graph_inputs, &pin_projection_cache, *item))
                             .or_default()
                             .insert(*bus_code);
                     }
@@ -885,7 +912,7 @@ pub(crate) fn merge_inputs_from_cache(
                 if sg.items.contains(bus_item) {
                     if let Some(entry_code) = code_of.get(entry_item) {
                         bus_parents
-                            .entry(derived_name(occurrence, schematic, sheet_path, &pin_projection_cache, *entry_item))
+                            .entry(derived_name(occurrence, schematic, sheet_path, graph_inputs, &pin_projection_cache, *entry_item))
                             .or_default()
                             .insert(*entry_code);
                     }
@@ -1053,7 +1080,7 @@ pub(crate) fn merge_inputs_from_cache(
         }
         if let Some(chosen) = rank_chosen(&sg.drivers).0 {
             sg.chosen_driver = Some(chosen);
-            sg.driver_connection = connection_for(occurrence, schematic, sheet_path, &pin_projection_cache, chosen);
+            sg.driver_connection = connection_for(occurrence, schematic, sheet_path, graph_inputs, &pin_projection_cache, chosen);
         }
     }
     // Reselection rebuilds the driver connection from the chosen driver,
@@ -6260,6 +6287,7 @@ pub(super) fn build_occurrence_connection_components(
     sheet_path: &crate::loader::LoadedSheetPath,
     point_snapshot: Option<&BTreeMap<PointKey, ConnectionPointSnapshot>>,
     segments: Option<(&[[[f64; 2]; 2]], &[[[f64; 2]; 2]])>,
+    graph_inputs: &ReducedProjectGraphInputs<'_>,
 ) -> (Vec<ConnectionComponent>, Vec<MergeSubgraph>) {
     let is_driver = |item: &ConnectionItemIdentity| {
         matches!(
@@ -6276,7 +6304,8 @@ pub(super) fn build_occurrence_connection_components(
             if matches!(schematic.screen.items.get(*screen_item_index), Some(SchItem::NoConnect(_))))
     };
     let built = build_item_subgraphs(occurrence, &is_driver, &is_no_connect);
-    let merged_adapter = merge_inputs_from_cache(occurrence, &built, schematic, sheet_path);
+    let merged_adapter =
+        merge_inputs_from_cache(occurrence, &built, schematic, sheet_path, graph_inputs);
     let components = synthesize_layered_connection_components(
         occurrence,
         schematic,

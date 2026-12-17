@@ -477,7 +477,13 @@ fn merge_inputs_from_cache_resolve_drivers_ranking() {
         &|_| true,
         &|_| false,
     );
-    let merged = crate::connectivity::merge_inputs_from_cache(&occurrence, &built, &schematic, &sheet_path);
+    let merged = crate::connectivity::merge_inputs_from_cache(
+        &occurrence,
+        &built,
+        &schematic,
+        &sheet_path,
+        &graph_inputs,
+    );
 
     let item_index = |pred: &dyn Fn(&crate::model::SchItem) -> bool| {
         schematic
@@ -568,6 +574,7 @@ fn cache_derived_components_match_dsu_oracle_partition() {
             sheet_path,
             None,
             None,
+            &inputs,
         );
         let universe: std::collections::BTreeSet<usize> = occurrence
             .item_order
@@ -656,6 +663,7 @@ fn cache_derived_components_match_dsu_oracle_partition() {
         sheet_path,
         None,
         None,
+        &inputs,
     );
     let universe: std::collections::BTreeSet<usize> = occurrence
         .item_order
@@ -3342,6 +3350,7 @@ fn layered_synthesis_links_bus_entry_across_bus_and_wire_layers() {
         &sheet_path,
         None,
         None,
+        &inputs,
     );
 
     let has_pair = |a: usize, ka: crate::connectivity::ConnectionMemberKind,
@@ -3456,6 +3465,7 @@ fn layered_synthesis_keeps_interior_symbol_pin_out_of_bus_component() {
         &sheet_path,
         None,
         None,
+        &inputs,
     );
 
     // The pin lands on the bus interior (7.0, 0.0); the bus item only has
@@ -3506,6 +3516,7 @@ fn layered_synthesis_keeps_bus_wire_layers_apart_on_bus_connection_fixture() {
             sheet_path,
             None,
             None,
+            &inputs,
         );
         // Layering invariant: no component holds a Bus member and a Wire
         // member at the same point (they must be split into layer copies).

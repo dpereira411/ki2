@@ -405,6 +405,7 @@ pub(super) fn cached_point_inputs(
             sheet_path_ref,
             Some(&snapshot),
             None,
+            &inputs,
         )
         .0;
         let mut component_by_point: BTreeMap<PointKey, usize> = BTreeMap::new();
@@ -2733,6 +2734,7 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
             sheet_path,
             Some(&point_snapshot),
             Some((wire_segments, bus_segments_cached)),
+            &inputs,
         );
         let adapter_item_index = build_adapter_item_index(&adapter_merged);
         // upstream: CONNECTION_GRAPH::ercCheckDirectiveLabels gates on

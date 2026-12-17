@@ -1201,6 +1201,7 @@ fn gate2_adapter_segmented_build_and_merge_on_upstream_fixtures() {
                 &built,
                 sch,
                 sheet_path,
+                &inputs,
             );
             let _merged_groups: BTreeSet<BTreeSet<usize>> = merged
                 .iter()

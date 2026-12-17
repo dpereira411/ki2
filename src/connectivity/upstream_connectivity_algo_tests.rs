@@ -1890,7 +1890,8 @@ fn upstream_adapter_weak_rename_suffixes_duplicate_pin_names() {
     let screen_index = crate::screen_rtree::ScreenItemIndex::new(&sch.screen);
     let occurrence = super::update_item_connectivity(&inputs, sch, sheet_path, &screen_index, None);
     let built = super::build_item_subgraphs(&occurrence, &|_| true, &|_| false);
-    let merged = super::merge_inputs_from_cache(&occurrence, &built, sch, sheet_path);
+    let merged =
+        super::merge_inputs_from_cache(&occurrence, &built, sch, sheet_path, &inputs);
     let shorts: std::collections::BTreeSet<String> = merged
         .iter()
         .filter(|sg| !sg.absorbed && !sg.strong_driver)
