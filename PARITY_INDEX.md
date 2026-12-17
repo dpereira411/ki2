@@ -104,8 +104,9 @@ Allowed `local_kind` values:
       `MergeSubgraph.has_no_connect` (OR-merged in `absorb()`) applied in the
       SymbolPin branch after the power branch (probe: 196 markered subgraphs,
       zero naming divergences); part 5 (`94c0e58`) resolved hierarchical-label
-      drivers in the net-map closure adapter-side (probe: every divergence was a
-      SheetPin; Path B hits 550 → 348). Remaining: M3 stage 3b-ii direct
+      drivers in the net-map closure adapter-side (probes: 248 skip-class
+      flows, only 11 SheetPin divergences, all absorbed by the graph-level
+      sweep; Path B hits 550 → 297). Remaining: M3 stage 3b-ii direct
       `LiveReducedSubgraph` construction (see `PARITY_BACKLOG.md`).
   blocker: fuller live `SCH_CONNECTION` / `CONNECTION_SUBGRAPH` analogue still missing
   notes: treat reduced snapshot helpers as scaffolding, not destination architecture
