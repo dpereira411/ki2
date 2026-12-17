@@ -2919,20 +2919,14 @@ pub(crate) fn collect_reduced_project_net_graph_from_inputs(
                                 None => ReducedNetNameSource::SymbolPinDefault,
                             };
                             // upstream: CONNECTION_SUBGRAPH::driverName()
-                            // names a hierarchical-label driver from its own
-                            // shown text like any label driver (probed: Path A
-                            // and the shown-text resolver agree byte-for-byte
-                            // on every hierarchical-label hit suite-wide), so
-                            // only sheet-pin drivers defer to the resolver,
-                            // whose parent-side promotion is the graph-level
-                            // propagateToNeighbors owner (PARITY_BACKLOG.md).
-                            if source != ReducedNetNameSource::SheetPin {
-                                return Some(reduced_driver_full_name(
-                                    short_name,
-                                    source,
-                                    &sheet_path_prefix,
-                                ));
-                            }
+                            // names every driver from its own shown text;
+                            // sheet-pin parent-side promotion is graph-level
+                            // propagateToNeighbors (PARITY_BACKLOG.md).
+                            return Some(reduced_driver_full_name(
+                                short_name,
+                                source,
+                                &sheet_path_prefix,
+                            ));
                         }
                     }
                 }
